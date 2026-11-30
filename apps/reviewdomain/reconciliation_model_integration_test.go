@@ -32,21 +32,24 @@ func parseRWorld(t *testing.T, raw string) rWorld {
 }
 
 type rFixture struct {
-	t        *testing.T
-	ctx      context.Context
-	pool     *pgxpool.Pool
-	house    string
-	user     string
-	source   string
-	txA      string
-	txB      string
-	proposal string
-	primary  string
-	second   string
-	evidence string
-	copied   string
-	mergeID  string
-	stamp    int64
+	t             *testing.T
+	ctx           context.Context
+	pool          *pgxpool.Pool
+	house         string
+	user          string
+	source        string
+	txA           string
+	txB           string
+	propA         string
+	propB         string
+	evA           string
+	evB           string
+	focusProposal string
+	focusEvidence string
+	carried       string
+	carriedRow    string
+	mergeID       string
+	stamp         int64
 }
 
 func newRFixture(t *testing.T) *rFixture {
@@ -77,13 +80,6 @@ func (f *rFixture) must(err error) {
 	}
 }
 
-func (f *rFixture) mustOne(err error, ignore bool) {
-	f.t.Helper()
-	if err != nil && !ignore {
-		f.t.Fatal(err)
-	}
-}
-
 func (f *rFixture) inTx(run func(pgx.Tx) error) {
 	f.t.Helper()
 	tx, err := f.pool.Begin(f.ctx)
@@ -101,16 +97,18 @@ func (f *rFixture) insertTx(status byte) string {
 	return id
 }
 
-func (f *rFixture) insertEvidence(tx, source, proposal, linkStatus string) string {
+func (f *rFixture) insertProposal(tx, key, status string, withEvidence bool) (string, string) {
 	f.t.Helper()
-	meta := fmt.Sprintf(`{"proposal_id":%q`, proposal)
-	if linkStatus != "" {
-		meta += fmt.Sprintf(`,"link_status":%q`, linkStatus)
-	}
-	meta += "}"
+	var event string
+	f.must(f.pool.QueryRow(f.ctx, `INSERT INTO source_event(household_id,source_type,external_id,received_at,payload_hash,processing_status) VALUES($1,'TELEGRAM_IMAGE',$2,now(),$3,'PROCESSED') RETURNING id`, f.house, fmt.Sprintf("proposal-%d-%s", f.stamp, key), []byte(fmt.Sprintf("proposal-%d-%s", f.stamp, key))).Scan(&event))
 	var id string
-	f.must(f.pool.QueryRow(f.ctx, `INSERT INTO transaction_evidence(transaction_id,source_event_id,evidence_type,metadata_json) VALUES($1,$2,'TRANSACTION_SCREENSHOT',$3::jsonb) RETURNING id`, tx, source, meta).Scan(&id))
-	return id
+	f.must(f.pool.QueryRow(f.ctx, `INSERT INTO transaction_proposal(household_id,source_event_id,proposal_key,proposed_type,amount,currency,transaction_at,confidence,proposal_status) VALUES($1,$2,$3,'INCOME',10000,'IDR',now(),0.9,$4) RETURNING id`, f.house, event, key, status).Scan(&id))
+	if !withEvidence {
+		return id, ""
+	}
+	var evidence string
+	f.must(f.pool.QueryRow(f.ctx, `INSERT INTO transaction_evidence(transaction_id,source_event_id,evidence_type,metadata_json) VALUES($1,$2,'TRANSACTION_SCREENSHOT',jsonb_build_object('proposal_id',$3::text)) RETURNING id`, tx, event, id).Scan(&evidence))
+	return id, evidence
 }
 
 func (f *rFixture) materialise(w rWorld) {
@@ -121,35 +119,97 @@ func (f *rFixture) materialise(w rWorld) {
 	if w.b != '-' {
 		f.txB = f.insertTx(w.b)
 	}
+	focus, other := f.pair(w)
+	status := map[byte]string{'p': "PENDING", 'R': "NEEDS_REVIEW", 'C': "ACCEPTED", 'X': "REJECTED", 'M': "MERGED"}
 	if w.prop != '-' {
-		status := map[byte]string{'p': "PENDING", 'R': "NEEDS_REVIEW", 'C': "ACCEPTED", 'X': "REJECTED", 'M': "MERGED"}[w.prop]
-		f.must(f.pool.QueryRow(f.ctx, `INSERT INTO transaction_proposal(household_id,source_event_id,proposed_type,amount,currency,transaction_at,confidence,proposal_status) VALUES($1,$2,'INCOME',10000,'IDR',now(),0.9,$3) RETURNING id`, f.house, f.source, status).Scan(&f.proposal))
+		withEvidence := focus != "" && w.ev == 'A'
+		proposal, evidence := f.insertProposal(focus, "primary", status[w.prop], withEvidence)
+		if focus == f.txB {
+			f.propB, f.evB = proposal, evidence
+			f.focusProposal = proposal
+			f.focusEvidence = evidence
+		} else {
+			f.propA, f.evA = proposal, evidence
+			if focus == "" {
+				f.focusProposal = proposal
+			} else {
+				f.focusProposal, f.focusEvidence = proposal, evidence
+			}
+		}
+	}
+	if other != "" {
+		otherStatus := map[byte]string{'R': "NEEDS_REVIEW", 'C': "ACCEPTED", 'V': "MERGED"}[w.statusOf(other, f)]
+		proposal, evidence := f.insertProposal(other, "secondary", otherStatus, true)
+		if other == f.txA {
+			f.propA, f.evA = proposal, evidence
+		} else {
+			f.propB, f.evB = proposal, evidence
+		}
 	}
 	switch {
 	case w.link == 'A':
-		f.primary, f.second = f.txA, f.txB
+		f.linkMerge(f.txA, f.txB, w.copy)
 	case w.link == 'B':
-		f.primary, f.second = f.txB, f.txA
-	case w.b == 'R':
-		f.primary, f.second = f.txB, f.txA
+		f.linkMerge(f.txB, f.txA, w.copy)
+	case w.copy == 'r' && other != "":
+		f.carried = f.propOf(focus)
+		sourceEvent := f.code(`SELECT source_event_id FROM transaction_evidence WHERE id=$1`, f.evidenceOf(focus))
+		f.must(f.pool.QueryRow(f.ctx, `INSERT INTO transaction_evidence(transaction_id,source_event_id,evidence_type,metadata_json) VALUES($1,$2,'TRANSACTION_SCREENSHOT',jsonb_build_object('proposal_id',$3::text,'link_status','REVERSED')) RETURNING id`, other, sourceEvent, f.carried).Scan(&f.carriedRow))
+	}
+}
+
+func (w rWorld) statusOf(tx string, f *rFixture) byte {
+	if tx == f.txA {
+		return w.a
+	}
+	return w.b
+}
+
+func (f *rFixture) propOf(tx string) string {
+	if tx == f.txA {
+		return f.propA
+	}
+	return f.propB
+}
+
+func (f *rFixture) evidenceOf(tx string) string {
+	if tx == f.txA {
+		return f.evA
+	}
+	return f.evB
+}
+
+func (f *rFixture) pair(w rWorld) (string, string) {
+	switch {
+	case w.link == 'A':
+		return f.txB, f.txA
+	case w.link == 'B':
+		return f.txA, f.txB
 	case w.a == 'R':
-		f.primary, f.second = f.txA, f.txB
+		return f.txA, f.txB
+	case w.b == 'R':
+		return f.txB, f.txA
 	case w.a != '-':
-		f.primary, f.second = f.txA, f.txB
+		return f.txA, f.txB
 	case w.b != '-':
-		f.primary, f.second = f.txB, f.txA
+		return f.txB, f.txA
+	default:
+		return "", ""
 	}
-	if w.ev == 'A' && f.primary != "" {
-		f.evidence = f.insertEvidence(f.primary, f.source, f.proposal, "")
-	}
-	if w.link != '-' {
-		f.must(f.pool.QueryRow(f.ctx, `INSERT INTO reconciliation_merge(household_id,source_transaction_id,target_transaction_id,status,created_by_user_id) VALUES($1,$2,$3,'ACTIVE',$4) RETURNING id`, f.house, f.primary, f.second, f.user).Scan(&f.mergeID))
-		f.copied = f.insertEvidence(f.second, f.source, f.proposal, "")
-		_, err := f.pool.Exec(f.ctx, `INSERT INTO reconciliation_merge_evidence(merge_id,original_evidence_id,copied_evidence_id) VALUES($1,$2,$3)`, f.mergeID, f.evidence, f.copied)
+}
+
+func (f *rFixture) linkMerge(source, target string, copyChar byte) {
+	f.t.Helper()
+	f.must(f.pool.QueryRow(f.ctx, `INSERT INTO reconciliation_merge(household_id,source_transaction_id,target_transaction_id,status,created_by_user_id) VALUES($1,$2,$3,'ACTIVE',$4) RETURNING id`, f.house, source, target, f.user).Scan(&f.mergeID))
+	f.carried = f.propOf(source)
+	if copyChar == 'C' {
+		_, err := f.pool.Exec(f.ctx, `UPDATE transaction_proposal SET proposal_status='ACCEPTED',updated_at=now() WHERE id=$1`, f.carried)
 		f.must(err)
-	} else if w.copy == 'r' && f.second != "" {
-		f.copied = f.insertEvidence(f.second, f.source, f.proposal, "REVERSED")
 	}
+	sourceEvent := f.code(`SELECT source_event_id FROM transaction_evidence WHERE id=$1`, f.evidenceOf(source))
+	f.must(f.pool.QueryRow(f.ctx, `INSERT INTO transaction_evidence(transaction_id,source_event_id,evidence_type,metadata_json) VALUES($1,$2,'TRANSACTION_SCREENSHOT',jsonb_build_object('proposal_id',$3::text)) RETURNING id`, target, sourceEvent, f.carried).Scan(&f.carriedRow))
+	_, err := f.pool.Exec(f.ctx, `INSERT INTO reconciliation_merge_evidence(merge_id,original_evidence_id,copied_evidence_id) VALUES($1,$2,$3)`, f.mergeID, f.evidenceOf(source), f.carriedRow)
+	f.must(err)
 }
 
 func (f *rFixture) code(sql string, args ...any) string {
@@ -170,58 +230,59 @@ func (f *rFixture) txStatus(id string) byte {
 func (f *rFixture) snapshot() string {
 	f.t.Helper()
 	prop := byte('-')
-	if f.proposal != "" {
-		prop = map[string]byte{"PENDING": 'p', "NEEDS_REVIEW": 'R', "ACCEPTED": 'C', "REJECTED": 'X', "MERGED": 'M'}[f.code(`SELECT proposal_status FROM transaction_proposal WHERE id=$1`, f.proposal)]
+	if f.focusProposal != "" {
+		prop = map[string]byte{"PENDING": 'p', "NEEDS_REVIEW": 'R', "ACCEPTED": 'C', "REJECTED": 'X', "MERGED": 'M'}[f.code(`SELECT proposal_status FROM transaction_proposal WHERE id=$1`, f.focusProposal)]
 	}
 	ev := byte('-')
-	if f.evidence != "" {
-		ev = map[string]byte{"ACTIVE": 'A', "REVERSED": 'r'}[f.code(`SELECT COALESCE(metadata_json->>'link_status','ACTIVE') FROM transaction_evidence WHERE id=$1`, f.evidence)]
+	if f.focusEvidence != "" {
+		ev = map[string]byte{"ACTIVE": 'A', "REVERSED": 'r'}[f.code(`SELECT COALESCE(metadata_json->>'link_status','ACTIVE') FROM transaction_evidence WHERE id=$1`, f.focusEvidence)]
 	}
 	link := byte('-')
 	if f.mergeID != "" {
-		link = map[string]byte{f.txA: 'A', f.txB: 'B'}[f.code(`SELECT source_transaction_id FROM reconciliation_merge WHERE id=$1 AND status='ACTIVE'`, f.mergeID)]
+		if source := f.code(`SELECT source_transaction_id FROM reconciliation_merge WHERE id=$1 AND status='ACTIVE'`, f.mergeID); source != "" {
+			link = map[string]byte{f.txA: 'A', f.txB: 'B'}[source]
+		}
 	}
 	cp := byte('-')
-	if f.copied != "" {
-		cp = map[string]byte{"ACTIVE": 'A', "REVERSED": 'r'}[f.code(`SELECT COALESCE(metadata_json->>'link_status','ACTIVE') FROM transaction_evidence WHERE id=$1`, f.copied)]
+	if f.carriedRow != "" {
+		if f.code(`SELECT COALESCE(metadata_json->>'link_status','ACTIVE') FROM transaction_evidence WHERE id=$1`, f.carriedRow) == "REVERSED" {
+			cp = 'r'
+		} else {
+			cp = map[string]byte{"MERGED": 'M', "ACCEPTED": 'C'}[f.code(`SELECT proposal_status FROM transaction_proposal WHERE id=$1`, f.carried)]
+		}
 	}
 	return string([]byte{prop, ev, f.txStatus(f.txA), f.txStatus(f.txB), link, cp})
 }
 
-func (f *rFixture) activeMerge() (source, target string, ok bool) {
-	f.t.Helper()
-	if f.mergeID == "" {
-		return "", "", false
-	}
-	var s, tg string
-	err := f.pool.QueryRow(f.ctx, `SELECT source_transaction_id,target_transaction_id FROM reconciliation_merge WHERE id=$1 AND status='ACTIVE'`, f.mergeID).Scan(&s, &tg)
-	if err != nil {
-		return "", "", false
-	}
-	return s, tg, true
+func reviewishCode(code byte) bool {
+	return code == 'R' || code == 'p'
 }
 
 func (f *rFixture) applies(name string) bool {
-	w := f.snapshot()
-	prop, ev, a, b, link, cp := w[0], w[1], w[2], w[3], w[4], w[5]
-	reviewish := prop == 'R' || prop == 'p'
+	w := parseRWorld(f.t, f.snapshot())
 	switch name {
-	case "confirmA", "rejectA":
-		return a == 'R' && reviewish && ev == 'A' && link == '-'
-	case "confirmB", "rejectB":
-		return b == 'R' && reviewish && ev == 'A' && link == '-'
-	case "accept", "rejectProposal":
-		return prop == 'R' && a == '-' && b == '-' && link == '-' && cp != 'A'
+	case "confirmA":
+		return w.a == 'R' && reviewishCode(w.prop) && w.ev == 'A'
+	case "confirmB":
+		return w.b == 'R' && reviewishCode(w.prop) && w.ev == 'A'
+	case "rejectA":
+		return w.a == 'R' && reviewishCode(w.prop) && w.ev == 'A' && w.link != 'B'
+	case "rejectB":
+		return w.b == 'R' && reviewishCode(w.prop) && w.ev == 'A' && w.link != 'A'
+	case "accept":
+		return w.prop == 'R' && w.a == '-' && w.b == '-' && w.link == '-' && w.copy == '-'
+	case "rejectProposal":
+		return w.prop == 'R' && w.a == '-' && w.b == '-' && w.link == '-'
 	case "reopen":
-		return prop == 'X' && a == '-' && b == '-' && link == '-'
+		return w.prop == 'X' && w.a == '-' && w.b == '-' && w.link == '-'
 	case "mergeA":
-		return prop == 'R' && a == 'R' && b == 'C' && link == '-' && ev == 'A' && cp != 'A'
+		return reviewishCode(w.prop) && w.a == 'R' && (w.b == 'C' || w.b == 'R') && w.link == '-' && w.ev == 'A'
 	case "mergeB":
-		return prop == 'R' && b == 'R' && a == 'C' && link == '-' && ev == 'A' && cp != 'A'
+		return reviewishCode(w.prop) && w.b == 'R' && (w.a == 'C' || w.a == 'R') && w.link == '-' && w.ev == 'A'
 	case "unmergeA":
-		return link == 'A' && a == 'V'
+		return w.link == 'A' && w.a == 'V' && w.ev == 'A' && (w.copy == 'M' || w.copy == 'C')
 	case "unmergeB":
-		return link == 'B' && b == 'V'
+		return w.link == 'B' && w.b == 'V' && w.ev == 'A' && (w.copy == 'M' || w.copy == 'C')
 	}
 	return false
 }
@@ -257,39 +318,47 @@ func (f *rFixture) apply(name string) {
 				return err
 			}
 			f.txA = id
-			meta := fmt.Sprintf(`{"proposal_id":%q}`, f.proposal)
-			if err := tx.QueryRow(f.ctx, `INSERT INTO transaction_evidence(transaction_id,source_event_id,evidence_type,metadata_json) VALUES($1,$2,'PAYSLIP_IMAGE',$3::jsonb) RETURNING id`, id, f.source, meta).Scan(&f.evidence); err != nil {
+			var evidence string
+			if err := tx.QueryRow(f.ctx, `INSERT INTO transaction_evidence(transaction_id,source_event_id,evidence_type,metadata_json) VALUES($1,$2,'PAYSLIP_IMAGE',jsonb_build_object('proposal_id',$3::text)) RETURNING id`, id, f.source, f.focusProposal).Scan(&evidence); err != nil {
 				return err
 			}
-			_, err := tx.Exec(f.ctx, `UPDATE transaction_proposal SET proposal_status='ACCEPTED',updated_at=now() WHERE id=$1`, f.proposal)
+			f.evA = evidence
+			_, err := tx.Exec(f.ctx, `UPDATE transaction_proposal SET proposal_status='ACCEPTED',updated_at=now() WHERE id=$1`, f.focusProposal)
 			return err
 		})
+		f.focusEvidence = f.evA
 	case "rejectProposal":
 		f.inTx(func(tx pgx.Tx) error {
-			_, err := tx.Exec(f.ctx, `UPDATE transaction_proposal SET proposal_status='REJECTED',updated_at=now() WHERE id=$1 AND proposal_status='NEEDS_REVIEW'`, f.proposal)
+			_, err := tx.Exec(f.ctx, `UPDATE transaction_proposal SET proposal_status='REJECTED',updated_at=now() WHERE id=$1 AND proposal_status='NEEDS_REVIEW'`, f.focusProposal)
 			return err
 		})
 	case "reopen":
 		var item string
-		f.must(f.pool.QueryRow(f.ctx, `INSERT INTO review_item(household_id,proposal_id,review_type,status,resolved_at,resolution_action,decision) VALUES($1,$2,'PAYSLIP_CONFIRMATION','RESOLVED',now(),'REJECT_REVIEW','{"version":1,"reasonCode":"PAYSLIP_CONFIRMATION","allowedActions":["CONFIRM_REVIEW"]}'::jsonb) RETURNING id`, f.house, f.proposal).Scan(&item))
+		f.must(f.pool.QueryRow(f.ctx, `INSERT INTO review_item(household_id,proposal_id,review_type,status,resolved_at,resolution_action,decision) VALUES($1,$2,'PAYSLIP_CONFIRMATION','RESOLVED',now(),'REJECT_REVIEW','{"version":1,"reasonCode":"PAYSLIP_CONFIRMATION","allowedActions":["CONFIRM_REVIEW"]}'::jsonb) RETURNING id`, f.house, f.focusProposal).Scan(&item))
 		f.inTx(func(tx pgx.Tx) error {
 			_, err := ReopenReview(f.ctx, tx, ReopenCommand{HouseholdID: f.house, ActorUserID: f.user, ReviewItemID: item})
 			return err
 		})
 	case "mergeA":
+		f.priorMatch(f.txA, f.txB)
 		f.inTx(func(tx pgx.Tx) error {
 			r, err := MergeDuplicateReview(f.ctx, tx, DuplicateCommand{HouseholdID: f.house, ActorUserID: f.user, TransactionID: f.txA, TargetTransactionID: f.txB})
 			f.mergeID = r.MergeID
 			return err
 		})
-		f.copied = f.code(`SELECT copied_evidence_id FROM reconciliation_merge_evidence WHERE merge_id=$1`, f.mergeID)
+		f.carried = f.propA
+		f.carriedRow = f.code(`SELECT copied_evidence_id FROM reconciliation_merge_evidence WHERE merge_id=$1`, f.mergeID)
+		f.focusProposal, f.focusEvidence = f.propB, f.evB
 	case "mergeB":
+		f.priorMatch(f.txB, f.txA)
 		f.inTx(func(tx pgx.Tx) error {
 			r, err := MergeDuplicateReview(f.ctx, tx, DuplicateCommand{HouseholdID: f.house, ActorUserID: f.user, TransactionID: f.txB, TargetTransactionID: f.txA})
 			f.mergeID = r.MergeID
 			return err
 		})
-		f.copied = f.code(`SELECT copied_evidence_id FROM reconciliation_merge_evidence WHERE merge_id=$1`, f.mergeID)
+		f.carried = f.propB
+		f.carriedRow = f.code(`SELECT copied_evidence_id FROM reconciliation_merge_evidence WHERE merge_id=$1`, f.mergeID)
+		f.focusProposal, f.focusEvidence = f.propA, f.evA
 	case "unmergeA", "unmergeB":
 		source, _, _ := f.activeMerge()
 		f.inTx(func(tx pgx.Tx) error {
@@ -312,8 +381,46 @@ func (f *rFixture) apply(name string) {
 			return err
 		})
 		f.mergeID = ""
+		f.focusProposal, f.focusEvidence = f.propOf(source), f.evidenceOf(source)
 	case "reprocess":
 	}
+}
+
+func (f *rFixture) priorMatch(source, target string) {
+	f.t.Helper()
+	if target == "" || f.txStatus(target) != 'R' {
+		return
+	}
+	var item string
+	f.must(f.pool.QueryRow(f.ctx, `INSERT INTO review_item(household_id,transaction_id,review_type,status,decision) VALUES($1,$2,'POSSIBLE_DUPLICATE','OPEN',jsonb_build_object('version',1,'reasonCode','POSSIBLE_DUPLICATE','allowedActions',jsonb_build_array('MERGE_EXISTING','CONFIRM_REVIEW','IGNORE'),'knownFacts',jsonb_build_object('prior_match_transaction_ids',jsonb_build_array($3::text)))) RETURNING id`, f.house, source, target).Scan(&item))
+}
+
+func (f *rFixture) activeMerge() (source, target string, ok bool) {
+	f.t.Helper()
+	if f.mergeID == "" {
+		return "", "", false
+	}
+	var s, tg string
+	err := f.pool.QueryRow(f.ctx, `SELECT source_transaction_id,target_transaction_id FROM reconciliation_merge WHERE id=$1 AND status='ACTIVE'`, f.mergeID).Scan(&s, &tg)
+	if err != nil {
+		return "", "", false
+	}
+	return s, tg, true
+}
+
+func eventName(row string) string {
+	name := strings.TrimPrefix(row, "noop_")
+	switch name {
+	case "mergeNrA":
+		return "mergeA"
+	case "confirmNrTarget":
+		return "confirmB"
+	case "rejectNrTarget":
+		return "rejectB"
+	case "unmergeFlipped":
+		return "unmergeA"
+	}
+	return name
 }
 
 func readRLines(t *testing.T, name string) []string {
@@ -344,8 +451,9 @@ func TestReconciliationEventsMatchSQL(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			f := newRFixture(t)
-			f.materialise(parseRWorld(t, pre))
-			f.apply(strings.TrimPrefix(name, "noop_"))
+			world := parseRWorld(t, pre)
+			f.materialise(world)
+			f.apply(eventName(name))
 			if got := f.snapshot(); got != want {
 				t.Fatalf("%s: sql=%q bend=%q", name, got, want)
 			}
@@ -363,7 +471,8 @@ func TestReconciliationSequencesMatchSQL(t *testing.T) {
 		id, pre, steps := fields[0], fields[1], fields[2:]
 		t.Run(id, func(t *testing.T) {
 			f := newRFixture(t)
-			f.materialise(parseRWorld(t, pre))
+			world := parseRWorld(t, pre)
+			f.materialise(world)
 			for _, step := range steps {
 				parts := strings.SplitN(step, ">", 2)
 				if len(parts) != 2 {

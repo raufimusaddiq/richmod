@@ -32,4 +32,4 @@ def main() -> IO(Unit):
     IO.print(line("noop_processCreate", F.world_created(), M.ProcessCreate{}))
     IO.print(line("noop_accept", F.world_created(), M.AcceptProposal{}))
     IO.print(line("noop_reopen", F.world_proposal_only(), M.ReopenRejected{}))
-    IO.print(line("noop_unmergeFlipped", F.world_merge_nr_a_flipped(), M.UnmergeA{}))
+    IO.print(line("unmergeFlipped", F.world_merge_nr_a_flipped(), M.UnmergeA{}))

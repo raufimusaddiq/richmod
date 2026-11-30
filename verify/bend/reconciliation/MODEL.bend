@@ -473,19 +473,28 @@ def merge_b(+w: World) -> World:
     w)
 
 def guard_unmerge_a(+w: World) -> Bool:
-  Bool.and(l_a(link_of(w)), Bool.and(tx_vd(a_of(w)), Bool.and(e_active(ev_of(w)), c_merged(copy_of(w)))))
+  Bool.and(l_a(link_of(w)), Bool.and(tx_vd(a_of(w)), Bool.and(e_active(ev_of(w)), Bool.or(c_merged(copy_of(w)), c_accepted(copy_of(w))))))
 
 def guard_unmerge_b(+w: World) -> Bool:
-  Bool.and(l_b(link_of(w)), Bool.and(tx_vd(b_of(w)), Bool.and(e_active(ev_of(w)), c_merged(copy_of(w)))))
+  Bool.and(l_b(link_of(w)), Bool.and(tx_vd(b_of(w)), Bool.and(e_active(ev_of(w)), Bool.or(c_merged(copy_of(w)), c_accepted(copy_of(w))))))
+
+def reopened_prop(+w: World) -> PropSt:
+  match w:
+    case World{prop, ev, a, b, link, copy}:
+      match copy:
+        case CopyMerged{}:
+          PropReview{}
+        case _:
+          PropAccepted{}
 
 def unmerge_a(+w: World) -> World:
   when(guard_unmerge_a(w),
-    with_copy(with_link(with_a(with_prop(w, PropReview{}), TxNR{}), LinkNone{}), CopyReversed{}),
+    with_copy(with_link(with_a(with_prop(w, reopened_prop(w)), TxNR{}), LinkNone{}), CopyReversed{}),
     w)
 
 def unmerge_b(+w: World) -> World:
   when(guard_unmerge_b(w),
-    with_copy(with_link(with_b(with_prop(w, PropReview{}), TxNR{}), LinkNone{}), CopyReversed{}),
+    with_copy(with_link(with_b(with_prop(w, reopened_prop(w)), TxNR{}), LinkNone{}), CopyReversed{}),
     w)
 
 def reject_proposal(+w: World) -> World:
