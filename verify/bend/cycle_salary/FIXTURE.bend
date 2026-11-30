@@ -120,8 +120,24 @@ def repoint_line(+ev: M.EvTag, +tx: M.TxTag) -> String:
 def void_line(+bound: Bool, +item: M.ItemTag) -> String:
   "void|" ++ show_same(bound) ++ "|" ++ show_item(item) ++ "|" ++ show_item(M.void_case(bound, item))
 
-def remark_line(+item: M.ItemTag, job: M.JobTag) -> String:
-  "remark|" ++ show_item(item) ++ "|" ++ show_item(M.remark_cycle(item, job))
+def show_job(j: M.JobTag) -> String:
+  match j:
+    case M.JobNone{}:
+      "NONE"
+    case M.JobPending{}:
+      "PENDING"
+    case M.JobDone{superseded}:
+      match superseded:
+        case False{}:
+          "DONE:CURRENT"
+        case True{}:
+          "DONE:SUPERSEDED"
+
+def remark_line(+item: M.ItemTag, +job: M.JobTag) -> String:
+  "remark|" ++ show_item(item) ++ "|" ++ show_job(job) ++ "|" ++ show_item(M.remark_cycle(item, job))
+
+def window_line(+oldWindow: Nat, +payDate: Nat, +item: M.ItemTag, +job: M.JobTag) -> String:
+  "window|" ++ Nat.show(oldWindow) ++ "|" ++ Nat.show(payDate) ++ "|" ++ Nat.show(M.case_window(M.remark_case(M.CasePresent{oldWindow, item}, payDate, job))) ++ "|" ++ show_item(M.case_item(M.remark_case(M.CasePresent{oldWindow, item}, payDate, job)))
 
 def table() -> String:
   show_basis([M.Tx{M.KIncome{}, M.SConfirmed{}, M.PInside{}, 100n}]) ++ "\n"
@@ -152,7 +168,9 @@ def table() -> String:
     ++ void_line(True{}, M.ItemResolved{}) ++ "\n"
     ++ remark_line(M.ItemOpen{}, M.JobPending{}) ++ "\n"
     ++ remark_line(M.ItemResolved{}, M.JobNone{}) ++ "\n"
-    ++ remark_line(M.ItemResolved{}, M.JobDone{}) ++ "\n"
+    ++ remark_line(M.ItemResolved{}, M.JobDone{False{}}) ++ "\n"
+    ++ remark_line(M.ItemResolved{}, M.JobDone{True{}}) ++ "\n"
+    ++ window_line(20260205n, 20260207n, M.ItemResolved{}, M.JobDone{True{}}) ++ "\n"
 
 def main() -> IO(Unit):
   do IO<Unit>:

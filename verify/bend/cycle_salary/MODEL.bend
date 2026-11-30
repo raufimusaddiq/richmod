@@ -54,7 +54,11 @@ type ItemTag is Data:
 type JobTag is Data:
   JobNone{}
   JobPending{}
-  JobDone{}
+  JobDone{superseded: Bool}
+
+type CaseTag is Data:
+  CaseAbsent{}
+  CasePresent{window: Nat, item: ItemTag}
 
 type CycleCase is Data:
   CycleCase{bound: Bool, item: ItemTag, window: Nat}
@@ -300,14 +304,30 @@ def void_case(bound: Bool, item: ItemTag) -> ItemTag:
     case True{}:
       ItemResolved{}
 
+def revision_after(ev: EvTag, current: Nat) -> Nat:
+  match ev:
+    case EvNone{}:
+      current
+    case EvVoided{tx}:
+      Nat.add(current, 1n)
+    case EvConfirmed{tx}:
+      current
+
+def enqueue_done(superseded: Bool) -> JobTag:
+  match superseded:
+    case True{}:
+      JobPending{}
+    case False{}:
+      JobDone{False{}}
+
 def enqueue(job: JobTag) -> JobTag:
   match job:
     case JobNone{}:
       JobPending{}
     case JobPending{}:
       JobPending{}
-    case JobDone{}:
-      JobDone{}
+    case JobDone{superseded}:
+      enqueue_done(superseded)
 
 def run_job(job: JobTag, item: ItemTag) -> ItemTag:
   match job:
@@ -315,17 +335,29 @@ def run_job(job: JobTag, item: ItemTag) -> ItemTag:
       item
     case JobPending{}:
       ItemOpen{}
-    case JobDone{}:
+    case JobDone{superseded}:
       item
 
-def remark_when(job: JobTag, item: ItemTag) -> ItemTag:
-  match job:
-    case JobNone{}:
-      run_job(JobNone{}, item)
-    case JobPending{}:
-      run_job(JobPending{}, item)
-    case JobDone{}:
-      run_job(JobDone{}, item)
-
 def remark_cycle(item: ItemTag, job: JobTag) -> ItemTag:
-  remark_when(enqueue(job), item)
+  run_job(enqueue(job), item)
+
+def remark_case(c: CaseTag, payDate: Nat, job: JobTag) -> CaseTag:
+  match c:
+    case CaseAbsent{}:
+      CaseAbsent{}
+    case CasePresent{window, item}:
+      CasePresent{payDate, run_job(enqueue(job), item)}
+
+def case_window(c: CaseTag) -> Nat:
+  match c:
+    case CaseAbsent{}:
+      0n
+    case CasePresent{window, item}:
+      window
+
+def case_item(c: CaseTag) -> ItemTag:
+  match c:
+    case CaseAbsent{}:
+      ItemResolved{}
+    case CasePresent{window, item}:
+      item

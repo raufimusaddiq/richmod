@@ -97,7 +97,7 @@ func (f *cycleFixture) generate(endSalaryEventID string) {
 
 func (f *cycleFixture) enqueue(endSalaryEventID string) {
 	f.t.Helper()
-	_, err := f.pool.Exec(f.ctx, `INSERT INTO job(type,payload_json,max_attempts) VALUES('GENERATE_CYCLE_RESIDUAL_REVIEW',jsonb_build_object('household_id',$1::uuid,'end_salary_event_id',$2::uuid),5) ON CONFLICT DO NOTHING`, f.household, endSalaryEventID)
+	_, err := f.pool.Exec(f.ctx, `INSERT INTO job(type,payload_json,max_attempts) VALUES('GENERATE_CYCLE_RESIDUAL_REVIEW',jsonb_build_object('household_id',$1::uuid,'end_salary_event_id',$2::uuid,'end_salary_event_revision',(SELECT revision FROM salary_event WHERE id=$2::uuid)),5) ON CONFLICT DO NOTHING`, f.household, endSalaryEventID)
 	f.must(err)
 }
 
@@ -128,7 +128,7 @@ func (f *cycleFixture) voidSalaryEvent(eventID string) {
 	f.must(tx.Commit(f.ctx))
 }
 
-func TestVoidedSalaryRemarkReusesTheSucceededGenerateJob(t *testing.T) {
+func TestVoidedSalaryRemarkRaisesAFreshCycleReview(t *testing.T) {
 	t.Parallel()
 	f := newCycleFixture(t)
 	source := f.source("TELEGRAM_TEXT")
@@ -141,8 +141,7 @@ func TestVoidedSalaryRemarkReusesTheSucceededGenerateJob(t *testing.T) {
 		t.Fatalf("jobs after first salary = %d, want 1", got)
 	}
 	f.generate(end)
-	caseID, caseEnd, open := f.caseForEndEvent(end)
-	if caseEnd != "2026-02-05" || open != 1 {
+	if _, caseEnd, open := f.caseForEndEvent(end); caseEnd != "2026-02-05" || open != 1 {
 		t.Fatalf("case end=%s open reviews=%d, want 2026-02-05 and 1", caseEnd, open)
 	}
 	if _, err := f.pool.Exec(f.ctx, `UPDATE job SET status='SUCCEEDED' WHERE type='GENERATE_CYCLE_RESIDUAL_REVIEW' AND payload_json->>'end_salary_event_id'=$1`, end); err != nil {
@@ -163,30 +162,29 @@ func TestVoidedSalaryRemarkReusesTheSucceededGenerateJob(t *testing.T) {
 		PayDate: "2026-02-07", NetPay: "1000000", Transaction: replacement, SourceEvent: source,
 	})
 	f.must(err)
-	if salary.SalaryEventID != end {
-		t.Fatalf("repointed event = %s, want %s", salary.SalaryEventID, end)
+	if salary.SalaryEventID != end || salary.SalaryEventRevision != 1 {
+		t.Fatalf("repointed event=%s revision=%d, want %s and revision 1", salary.SalaryEventID, salary.SalaryEventRevision, end)
 	}
 	f.must(tx.Commit(f.ctx))
 
 	f.enqueue(end)
-	if got := f.jobsFor(end); got != 1 {
-		t.Fatalf("jobs after re-mark = %d, want the succeeded job to absorb the enqueue", got)
+	if got := f.jobsFor(end); got != 2 {
+		t.Fatalf("jobs after re-mark = %d, want the succeeded job plus one fresh job", got)
 	}
-	var jobStatus string
-	if err := f.pool.QueryRow(f.ctx, `SELECT status FROM job WHERE type='GENERATE_CYCLE_RESIDUAL_REVIEW' AND payload_json->>'end_salary_event_id'=$1 ORDER BY id DESC LIMIT 1`, end).Scan(&jobStatus); err != nil {
+	var pending int
+	if err := f.pool.QueryRow(f.ctx, `SELECT count(*) FROM job WHERE type='GENERATE_CYCLE_RESIDUAL_REVIEW' AND status='PENDING' AND payload_json->>'end_salary_event_id'=$1 AND (payload_json->>'end_salary_event_revision')::int=1`, end).Scan(&pending); err != nil {
 		t.Fatal(err)
 	}
-	if jobStatus == "PENDING" {
-		f.generate(end)
+	if pending != 1 {
+		t.Fatalf("fresh pending jobs = %d, want exactly one", pending)
 	}
-	_, _, reopened := f.caseForEndEvent(end)
-	if reopened != 0 {
-		t.Fatalf("open reviews after re-mark = %d, want none while the succeeded job absorbs the enqueue", reopened)
+	f.enqueue(end)
+	if got := f.jobsFor(end); got != 2 {
+		t.Fatalf("jobs after a repeated enqueue = %d, want the concurrent dedupe to hold", got)
 	}
 	f.generate(end)
-	_, regeneratedEnd, _ := f.caseForEndEvent(end)
-	if regeneratedEnd != "2026-02-05" {
-		t.Fatalf("cycle end after a forced regenerate = %s, want the stored window to stay stale", regeneratedEnd)
+	_, caseEnd, open := f.caseForEndEvent(end)
+	if caseEnd != "2026-02-07" || open != 1 {
+		t.Fatalf("regenerated case end=%s open reviews=%d, want 2026-02-07 and 1", caseEnd, open)
 	}
-	_ = caseID
 }

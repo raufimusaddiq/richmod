@@ -86,7 +86,28 @@ law generate_twice_keeps_one_open_review:
   {M.run_job(M.JobPending{}, M.ItemOpen{}) == M.ItemOpen{} : M.ItemTag}
 
 law finished_generate_job_is_not_reenqueued:
-  {M.enqueue(M.JobDone{}) == M.JobDone{} : M.JobTag}
+  {M.enqueue(M.JobDone{False{}}) == M.JobDone{False{}} : M.JobTag}
 
-law remearked_voided_salary_leaves_no_open_review:
-  {M.remark_cycle(M.void_case(True{}, M.ItemOpen{}), M.JobDone{}) == M.ItemResolved{} : M.ItemTag}
+law voided_repoint_advances_revision:
+  {M.revision_after(M.EvVoided{M.TxOld{}}, 0n) == 1n : Nat}
+
+law confirmed_repoint_keeps_revision:
+  {M.revision_after(M.EvConfirmed{M.TxOld{}}, 3n) == 3n : Nat}
+
+law remark_after_void_raises_fresh_review:
+  {M.remark_cycle(M.void_case(True{}, M.ItemOpen{}), M.JobDone{True{}}) == M.ItemOpen{} : M.ItemTag}
+
+law remark_at_same_revision_keeps_review:
+  {M.remark_cycle(M.void_case(True{}, M.ItemOpen{}), M.JobDone{False{}}) == M.ItemResolved{} : M.ItemTag}
+
+law remark_enqueues_once:
+  {M.enqueue(M.enqueue(M.JobDone{True{}})) == M.JobPending{} : M.JobTag}
+
+law remark_refreshes_cycle_window:
+  {M.case_window(M.remark_case(M.CasePresent{20260205n, M.ItemResolved{}}, 20260207n, M.JobDone{True{}})) == 20260207n : Nat}
+
+law remark_keeps_regenerated_case_open:
+  {M.case_item(M.remark_case(M.CasePresent{20260205n, M.ItemResolved{}}, 20260207n, M.JobDone{True{}})) == M.ItemOpen{} : M.ItemTag}
+
+law remark_without_superseded_job_keeps_case_resolved:
+  {M.case_item(M.remark_case(M.CasePresent{20260205n, M.ItemResolved{}}, 20260207n, M.JobDone{False{}})) == M.ItemResolved{} : M.ItemTag}
