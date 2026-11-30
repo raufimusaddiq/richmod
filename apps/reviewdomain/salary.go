@@ -22,9 +22,10 @@ type SalaryCommand struct {
 }
 
 type SalaryResult struct {
-	SalarySourceID string
-	Primary        bool
-	SalaryEventID  string
+	SalarySourceID      string
+	Primary             bool
+	SalaryEventID       string
+	SalaryEventRevision int
 }
 
 var (
@@ -71,7 +72,7 @@ func RecordSalaryEvent(ctx context.Context, tx pgx.Tx, cmd SalaryCommand) (Salar
 			return result, err
 		}
 	}
-	if err := tx.QueryRow(ctx, `INSERT INTO salary_event(salary_source_id,household_id,payroll_period,pay_date,net_pay,currency,transaction_id,status,source_event_id) VALUES($1,$2,to_date($3,'YYYY-MM'),$4::date,$5,'IDR',$6,'CONFIRMED',$7) ON CONFLICT (salary_source_id,payroll_period) DO UPDATE SET transaction_id=EXCLUDED.transaction_id,pay_date=EXCLUDED.pay_date,net_pay=EXCLUDED.net_pay,source_event_id=EXCLUDED.source_event_id,status='CONFIRMED' WHERE salary_event.status='VOIDED' RETURNING id`, result.SalarySourceID, cmd.HouseholdID, period, salaryPayDateArg(cmd.PayDate), cmd.NetPay, cmd.Transaction, cmd.SourceEvent).Scan(&result.SalaryEventID); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+	if err := tx.QueryRow(ctx, `INSERT INTO salary_event(salary_source_id,household_id,payroll_period,pay_date,net_pay,currency,transaction_id,status,source_event_id) VALUES($1,$2,to_date($3,'YYYY-MM'),$4::date,$5,'IDR',$6,'CONFIRMED',$7) ON CONFLICT (salary_source_id,payroll_period) DO UPDATE SET transaction_id=EXCLUDED.transaction_id,pay_date=EXCLUDED.pay_date,net_pay=EXCLUDED.net_pay,source_event_id=EXCLUDED.source_event_id,status='CONFIRMED',revision=salary_event.revision+1 WHERE salary_event.status='VOIDED' RETURNING id,revision`, result.SalarySourceID, cmd.HouseholdID, period, salaryPayDateArg(cmd.PayDate), cmd.NetPay, cmd.Transaction, cmd.SourceEvent).Scan(&result.SalaryEventID, &result.SalaryEventRevision); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return result, err
 	}
 	return result, nil
