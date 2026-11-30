@@ -51,10 +51,11 @@ func RefreshSourceLifecycle(ctx context.Context, tx pgx.Tx, householdID, sourceI
 		UPDATE document SET status=CASE WHEN state.pending THEN 'NEEDS_REVIEW' ELSE 'EXTRACTED' END,updated_at=now()
 		FROM state WHERE household_id=$2 AND id IN (SELECT id FROM documents) AND status IN ('NEEDS_REVIEW','EXTRACTED')
 	)
-	UPDATE source_event SET processing_status=CASE WHEN state.pending THEN 'NEEDS_REVIEW'
+	UPDATE source_event SET processing_status=CASE
+		WHEN processing_status='FAILED' AND NOT state.accepted THEN 'FAILED'
+		WHEN state.pending THEN 'NEEDS_REVIEW'
 		WHEN state.rejected AND NOT state.accepted THEN 'IGNORED'
-		WHEN processing_status='IGNORED' AND NOT state.accepted THEN 'IGNORED'
-		WHEN processing_status='FAILED' AND NOT state.accepted THEN 'FAILED' ELSE 'PROCESSED' END
+		WHEN processing_status='IGNORED' AND NOT state.accepted THEN 'IGNORED' ELSE 'PROCESSED' END
 	FROM state WHERE household_id=$2 AND id IN (SELECT id FROM sources)`, sourceID, householdID)
 	return err
 }
