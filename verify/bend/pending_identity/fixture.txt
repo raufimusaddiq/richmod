@@ -110,15 +110,9 @@ action EXPIRED true NEEDS_REVIEW ONE ONE confirm=EXPIRED confirmCur=ONE cancel=E
 action EXPIRED true NEEDS_REVIEW ONE TWO confirm=EXPIRED confirmCur=ONE cancel=EXPIRED confirmAgain=EXPIRED
 action EXPIRED true NEEDS_REVIEW TWO ONE confirm=EXPIRED confirmCur=TWO cancel=EXPIRED confirmAgain=EXPIRED
 action EXPIRED true NEEDS_REVIEW TWO TWO confirm=EXPIRED confirmCur=TWO cancel=EXPIRED confirmAgain=EXPIRED
-card PENDING false false claim=CLAIMED claimApplied=false failAfterClaim=PENDING failApplied=false applyAfterClaim=RESOLVED applyApplied=true claimTwice=CLAIMED claimTwiceApplied=false
-card PENDING false true claim=CLAIMED claimApplied=true failAfterClaim=PENDING failApplied=true applyAfterClaim=RESOLVED applyApplied=true claimTwice=CLAIMED claimTwiceApplied=true
-card PENDING true false claim=PENDING claimApplied=false failAfterClaim=PENDING failApplied=false applyAfterClaim=PENDING applyApplied=false claimTwice=PENDING claimTwiceApplied=false
-card PENDING true true claim=PENDING claimApplied=true failAfterClaim=PENDING failApplied=true applyAfterClaim=PENDING applyApplied=true claimTwice=PENDING claimTwiceApplied=true
-card CLAIMED false false claim=CLAIMED claimApplied=false failAfterClaim=PENDING failApplied=false applyAfterClaim=RESOLVED applyApplied=true claimTwice=CLAIMED claimTwiceApplied=false
-card CLAIMED false true claim=CLAIMED claimApplied=true failAfterClaim=PENDING failApplied=true applyAfterClaim=RESOLVED applyApplied=true claimTwice=CLAIMED claimTwiceApplied=true
-card CLAIMED true false claim=CLAIMED claimApplied=false failAfterClaim=PENDING failApplied=false applyAfterClaim=RESOLVED applyApplied=true claimTwice=CLAIMED claimTwiceApplied=false
-card CLAIMED true true claim=CLAIMED claimApplied=true failAfterClaim=PENDING failApplied=true applyAfterClaim=RESOLVED applyApplied=true claimTwice=CLAIMED claimTwiceApplied=true
-card RESOLVED false false claim=RESOLVED claimApplied=false failAfterClaim=RESOLVED failApplied=false applyAfterClaim=RESOLVED applyApplied=false claimTwice=RESOLVED claimTwiceApplied=false
-card RESOLVED false true claim=RESOLVED claimApplied=true failAfterClaim=RESOLVED failApplied=true applyAfterClaim=RESOLVED applyApplied=true claimTwice=RESOLVED claimTwiceApplied=true
-card RESOLVED true false claim=RESOLVED claimApplied=false failAfterClaim=RESOLVED failApplied=false applyAfterClaim=RESOLVED applyApplied=false claimTwice=RESOLVED claimTwiceApplied=false
-card RESOLVED true true claim=RESOLVED claimApplied=true failAfterClaim=RESOLVED failApplied=true applyAfterClaim=RESOLVED applyApplied=true claimTwice=RESOLVED claimTwiceApplied=true
+card PENDING false false attempt=RESOLVED attemptApplied=true fail=PENDING failApplied=false crash=PENDING crashApplied=false attemptTwice=RESOLVED attemptTwiceApplied=true
+card PENDING true false attempt=PENDING attemptApplied=false fail=PENDING failApplied=false crash=PENDING crashApplied=false attemptTwice=PENDING attemptTwiceApplied=false
+card CLAIMED false false attempt=RESOLVED attemptApplied=true fail=PENDING failApplied=false crash=PENDING crashApplied=false attemptTwice=RESOLVED attemptTwiceApplied=true
+card CLAIMED true false attempt=PENDING attemptApplied=false fail=PENDING failApplied=false crash=PENDING crashApplied=false attemptTwice=PENDING attemptTwiceApplied=false
+card RESOLVED false true attempt=RESOLVED attemptApplied=true fail=RESOLVED failApplied=true crash=RESOLVED crashApplied=true attemptTwice=RESOLVED attemptTwiceApplied=true
+card RESOLVED true true attempt=RESOLVED attemptApplied=true fail=RESOLVED failApplied=true crash=RESOLVED crashApplied=true attemptTwice=RESOLVED attemptTwiceApplied=true

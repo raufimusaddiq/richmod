@@ -388,6 +388,7 @@ type Card is Data:
 type CardEv is Data:
   CardClaim{}
   CardFail{}
+  CardCrash{}
   CardApply{}
   CardExpire{}
 
@@ -424,6 +425,15 @@ def card_claimed(c: Card) -> Bool:
         case _:
           False{}
 
+def card_resolved(c: Card) -> Bool:
+  match c:
+    case Card{st, expired, applied}:
+      match st:
+        case CardResolved{}:
+          True{}
+        case _:
+          False{}
+
 def card_claimable(+c: Card) -> Bool:
   Bool.and(card_pending(c), Bool.not(card_expired(c)))
 
@@ -454,9 +464,25 @@ def card_apply(c: Card) -> Card:
     case Card{st, expired, applied}:
       match st:
         case CardClaimed{}:
-          Card{CardResolved{}, expired, True{}}
+          match expired:
+            case True{}:
+              Card{CardPending{}, expired, applied}
+            case False{}:
+              Card{CardResolved{}, expired, True{}}
         case other:
           Card{other, expired, applied}
+
+def card_crash(c: Card) -> Card:
+  match c:
+    case Card{st, expired, applied}:
+      match st:
+        case CardClaimed{}:
+          Card{CardPending{}, expired, applied}
+        case other:
+          Card{other, expired, applied}
+
+def card_attempt(c: Card) -> Card:
+  card_apply(card_claim(c))
 
 def card_expire(c: Card) -> Card:
   match c:
@@ -469,6 +495,8 @@ def card_step(e: CardEv, c: Card) -> Card:
       card_claim(c)
     case CardFail{}:
       card_fail(c)
+    case CardCrash{}:
+      card_crash(c)
     case CardApply{}:
       card_apply(c)
     case CardExpire{}:

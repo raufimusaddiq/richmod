@@ -14,7 +14,7 @@ const txStates = ["M.TxConfirmed{}", "M.TxVoided{}", "M.TxReview{}"];
 const amts = ["M.AmtOne{}", "M.AmtTwo{}"];
 const actEvents = ["M.ActConfirm{}", "M.ActCancel{}", "M.ActExpire{}", "M.ActVoid{}"];
 const cardStates = ["M.CardPending{}", "M.CardClaimed{}", "M.CardResolved{}"];
-const cardEvents = ["M.CardClaim{}", "M.CardFail{}", "M.CardApply{}", "M.CardExpire{}"];
+const cardEvents = ["M.CardClaim{}", "M.CardFail{}", "M.CardCrash{}", "M.CardApply{}", "M.CardExpire{}"];
 
 function invBranches(depth) {
   emit(depth, "match i:");
@@ -176,6 +176,8 @@ law("card_claim_twice_resolves_once", ["c"], cardBranches);
 law("card_expired_choice_never_claimed", ["c"], cardBranches);
 law("card_apply_only_from_claimed", ["c"], cardBranches);
 law("card_handback_preserves_applied", ["c"], cardBranches);
+law("card_claimed_choice_never_lost", ["c"], cardBranches);
+law("card_crash_preserves_applied", ["c"], cardBranches);
 
 out.push("def L.card_applied_monotonic(c, e):");
 emit(1, "match c:");

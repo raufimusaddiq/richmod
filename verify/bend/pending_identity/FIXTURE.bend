@@ -107,25 +107,22 @@ def act_table() -> String:
 
 def card_row(+s: M.CardSt, +e: Bool, +p: Bool) -> String:
   +c : M.Card = M.Card{s, e, p}
-  +cl : M.Card = M.card_step(M.CardClaim{}, c)
-  +fl : M.Card = M.card_step(M.CardFail{}, cl)
-  +ap : M.Card = M.card_step(M.CardApply{}, cl)
-  +cl2 : M.Card = M.card_step(M.CardClaim{}, cl)
+  +a : M.Card = M.card_attempt(c)
+  +f : M.Card = M.card_fail(M.card_claim(c))
+  +x : M.Card = M.card_crash(M.card_claim(c))
+  +a2 : M.Card = M.card_attempt(a)
   "card " ++ card_name(s) ++ " " ++ bshow(e) ++ " " ++ bshow(p)
-    ++ " claim=" ++ card_name(M.card_status(cl)) ++ " claimApplied=" ++ bshow(M.card_applied(cl))
-    ++ " failAfterClaim=" ++ card_name(M.card_status(fl)) ++ " failApplied=" ++ bshow(M.card_applied(fl))
-    ++ " applyAfterClaim=" ++ card_name(M.card_status(ap)) ++ " applyApplied=" ++ bshow(M.card_applied(ap))
-    ++ " claimTwice=" ++ card_name(M.card_status(cl2)) ++ " claimTwiceApplied=" ++ bshow(M.card_applied(cl2))
+    ++ " attempt=" ++ card_name(M.card_status(a)) ++ " attemptApplied=" ++ bshow(M.card_applied(a))
+    ++ " fail=" ++ card_name(M.card_status(f)) ++ " failApplied=" ++ bshow(M.card_applied(f))
+    ++ " crash=" ++ card_name(M.card_status(x)) ++ " crashApplied=" ++ bshow(M.card_applied(x))
+    ++ " attemptTwice=" ++ card_name(M.card_status(a2)) ++ " attemptTwiceApplied=" ++ bshow(M.card_applied(a2))
     ++ "\n"
 
-def card_applied(+s: M.CardSt, +e: Bool) -> String:
-  card_row(s, e, False{}) ++ card_row(s, e, True{})
-
-def card_expired(+s: M.CardSt) -> String:
-  card_applied(s, False{}) ++ card_applied(s, True{})
+def card_expired(+s: M.CardSt, +p: Bool) -> String:
+  card_row(s, False{}, p) ++ card_row(s, True{}, p)
 
 def card_table() -> String:
-  card_expired(M.CardPending{}) ++ card_expired(M.CardClaimed{}) ++ card_expired(M.CardResolved{})
+  card_expired(M.CardPending{}, False{}) ++ card_expired(M.CardClaimed{}, False{}) ++ card_expired(M.CardResolved{}, True{})
 
 def main() -> IO(Unit):
   do IO<Unit>:

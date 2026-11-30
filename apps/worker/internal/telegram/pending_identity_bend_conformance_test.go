@@ -162,7 +162,7 @@ func TestPendingActionMatchesBendModel(t *testing.T) {
 func (f agentIntegrationFixture) seedCardChoice(t *testing.T, ctx context.Context, status string, expired bool) string {
 	t.Helper()
 	if status == "CLAIMED" {
-		status = "RESOLVED"
+		status = "PENDING"
 	}
 	var source string
 	mustAgentTest(t, f.pool.QueryRow(ctx, `INSERT INTO source_event(household_id,source_type,external_id,received_at,payload_hash,processing_status) VALUES($1,'TELEGRAM_TEXT',$2,now(),$3,'PROCESSED') RETURNING id`, f.householdID, fmt.Sprintf("bend-card-%d", time.Now().UnixNano()), []byte(fmt.Sprintf("bend-card-%d", time.Now().UnixNano()))).Scan(&source))
@@ -177,15 +177,22 @@ func (f agentIntegrationFixture) seedCardChoice(t *testing.T, ctx context.Contex
 
 func dbCardStatus(model string) string {
 	if model == "CLAIMED" {
-		return "RESOLVED"
+		return "PENDING"
 	}
 	return model
 }
 
-func (f agentIntegrationFixture) claimCard(t *testing.T, ctx context.Context, id string) int64 {
+func (f agentIntegrationFixture) attemptCardChoice(t *testing.T, ctx context.Context, id string, commit bool) int64 {
 	t.Helper()
-	tag, err := f.pool.Exec(ctx, `UPDATE telegram_pending_card_choice SET status='RESOLVED',resolved_at=now() WHERE id=$1 AND status='PENDING' AND expires_at>now()`, id)
+	tx, err := f.pool.Begin(ctx)
 	mustAgentTest(t, err)
+	tag, err := tx.Exec(ctx, `UPDATE telegram_pending_card_choice SET status='RESOLVED',resolved_at=now() WHERE id=$1 AND status='PENDING' AND expires_at>now()`, id)
+	mustAgentTest(t, err)
+	if commit {
+		mustAgentTest(t, tx.Commit(ctx))
+	} else {
+		mustAgentTest(t, tx.Rollback(ctx))
+	}
 	return tag.RowsAffected()
 }
 
@@ -194,6 +201,17 @@ func (f agentIntegrationFixture) cardStatus(t *testing.T, ctx context.Context, i
 	var status string
 	mustAgentTest(t, f.pool.QueryRow(ctx, `SELECT status FROM telegram_pending_card_choice WHERE id=$1`, id).Scan(&status))
 	return status
+}
+
+func assertCardOutcome(t *testing.T, got string, expect map[string]string, key string) {
+	t.Helper()
+	want := dbCardStatus(expect[key])
+	if got != want {
+		t.Fatalf("after %s status=%s want %s", key, got, want)
+	}
+	if (got == "RESOLVED") != (expect[key+"Applied"] == "true") {
+		t.Fatalf("after %s applied mismatch for %s", key, got)
+	}
 }
 
 func TestCardChoiceMatchesBendModel(t *testing.T) {
@@ -208,37 +226,38 @@ func TestCardChoiceMatchesBendModel(t *testing.T) {
 		expect := fixtureFields(t, fields, 4)
 		label := fmt.Sprintf("%s expired=%t applied=%s", status, expired, fields[3])
 		t.Run(label, func(t *testing.T) {
-			choice := f.seedCardChoice(t, ctx, status, expired)
+			attempt := f.seedCardChoice(t, ctx, status, expired)
 			t.Cleanup(func() {
-				_, _ = f.pool.Exec(ctx, `DELETE FROM telegram_pending_card_choice WHERE id=$1`, choice)
+				_, _ = f.pool.Exec(ctx, `DELETE FROM telegram_pending_card_choice WHERE id=$1`, attempt)
 			})
-			claimed := f.claimCard(t, ctx, choice)
-			if got := f.cardStatus(t, ctx, choice); got != dbCardStatus(expect["claim"]) {
-				t.Fatalf("after claim status=%s want %s", got, dbCardStatus(expect["claim"]))
+			if f.attemptCardChoice(t, ctx, attempt, true) > 1 {
+				t.Fatal("one attempt claimed more than one row")
 			}
-			if claimed == 1 {
-				if _, err := f.pool.Exec(ctx, `UPDATE telegram_pending_card_choice SET status='PENDING',resolved_at=NULL WHERE id=$1 AND status='RESOLVED'`, choice); err != nil {
-					t.Fatal(err)
-				}
-				if got := f.cardStatus(t, ctx, choice); got != expect["failAfterClaim"] {
-					t.Fatalf("after hand-back status=%s want %s", got, expect["failAfterClaim"])
-				}
-			}
-			applied := f.seedCardChoice(t, ctx, status, expired)
+			assertCardOutcome(t, f.cardStatus(t, ctx, attempt), expect, "attempt")
+
+			failed := f.seedCardChoice(t, ctx, status, expired)
 			t.Cleanup(func() {
-				_, _ = f.pool.Exec(ctx, `DELETE FROM telegram_pending_card_choice WHERE id=$1`, applied)
+				_, _ = f.pool.Exec(ctx, `DELETE FROM telegram_pending_card_choice WHERE id=$1`, failed)
 			})
-			if f.claimCard(t, ctx, applied) == 1 {
-				if got := f.cardStatus(t, ctx, applied); got != expect["applyAfterClaim"] {
-					t.Fatalf("after apply status=%s want %s", got, expect["applyAfterClaim"])
-				}
-				if got := f.claimCard(t, ctx, applied); got != 0 {
-					t.Fatalf("second tap claimed again")
-				}
-				if got := f.cardStatus(t, ctx, applied); got != dbCardStatus(expect["claimTwice"]) {
-					t.Fatalf("after double claim status=%s want %s", got, dbCardStatus(expect["claimTwice"]))
-				}
+			f.attemptCardChoice(t, ctx, failed, false)
+			assertCardOutcome(t, f.cardStatus(t, ctx, failed), expect, "fail")
+
+			crashed := f.seedCardChoice(t, ctx, status, expired)
+			t.Cleanup(func() {
+				_, _ = f.pool.Exec(ctx, `DELETE FROM telegram_pending_card_choice WHERE id=$1`, crashed)
+			})
+			f.attemptCardChoice(t, ctx, crashed, false)
+			assertCardOutcome(t, f.cardStatus(t, ctx, crashed), expect, "crash")
+
+			twice := f.seedCardChoice(t, ctx, status, expired)
+			t.Cleanup(func() {
+				_, _ = f.pool.Exec(ctx, `DELETE FROM telegram_pending_card_choice WHERE id=$1`, twice)
+			})
+			f.attemptCardChoice(t, ctx, twice, true)
+			if f.attemptCardChoice(t, ctx, twice, true) != 0 {
+				t.Fatal("a second attempt claimed again")
 			}
+			assertCardOutcome(t, f.cardStatus(t, ctx, twice), expect, "attemptTwice")
 		})
 	}
 }

@@ -118,3 +118,11 @@ law card_applied_monotonic:
 law card_handback_preserves_applied:
   for +c: M.Card
   {Bool.and(M.card_applied(M.card_claim(c)), Bool.not(M.card_applied(M.card_fail(M.card_claim(c))))) == False{} : Bool}
+
+law card_claimed_choice_never_lost:
+  for +c: M.Card
+  {Bool.and(M.card_claimed(c), Bool.or(Bool.not(Bool.or(M.card_pending(M.card_apply(c)), M.card_applied(M.card_apply(c)))), Bool.or(Bool.not(Bool.or(M.card_pending(M.card_fail(c)), M.card_applied(M.card_fail(c)))), Bool.not(Bool.or(M.card_pending(M.card_crash(c)), M.card_applied(M.card_crash(c))))))) == False{} : Bool}
+
+law card_crash_preserves_applied:
+  for +c: M.Card
+  {Bool.and(M.card_applied(c), Bool.not(M.card_applied(M.card_crash(c)))) == False{} : Bool}
