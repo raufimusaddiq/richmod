@@ -16,6 +16,8 @@ func TestCycleSplitBendConformance(t *testing.T) {
 	}
 	a := f.id(`INSERT INTO wealth_account(household_id,name,side,wealth_type,usage_role) VALUES($1,'A','ASSET','BANK','SAVINGS') RETURNING id`, f.household)
 	b := f.id(`INSERT INTO wealth_account(household_id,name,side,wealth_type,usage_role) VALUES($1,'B','ASSET','BANK','SAVINGS') RETURNING id`, f.household)
+	c := f.id(`INSERT INTO wealth_account(household_id,name,side,wealth_type,usage_role) VALUES($1,'C','ASSET','BANK','SAVINGS') RETURNING id`, f.household)
+	d := f.id(`INSERT INTO wealth_account(household_id,name,side,wealth_type,usage_role) VALUES($1,'D','ASSET','BANK','SAVINGS') RETURNING id`, f.household)
 
 	cases := []struct {
 		name        string
@@ -27,6 +29,9 @@ func TestCycleSplitBendConformance(t *testing.T) {
 		{name: "two parts sum to residual", allocate: []CycleAllocation{{WealthAccountID: a, AmountIDR: "100000"}, {WealthAccountID: b, AmountIDR: "200000"}}, written: 2, residualSum: "300000"},
 		{name: "same parts in reverse order", allocate: []CycleAllocation{{WealthAccountID: b, AmountIDR: "200000"}, {WealthAccountID: a, AmountIDR: "100000"}}, written: 2, residualSum: "300000"},
 		{name: "one part equals residual", allocate: []CycleAllocation{{WealthAccountID: a, AmountIDR: "300000"}}, written: 1, residualSum: "300000"},
+		{name: "three accounts sum to residual", allocate: []CycleAllocation{{WealthAccountID: a, AmountIDR: "100000"}, {WealthAccountID: b, AmountIDR: "50000"}, {WealthAccountID: c, AmountIDR: "150000"}}, written: 3, residualSum: "300000"},
+		{name: "four accounts sum to residual", allocate: []CycleAllocation{{WealthAccountID: a, AmountIDR: "50000"}, {WealthAccountID: b, AmountIDR: "50000"}, {WealthAccountID: c, AmountIDR: "100000"}, {WealthAccountID: d, AmountIDR: "100000"}}, written: 4, residualSum: "300000"},
+		{name: "four accounts with a zero part", allocate: []CycleAllocation{{WealthAccountID: a, AmountIDR: "0"}, {WealthAccountID: b, AmountIDR: "100000"}, {WealthAccountID: c, AmountIDR: "100000"}, {WealthAccountID: d, AmountIDR: "100000"}}, want: ErrCycleAllocationInvalid},
 		{name: "repeated account", allocate: []CycleAllocation{{WealthAccountID: a, AmountIDR: "100000"}, {WealthAccountID: a, AmountIDR: "200000"}}, want: ErrCycleAllocationDuplicate},
 		{name: "sum above residual", allocate: []CycleAllocation{{WealthAccountID: a, AmountIDR: "100000"}, {WealthAccountID: b, AmountIDR: "400000"}}, want: ErrCycleAllocationMismatch},
 		{name: "zero part", allocate: []CycleAllocation{{WealthAccountID: a, AmountIDR: "0"}, {WealthAccountID: b, AmountIDR: "300000"}}, want: ErrCycleAllocationInvalid},
@@ -34,7 +39,7 @@ func TestCycleSplitBendConformance(t *testing.T) {
 	}
 	for index, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			month := 3 + index
+			month := 1 + index
 			startDate := fmt.Sprintf("2026-%02d-01", month)
 			endDate := fmt.Sprintf("2026-%02d-01", month+1)
 			salarySource := f.id(`INSERT INTO salary_source(household_id,user_id,employer,normalized_employer,is_primary) VALUES($1,$2,$3,$4,false) RETURNING id`, f.household, f.user, fmt.Sprintf("Test %d", index), fmt.Sprintf("test-%d", index))

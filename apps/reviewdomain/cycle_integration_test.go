@@ -33,6 +33,9 @@ func TestApplyCycleResidualRejectsASecondAllocation(t *testing.T) {
 		return tx.Commit(f.ctx)
 	}
 	f.must(allocate(first))
+	if err := allocate(first); !errors.Is(err, ErrCycleCaseNotFound) {
+		t.Fatalf("same-account retry error = %v, want ErrCycleCaseNotFound", err)
+	}
 	if err := allocate(second); !errors.Is(err, ErrCycleCaseNotFound) {
 		t.Fatalf("second allocation error = %v, want ErrCycleCaseNotFound", err)
 	}
