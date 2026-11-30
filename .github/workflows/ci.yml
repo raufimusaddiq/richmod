@@ -51,6 +51,7 @@ jobs:
               - apps/worker/internal/document/processor.go
               - db/migrations/**
               - docs/brand-guidelines.md
+              - verify/bend/frontend_guard/**
             bend:
               - *workflow
               - verify/**
@@ -261,6 +262,9 @@ jobs:
         run: bun run build
       - name: Unit tests
         run: bun run test
+      - name: Frontend guard conformance
+        working-directory: .
+        run: bun test verify/bend/frontend_guard/conformance.test.mjs
 
   web-browser:
     name: web (browser ${{ matrix.shard }}/${{ strategy.job-total }})
