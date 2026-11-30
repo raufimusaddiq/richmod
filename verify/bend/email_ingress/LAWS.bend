@@ -20,5 +20,13 @@ law all_events_sound:
   for +w: M.World
   {M.all_events_sound(w) == True{} : Bool}
 
+law retry_ingests:
+  for +w: M.World
+  {M.law_retry_ingests(w) == True{} : Bool}
+
+law retry_keeps_single:
+  for +w: M.World
+  {M.law_retry_keeps_single(w) == True{} : Bool}
+
 law fresh_world_ok:
   {M.single_live(M.fresh_world()) == True{} : Bool}

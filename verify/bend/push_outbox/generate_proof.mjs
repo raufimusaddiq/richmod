@@ -9,8 +9,8 @@ const emit = (depth, text) => out.push("  ".repeat(depth) + text);
 const obs = ["M.ObNew{}", "M.ObLeased{}", "M.ObSent{}", "M.ObAband{}"];
 const dvs = ["M.DvNone{}", "M.DvPend{}", "M.DvSent{}", "M.DvDead{}", "M.DvFail{}"];
 const subs = ["M.SubLive{}", "M.SubOff{}"];
-const events = ["Claim{}", "InsertRow{}", "SendOk{}", "SendDead{}", "SendFail{}", "SendExhaust{}", "Finalize{}", "Crash{}", "Expire{}", "Unsub{}"];
-const sound = ["sent_absorbing", "dead_absorbing", "fail_absorbing", "off_never_sends", "off_never_pends"];
+const events = ["Claim{}", "InsertRow{}", "SendOk{}", "SendDead{}", "SendFail{}", "SendExhaust{}", "Finalize{}", "Crash{}", "Expire{}", "Unsub{}", "Sweep{}"];
+const sound = ["sent_absorbing", "dead_absorbing", "fail_absorbing", "off_never_sends", "off_never_pends", "inv_preserved"];
 
 const and = (a, b) => `Bool.and(${a}, ${b})`;
 const chain = (terms) => terms.length === 1 ? terms[0] : and(terms[0], chain(terms.slice(1)));
@@ -111,6 +111,10 @@ for (const name of sound) {
   bruteWorlds(1, name);
   out.push("");
 }
+
+out.push("def L.repair_retires(w):");
+bruteWorlds(1, "__all__");
+out.push("");
 
 out.push(`def L.fresh_world_ok():
   {==}

@@ -78,7 +78,12 @@ func (w *ingressWorld) activate(t *testing.T) {
 
 func (w *ingressWorld) deliver(t *testing.T, label, recipient string) {
 	t.Helper()
-	raw := []byte("From: Test Bank <alerts@test.invalid>\r\nSubject: " + label + "\r\nMessage-ID: <" + label + "-" + w.household + "@test.invalid>\r\nAuthentication-Results: mx.test; dkim=pass; dmarc=pass\r\nContent-Type: text/plain\r\n\r\nAmount IDR 100")
+	w.deliverFrom(t, label, recipient, "alerts@test.invalid")
+}
+
+func (w *ingressWorld) deliverFrom(t *testing.T, label, recipient, sender string) {
+	t.Helper()
+	raw := []byte("From: Test Bank <" + sender + ">\r\nSubject: " + label + "\r\nMessage-ID: <" + label + "-" + w.household + "@test.invalid>\r\nAuthentication-Results: mx.test; dkim=pass; dmarc=pass\r\nContent-Type: text/plain\r\n\r\nAmount IDR 100")
 	if err := w.service.Deliver(w.ctx, signedInput(raw, recipient, "forwarder@gmail.test", "bend/"+label+"-"+w.household+".eml", ingressBendSecret)); err != nil {
 		t.Fatal(err)
 	}
@@ -193,20 +198,52 @@ func TestEmailIngressBendSequencesMatchSQL(t *testing.T) {
 	}
 }
 
-func TestProvisionedMailIsNeverIngestedAfterActivate(t *testing.T) {
+func TestProvisionedMailIsIngestedAfterActivate(t *testing.T) {
 	w := newIngressWorld(t)
 	w.provision(t)
 	w.deliver(t, "forwarding-proof", w.address.Address)
 	w.activate(t)
 	w.deliver(t, "forwarding-proof", w.address.Address)
-	if got := w.read(t); got != "AR0" {
-		t.Fatalf("provisioned mail became a source event, got %q", got)
+	if got := w.read(t); got != "AI1" {
+		t.Fatalf("provisioned mail was not ingested after activation, got %q", got)
 	}
 	var status string
 	if err := w.pool.QueryRow(w.ctx, `SELECT status FROM email_ingress_delivery WHERE household_id=$1`, w.household).Scan(&status); err != nil {
 		t.Fatal(err)
 	}
-	if status != "PROVISIONED_RECEIVED" {
+	if status != "INGESTED" {
+		t.Fatalf("delivery status = %q", status)
+	}
+	var deliveries, events int
+	if err := w.pool.QueryRow(w.ctx, `SELECT count(*) FROM email_ingress_delivery WHERE household_id=$1`, w.household).Scan(&deliveries); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.pool.QueryRow(w.ctx, `SELECT count(*) FROM source_event WHERE household_id=$1`, w.household).Scan(&events); err != nil {
+		t.Fatal(err)
+	}
+	if deliveries != 1 || events != 1 {
+		t.Fatalf("deliveries=%d events=%d", deliveries, events)
+	}
+	w.deliver(t, "forwarding-proof", w.address.Address)
+	if err := w.pool.QueryRow(w.ctx, `SELECT count(*) FROM source_event WHERE household_id=$1`, w.household).Scan(&events); err != nil {
+		t.Fatal(err)
+	}
+	if events != 1 {
+		t.Fatalf("retry after ingestion added a source event, events=%d", events)
+	}
+}
+
+func TestProvisionedUnmatchedMailIsIgnoredAfterActivate(t *testing.T) {
+	w := newIngressWorld(t)
+	w.provision(t)
+	w.deliverFrom(t, "unknown-sender", w.address.Address, "unknown@other.invalid")
+	w.activate(t)
+	w.deliverFrom(t, "unknown-sender", w.address.Address, "unknown@other.invalid")
+	var status string
+	if err := w.pool.QueryRow(w.ctx, `SELECT status FROM email_ingress_delivery WHERE household_id=$1`, w.household).Scan(&status); err != nil {
+		t.Fatal(err)
+	}
+	if status != "IGNORED_UNMATCHED" {
 		t.Fatalf("delivery status = %q", status)
 	}
 	var events int
@@ -214,7 +251,7 @@ func TestProvisionedMailIsNeverIngestedAfterActivate(t *testing.T) {
 		t.Fatal(err)
 	}
 	if events != 0 {
-		t.Fatalf("source events = %d", events)
+		t.Fatalf("unmatched mail created %d source events", events)
 	}
 }
 

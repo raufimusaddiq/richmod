@@ -45,5 +45,14 @@ law all_events_sound:
   for +w: M.World
   {M.all_events_sound(w) == True{} : Bool}
 
+law inv_preserved:
+  for +w: M.World
+  for +e: M.GoEvent
+  {M.law_inv_preserved(w, e) == True{} : Bool}
+
+law repair_retires:
+  for +w: M.World
+  {M.law_repair_retires(w) == True{} : Bool}
+
 law fresh_world_ok:
   {M.inv(M.fresh_world()) == True{} : Bool}

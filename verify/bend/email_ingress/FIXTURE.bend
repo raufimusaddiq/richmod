@@ -74,6 +74,7 @@ def worlds() -> String:
     ++ row("provisioned", M.World{M.AdProv{}, M.AdNone{}, M.MbNone{}, M.EvZero{}})
     ++ row("active", M.World{M.AdAct{}, M.AdNone{}, M.MbNone{}, M.EvZero{}})
     ++ row("received", M.World{M.AdProv{}, M.AdNone{}, M.MbRecv{}, M.EvZero{}})
+    ++ row("active-received", M.World{M.AdAct{}, M.AdNone{}, M.MbRecv{}, M.EvZero{}})
     ++ row("ingested", M.World{M.AdAct{}, M.AdNone{}, M.MbIngest{}, M.EvOne{}})
     ++ row("rotated", M.World{M.AdDis{}, M.AdProv{}, M.MbNone{}, M.EvZero{}})
     ++ row("rotated-ingested", M.World{M.AdDis{}, M.AdAct{}, M.MbIngest{}, M.EvOne{}})

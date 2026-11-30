@@ -210,7 +210,7 @@ func checkWorld(t *testing.T, w *outboxWorld, expected string) {
 	}
 }
 
-func TestPushExpireDuringDeliveryLeavesDeliveryPendingForEver(t *testing.T) {
+func TestPushExpireDuringDeliveryLeavesNoPendingDelivery(t *testing.T) {
 	world := newOutboxWorld(t, http.StatusInternalServerError, 2*time.Hour)
 	rows, err := world.sender.claim(world.ctx)
 	if err != nil || len(rows) != 1 {
@@ -221,20 +221,64 @@ func TestPushExpireDuringDeliveryLeavesDeliveryPendingForEver(t *testing.T) {
 	if err := world.sender.deliver(world.ctx, groupKey{householdID: row.householdID, userID: row.userID}, rows, rowIDs(rows)); err != nil {
 		t.Fatal(err)
 	}
-	if got := world.read(t); got != "APL" {
-		t.Fatalf("abandoned outbox with a pending delivery expected, got %q", got)
+	if got := world.read(t); got != "A-L" {
+		t.Fatalf("delivery inserted on an abandoned outbox, got %q", got)
+	}
+	if got := countDeliveries(t, world, world.outbox); got != 0 {
+		t.Fatalf("deliveries = %d", got)
 	}
 	world.makeAvailable(t)
 	if _, err := world.sender.RunOnce(world.ctx); err != nil {
 		t.Fatal(err)
 	}
-	if got := world.read(t); got != "APL" {
-		t.Fatalf("pending delivery did not survive another pass, got %q", got)
+	if got := world.read(t); got != "A-L" {
+		t.Fatalf("abandoned outbox changed on another pass, got %q", got)
 	}
 	if _, err := Purge(world.ctx, world.pool, slog.New(slog.NewTextHandler(io.Discard, nil)), 0); err != nil {
 		t.Fatal(err)
 	}
-	if got := world.read(t); got != "APL" {
-		t.Fatalf("pending delivery should never be purged, got %q", got)
+	var outbox int
+	if err := world.pool.QueryRow(world.ctx, `SELECT count(*) FROM push_outbox WHERE id=$1`, world.outbox).Scan(&outbox); err != nil {
+		t.Fatal(err)
 	}
+	if outbox != 0 {
+		t.Fatalf("abandoned outbox survived the purge")
+	}
+}
+
+func TestPushExpireRetiresPendingDeliveryOnSettledOutbox(t *testing.T) {
+	world := newOutboxWorld(t, http.StatusInternalServerError, 0)
+	if _, err := world.pool.Exec(world.ctx, `UPDATE push_outbox SET abandoned_at=now() WHERE id=$1`, world.outbox); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := world.pool.Exec(world.ctx, `INSERT INTO push_outbox_delivery(outbox_id,subscription_id) VALUES($1,$2)`, world.outbox, world.sub); err != nil {
+		t.Fatal(err)
+	}
+	world.expire(t)
+	var status string
+	if err := world.pool.QueryRow(world.ctx, `SELECT status FROM push_outbox_delivery WHERE outbox_id=$1`, world.outbox).Scan(&status); err != nil {
+		t.Fatal(err)
+	}
+	if status != "DEAD" {
+		t.Fatalf("pending delivery on an abandoned outbox has status %q", status)
+	}
+	if _, err := Purge(world.ctx, world.pool, slog.New(slog.NewTextHandler(io.Discard, nil)), 0); err != nil {
+		t.Fatal(err)
+	}
+	var outbox int
+	if err := world.pool.QueryRow(world.ctx, `SELECT count(*) FROM push_outbox WHERE id=$1`, world.outbox).Scan(&outbox); err != nil {
+		t.Fatal(err)
+	}
+	if outbox != 0 || countDeliveries(t, world, world.outbox) != 0 {
+		t.Fatalf("repaired outbox was not purged")
+	}
+}
+
+func countDeliveries(t *testing.T, world *outboxWorld, outboxID int64) int {
+	t.Helper()
+	var count int
+	if err := world.pool.QueryRow(world.ctx, `SELECT count(*) FROM push_outbox_delivery WHERE outbox_id=$1`, outboxID).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	return count
 }

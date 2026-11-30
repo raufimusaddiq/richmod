@@ -31,6 +31,7 @@ type GoEvent is Data:
   Crash{}
   Expire{}
   Unsub{}
+  Sweep{}
 
 def ob_of(+w: World) -> ObSt:
   match w:
@@ -104,6 +105,8 @@ def ob_settled(o: ObSt) -> Bool:
 def ob_deliverable(o: ObSt) -> Bool:
   match o:
     case ObSent{}:
+      False{}
+    case ObAband{}:
       False{}
     case _:
       True{}
@@ -260,6 +263,12 @@ def guard_unsub(+w: World) -> Bool:
 def unsub(+w: World) -> World:
   when(guard_unsub(w), with_sub(w, SubOff{}), w)
 
+def guard_sweep(+w: World) -> Bool:
+  Bool.and(ob_settled(ob_of(w)), dv_pend(dv_of(w)))
+
+def sweep(+w: World) -> World:
+  when(guard_sweep(w), with_dv(w, DvDead{}), w)
+
 def step(+w: World, e: GoEvent) -> World:
   match e:
     case Claim{}:
@@ -282,6 +291,8 @@ def step(+w: World, e: GoEvent) -> World:
       expire(w)
     case Unsub{}:
       unsub(w)
+    case Sweep{}:
+      sweep(w)
 
 def applies(+w: World, e: GoEvent) -> Bool:
   match e:
@@ -305,6 +316,8 @@ def applies(+w: World, e: GoEvent) -> Bool:
       guard_expire(w)
     case Unsub{}:
       guard_unsub(w)
+    case Sweep{}:
+      guard_sweep(w)
 
 def run(es: List<&2, GoEvent>, +w: World) -> World:
   match es:
@@ -331,11 +344,18 @@ def law_off_never_pends(+w: World, +e: GoEvent) -> Bool:
 def inv(+w: World) -> Bool:
   implies(ob_settled(ob_of(w)), not2(dv_pend(dv_of(w))))
 
+def law_inv_preserved(+w: World, +e: GoEvent) -> Bool:
+  implies(inv(w), inv(step(w, e)))
+
+def law_repair_retires(+w: World) -> Bool:
+  implies(guard_sweep(w), dv_dead(dv_of(step(w, Sweep{}))))
+
 def event_sound(+w: World, +e: GoEvent) -> Bool:
   Bool.and(law_sent_absorbing(w, e),
     Bool.and(law_dead_absorbing(w, e),
       Bool.and(law_fail_absorbing(w, e),
-        Bool.and(law_off_never_sends(w, e), law_off_never_pends(w, e)))))
+        Bool.and(law_off_never_sends(w, e),
+          Bool.and(law_off_never_pends(w, e), law_inv_preserved(w, e))))))
 
 def all_events_sound(+w: World) -> Bool:
   Bool.and(event_sound(w, Claim{}),
@@ -347,4 +367,5 @@ def all_events_sound(+w: World) -> Bool:
             Bool.and(event_sound(w, Finalize{}),
               Bool.and(event_sound(w, Crash{}),
                 Bool.and(event_sound(w, Expire{}),
-                  event_sound(w, Unsub{}))))))))))
+                  Bool.and(event_sound(w, Unsub{}),
+                    event_sound(w, Sweep{})))))))))))

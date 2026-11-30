@@ -1,6 +1,6 @@
 provision-active-mail AI1
 mail-before-activate PR0
-provisioned-mail-after-activate AR0
+provisioned-mail-after-activate AI1
 duplicate-retry AI1
 rotate-then-mail-new PR0
 mail-old-disabled P-0

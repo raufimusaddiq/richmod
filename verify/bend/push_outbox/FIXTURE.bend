@@ -57,6 +57,8 @@ def evname(e: M.GoEvent) -> String:
       "expire"
     case M.Unsub{}:
       "unsub"
+    case M.Sweep{}:
+      "sweep"
 
 def outcomes(es: List<&2, M.GoEvent>, +w: M.World) -> String:
   match es:
@@ -66,7 +68,7 @@ def outcomes(es: List<&2, M.GoEvent>, +w: M.World) -> String:
       evname(e) ++ "=" ++ snap(M.step(w, e)) ++ " " ++ outcomes(rest, w)
 
 def events() -> List<&2, M.GoEvent>:
-  [M.Claim{}, M.InsertRow{}, M.SendOk{}, M.SendDead{}, M.SendFail{}, M.SendExhaust{}, M.Finalize{}, M.Crash{}, M.Expire{}, M.Unsub{}]
+  [M.Claim{}, M.InsertRow{}, M.SendOk{}, M.SendDead{}, M.SendFail{}, M.SendExhaust{}, M.Finalize{}, M.Crash{}, M.Expire{}, M.Unsub{}, M.Sweep{}]
 
 def row(name: String, +w: M.World) -> String:
   name ++ " " ++ snap(w) ++ " | " ++ outcomes(events(), w) ++ "\n"

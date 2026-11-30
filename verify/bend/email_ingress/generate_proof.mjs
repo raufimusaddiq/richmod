@@ -9,6 +9,7 @@ const emit = (depth, text) => out.push("  ".repeat(depth) + text);
 const ads = ["M.AdNone{}", "M.AdProv{}", "M.AdAct{}", "M.AdDis{}"];
 const mbs = ["M.MbNone{}", "M.MbRecv{}", "M.MbIngest{}"];
 const evs = ["M.EvZero{}", "M.EvOne{}", "M.EvTwo{}"];
+const laws = ["all_events_sound", "retry_ingests", "retry_keeps_single"];
 
 out.push(`import Base
 import ./MODEL.bend as M
@@ -51,38 +52,36 @@ def L.implies_elim(a, b):
       hi => ha => explode({b == True{} : Bool}, ha)
     case True{}:
       hi => ha => hi
-
-def L.all_events_sound(w):
-  match w:
-    case M.World{a, b, mb, ev}:
 `);
 
-const step = 3;
-const ind = (n) => "  ".repeat(n);
-
-function leafWorld(depth) {
-  emit(depth, "match ev:");
-  for (const ev of evs) {
-    emit(depth + 1, `case ${ev}:`);
-    emit(depth + 2, "{==}");
-  }
-}
-
-emit(step, "match a:");
-for (const a of ads) {
-  emit(step + 1, `case ${a}:`);
-  emit(step + 2, "match b:");
-  for (const b of ads) {
-    emit(step + 3, `case ${b}:`);
-    emit(step + 4, "match mb:");
-    for (const mb of mbs) {
-      emit(step + 5, `case ${mb}:`);
-      leafWorld(step + 6);
+function bruteWorld(name) {
+  out.push(`def L.${name}(w):`);
+  emit(1, "match w:");
+  emit(2, "case M.World{a, b, mb, ev}:");
+  emit(3, "match a:");
+  for (const a of ads) {
+    emit(4, `case ${a}:`);
+    emit(5, "match b:");
+    for (const b of ads) {
+      emit(6, `case ${b}:`);
+      emit(7, "match mb:");
+      for (const mb of mbs) {
+        emit(8, `case ${mb}:`);
+        emit(9, "match ev:");
+        for (const ev of evs) {
+          emit(10, `case ${ev}:`);
+          emit(11, "{==}");
+        }
+      }
     }
   }
+  out.push("");
 }
 
-out.push("");
+for (const name of laws) {
+  bruteWorld(name);
+}
+
 out.push(`def L.fresh_world_ok():
   {==}
 `);

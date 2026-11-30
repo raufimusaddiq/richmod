@@ -237,7 +237,9 @@ def mail_b(+w: World) -> World:
       with_ev(with_mb(w, MbIngest{}), EvOne{}), w))
 
 def retry_a(+w: World) -> World:
-  w
+  when(and2(mb_recv(mb_of(w)), ad_act(a_of(w))),
+    with_mb(with_ev(w, EvOne{}), MbIngest{}),
+    w)
 
 def retry_b(+w: World) -> World:
   w
@@ -323,12 +325,17 @@ def accepted_mail_ingested(+w: World) -> Bool:
 def law_retry_ingests(+w: World) -> Bool:
   implies(Bool.and(mb_recv(mb_of(w)), ad_act(a_of(w))), ev_one(ev_of(step(w, RetryA{}))))
 
+def law_retry_keeps_single(+w: World) -> Bool:
+  implies(Bool.and(mb_ingest(mb_of(w)), ev_one(ev_of(w))), ev_one(ev_of(step(w, RetryA{}))))
+
 def event_sound(+w: World, +e: GoEvent) -> Bool:
   Bool.and(law_single_live(w, e),
     Bool.and(law_disabled_absorbing_a(w, e),
       Bool.and(law_disabled_absorbing_b(w, e),
         Bool.and(law_active_from_provisioned_a(w, e),
-          Bool.and(law_active_from_provisioned_b(w, e), law_retry_never_adds_event_a(w, e))))))
+          Bool.and(law_active_from_provisioned_b(w, e),
+            Bool.and(law_retry_never_adds_event_a(w, e),
+              Bool.and(law_retry_ingests(w), law_retry_keeps_single(w))))))))
 
 def all_events_sound(+w: World) -> Bool:
   Bool.and(event_sound(w, ProvisionA{}),

@@ -169,11 +169,16 @@ func Expire(ctx context.Context, pool *pgxpool.Pool, logger *slog.Logger, maxAge
 	if err := rows.Err(); err != nil {
 		return 0, err
 	}
+	if _, err := pool.Exec(ctx, `
+		UPDATE push_outbox_delivery d
+		SET status='DEAD',updated_at=now()
+		FROM push_outbox o
+		WHERE d.outbox_id=o.id AND d.status='PENDING'
+		  AND (o.sent_at IS NOT NULL OR o.abandoned_at IS NOT NULL)`); err != nil {
+		return 0, err
+	}
 	if len(ids) == 0 {
 		return 0, nil
-	}
-	if _, err := pool.Exec(ctx, `UPDATE push_outbox_delivery SET status='DEAD',updated_at=now() WHERE outbox_id=ANY($1) AND status='PENDING'`, ids); err != nil {
-		return 0, err
 	}
 	if logger != nil {
 		logger.Info("push outbox expired", "rows", len(ids))
@@ -265,7 +270,9 @@ func (s *Sender) deliver(ctx context.Context, key groupKey, rows []outboxRow, ba
 		JOIN push_subscriptions s ON s.user_id=o.user_id AND s.household_id=o.household_id
 		  AND s.disabled_at IS NULL AND s.active_since <= o.created_at
 		WHERE o.id=ANY($1)
+		  AND o.sent_at IS NULL AND o.abandoned_at IS NULL
 		  AND NOT EXISTS (SELECT 1 FROM push_outbox_delivery d WHERE d.outbox_id=o.id)
+		FOR SHARE OF o
 		ON CONFLICT DO NOTHING`, ids); err != nil {
 		return err
 	}
