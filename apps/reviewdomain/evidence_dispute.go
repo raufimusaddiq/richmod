@@ -108,6 +108,13 @@ func StageEvidenceDispute(ctx context.Context, tx pgx.Tx, cmd EvidenceDisputeCom
 	return result, err
 }
 
+func SettleEvidenceDisputeSource(ctx context.Context, tx pgx.Tx, householdID, sourceID string) error {
+	if _, err := tx.Exec(ctx, `UPDATE source_event SET parser_name='telegram-agent-evidence-dispute',parser_version='1' WHERE id=$1::uuid AND household_id=$2`, sourceID, householdID); err != nil {
+		return err
+	}
+	return RefreshSourceLifecycle(ctx, tx, householdID, sourceID)
+}
+
 func ResolveEvidenceDispute(ctx context.Context, tx pgx.Tx, cmd EvidenceDisputeCommand, confirm bool) error {
 	var originalEvidence, originalProposal, document, disputeSource string
 	var stagedCategory *string

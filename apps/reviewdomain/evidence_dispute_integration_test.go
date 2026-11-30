@@ -325,3 +325,73 @@ func TestEvidenceDisputeConfirmRequiresAValidHouseholdCategory(t *testing.T) {
 		t.Fatalf("category=%s classification=%v merchant=%v", category, classification, merchant)
 	}
 }
+
+func TestEvidenceDisputeSourceStaysInReviewUntilItResolves(t *testing.T) {
+	t.Parallel()
+	url := os.Getenv("TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("TEST_DATABASE_URL is not configured")
+	}
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	f := seedMergedScreenshot(t, ctx, pool, "source")
+	var reply string
+	if err = pool.QueryRow(ctx, `INSERT INTO source_event(household_id,source_type,external_id,received_at,payload_hash,processing_status) VALUES($1,'TELEGRAM_TEXT',$2,now(),$3,'RECEIVED') RETURNING id::text`, f.household, fmt.Sprintf("reply-%s-%d", f.source, testsupport.UniqueStamp()), []byte(fmt.Sprintf("reply-%d", testsupport.UniqueStamp()))).Scan(&reply); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	staged, err := StageEvidenceDispute(ctx, tx, EvidenceDisputeCommand{HouseholdID: f.household, ActorUserID: f.user, DocumentID: f.document, SourceEventID: reply, CategoryID: f.category})
+	if err != nil {
+		tx.Rollback(ctx)
+		t.Fatalf("stage: %v", err)
+	}
+	var item, request string
+	if err = tx.QueryRow(ctx, `INSERT INTO review_item(household_id,transaction_id,review_type,status,decision) VALUES($1,$2,'POSSIBLE_DUPLICATE','OPEN','{"version":1,"reasonCode":"POSSIBLE_DUPLICATE","allowedActions":["CONFIRM_REVIEW","IGNORE"]}'::jsonb) RETURNING id::text`, f.household, staged.TransactionID).Scan(&item); err != nil {
+		tx.Rollback(ctx)
+		t.Fatal(err)
+	}
+	if err = tx.QueryRow(ctx, `INSERT INTO review_request(household_id,review_item_id,transaction_id,review_type,status) VALUES($1,$2,$3,'POSSIBLE_DUPLICATE','OPEN') RETURNING id::text`, f.household, item, staged.TransactionID).Scan(&request); err != nil {
+		tx.Rollback(ctx)
+		t.Fatal(err)
+	}
+	if err = SettleEvidenceDisputeSource(ctx, tx, f.household, reply); err != nil {
+		tx.Rollback(ctx)
+		t.Fatal(err)
+	}
+	if err = tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := disputeSourceStatus(t, ctx, pool, reply); got != "NEEDS_REVIEW" {
+		t.Fatalf("reply source while the dispute review is open = %s", got)
+	}
+	tx, err = pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = ResolveEvidenceDispute(ctx, tx, EvidenceDisputeCommand{HouseholdID: f.household, ActorUserID: f.user, TransactionID: staged.TransactionID, ReviewItemID: item, RequestID: request}, true); err != nil {
+		tx.Rollback(ctx)
+		t.Fatalf("confirm: %v", err)
+	}
+	if err = tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := disputeSourceStatus(t, ctx, pool, reply); got != "PROCESSED" {
+		t.Fatalf("reply source after the dispute resolves = %s", got)
+	}
+}
+
+func disputeSourceStatus(t *testing.T, ctx context.Context, pool *pgxpool.Pool, source string) string {
+	t.Helper()
+	var status string
+	if err := pool.QueryRow(ctx, `SELECT processing_status FROM source_event WHERE id=$1`, source).Scan(&status); err != nil {
+		t.Fatal(err)
+	}
+	return status
+}
