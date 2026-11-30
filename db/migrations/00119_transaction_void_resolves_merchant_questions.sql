@@ -17,7 +17,7 @@ $$;
 
 CREATE TRIGGER transaction_void_resolve_merchant_conversation
     AFTER UPDATE OF status ON transaction
-    FOR EACH ROW WHEN (NEW.status = 'VOIDED' AND OLD.status IS DISTINCT FROM 'VOIDED')
+    FOR EACH ROW WHEN (OLD.status = 'CONFIRMED' AND NEW.status <> 'CONFIRMED')
     EXECUTE FUNCTION resolve_merchant_conversation_on_transaction_void();
 
 UPDATE review_conversation c
@@ -43,7 +43,9 @@ BEGIN
     PERFORM lock_review_card_chat(chat);
     UPDATE review_request_recipient rr SET delivery_status='SENT', card_expires_at=now()+interval '7 days'
     FROM review_request r
-    WHERE rr.id = p_recipient_id AND r.id = rr.review_request_id AND rr.delivery_status IN ('EXPIRED','SENT')
+    WHERE rr.id = p_recipient_id AND r.id = rr.review_request_id
+      AND r.status IN ('PENDING_SEND','OPEN','EXPIRED')
+      AND rr.delivery_status IN ('EXPIRED','SENT')
       AND (rr.delivery_status = 'EXPIRED' OR r.status = 'EXPIRED' OR COALESCE(rr.card_expires_at, r.expires_at) <= now());
     GET DIAGNOSTICS changed = ROW_COUNT;
     UPDATE review_request SET status='OPEN', expires_at=GREATEST(expires_at, now()+interval '7 days')

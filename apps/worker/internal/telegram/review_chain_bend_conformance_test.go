@@ -81,7 +81,6 @@ func TestReviewChainBendSequencesMatchSQL(t *testing.T) {
 				respunk(`UPDATE review_item SET status='RESOLVED',resolved_at=now() WHERE id=$1`, row.item)
 				respunk(`UPDATE review_conversation SET state='AWAITING_MERCHANT_DECISION' WHERE review_request_id=$1`, row.request)
 				respunk(`UPDATE transaction SET status='VOIDED',confirmed_at=NULL,voided_at=now() WHERE id=$1`, row.transaction)
-				respunk(`UPDATE review_conversation SET state='RESOLVED' WHERE review_request_id=$1 AND EXISTS(SELECT 1 FROM transaction WHERE id=$2 AND status='CONFIRMED')`, row.request, row.transaction)
 			default:
 				t.Fatalf("no SQL replay for sequence %q", name)
 			}

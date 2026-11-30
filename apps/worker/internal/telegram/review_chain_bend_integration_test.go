@@ -21,12 +21,14 @@ func TestReviewChainMerchantQuestionResolvesWhenItsTransactionVoids(t *testing.T
 	}
 	ctx := context.Background()
 	for _, tc := range []struct {
-		name   string
-		voided bool
-		want   string
+		name      string
+		voided    bool
+		unconfirm bool
+		want      string
 	}{
-		{name: "confirmed transaction answers the question", voided: false, want: "RESOLVED"},
+		{name: "confirmed transaction answers the question", want: "RESOLVED"},
 		{name: "voided transaction resolves the question", voided: true, want: "RESOLVED"},
+		{name: "unconfirmed transaction resolves the question", unconfirm: true, want: "RESOLVED"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newAgentIntegrationFixture(t, "review-chain")
@@ -43,9 +45,12 @@ func TestReviewChainMerchantQuestionResolvesWhenItsTransactionVoids(t *testing.T
 			if tc.voided {
 				mustExecAgentTest(t, f, ctx, `UPDATE transaction SET status='VOIDED',confirmed_at=NULL,voided_at=now() WHERE id=$1`, transactionID)
 			}
+			if tc.unconfirm {
+				mustExecAgentTest(t, f, ctx, `UPDATE transaction SET status='NEEDS_REVIEW',confirmed_at=NULL WHERE id=$1`, transactionID)
+			}
 			payload, err := json.Marshal(callbackUpdate(f.chatID, 17, callbackRemember))
 			mustAgentTest(t, err)
-			mustAgentTest(t, NewProcessor(f.pool, nil).Process(ctx, f.seedSourceEvent(ctx, t, fmt.Sprintf("review-chain-%t", tc.voided), payload)))
+			mustAgentTest(t, NewProcessor(f.pool, nil).Process(ctx, f.seedSourceEvent(ctx, t, fmt.Sprintf("review-chain-%t-%t", tc.voided, tc.unconfirm), payload)))
 			var state string
 			mustAgentTest(t, f.pool.QueryRow(ctx, `SELECT state FROM review_conversation WHERE review_request_id=$1`, requestID).Scan(&state))
 			if state != tc.want {
@@ -97,10 +102,14 @@ func TestReviewChainReviveDoesNotReopenNonExpiredRequest(t *testing.T) {
 			mustAgentTest(t, f.pool.QueryRow(ctx, `INSERT INTO review_request_recipient(review_request_id,telegram_chat_id,telegram_message_id,delivery_status,card_expires_at) VALUES($1,$2,$3,'EXPIRED',now()-interval '1 day') RETURNING id`, row.request, f.chatID, 20+i).Scan(&recipientID))
 			var revived bool
 			mustAgentTest(t, f.pool.QueryRow(ctx, `SELECT revive_review_card($1::uuid)`, recipientID).Scan(&revived))
-			var status string
+			var status, delivery string
 			mustAgentTest(t, f.pool.QueryRow(ctx, `SELECT status FROM review_request WHERE id=$1`, row.request).Scan(&status))
+			mustAgentTest(t, f.pool.QueryRow(ctx, `SELECT delivery_status FROM review_request_recipient WHERE id=$1`, recipientID).Scan(&delivery))
 			if status != tc.status {
 				t.Fatalf("request=%s after revival of an EXPIRED card, want %s", status, tc.status)
+			}
+			if delivery != "EXPIRED" || revived {
+				t.Fatalf("revival of a closed request: delivery=%s revived=%v, want EXPIRED false", delivery, revived)
 			}
 		})
 	}

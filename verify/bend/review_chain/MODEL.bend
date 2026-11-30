@@ -306,6 +306,17 @@ def conv_after_request(+r: ReqSt, +c: ConvSt) -> ConvSt:
     case ReqExpired{}:
       c
 
+def conv_after_void(+c: ConvSt) -> ConvSt:
+  match c:
+    case ConvMissing{}:
+      ConvMissing{}
+    case ConvAwaiting{}:
+      ConvAwaiting{}
+    case ConvMerchant{}:
+      ConvResolved{}
+    case ConvResolved{}:
+      ConvResolved{}
+
 def when(c: Bool, +yes: World, +no: World) -> World:
   match c:
     case False{}:
@@ -339,21 +350,10 @@ def go_answer_merchant(+w: World) -> World:
   when(Bool.and(conv_merchant(conv_of(w)), tx_live_of(w)), with_conv(w, ConvResolved{}), w)
 
 def go_reopen(+w: World) -> World:
-  when(Bool.and(item_resolved(item_of(w)), tx_live_of(w)), with_decision(with_tx(with_item(w, ItemOpen{}), False{}), DecisionPresent{}), w)
+  when(Bool.and(item_resolved(item_of(w)), tx_live_of(w)), with_conv(with_decision(with_tx(with_item(w, ItemOpen{}), False{}), DecisionPresent{}), conv_after_void(conv_of(w))), w)
 
 def go_project(+w: World) -> World:
   when(Bool.and(item_live(item_of(w)), Bool.not(request_live(request_of(w)))), with_conv(with_request(w, ReqOpen{}), ConvAwaiting{}), w)
-
-def conv_after_void(+c: ConvSt) -> ConvSt:
-  match c:
-    case ConvMissing{}:
-      ConvMissing{}
-    case ConvAwaiting{}:
-      ConvAwaiting{}
-    case ConvMerchant{}:
-      ConvResolved{}
-    case ConvResolved{}:
-      ConvResolved{}
 
 def go_void(+w: World) -> World:
   when(tx_live_of(w), with_conv(with_tx_dead(with_tx(w, False{}), True{}), conv_after_void(conv_of(w))), w)
@@ -407,7 +407,7 @@ def dead_free(+w: World) -> Bool:
   Bool.not(item_dead(item_of(w)))
 
 def orphan_free(+w: World) -> Bool:
-  implies(conv_merchant(conv_of(w)), Bool.not(tx_dead_of(w)))
+  implies(conv_merchant(conv_of(w)), tx_live_of(w))
 
 def tx_state_ok(+w: World) -> Bool:
   Bool.not(Bool.and(tx_live_of(w), tx_dead_of(w)))
