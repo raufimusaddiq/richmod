@@ -348,6 +348,7 @@ func (p *Processor) rememberCard(ctx context.Context, householdID string, chatID
 	rows, err := p.pool.Query(ctx, `SELECT r.id::text,ri.id::text,ri.review_type,rr.telegram_message_id,COALESCE(rr.delivered_text,'')
 		FROM review_request r
 		JOIN review_item ri ON ri.id=r.review_item_id AND ri.household_id=r.household_id
+		JOIN transaction t ON t.id=r.transaction_id AND t.status='CONFIRMED'
 		JOIN review_conversation c ON c.review_request_id=r.id
 		JOIN review_request_recipient rr ON rr.review_request_id=r.id
 		WHERE r.household_id=$1 AND rr.telegram_chat_id=$2 AND rr.telegram_message_id IS NOT NULL
