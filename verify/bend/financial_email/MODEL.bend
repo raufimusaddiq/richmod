@@ -101,11 +101,15 @@ def apply_edit(w: World) -> World:
 def apply_activate(w: World) -> World:
   match w:
     case World{src, prev, cfg, job}:
-      match prev cfg:
-        case PrevSucceeded{} CfgMatch{}:
-          World{SrcActive{}, prev, cfg, job}
-        case _ _:
+      match src:
+        case SrcActive{}:
           w
+        case _:
+          match prev cfg:
+            case PrevSucceeded{} CfgMatch{}:
+              World{SrcActive{}, prev, cfg, job}
+            case _ _:
+              w
 
 def apply_disable(w: World) -> World:
   match w:
