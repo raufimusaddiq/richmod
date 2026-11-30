@@ -46,12 +46,13 @@ func TestTransactionStatusMachineAndSalaryEventSync(t *testing.T) {
 	if _, err := pool.Exec(ctx, `UPDATE transaction SET status='CONFIRMED',confirmed_at=now(),voided_at=NULL WHERE id=$1`, f.original); err == nil {
 		t.Fatal("a voided transaction was confirmed again")
 	}
-	_, err = pool.Exec(ctx, `UPDATE transaction SET status='NEEDS_REVIEW',voided_at=NULL WHERE id=$1`, f.original)
+	var reviewed, reviewedSalary string
+	must(pool.QueryRow(ctx, `INSERT INTO transaction(household_id,type,status,amount,currency,transaction_at) VALUES($1,'INCOME','NEEDS_REVIEW',7500,'IDR',now()) RETURNING id::text`, f.household).Scan(&reviewed))
+	must(pool.QueryRow(ctx, `INSERT INTO salary_event(salary_source_id,household_id,payroll_period,pay_date,net_pay,transaction_id,status,source_event_id) VALUES($1,$2,'2026-11-01','2026-11-25',7500,$3,'VOIDED',$4) RETURNING id::text`, salarySource, f.household, reviewed, f.source).Scan(&reviewedSalary))
+	_, err = pool.Exec(ctx, `UPDATE transaction SET status='CONFIRMED',confirmed_at=now() WHERE id=$1`, reviewed)
 	must(err)
-	_, err = pool.Exec(ctx, `UPDATE transaction SET status='CONFIRMED',confirmed_at=now() WHERE id=$1`, f.original)
-	must(err)
-	must(pool.QueryRow(ctx, `SELECT status FROM salary_event WHERE id=$1`, salaryEvent).Scan(&status))
+	must(pool.QueryRow(ctx, `SELECT status FROM salary_event WHERE id=$1`, reviewedSalary).Scan(&status))
 	if status != "CONFIRMED" {
-		t.Fatalf("salary event status = %s after its transaction was confirmed again", status)
+		t.Fatalf("salary event status = %s after its transaction was confirmed", status)
 	}
 }

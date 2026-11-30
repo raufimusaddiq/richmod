@@ -22,6 +22,7 @@ jobs:
       backend: ${{ steps.filter.outputs.backend }}
       web: ${{ steps.filter.outputs.web }}
       containers: ${{ steps.filter.outputs.containers }}
+      bend: ${{ steps.filter.outputs.bend }}
       images: ${{ steps.images.outputs.matrix }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -37,6 +38,7 @@ jobs:
               - apps/worker/**
               - apps/reviewdomain/**
               - db/**
+              - verify/**
               - go.work
               - go.work.sum
               - scripts/check_native_only_llm.sh
@@ -49,6 +51,10 @@ jobs:
               - apps/worker/internal/document/processor.go
               - db/migrations/**
               - docs/brand-guidelines.md
+            bend:
+              - *workflow
+              - verify/**
+              - db/migrations/**
             containers:
               - *workflow
               - compose.yaml
@@ -171,6 +177,62 @@ jobs:
         run: go vet ./...
       - name: Test
         run: go test ./...
+
+  bend:
+    needs: changes
+    if: needs.changes.outputs.bend == 'true'
+    runs-on: ubuntu-latest
+    env:
+      BEND_NO_TELEMETRY: "1"
+      BEND_VERSION: 2.0.40
+      BEND_LINUX_X64_SHA256: c9ff8d67bd903fb6ad9a26b43d8a62c01021de82a44d55ce4a3dcd4732113d6b
+      LEAN_VERSION: 4.34.0
+      LEAN_LINUX_SHA256: caaa98356098c85dc0fcbbd28e1ec66f39eb6551829972b752ff20e1286b646b
+    defaults:
+      run:
+        shell: bash
+        working-directory: verify/bend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 22.14.0
+      - name: Install Bend
+        run: |
+          set -euo pipefail
+          curl --proto '=https' --tlsv1.2 -fsSL -o "$RUNNER_TEMP/bend.tar.gz" "https://github.com/bendlang/bend/releases/download/v$BEND_VERSION/bend-$BEND_VERSION-linux-x64.tar.gz"
+          echo "$BEND_LINUX_X64_SHA256  $RUNNER_TEMP/bend.tar.gz" | sha256sum --check --strict
+          tar -xzf "$RUNNER_TEMP/bend.tar.gz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/bend/bin" >> "$GITHUB_PATH"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        id: kernel
+        with:
+          path: ~/.bend/bendtt
+          key: bendtt-${{ runner.os }}-bend-2.0.40-lean-4.34.0
+      - name: Install Lean to build the proof kernel
+        if: steps.kernel.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          curl --proto '=https' --tlsv1.2 -fsSL -o "$RUNNER_TEMP/lean.tar.zst" "https://github.com/leanprover/lean4/releases/download/v$LEAN_VERSION/lean-$LEAN_VERSION-linux.tar.zst"
+          echo "$LEAN_LINUX_SHA256  $RUNNER_TEMP/lean.tar.zst" | sha256sum --check --strict
+          tar --zstd -xf "$RUNNER_TEMP/lean.tar.zst" -C "$RUNNER_TEMP"
+          rm "$RUNNER_TEMP/lean.tar.zst"
+          echo "$RUNNER_TEMP/lean-$LEAN_VERSION-linux/bin" >> "$GITHUB_PATH"
+      - name: Check each fixture against its model
+        run: |
+          set -euo pipefail
+          for model in */; do
+            echo "fixture: $model"
+            (cd "$model" && bend FIXTURE.bend | sed '/^$/d' | diff -u fixture.txt -)
+          done
+      - name: Prove each model
+        run: |
+          set -euo pipefail
+          for model in */; do
+            echo "proof: $model"
+            (cd "$model" && node generate_proof.mjs && bend PROOF.bend --verdict | tee "$RUNNER_TEMP/verdict.log")
+            [ "$(sed '/^$/d' "$RUNNER_TEMP/verdict.log" | tail -n 1)" = "ALL PROOFS CHECK" ]
+          done
 
   web-unit:
     name: web (unit)

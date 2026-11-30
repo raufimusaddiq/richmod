@@ -72,7 +72,7 @@ func MergeDuplicateReview(ctx context.Context, tx pgx.Tx, cmd DuplicateCommand) 
 		}
 	}
 	if err = tx.QueryRow(ctx, "INSERT INTO reconciliation_merge(household_id,source_transaction_id,target_transaction_id,status,created_by_user_id) VALUES($1,$2,$3,'ACTIVE',$4) RETURNING id", cmd.HouseholdID, cmd.TransactionID, cmd.TargetTransactionID, cmd.ActorUserID).Scan(&result.MergeID); err != nil {
-		return result, ErrAlreadyMerged
+		return result, MergeInsertError(err)
 	}
 	type evidenceCopy struct {
 		originalID, sourceEventID, evidenceType string
@@ -111,7 +111,7 @@ func MergeDuplicateReview(ctx context.Context, tx pgx.Tx, cmd DuplicateCommand) 
 		}
 	}
 	if _, err := tx.Exec(ctx, "UPDATE transaction SET status='VOIDED',confirmed_at=NULL,voided_at=now(),updated_at=now() WHERE id=$1 AND household_id=$2 AND status='NEEDS_REVIEW'", cmd.TransactionID, cmd.HouseholdID); err != nil {
-		return result, MergeTargetError(err)
+		return result, err
 	}
 	if _, err := tx.Exec(ctx, "UPDATE transaction_proposal SET proposal_status='MERGED',metadata_json=metadata_json||jsonb_build_object('merged_into',$2::uuid),updated_at=now() WHERE id IN (SELECT NULLIF(metadata_json->>'proposal_id','')::uuid FROM transaction_evidence WHERE transaction_id=$1 AND metadata_json ? 'proposal_id' AND COALESCE(metadata_json->>'link_status','ACTIVE')='ACTIVE')", cmd.TransactionID, cmd.TargetTransactionID); err != nil {
 		return result, err

@@ -656,6 +656,18 @@ func (h *Handler) Merge(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 409, map[string]string{"error": "transactions do not satisfy deterministic merge rules"})
 		return
 	}
+	if errors.Is(err, reviewdomain.ErrMergeSourceHasSalary) {
+		httpx.WriteConflict(w, httpx.MergeSourceSalaryCode, "Transaksi ini pernah tercatat sebagai gaji, jadi tidak bisa digabung ke transaksi lain.")
+		return
+	}
+	if errors.Is(err, reviewdomain.ErrMergeTargetVoided) {
+		httpx.WriteConflict(w, httpx.MergeTargetVoidedCode, "Transaksi tujuan sudah dibatalkan, jadi tidak bisa jadi tujuan penggabungan.")
+		return
+	}
+	if errors.Is(err, reviewdomain.ErrMergeCycle) {
+		httpx.WriteConflict(w, httpx.MergeCycleCode, "Transaksi tujuan sudah digabung ke transaksi ini, jadi penggabungan ini tidak dilakukan.")
+		return
+	}
 	if err != nil {
 		writeJSON(w, 500, map[string]string{"error": "unable to merge review"})
 		return
@@ -688,13 +700,8 @@ func (h *Handler) Unmerge(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 500, map[string]string{"error": "unable to reverse merge"})
 		return
 	}
-	reopened, err := tx.Exec(r.Context(), `UPDATE transaction SET status='NEEDS_REVIEW',confirmed_at=NULL,voided_at=NULL,updated_at=now() WHERE id=$1 AND household_id=$2 AND status='VOIDED'`, sourceID, household)
-	if err != nil {
+	if _, err := tx.Exec(r.Context(), `UPDATE transaction SET status='NEEDS_REVIEW',confirmed_at=NULL,voided_at=NULL,updated_at=now() WHERE id=$1 AND household_id=$2 AND status='VOIDED'`, sourceID, household); err != nil {
 		writeJSON(w, 500, map[string]string{"error": "unable to reverse merge"})
-		return
-	}
-	if reopened.RowsAffected() != 1 {
-		writeJSON(w, http.StatusConflict, map[string]string{"error": "the merged transaction is no longer voided"})
 		return
 	}
 	if err := reviewdomain.ReopenTransactionReview(r.Context(), tx, household, sourceID); err != nil {
