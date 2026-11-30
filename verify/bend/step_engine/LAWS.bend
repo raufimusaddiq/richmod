@@ -65,3 +65,22 @@ law ub_inv_step:
 law ub_run_creates_no_transaction:
   for +es: List<&2, M.UbEv>
   {M.ub_inv(M.ub_run(es, M.fresh_ub())) == True{} : Bool}
+
+law every_reachable_flow_ends:
+  for f: M.QFlow
+  for p: M.QPhase
+  {M.every_state_reaches_terminal(f, p) == True{} : Bool}
+
+law flow_rank_progresses:
+  for f: M.QFlow
+  for p: M.QPhase
+  {M.flow_step_progresses(f, p) == True{} : Bool}
+
+law flow_next_stays_reachable:
+  for f: M.QFlow
+  for p: M.QPhase
+  {M.flow_stays_reachable(f, p) == True{} : Bool}
+
+law four_slot_allocation_safe:
+  for al: M.GAl
+  {M.gall_states_ok(al) == True{} : Bool}

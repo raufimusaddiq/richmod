@@ -988,3 +988,342 @@ def reachable(f: QFlow, +p: QPhase) -> Bool:
 
 def reachable_step(+f: QFlow, +p: QPhase) -> Bool:
   implies(reachable(f, p), step_defined(f, p))
+
+def phase_rank_q(p: QPhase) -> Nat:
+  match p:
+    case PhDetail{}:
+      0n
+    case PhAmount{}:
+      0n
+    case PhDate{}:
+      1n
+    case PhCycAcct{}:
+      1n
+    case PhMerchant{}:
+      2n
+    case PhBankAcct{}:
+      2n
+    case PhConfirm{}:
+      2n
+    case PhCycAmt{}:
+      2n
+    case PhCategory{}:
+      3n
+    case PhDone{}:
+      4n
+    case PhQueued{}:
+      4n
+
+def flow_next(f: QFlow, +p: QPhase) -> QPhase:
+  match f:
+    case FlowPayslip{}:
+      match p:
+        case PhDetail{}:
+          PhDate{}
+        case PhDate{}:
+          PhDone{}
+        case _:
+          p
+    case FlowBank{}:
+      match p:
+        case PhAmount{}:
+          PhDate{}
+        case PhDate{}:
+          PhBankAcct{}
+        case PhBankAcct{}:
+          PhQueued{}
+        case PhConfirm{}:
+          PhQueued{}
+        case _:
+          p
+    case FlowScreenshot{}:
+      match p:
+        case PhAmount{}:
+          PhConfirm{}
+        case PhConfirm{}:
+          PhDone{}
+        case _:
+          p
+    case FlowFacts{}:
+      match p:
+        case PhDate{}:
+          PhMerchant{}
+        case PhMerchant{}:
+          PhCategory{}
+        case PhCategory{}:
+          PhDone{}
+        case _:
+          p
+    case FlowCycle{}:
+      match p:
+        case PhDetail{}:
+          PhCycAcct{}
+        case PhCycAcct{}:
+          PhCycAmt{}
+        case PhCycAmt{}:
+          PhDone{}
+        case _:
+          p
+    case FlowEvidence{}:
+      match p:
+        case PhDetail{}:
+          PhConfirm{}
+        case PhConfirm{}:
+          PhDone{}
+        case _:
+          p
+
+def reach0(+f: QFlow, +p: QPhase) -> Bool:
+  terminal_phase(p)
+
+def reach1(+f: QFlow, +p: QPhase) -> Bool:
+  match p:
+    case PhDone{}:
+      True{}
+    case PhQueued{}:
+      True{}
+    case _:
+      reach0(f, flow_next(f, p))
+
+def reach2(+f: QFlow, +p: QPhase) -> Bool:
+  match p:
+    case PhDone{}:
+      True{}
+    case PhQueued{}:
+      True{}
+    case _:
+      reach1(f, flow_next(f, p))
+
+def reach3(+f: QFlow, +p: QPhase) -> Bool:
+  match p:
+    case PhDone{}:
+      True{}
+    case PhQueued{}:
+      True{}
+    case _:
+      reach2(f, flow_next(f, p))
+
+def reach4(+f: QFlow, +p: QPhase) -> Bool:
+  match p:
+    case PhDone{}:
+      True{}
+    case PhQueued{}:
+      True{}
+    case _:
+      reach3(f, flow_next(f, p))
+
+def every_state_reaches_terminal(+f: QFlow, +p: QPhase) -> Bool:
+  implies(reachable(f, p), reach4(f, p))
+
+def flow_step_progresses(+f: QFlow, +p: QPhase) -> Bool:
+  implies(reachable(f, p), Bool.or(terminal_phase(p), Nat.is_lt(phase_rank_q(p), phase_rank_q(flow_next(f, p)))))
+
+def flow_stays_reachable(+f: QFlow, +p: QPhase) -> Bool:
+  implies(reachable(f, p), reachable(f, flow_next(f, p)))
+
+type GRes is Data:
+  GRes1{}
+  GRes2{}
+  GRes3{}
+  GRes4{}
+
+type GHeld is Data:
+  GHeld0{}
+  GHeld1{}
+  GHeld2{}
+  GHeld3{}
+  GHeld4{}
+
+type GPhase is Data:
+  GOpen{}
+  GClosed{}
+
+type GAl is Data:
+  GAl{r: GRes, n: GHeld, ph: GPhase}
+
+type GEv is Data:
+  GTake{}
+  GFill{}
+
+def gres_nat(r: GRes) -> Nat:
+  match r:
+    case GRes1{}:
+      1n
+    case GRes2{}:
+      2n
+    case GRes3{}:
+      3n
+    case GRes4{}:
+      4n
+
+def gheld_nat(n: GHeld) -> Nat:
+  match n:
+    case GHeld0{}:
+      0n
+    case GHeld1{}:
+      1n
+    case GHeld2{}:
+      2n
+    case GHeld3{}:
+      3n
+    case GHeld4{}:
+      4n
+
+def gheld_add1(n: GHeld) -> GHeld:
+  match n:
+    case GHeld0{}:
+      GHeld1{}
+    case GHeld1{}:
+      GHeld2{}
+    case GHeld2{}:
+      GHeld3{}
+    case GHeld3{}:
+      GHeld4{}
+    case GHeld4{}:
+      GHeld4{}
+
+def gtotal(+al: GAl) -> Nat:
+  match al:
+    case GAl{r, n, ph}:
+      gheld_nat(n)
+
+def grem(+al: GAl) -> Nat:
+  match al:
+    case GAl{r, n, ph}:
+      Nat.sub(gres_nat(r), gheld_nat(n))
+
+def gis_open(+al: GAl) -> Bool:
+  match al:
+    case GAl{r, n, ph}:
+      match ph:
+        case GOpen{}:
+          True{}
+        case GClosed{}:
+          False{}
+
+def gtake_ok(+al: GAl) -> Bool:
+  match al:
+    case GAl{r, n, ph}:
+      match ph:
+        case GOpen{}:
+          Nat.is_lt(gheld_nat(n), gres_nat(r))
+        case GClosed{}:
+          False{}
+
+def gfill_ok(+al: GAl) -> Bool:
+  match al:
+    case GAl{r, n, ph}:
+      match ph:
+        case GOpen{}:
+          Nat.is_eq(Nat.sub(gres_nat(r), gheld_nat(n)), 1n)
+        case GClosed{}:
+          False{}
+
+def gtake_phase(eq: Bool, r: GRes, n: GHeld, ph: GPhase) -> GAl:
+  match eq:
+    case True{}:
+      GAl{r, n, GClosed{}}
+    case False{}:
+      GAl{r, n, GOpen{}}
+
+def gtake_if(ok: Bool, al: GAl) -> GAl:
+  match ok:
+    case False{}:
+      al
+    case True{}:
+      match al:
+        case GAl{+r, +n, +ph}:
+          gtake_phase(Nat.is_eq(gheld_nat(gheld_add1(n)), gres_nat(r)), r, gheld_add1(n), ph)
+
+def gtake(+al: GAl) -> GAl:
+  gtake_if(gtake_ok(al), al)
+
+def gfill_if(ok: Bool, al: GAl) -> GAl:
+  match ok:
+    case False{}:
+      al
+    case True{}:
+      match al:
+        case GAl{r, n, ph}:
+          GAl{r, gheld_add1(n), GClosed{}}
+
+def gfill(+al: GAl) -> GAl:
+  gfill_if(gfill_ok(al), al)
+
+def gstep(+al: GAl, +e: GEv) -> GAl:
+  match e:
+    case GTake{}:
+      gtake(al)
+    case GFill{}:
+      gfill(al)
+
+def gclosed_exact(+al: GAl) -> Bool:
+  match al:
+    case GAl{r, n, ph}:
+      match ph:
+        case GClosed{}:
+          Nat.is_eq(gheld_nat(n), gres_nat(r))
+        case GOpen{}:
+          True{}
+
+def gwithin(+al: GAl) -> Bool:
+  match al:
+    case GAl{r, n, ph}:
+      Nat.is_le(gheld_nat(n), gres_nat(r))
+
+def gprogress(+al: GAl) -> Bool:
+  match al:
+    case GAl{r, n, ph}:
+      match ph:
+        case GClosed{}:
+          True{}
+        case GOpen{}:
+          Nat.is_lt(gheld_nat(n), gres_nat(r))
+
+def ginv(+al: GAl) -> Bool:
+  Bool.and(gwithin(al), Bool.and(gclosed_exact(al), gprogress(al)))
+
+def gtake_keeps_inv(+al: GAl) -> Bool:
+  implies(ginv(al), ginv(gstep(al, GTake{})))
+
+def gfill_keeps_inv(+al: GAl) -> Bool:
+  implies(ginv(al), ginv(gstep(al, GFill{})))
+
+def gtake_positive(+al: GAl) -> Bool:
+  implies(Bool.and(ginv(al), gtake_ok(al)), Nat.is_lt(gtotal(al), gtotal(gstep(al, GTake{}))))
+
+def gfill_exact(+al: GAl) -> Bool:
+  implies(Bool.and(ginv(al), gfill_ok(al)), gclosed_exact(gstep(al, GFill{})))
+
+def glive_progress(+al: GAl) -> Bool:
+  implies(ginv(al), Bool.or(Bool.not(gis_open(al)), Bool.or(gtake_ok(al), gfill_ok(al))))
+
+def gclosed_absorbs(+al: GAl) -> Bool:
+  match al:
+    case GAl{r, n, ph}:
+      match ph:
+        case GClosed{}:
+          Bool.and(Nat.is_eq(gtotal(gstep(al, GTake{})), gtotal(al)), Nat.is_eq(gtotal(gstep(al, GFill{})), gtotal(al)))
+        case GOpen{}:
+          True{}
+
+def gs0(+al: GAl) -> GAl:
+  al
+
+def gs1(+al: GAl) -> GAl:
+  gstep(gs0(al), GTake{})
+
+def gs2(+al: GAl) -> GAl:
+  gstep(gs1(al), GTake{})
+
+def gs3(+al: GAl) -> GAl:
+  gstep(gs2(al), GTake{})
+
+def gs4(+al: GAl) -> GAl:
+  gstep(gs3(al), GTake{})
+
+def gsettles(+al: GAl) -> Bool:
+  implies(ginv(al), gclosed_exact(gs4(al)))
+
+def gall_states_ok(+al: GAl) -> Bool:
+  Bool.and(gtake_keeps_inv(al), Bool.and(gfill_keeps_inv(al), Bool.and(gtake_positive(al), Bool.and(gfill_exact(al), Bool.and(glive_progress(al), Bool.and(gclosed_absorbs(al), gsettles(al)))))))

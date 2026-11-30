@@ -282,4 +282,64 @@ def L.ub_run_creates_no_transaction(es):
   ub_keep(es, M.fresh_ub(), {==})
 `);
 
+out.push("def L.every_reachable_flow_ends(f, p):");
+emit(1, "match f:");
+for (const flow of flows) {
+  emit(2, `case ${flow}:`);
+  emit(3, "match p:");
+  for (const phase of phases) {
+    emit(4, `case ${phase}:`);
+    emit(5, "{==}");
+  }
+}
+out.push("");
+
+out.push("def L.flow_rank_progresses(f, p):");
+emit(1, "match f:");
+for (const flow of flows) {
+  emit(2, `case ${flow}:`);
+  emit(3, "match p:");
+  for (const phase of phases) {
+    emit(4, `case ${phase}:`);
+    emit(5, "{==}");
+  }
+}
+out.push("");
+
+out.push("def L.flow_next_stays_reachable(f, p):");
+emit(1, "match f:");
+for (const flow of flows) {
+  emit(2, `case ${flow}:`);
+  emit(3, "match p:");
+  for (const phase of phases) {
+    emit(4, `case ${phase}:`);
+    emit(5, "{==}");
+  }
+}
+out.push("");
+
+out.push("def L.four_slot_allocation_safe(al):");
+{
+  const gr = ["M.GRes1{}", "M.GRes2{}", "M.GRes3{}", "M.GRes4{}"];
+  const gn = ["M.GHeld0{}", "M.GHeld1{}", "M.GHeld2{}", "M.GHeld3{}", "M.GHeld4{}"];
+  const gp = ["M.GOpen{}", "M.GClosed{}"];
+  const levels = [["r", gr], ["n", gn], ["ph", gp]];
+  const tree = (depth, level) => {
+    if (level === levels.length) {
+      emit(depth, "{==}");
+      return;
+    }
+    const [name, values] = levels[level];
+    emit(depth, `match ${name}:`);
+    for (const value of values) {
+      emit(depth + 1, `case ${value}:`);
+      tree(depth + 2, level + 1);
+    }
+  };
+  emit(1, "match al:");
+  emit(2, "case M.GAl{r, n, ph}:");
+  tree(3, 0);
+}
+out.push("");
+
 writeFileSync(join(here, "PROOF.bend"), out.join("\n"));
