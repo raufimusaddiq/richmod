@@ -422,6 +422,55 @@ func TestTypedAnswersBindToCardsOnlyByDeterministicRules(t *testing.T) {
 	}
 }
 
+func TestCardChoiceClaimIsAtomicWithItsApply(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newAgentIntegrationFixture(t, "loop-card-claim")
+	seedCategory(t, ctx, f, "makan", "Makan")
+	first, firstTx := createAgentTransactionReview(t, ctx, f, "36500", 601)
+	second, _ := createAgentTransactionReview(t, ctx, f, "70000", 602)
+	requireCategoryStep(t, ctx, f, first)
+	requireCategoryStep(t, ctx, f, second)
+	_, err := runEvidenceTurn(t, ctx, f, NewProcessor(f.pool, &capturingGateway{}), "makan", 0)
+	mustAgentTest(t, err)
+	var choice, token string
+	mustAgentTest(t, f.pool.QueryRow(ctx, `SELECT c.id::text,o.token::text FROM telegram_pending_card_choice_option o JOIN telegram_pending_card_choice c ON c.id=o.choice_id WHERE c.household_id=$1 AND o.review_request_id=$2`, f.householdID, first).Scan(&choice, &token))
+	tap := f.update
+	tap.Message.MessageID = 9999
+	p := NewProcessor(f.pool, nil)
+	p.cardChoiceFault = func() error { return errors.New("injected fault") }
+	if _, err := p.processCardChoiceCallback(ctx, f.sourceID, f.householdID, tap, callbackPendingCardPrefix+token); err == nil {
+		t.Fatal("injected fault was not returned")
+	}
+	if got := countRows(t, ctx, f, `SELECT count(*) FROM telegram_pending_card_choice WHERE id=$1 AND status='PENDING'`, choice); got != 1 {
+		t.Fatalf("after injected fault the choice is not PENDING")
+	}
+	var status, slug string
+	mustAgentTest(t, f.pool.QueryRow(ctx, `SELECT t.status,COALESCE(c.slug,'') FROM transaction t LEFT JOIN category c ON c.id=t.category_id WHERE t.id=$1`, firstTx).Scan(&status, &slug))
+	if status != "NEEDS_REVIEW" || slug != "" {
+		t.Fatalf("fault applied the choice: status=%s category=%s", status, slug)
+	}
+	p.cardChoiceFault = nil
+	mustAgentTest(t, func() error {
+		_, err := p.processCardChoiceCallback(ctx, f.sourceID, f.householdID, tap, callbackPendingCardPrefix+token)
+		return err
+	}())
+	if got := countRows(t, ctx, f, `SELECT count(*) FROM telegram_pending_card_choice WHERE id=$1 AND status='RESOLVED'`, choice); got != 1 {
+		t.Fatalf("retry did not resolve the choice")
+	}
+	mustAgentTest(t, f.pool.QueryRow(ctx, `SELECT t.status,COALESCE(c.slug,'') FROM transaction t LEFT JOIN category c ON c.id=t.category_id WHERE t.id=$1`, firstTx).Scan(&status, &slug))
+	if status != "CONFIRMED" || slug != "makan" {
+		t.Fatalf("retry did not apply: status=%s category=%s", status, slug)
+	}
+	mustAgentTest(t, func() error {
+		_, err := p.processCardChoiceCallback(ctx, f.sourceID, f.householdID, tap, callbackPendingCardPrefix+token)
+		return err
+	}())
+	if got := countRows(t, ctx, f, `SELECT count(*) FROM telegram_pending_card_choice WHERE id=$1 AND status='RESOLVED'`, choice); got != 1 {
+		t.Fatalf("second tap reopened the choice")
+	}
+}
+
 func TestRetryOfACommittedTurnReSendsTheLostAnswerOnce(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
