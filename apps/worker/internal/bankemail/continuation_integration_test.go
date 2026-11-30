@@ -136,7 +136,7 @@ func (w *bankWalk) must(err error) {
 func (w *bankWalk) deliver() {
 	w.t.Helper()
 	for {
-		rows, err := w.pool.Query(w.ctx, `SELECT id::text,type,payload_json FROM job WHERE type IN ('SEND_TELEGRAM_MESSAGE','EDIT_TELEGRAM_MESSAGE') AND status='PENDING' AND (payload_json->>'chat_id')::bigint=ANY($1) ORDER BY created_at,id`, w.chats)
+		rows, err := w.pool.Query(w.ctx, `SELECT id::text,type,payload_json FROM job WHERE type IN ('SEND_TELEGRAM_MESSAGE','EDIT_TELEGRAM_MESSAGE') AND status='PENDING' AND payload_json->>'refresh_position' IS DISTINCT FROM 'true' AND (payload_json->>'chat_id')::bigint=ANY($1) ORDER BY created_at,id`, w.chats)
 		w.must(err)
 		type queued struct {
 			id, kind string

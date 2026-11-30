@@ -195,6 +195,9 @@ func moveCardsToRequest(ctx context.Context, tx pgx.Tx, oldRequestID, requestID 
 		if _, err := tx.Exec(ctx, `UPDATE review_request_message SET review_request_id=$3,recipient_id=$4,delivered_text=$5,superseded_at=NULL WHERE telegram_chat_id=$1 AND telegram_message_id=$2`, copy.ChatID, copy.MessageID, requestID, recipientID, text); err != nil {
 			return err
 		}
+		if _, err := tx.Exec(ctx, `SELECT demote_other_live_review_cards($1::bigint,$2::uuid)`, copy.ChatID, recipientID); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, `UPDATE job SET status='SUCCEEDED',finished_at=now(),updated_at=now(),payload_json=payload_json||'{"superseded_by":"card_continuation"}'::jsonb WHERE type='RETIRE_TELEGRAM_REVIEW_CARD' AND status='PENDING' AND payload_json->>'review_request_id'=$1 AND (payload_json->>'chat_id')::bigint=$2 AND (payload_json->>'message_id')::bigint=$3`, oldRequestID, copy.ChatID, copy.MessageID); err != nil {
 			return err
 		}

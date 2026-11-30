@@ -79,6 +79,8 @@ func (p *Processor) ProcessAgent(ctx context.Context, sourceEventID string) erro
 	}
 	update = resolved.Update
 	switch resolved.Kind {
+	case interactionWaitingCard:
+		return p.finishWithoutTransaction(ctx, sourceEventID, "PROCESSED", update, waitingCardReply)
 	case interactionClosedCard:
 		p.recordInteraction(ctx, householdID, sourceEventID, resolved.Card.ReviewItemID, interactionClosedReply, "")
 		return p.finishWithoutTransaction(ctx, sourceEventID, "PROCESSED", update, closedCardReply)
