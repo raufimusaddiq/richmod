@@ -26,6 +26,8 @@ const events = [
   "WorkerSucceed",
   "JobFinalFail",
   "JobReclaimFail",
+  "JobVanished",
+  "PreviewSweep",
 ];
 
 function leaf(d) {
@@ -117,6 +119,12 @@ for (const name of [
   "failed_preview_ignores_reclaim_fail",
   "failed_preview_ignores_config_edit",
   "failed_preview_ignores_activation",
+  "failed_preview_ignores_vanish",
+  "failed_preview_ignores_sweep",
+  "sweep_leaves_a_live_job_alone",
+  "sweep_keeps_a_terminal_preview",
+  "sweep_fails_only_open_previews_without_a_live_job",
+  "sweep_settles_an_orphan_when_it_runs",
 ]) {
   out.push(`def L.${name}(w):`);
   out.push("  match w:");
@@ -140,9 +148,14 @@ def L.reachable_invariant(es):
 `);
 
 for (const name of [
-  "final_fail_then_success_revives",
+  "final_fail_then_success_never_revives",
+  "reclaim_fail_then_late_success_never_revives",
+  "unguarded_success_would_revive_a_final_failure",
+  "unguarded_success_would_revive_a_reclaim_failure",
   "reclaim_fail_leaves_the_run_live",
-  "reclaim_fail_then_late_success_revives",
+  "swept_failed_preview_ignores_a_late_success",
+  "vanish_leaves_an_open_preview_orphaned",
+  "sweep_settles_an_orphaned_preview",
   "activation_needs_a_succeeded_preview_at_current_config",
   "activation_after_success_is_active",
   "config_edit_blocks_activation",

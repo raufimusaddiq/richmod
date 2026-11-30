@@ -30,6 +30,8 @@ type FEvent is Data:
   WorkerSucceed{}
   JobFinalFail{}
   JobReclaimFail{}
+  JobVanished{}
+  PreviewSweep{}
 
 def and3(a: Bool, b: Bool, c: Bool) -> Bool:
   Bool.and(a, Bool.and(b, c))
@@ -86,8 +88,21 @@ def job_is_none(j: Job) -> Bool:
     case _:
       False{}
 
+def job_is_live(j: Job) -> Bool:
+  match j:
+    case JobLive{}:
+      True{}
+    case _:
+      False{}
+
 def open_for_start(+p: Prev) -> Bool:
   Bool.or(prev_is_pending(p), prev_is_processing(p))
+
+def prev_is_open(+p: Prev) -> Bool:
+  Bool.or(prev_is_pending(p), prev_is_processing(p))
+
+def prev_is_terminal(+p: Prev) -> Bool:
+  Bool.or(prev_is_succeeded(p), prev_is_failed(p))
 
 def apply_edit(w: World) -> World:
   match w:
@@ -130,6 +145,17 @@ def apply_start(w: World) -> World:
 def apply_succeed(w: World) -> World:
   match w:
     case World{src, prev, cfg, job}:
+      match prev:
+        case PrevPending{}:
+          World{src, PrevSucceeded{}, cfg, JobNone{}}
+        case PrevProcessing{}:
+          World{src, PrevSucceeded{}, cfg, JobNone{}}
+        case _:
+          w
+
+def apply_unguarded_succeed(w: World) -> World:
+  match w:
+    case World{src, prev, cfg, job}:
       World{src, PrevSucceeded{}, cfg, JobNone{}}
 
 def apply_final_fail(w: World) -> World:
@@ -154,6 +180,34 @@ def apply_reclaim_fail(w: World) -> World:
         case _:
           w
 
+def apply_vanish(w: World) -> World:
+  match w:
+    case World{src, prev, cfg, job}:
+      match job:
+        case JobLive{}:
+          World{src, prev, cfg, JobNone{}}
+        case _:
+          w
+
+def apply_sweep(w: World) -> World:
+  match w:
+    case World{src, prev, cfg, job}:
+      match prev:
+        case PrevPending{}:
+          match job:
+            case JobNone{}:
+              World{src, PrevFailed{}, cfg, job}
+            case JobLive{}:
+              w
+        case PrevProcessing{}:
+          match job:
+            case JobNone{}:
+              World{src, PrevFailed{}, cfg, job}
+            case JobLive{}:
+              w
+        case _:
+          w
+
 def step(w: World, e: FEvent) -> World:
   match e:
     case SourceConfigEdit{}:
@@ -170,6 +224,10 @@ def step(w: World, e: FEvent) -> World:
       apply_final_fail(w)
     case JobReclaimFail{}:
       apply_reclaim_fail(w)
+    case JobVanished{}:
+      apply_vanish(w)
+    case PreviewSweep{}:
+      apply_sweep(w)
 
 def run(es: List<&2, FEvent>, +w: World) -> World:
   match es:
@@ -201,14 +259,17 @@ def world_job(w: World) -> Job:
     case World{src, prev, cfg, job}:
       job
 
+def orphan_without_a_live_job(+w: World) -> Bool:
+  Bool.and(prev_is_open(world_prev(w)), job_is_none(world_job(w)))
+
+def sweep_settles_orphans(+w: World) -> Bool:
+  Bool.not(orphan_without_a_live_job(step(w, PreviewSweep{})))
+
 def active_implies_match(+w: World) -> Bool:
   implies(src_is_active(world_src(w)), cfg_is_match(world_cfg(w)))
 
-def processing_implies_live(+w: World) -> Bool:
-  implies(prev_is_processing(world_prev(w)), Bool.not(job_is_none(world_job(w))))
-
 def inv(+w: World) -> Bool:
-  Bool.and(active_implies_match(w), processing_implies_live(w))
+  active_implies_match(w)
 
 def src_eq(a: Src, b: Src) -> Bool:
   match a b:

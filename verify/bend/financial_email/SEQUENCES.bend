@@ -119,6 +119,66 @@ def p11_w3() -> M.World:
 def p11() -> String:
   "P|-|S,F,R|" ++ F.show_world(M.fresh_world()) ++ "|" ++ F.show_world(p11_w1()) ++ "|" ++ F.show_world(p11_w2()) ++ "|" ++ F.show_world(p11_w3()) ++ "\n"
 
+def p12_w1() -> M.World:
+  M.step(M.fresh_world(), M.PreviewSweep{})
+
+def p12() -> String:
+  "P|-|K|" ++ F.show_world(M.fresh_world()) ++ "|" ++ F.show_world(p12_w1()) ++ "\n"
+
+def p13_w1() -> M.World:
+  M.step(M.fresh_world(), M.JobVanished{})
+
+def p13() -> String:
+  "P|-|V|" ++ F.show_world(M.fresh_world()) ++ "|" ++ F.show_world(p13_w1()) ++ "\n"
+
+def p14_w1() -> M.World:
+  M.step(M.fresh_world(), M.JobVanished{})
+
+def p14_w2() -> M.World:
+  M.step(p14_w1(), M.PreviewSweep{})
+
+def p14() -> String:
+  "P|-|V,K|" ++ F.show_world(M.fresh_world()) ++ "|" ++ F.show_world(p14_w1()) ++ "|" ++ F.show_world(p14_w2()) ++ "\n"
+
+def p15_w1() -> M.World:
+  M.step(M.fresh_world(), M.PreviewSweep{})
+
+def p15_w2() -> M.World:
+  M.step(p15_w1(), M.JobFinalFail{})
+
+def p15() -> String:
+  "P|-|K,F|" ++ F.show_world(M.fresh_world()) ++ "|" ++ F.show_world(p15_w1()) ++ "|" ++ F.show_world(p15_w2()) ++ "\n"
+
+def p16_w1() -> M.World:
+  M.step(M.fresh_world(), M.WorkerStart{})
+
+def p16_w2() -> M.World:
+  M.step(p16_w1(), M.PreviewSweep{})
+
+def p16() -> String:
+  "P|-|S,K|" ++ F.show_world(M.fresh_world()) ++ "|" ++ F.show_world(p16_w1()) ++ "|" ++ F.show_world(p16_w2()) ++ "\n"
+
+def p17_w1() -> M.World:
+  M.step(M.fresh_world(), M.WorkerStart{})
+
+def p17_w2() -> M.World:
+  M.step(p17_w1(), M.JobVanished{})
+
+def p17() -> String:
+  "P|-|S,V|" ++ F.show_world(M.fresh_world()) ++ "|" ++ F.show_world(p17_w1()) ++ "|" ++ F.show_world(p17_w2()) ++ "\n"
+
+def p18_w1() -> M.World:
+  M.step(M.fresh_world(), M.WorkerStart{})
+
+def p18_w2() -> M.World:
+  M.step(p18_w1(), M.JobVanished{})
+
+def p18_w3() -> M.World:
+  M.step(p18_w2(), M.PreviewSweep{})
+
+def p18() -> String:
+  "P|-|S,V,K|" ++ F.show_world(M.fresh_world()) ++ "|" ++ F.show_world(p18_w1()) ++ "|" ++ F.show_world(p18_w2()) ++ "|" ++ F.show_world(p18_w3()) ++ "\n"
+
 def f0_w1() -> M.World:
   M.step(M.fresh_world(), M.SourceActivate{})
 
@@ -250,4 +310,4 @@ def t7() -> String:
 
 def main() -> IO(Unit):
   do IO<Unit>:
-    IO.print(p0() ++ p1() ++ p2() ++ p3() ++ p4() ++ p5() ++ p6() ++ p7() ++ p8() ++ p9() ++ p10() ++ p11() ++ f0() ++ f1() ++ f2() ++ f3() ++ f4() ++ f5() ++ f6() ++ t0() ++ t1() ++ t2() ++ t3() ++ t4() ++ t5() ++ t6() ++ t7())
+    IO.print(p0() ++ p1() ++ p2() ++ p3() ++ p4() ++ p5() ++ p6() ++ p7() ++ p8() ++ p9() ++ p10() ++ p11() ++ p12() ++ p13() ++ p14() ++ p15() ++ p16() ++ p17() ++ p18() ++ f0() ++ f1() ++ f2() ++ f3() ++ f4() ++ f5() ++ f6() ++ t0() ++ t1() ++ t2() ++ t3() ++ t4() ++ t5() ++ t6() ++ t7())

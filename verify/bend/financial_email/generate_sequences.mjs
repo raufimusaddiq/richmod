@@ -17,6 +17,13 @@ const preview = [
   ["S,F,F"],
   ["S,R,S"],
   ["S,F,R"],
+  ["K"],
+  ["V"],
+  ["V,K"],
+  ["K,F"],
+  ["S,K"],
+  ["S,V"],
+  ["S,V,K"],
 ];
 
 const freshSource = ["A", "E", "D", "DA", "AA", "EE", "DE"];
@@ -30,6 +37,8 @@ const event = {
   W: "M.WorkerSucceed{}",
   F: "M.JobFinalFail{}",
   R: "M.JobReclaimFail{}",
+  V: "M.JobVanished{}",
+  K: "M.PreviewSweep{}",
 };
 
 const world = (src, prev, cfg, job) => `M.World{M.${src}{}, M.${prev}{}, M.${cfg}{}, M.${job}{}}`;

@@ -10,6 +10,13 @@ P|-|S,W,R|DRAFT/PENDING/match/none|DRAFT/PROCESSING/match/live|DRAFT/SUCCEEDED/m
 P|-|S,F,F|DRAFT/PENDING/match/none|DRAFT/PROCESSING/match/live|DRAFT/FAILED/match/none|DRAFT/FAILED/match/none
 P|-|S,R,S|DRAFT/PENDING/match/none|DRAFT/PROCESSING/match/live|DRAFT/FAILED/match/live|DRAFT/FAILED/match/live
 P|-|S,F,R|DRAFT/PENDING/match/none|DRAFT/PROCESSING/match/live|DRAFT/FAILED/match/none|DRAFT/FAILED/match/none
+P|-|K|DRAFT/PENDING/match/none|DRAFT/FAILED/match/none
+P|-|V|DRAFT/PENDING/match/none|DRAFT/PENDING/match/none
+P|-|V,K|DRAFT/PENDING/match/none|DRAFT/PENDING/match/none|DRAFT/FAILED/match/none
+P|-|K,F|DRAFT/PENDING/match/none|DRAFT/FAILED/match/none|DRAFT/FAILED/match/none
+P|-|S,K|DRAFT/PENDING/match/none|DRAFT/PROCESSING/match/live|DRAFT/PROCESSING/match/live
+P|-|S,V|DRAFT/PENDING/match/none|DRAFT/PROCESSING/match/live|DRAFT/PROCESSING/match/none
+P|-|S,V,K|DRAFT/PENDING/match/none|DRAFT/PROCESSING/match/live|DRAFT/PROCESSING/match/none|DRAFT/FAILED/match/none
 S|fresh|A|DRAFT/PENDING/match/none|DRAFT/PENDING/match/none
 S|fresh|E|DRAFT/PENDING/match/none|DRAFT/PENDING/stale/none
 S|fresh|D|DRAFT/PENDING/match/none|DISABLED/PENDING/match/none
@@ -25,3 +32,4 @@ S|tested|EA|DRAFT/SUCCEEDED/match/none|DRAFT/SUCCEEDED/stale/none|DRAFT/SUCCEEDE
 S|tested|AE|DRAFT/SUCCEEDED/match/none|ACTIVE/SUCCEEDED/match/none|ACTIVE/SUCCEEDED/match/none
 S|tested|DEA|DRAFT/SUCCEEDED/match/none|DISABLED/SUCCEEDED/match/none|DRAFT/SUCCEEDED/stale/none|DRAFT/SUCCEEDED/stale/none
 S|tested|AADA|DRAFT/SUCCEEDED/match/none|ACTIVE/SUCCEEDED/match/none|ACTIVE/SUCCEEDED/match/none|DISABLED/SUCCEEDED/match/none|ACTIVE/SUCCEEDED/match/none
+

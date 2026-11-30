@@ -83,8 +83,21 @@ func (f *previewFixture) status() string {
 	return status
 }
 
+func (f *previewFixture) ensureJob() {
+	f.t.Helper()
+	_, err := f.pool.Exec(f.ctx, `INSERT INTO job(type,payload_json,status) SELECT 'PROCESS_FINANCIAL_EMAIL_PREVIEW',jsonb_build_object('preview_id',$1::uuid),'PENDING' WHERE NOT EXISTS (SELECT 1 FROM job WHERE type='PROCESS_FINANCIAL_EMAIL_PREVIEW' AND (payload_json->>'preview_id')::uuid=$1::uuid)`, f.preview)
+	f.must(err)
+}
+
+func (f *previewFixture) setJobs(status string) {
+	f.t.Helper()
+	_, err := f.pool.Exec(f.ctx, `UPDATE job SET status=$2 WHERE type='PROCESS_FINANCIAL_EMAIL_PREVIEW' AND (payload_json->>'preview_id')::uuid=$1::uuid`, f.preview, status)
+	f.must(err)
+}
+
 func (f *previewFixture) start(fail bool) {
 	f.t.Helper()
+	f.ensureJob()
 	p := NewProcessor(f.pool, &previewGateway{raw: previewNoopOutput, fail: fail})
 	err := p.ProcessPreview(f.ctx, PreviewPayload{PreviewID: f.preview})
 	if fail && err == nil {
@@ -112,8 +125,20 @@ func (f *previewFixture) apply(event string) {
 		f.start(true)
 	case "W":
 		f.start(false)
-	case "F", "R":
+		f.setJobs("SUCCEEDED")
+	case "F":
+		f.setJobs("FAILED")
 		f.terminalFailure()
+	case "R":
+		f.terminalFailure()
+	case "V":
+		_, err := f.pool.Exec(f.ctx, `DELETE FROM job WHERE type='PROCESS_FINANCIAL_EMAIL_PREVIEW' AND (payload_json->>'preview_id')::uuid=$1::uuid`, f.preview)
+		f.must(err)
+	case "K":
+		_, err := f.pool.Exec(f.ctx, `UPDATE financial_email_preview SET created_at=now()-interval '16 minutes' WHERE id=$1`, f.preview)
+		f.must(err)
+		_, err = SweepOrphanedPreviews(f.ctx, f.pool)
+		f.must(err)
 	default:
 		f.t.Fatalf("unknown event %q", event)
 	}
@@ -166,7 +191,7 @@ func bendName(codes string) string {
 	return codes
 }
 
-func TestStalePreviewRunRevivesATerminalFailure(t *testing.T) {
+func TestStalePreviewRunDoesNotReviveATerminalFailure(t *testing.T) {
 	f := newPreviewFixture(t)
 	var p *Processor
 	p = NewProcessor(f.pool, &previewGateway{raw: previewNoopOutput, once: true, hook: func(ctx context.Context) error {
@@ -183,7 +208,42 @@ func TestStalePreviewRunRevivesATerminalFailure(t *testing.T) {
 	if err := p.ProcessPreview(f.ctx, PreviewPayload{PreviewID: f.preview}); err != nil {
 		t.Fatal(err)
 	}
-	if got := f.status(); got != "SUCCEEDED" {
-		t.Fatalf("preview=%s after a terminally failed job; expected the observed revival", got)
+	if got := f.status(); got != "FAILED" {
+		t.Fatalf("preview=%s after a stale success run; a failed preview must never revive", got)
+	}
+}
+
+func TestSweepOrphanedPreviewsFailsOnlyPreviewsWithoutALiveJob(t *testing.T) {
+	f := newPreviewFixture(t)
+	insert := func(status string) string {
+		var id string
+		f.must(f.pool.QueryRow(f.ctx, `INSERT INTO financial_email_preview(household_id,financial_source_id,source_config_version,subject,body,status,created_at,created_by_user_id) SELECT $1,id,config_version,'subject','body',$2,now()-interval '16 minutes',$3 FROM financial_email_source WHERE id=$4 RETURNING id`, f.household, status, f.user, f.source).Scan(&id))
+		return id
+	}
+	orphan := insert("PENDING")
+	processing := insert("PROCESSING")
+	succeeded := insert("SUCCEEDED")
+	failed := insert("FAILED")
+	_, err := f.pool.Exec(f.ctx, `UPDATE financial_email_preview SET created_at=now()-interval '16 minutes' WHERE id=$1`, f.preview)
+	f.must(err)
+	f.ensureJob()
+	_, err = SweepOrphanedPreviews(f.ctx, f.pool)
+	f.must(err)
+	status := func(id string) string {
+		var got string
+		f.must(f.pool.QueryRow(f.ctx, `SELECT status FROM financial_email_preview WHERE id=$1`, id).Scan(&got))
+		return got
+	}
+	if got := status(f.preview); got != "PENDING" {
+		t.Fatalf("preview with a live job=%s, want PENDING", got)
+	}
+	f.setJobs("FAILED")
+	_, err = SweepOrphanedPreviews(f.ctx, f.pool)
+	f.must(err)
+	want := map[string]string{f.preview: "FAILED", orphan: "FAILED", processing: "FAILED", succeeded: "SUCCEEDED", failed: "FAILED"}
+	for id, expected := range want {
+		if got := status(id); got != expected {
+			t.Errorf("preview %s status=%s, want %s", id, got, expected)
+		}
 	}
 }
