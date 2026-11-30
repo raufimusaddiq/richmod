@@ -382,7 +382,7 @@ func (p *Processor) upsertAssetPurchaseTransferTx(ctx context.Context, tx pgx.Tx
 		if updated.RowsAffected() != 1 {
 			return "", false, "TRANSFER_RECONCILIATION_REQUIRED", nil
 		}
-		if _, err = tx.Exec(ctx, `UPDATE transaction_proposal SET proposed_type='TRANSFER',proposal_status='ACCEPTED',metadata_json=metadata_json||jsonb_build_object('purpose','ASSET_PURCHASE','agent_sprint',1),updated_at=now() WHERE id IN (SELECT NULLIF(metadata_json->>'proposal_id','')::uuid FROM transaction_evidence WHERE transaction_id=$1 AND metadata_json ? 'proposal_id')`, found.id); err != nil {
+		if _, err = tx.Exec(ctx, `UPDATE transaction_proposal SET proposed_type='TRANSFER',proposal_status='ACCEPTED',metadata_json=metadata_json||jsonb_build_object('purpose','ASSET_PURCHASE','agent_sprint',1),updated_at=now() WHERE id IN (SELECT NULLIF(metadata_json->>'proposal_id','')::uuid FROM transaction_evidence WHERE transaction_id=$1 AND metadata_json ? 'proposal_id' AND COALESCE(metadata_json->>'link_status','ACTIVE')='ACTIVE') AND proposal_status IN ('PENDING','NEEDS_REVIEW')`, found.id); err != nil {
 			return "", false, "", err
 		}
 	default:

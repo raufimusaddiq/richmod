@@ -53,11 +53,14 @@ func (p *Processor) Generate(ctx context.Context, v Payload) error {
 		return fmt.Errorf("invalid residual")
 	}
 	if n.Sign() <= 0 {
+		if _, err = tx.Exec(ctx, `UPDATE review_item SET status='RESOLVED',resolved_at=now(),resolution_action='NO_LONGER_APPLICABLE',resolution_values=jsonb_build_object('reason','CYCLE_BASIS_NOT_POSITIVE'),updated_at=now() WHERE household_id=$1 AND cycle_residual_case_id IN (SELECT id FROM cycle_residual_case WHERE household_id=$1 AND start_salary_event_id=$2 AND end_salary_event_id=$3) AND status IN ('PENDING_SEND','OPEN')`, v.HouseholdID, start, v.EndSalaryEventID); err != nil {
+			return err
+		}
 		return tx.Commit(ctx)
 	}
 	var caseID string
 	var created bool
-	if err = tx.QueryRow(ctx, `INSERT INTO cycle_residual_case(household_id,start_salary_event_id,end_salary_event_id,cycle_start,cycle_end,basis_income_idr,basis_expense_idr,basis_savings_idr,basis_residual_idr) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT(household_id,start_salary_event_id,end_salary_event_id) DO UPDATE SET basis_income_idr=excluded.basis_income_idr,basis_expense_idr=excluded.basis_expense_idr,basis_savings_idr=excluded.basis_savings_idr,basis_residual_idr=excluded.basis_residual_idr,updated_at=now() RETURNING id,xmax=0`, v.HouseholdID, start, v.EndSalaryEventID, cycleStart, cycleEnd, income, expense, savings, residual).Scan(&caseID, &created); err != nil {
+	if err = tx.QueryRow(ctx, `INSERT INTO cycle_residual_case(household_id,start_salary_event_id,end_salary_event_id,cycle_start,cycle_end,basis_income_idr,basis_expense_idr,basis_savings_idr,basis_residual_idr) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT(household_id,start_salary_event_id,end_salary_event_id) DO UPDATE SET cycle_start=excluded.cycle_start,cycle_end=excluded.cycle_end,basis_income_idr=excluded.basis_income_idr,basis_expense_idr=excluded.basis_expense_idr,basis_savings_idr=excluded.basis_savings_idr,basis_residual_idr=excluded.basis_residual_idr,updated_at=now() RETURNING id,xmax=0`, v.HouseholdID, start, v.EndSalaryEventID, cycleStart, cycleEnd, income, expense, savings, residual).Scan(&caseID, &created); err != nil {
 		return err
 	}
 	if created {
@@ -77,7 +80,10 @@ func (p *Processor) Generate(ctx context.Context, v Payload) error {
 	var reviewID string
 	err = tx.QueryRow(ctx, `INSERT INTO review_item(household_id,review_type,status,cycle_residual_case_id,decision) VALUES($1,'CYCLE_RESIDUAL_ALLOCATION','PENDING_SEND',$2,$3::jsonb) ON CONFLICT DO NOTHING RETURNING id`, v.HouseholdID, caseID, string(encoded)).Scan(&reviewID)
 	if err != nil {
-		if err == pgx.ErrNoRows {
+		if errors.Is(err, pgx.ErrNoRows) {
+			if _, err = tx.Exec(ctx, `UPDATE review_item SET decision=jsonb_set(COALESCE(decision,'{}'::jsonb),'{knownFacts,residual_idr}',to_jsonb($1::text),true),updated_at=now() WHERE household_id=$2 AND cycle_residual_case_id=$3 AND status IN ('PENDING_SEND','OPEN')`, residual, v.HouseholdID, caseID); err != nil {
+				return err
+			}
 			return tx.Commit(ctx)
 		}
 		return err

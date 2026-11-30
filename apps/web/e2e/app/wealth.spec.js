@@ -53,6 +53,26 @@ test("a failed save keeps the form and the old figures", { tag: "@desktop-only" 
   await expect(page.locator(".wealth-position-primary > strong")).toHaveText(/1\.000\.000/);
 });
 
+test("a failed reload keeps the loaded position on screen, shows the retry, and retry restores the page", { tag: "@desktop-only" }, async ({ page, api }) => {
+  wealthApi(api);
+  api.on("/api/v1/wealth/snapshots", () => ({}), { method: "POST" });
+  await page.goto("/wealth", { waitUntil: "networkidle" });
+  const position = page.locator(".wealth-position-primary > strong");
+  await expect(position).toHaveText(/1\.000\.000/);
+  let failing = true;
+  api.on("/api/v1/wealth/accounts", () => (failing ? reply({ error: "x" }, { status: 500 }) : undefined));
+  await page.getByRole("button", { name: "Perbarui nilai", exact: true }).click();
+  await page.getByRole("button", { name: "Simpan catatan lengkap", exact: true }).click();
+  const notice = page.getByRole("alert").filter({ hasText: "Data kekayaan belum dapat dimuat. Coba lagi." });
+  await expect(notice).toBeVisible();
+  await expect(position, "the loaded position stays").toHaveText(/1\.000\.000/);
+  await expect(page.getByRole("heading", { name: "Kekayaan belum diatur", exact: true })).toHaveCount(0);
+  failing = false;
+  await notice.getByRole("button", { name: "Coba lagi" }).click();
+  await expect(notice).toHaveCount(0);
+  await expect(position).toHaveText(/1\.000\.000/);
+});
+
 test("a snapshot link opens its drawer, and a correction is sent to that snapshot", async ({ page, api }) => {
   wealthApi(api);
   api.on("/api/v1/wealth/snapshots/wealth-1", () => ({}), { method: "PUT" });
