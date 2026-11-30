@@ -18,6 +18,8 @@ def show_w(w: M.W) -> String:
       "NONE"
     case M.WP{}:
       "PENDING"
+    case M.WC{}:
+      "ACCEPTED"
     case M.WA{}:
       "APPLIED"
     case M.WD{}:
@@ -27,8 +29,10 @@ def show_i(i: M.It) -> String:
   match i:
     case M.In{}:
       "NONE"
-    case M.Ir{}:
+    case M.If{}:
       "RESOLVE"
+    case M.Itx{}:
+      "TRANSFER"
     case M.Iw{}:
       "WEALTH"
 
@@ -73,10 +77,10 @@ def evs(+s: M.St) -> String:
   row(s, M.EvWorkerReview{}) ++ row(s, M.EvWorkerWealth{}) ++ row(s, M.EvTrxReview{}) ++ row(s, M.EvAutoApply{}) ++ row(s, M.EvWorkerIgnore{}) ++ row(s, M.EvResolveEntities{}) ++ row(s, M.EvReviewIgnore{}) ++ row(s, M.EvWealthApplyUI{}) ++ row(s, M.EvWealthResolve{}) ++ row(s, M.EvWealthDismiss{}) ++ row(s, M.EvTrxApply{}) ++ row(s, M.EvTrxIgnore{}) ++ row(s, M.EvReopenW{}) ++ row(s, M.EvReopenF{})
 
 def its(+x: M.X, +w: M.W) -> String:
-  evs(M.St{x, w, M.In{}}) ++ evs(M.St{x, w, M.Ir{}}) ++ evs(M.St{x, w, M.Iw{}})
+  evs(M.St{x, w, M.In{}}) ++ evs(M.St{x, w, M.If{}}) ++ evs(M.St{x, w, M.Itx{}}) ++ evs(M.St{x, w, M.Iw{}})
 
 def ws(+x: M.X) -> String:
-  its(x, M.WN{}) ++ its(x, M.WP{}) ++ its(x, M.WA{}) ++ its(x, M.WD{})
+  its(x, M.WN{}) ++ its(x, M.WP{}) ++ its(x, M.WC{}) ++ its(x, M.WA{}) ++ its(x, M.WD{})
 
 def main() -> IO(Unit):
   do IO<Unit>:

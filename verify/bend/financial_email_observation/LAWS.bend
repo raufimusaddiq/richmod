@@ -40,8 +40,8 @@ law dismissed_wealth_is_never_applied:
 
 law review_resolution_returns_pending:
   for +s: M.St
-  {Bool.or(Bool.not(M.inv(s)), Bool.or(Bool.not(M.x_same(M.x_of(s), M.XR{})), Bool.or(Bool.not(M.i_same(M.i_of(s), M.Ir{})), M.x_same(M.x_of(M.step(M.EvResolveEntities{}, s)), M.XP{})))) == True{} : Bool}
+  {Bool.or(Bool.not(M.inv(s)), Bool.or(Bool.not(M.x_same(M.x_of(s), M.XR{})), Bool.or(Bool.not(M.i_same(M.i_of(s), M.If{})), M.x_same(M.x_of(M.step(M.EvResolveEntities{}, s)), M.XP{})))) == True{} : Bool}
 
 law wealth_apply_needs_wealth_row:
   for +s: M.St
-  {Bool.or(Bool.not(M.inv(s)), Bool.or(M.st_same(M.step(M.EvWealthApplyUI{}, s), s), Bool.or(M.w_same(M.w_of(s), M.WP{}), M.w_same(M.w_of(s), M.WA{})))) == True{} : Bool}
+  {Bool.or(Bool.not(M.inv(s)), Bool.or(M.st_same(M.step(M.EvWealthApplyUI{}, s), s), Bool.or(M.w_same(M.w_of(s), M.WP{}), M.w_same(M.w_of(s), M.WC{})))) == True{} : Bool}

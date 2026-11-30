@@ -9,12 +9,14 @@ type X is Data:
 type W is Data:
   WN{}
   WP{}
+  WC{}
   WA{}
   WD{}
 
 type It is Data:
   In{}
-  Ir{}
+  If{}
+  Itx{}
   Iw{}
 
 type St is Data:
@@ -85,6 +87,8 @@ def w_same(a: W, b: W) -> Bool:
       True{}
     case WP{} WP{}:
       True{}
+    case WC{} WC{}:
+      True{}
     case WA{} WA{}:
       True{}
     case WD{} WD{}:
@@ -96,7 +100,9 @@ def i_same(a: It, b: It) -> Bool:
   match a b:
     case In{} In{}:
       True{}
-    case Ir{} Ir{}:
+    case If{} If{}:
+      True{}
+    case Itx{} Itx{}:
       True{}
     case Iw{} Iw{}:
       True{}
@@ -120,7 +126,7 @@ def terminal(x: X) -> Bool:
 def open_item(s: St) -> St:
   match s:
     case St{a, w, In{}}:
-      set_i(Ir{}, s)
+      set_i(If{}, s)
     case _:
       s
 
@@ -165,7 +171,7 @@ def step(e: Ev, s: St) -> St:
     case EvAutoApply{}:
       match s:
         case St{XP{}, w, i}:
-          set_w(WA{}, set_x(XA{}, s))
+          set_w(WC{}, set_x(XA{}, s))
         case _:
           s
     case EvWorkerIgnore{}:
@@ -176,13 +182,15 @@ def step(e: Ev, s: St) -> St:
           s
     case EvResolveEntities{}:
       match s:
-        case St{XR{}, w, Ir{}}:
+        case St{XR{}, w, If{}}:
           set_i(In{}, set_x(XP{}, s))
         case _:
           s
     case EvReviewIgnore{}:
       match s:
-        case St{XR{}, w, Ir{}}:
+        case St{XR{}, w, If{}}:
+          set_i(In{}, set_x(XI{}, s))
+        case St{XR{}, w, Itx{}}:
           set_i(In{}, set_x(XI{}, s))
         case _:
           s
@@ -190,16 +198,18 @@ def step(e: Ev, s: St) -> St:
       match s:
         case St{a, WP{}, i}:
           set_i(In{}, set_w(WA{}, set_x(XA{}, s)))
-        case St{a, WA{}, i}:
+        case St{a, WC{}, i}:
           set_i(In{}, set_w(WA{}, set_x(XA{}, s)))
         case _:
           s
     case EvWealthResolve{}:
       match s:
         case St{XP{}, WP{}, i}:
-          set_i(In{}, set_w(WA{}, set_x(XA{}, s)))
+          set_i(In{}, set_w(WC{}, set_x(XA{}, s)))
         case St{XR{}, WP{}, i}:
-          set_i(In{}, set_w(WA{}, set_x(XA{}, s)))
+          set_i(In{}, set_w(WC{}, set_x(XA{}, s)))
+        case St{a, WP{}, i}:
+          set_i(In{}, set_w(WC{}, s))
         case _:
           s
     case EvWealthDismiss{}:
@@ -210,19 +220,21 @@ def step(e: Ev, s: St) -> St:
           s
     case EvTrxApply{}:
       match s:
-        case St{XR{}, w, Ir{}}:
+        case St{a, w, Itx{}}:
           set_i(In{}, set_x(XA{}, s))
         case _:
           s
     case EvTrxIgnore{}:
       match s:
-        case St{XR{}, w, Ir{}}:
+        case St{XR{}, w, Itx{}}:
           set_i(In{}, set_x(XI{}, s))
+        case St{a, w, Itx{}}:
+          set_i(In{}, s)
         case _:
           s
     case EvReopenW{}:
       match s:
-        case St{a, WA{}, i}:
+        case St{a, WC{}, i}:
           set_i(Iw{}, set_w(WP{}, reopen_x(s)))
         case St{a, WD{}, i}:
           set_i(Iw{}, set_w(WP{}, reopen_x(s)))
@@ -231,9 +243,9 @@ def step(e: Ev, s: St) -> St:
     case EvReopenF{}:
       match s:
         case St{XI{}, WN{}, i}:
-          set_i(Ir{}, set_x(XR{}, s))
+          set_i(If{}, set_x(XR{}, s))
         case St{XR{}, WN{}, i}:
-          set_i(Ir{}, set_x(XR{}, s))
+          set_i(If{}, set_x(XR{}, s))
         case _:
           s
 
@@ -258,10 +270,13 @@ def inv(s: St) -> Bool:
               Bool.and(
                 Bool.or(Bool.not(i_same(i, Iw{})), Bool.not(w_same(w, WN{}))),
                 Bool.and(
-                  Bool.or(x_same(x, XA{}), Bool.not(w_same(w, WA{}))),
+                  Bool.or(Bool.not(w_same(w, WC{})), x_same(x, XA{})),
                   Bool.and(
-                    Bool.or(Bool.not(w_same(w, WD{})), x_same(x, XI{})),
-                    Bool.or(Bool.not(x_same(x, XR{})), Bool.not(i_same(i, In{})))
+                    Bool.or(Bool.not(w_same(w, WA{})), x_same(x, XA{})),
+                    Bool.and(
+                      Bool.or(Bool.not(w_same(w, WD{})), x_same(x, XI{})),
+                      Bool.or(Bool.not(x_same(x, XR{})), Bool.not(i_same(i, In{})))
+                    )
                   )
                 )
               )

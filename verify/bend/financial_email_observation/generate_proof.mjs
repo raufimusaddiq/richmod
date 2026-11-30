@@ -7,8 +7,8 @@ const out = [];
 const emit = (depth, text) => out.push("  ".repeat(depth) + text);
 
 const xs = ["M.XP{}", "M.XR{}", "M.XA{}", "M.XI{}"];
-const ws = ["M.WN{}", "M.WP{}", "M.WA{}", "M.WD{}"];
-const its = ["M.In{}", "M.Ir{}", "M.Iw{}"];
+const ws = ["M.WN{}", "M.WP{}", "M.WC{}", "M.WA{}", "M.WD{}"];
+const its = ["M.In{}", "M.If{}", "M.Itx{}", "M.Iw{}"];
 const events = [
   "M.EvWorkerReview{}",
   "M.EvWorkerWealth{}",
