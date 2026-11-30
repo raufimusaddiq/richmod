@@ -183,7 +183,11 @@ out.push("def L.db_revive_keeps_invariant(w):");
 out.push(...bruteWorlds(1));
 out.push("");
 
-out.push("def L.revival_only_reopens_expired(w):");
+out.push("def L.revival_never_touches_closed(w):");
+out.push(...bruteWorlds(1));
+out.push("");
+
+out.push("def L.revival_extends_live_request(w):");
 out.push(...bruteWorlds(1));
 out.push("");
 

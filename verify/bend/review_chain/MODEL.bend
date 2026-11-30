@@ -336,8 +336,21 @@ def go_cancel(+w: World) -> World:
 def go_expire(+w: World) -> World:
   when(request_live(request_of(w)), with_request(w, ReqExpired{}), w)
 
+def request_revivable(r: ReqSt) -> Bool:
+  match r:
+    case ReqPending{}:
+      True{}
+    case ReqOpen{}:
+      True{}
+    case ReqResolved{}:
+      False{}
+    case ReqExpired{}:
+      True{}
+    case ReqCancelled{}:
+      False{}
+
 def go_revive(+w: World) -> World:
-  when(Bool.and(request_expired(request_of(w)), item_live(item_of(w))), with_request(w, ReqOpen{}), w)
+  when(Bool.and(request_revivable(request_of(w)), item_live(item_of(w))), with_request(w, ReqOpen{}), w)
 
 def go_step(+w: World) -> World:
   when(request_live(request_of(w)), with_conv(w, ConvAwaiting{}), w)
@@ -491,11 +504,27 @@ def request_open(r: ReqSt) -> Bool:
     case ReqCancelled{}:
       False{}
 
-def db_revive(+w: World) -> World:
-  when(request_expired(request_of(w)), with_request(w, ReqOpen{}), w)
+def request_closed(r: ReqSt) -> Bool:
+  match r:
+    case ReqPending{}:
+      False{}
+    case ReqOpen{}:
+      False{}
+    case ReqResolved{}:
+      True{}
+    case ReqExpired{}:
+      False{}
+    case ReqCancelled{}:
+      True{}
 
-def revive_only_expired(+w: World) -> Bool:
-  implies(Bool.and(request_open(request_of(db_revive(w))), Bool.not(request_open(request_of(w)))), request_expired(request_of(w)))
+def db_revive(+w: World) -> World:
+  when(request_revivable(request_of(w)), with_request(w, ReqOpen{}), w)
+
+def revival_keeps_closed(+w: World) -> Bool:
+  implies(request_closed(request_of(w)), request_closed(request_of(db_revive(w))))
+
+def revival_extends_live(+w: World) -> Bool:
+  implies(request_live(request_of(w)), request_open(request_of(db_revive(w))))
 
 def db_event_ok(+w: World) -> Bool:
   implies(inv(w), inv(db_revive(w)))

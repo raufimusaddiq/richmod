@@ -84,9 +84,13 @@ law void_after_merchant_question_resolves_it:
 law answer_after_void_stays_resolved:
   {M.answer_after_void_stays_resolved(M.run([M.AskMerchant{}, M.VoidTransaction{}, M.AnswerMerchant{}], M.fresh_world())) == True{} : Bool}
 
-law revival_only_reopens_expired:
+law revival_never_touches_closed:
   for +w: M.World
-  {M.revive_only_expired(w) == True{} : Bool}
+  {M.revival_keeps_closed(w) == True{} : Bool}
+
+law revival_extends_live_request:
+  for +w: M.World
+  {M.revival_extends_live(w) == True{} : Bool}
 
 law db_revive_keeps_invariant:
   for +w: M.World

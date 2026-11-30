@@ -80,6 +80,33 @@ func TestReviewChainRememberCardIgnoresNonConfirmedTransaction(t *testing.T) {
 	}
 }
 
+func TestReviewChainReviveExtendsLiveRequestPastExpiry(t *testing.T) {
+	t.Parallel()
+	if os.Getenv("TEST_DATABASE_URL") == "" {
+		t.Skip("TEST_DATABASE_URL is not configured")
+	}
+	ctx := context.Background()
+	f := newAgentIntegrationFixture(t, "review-chain-revive-live")
+	row := seedReviewChainRow(t, ctx, f, "CONFIRMED")
+	mustExecAgentTest(t, f, ctx, `UPDATE review_request SET status='OPEN',expires_at=now()-interval '1 day' WHERE id=$1`, row.request)
+	var recipientID string
+	mustAgentTest(t, f.pool.QueryRow(ctx, `INSERT INTO review_request_recipient(review_request_id,telegram_chat_id,telegram_message_id,delivery_status,card_expires_at) VALUES($1,$2,21,'EXPIRED',now()-interval '1 day') RETURNING id`, row.request, f.chatID).Scan(&recipientID))
+	var revived bool
+	mustAgentTest(t, f.pool.QueryRow(ctx, `SELECT revive_review_card($1::uuid)`, recipientID).Scan(&revived))
+	if !revived {
+		t.Fatal("revive_review_card returned false for a live request past expiry")
+	}
+	var expiresInFuture bool
+	var delivery string
+	mustAgentTest(t, f.pool.QueryRow(ctx, `SELECT r.expires_at > now(), rr.delivery_status FROM review_request r JOIN review_request_recipient rr ON rr.review_request_id=r.id WHERE rr.id=$1`, recipientID).Scan(&expiresInFuture, &delivery))
+	if !expiresInFuture {
+		t.Fatal("revive_review_card left the live request past expiry")
+	}
+	if delivery != "SENT" {
+		t.Fatalf("recipient=%s, want SENT", delivery)
+	}
+}
+
 func TestReviewChainReviveDoesNotReopenNonExpiredRequest(t *testing.T) {
 	t.Parallel()
 	if os.Getenv("TEST_DATABASE_URL") == "" {

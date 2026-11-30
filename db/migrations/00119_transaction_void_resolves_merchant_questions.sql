@@ -49,7 +49,8 @@ BEGIN
       AND (rr.delivery_status = 'EXPIRED' OR r.status = 'EXPIRED' OR COALESCE(rr.card_expires_at, r.expires_at) <= now());
     GET DIAGNOSTICS changed = ROW_COUNT;
     UPDATE review_request SET status='OPEN', expires_at=GREATEST(expires_at, now()+interval '7 days')
-    WHERE id = request_id AND status = 'EXPIRED';
+    WHERE id = request_id
+      AND (status = 'EXPIRED' OR (status IN ('PENDING_SEND','OPEN') AND expires_at <= now()));
     GET DIAGNOSTICS reopened = ROW_COUNT;
     IF changed + reopened = 0 THEN
         RETURN FALSE;
