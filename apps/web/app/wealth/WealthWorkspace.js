@@ -68,7 +68,7 @@ export default function WealthWorkspace({ user }) {
     const [accounts, summary, latest, snapshots, currentCycle, cycleRecaps, observation, observations] = await Promise.all([accountsResponse.json(), summaryResponse.json(), latestResponse.json(), historyResponse.json(), currentCycleResponse.json(), cycleRecapsResponse.json(), observationResponse ? observationResponse.json() : null, observationsResponse.json()]);
     if (!current()) return;
     setData({ ...empty, accounts: Array.isArray(accounts) ? accounts : [], snapshots: Array.isArray(snapshots) ? snapshots : [], latest: latest || summary?.latest || null, previous: summary?.previous || null, summary, currentCycle, cycleRecaps: Array.isArray(cycleRecaps) ? cycleRecaps : [], observation, observations: Array.isArray(observations) ? observations : [] });
-  }, { fallback: "Data kekayaan belum dapat dimuat. Coba lagi.", onFailure: () => setData(empty) });
+  }, { fallback: "Data kekayaan belum dapat dimuat. Coba lagi." });
   const load = loader.run;
   const loading = loader.loading || loader.refreshing;
   useEffect(() => { if (user) load(); }, [user, load]);
@@ -139,7 +139,7 @@ export default function WealthWorkspace({ user }) {
     <div className="wealth-page">
       <div className="wealth-toolbar"><a className="button secondary" href="/household?tab=akun#wealth-accounts">Kelola akun kekayaan</a></div>
       <ErrorNotice message={error || loader.error} retry={error ? undefined : () => load()}/>
-      {!loader.hasLoaded && !loader.failed ? <Skeleton cards={3} rows={3}/> : loader.failed ? null : <>
+      {!loader.hasLoaded && !loader.failed ? <Skeleton cards={3} rows={3}/> : !loader.hasLoaded ? null : <>
         {!latest ? <section className="surface wealth-empty"><span className="eyebrow">Mulai dari posisi sekarang</span><h2>Kekayaan belum diatur</h2><p>Tambahkan semua akun aset dan kewajiban, lalu simpan satu catatan lengkap untuk mulai melihat kekayaan bersih dan perubahannya.</p><a className="button secondary" href="/household?tab=akun#wealth-accounts">Siapkan akun kekayaan</a></section> : <>
           <section className="surface wealth-position">
             <div className="wealth-position-primary"><span className="eyebrow">Posisi terkini</span><h2>Kekayaan bersih</h2><strong data-updated={moved(latest.netWorthIdr, 0) || undefined}><CountUp text={money(latest.netWorthIdr)}/></strong><p>Diamati {dateTime(latest.observedAt)}</p></div>

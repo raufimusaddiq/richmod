@@ -1,0 +1,36 @@
+load|start-ok|L 1
+load|start-err|L a
+load|ok-then-refresh|L 1 R 2
+load|refresh-fails|L 1 R b
+load|late-stale-ok|L R 2 1
+load|error-retry|L a T 2
+load|error-retry-fails|L a T b
+load|stale-before-second|L R 1 2
+load|key-change|L 1 K 2
+load|late-stale-err|L K b a
+load|unmount-then-response|L 1 U 2
+load|unmount-then-start|L 1 U R 2
+load|double-start|L R 1
+load|error-then-refresh|L 1 R b R 3
+load|no-request-response|1
+load|stale-err-after-ready|L R 2 a
+drawer|open-ok|O 1
+drawer|open-err|O a
+drawer|open-err-retry|O a R 2
+drawer|open-close|O 1 C
+drawer|close-then-stale|O C 1
+drawer|reopen-ok|O C P 2
+drawer|reopen-stale-first|O C P 1 2
+drawer|open-open|O P 1
+drawer|open-open-ok2|O P 2
+drawer|open-seeded|Q a
+drawer|unmount-then-ok|O U 1
+drawer|error-retry-error|O a R b
+drawer|retry-from-closed|C R
+drawer|error-then-open-other|O a P 2
+busy|begin-end|B E
+busy|begin-begin-end|B B E
+busy|begin-end-end|B E E
+busy|begin-end-begin-end|B E B E
+busy|begin-begin-end-end|B B E E
+busy|unmount-then-begin|B U B E
