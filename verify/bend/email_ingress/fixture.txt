@@ -1,0 +1,7 @@
+fresh ---0 | provisionA=P--0 provisionB=-P-0 activateA=---0 activateB=---0 rotateAB=---0 rotateBA=---0 mailA=---0 mailB=---0 retryA=---0 retryB=---0 
+provisioned P--0 | provisionA=P--0 provisionB=P--0 activateA=A--0 activateB=P--0 rotateAB=DP-0 rotateBA=P--0 mailA=P-R0 mailB=P--0 retryA=P--0 retryB=P--0 
+active A--0 | provisionA=A--0 provisionB=A--0 activateA=A--0 activateB=A--0 rotateAB=DP-0 rotateBA=A--0 mailA=A-I1 mailB=A--0 retryA=A--0 retryB=A--0 
+received P-R0 | provisionA=P-R0 provisionB=P-R0 activateA=A-R0 activateB=P-R0 rotateAB=DPR0 rotateBA=P-R0 mailA=P-R0 mailB=P-R0 retryA=P-R0 retryB=P-R0 
+ingested A-I1 | provisionA=A-I1 provisionB=A-I1 activateA=A-I1 activateB=A-I1 rotateAB=DPI1 rotateBA=A-I1 mailA=A-I1 mailB=A-I1 retryA=A-I1 retryB=A-I1 
+rotated DP-0 | provisionA=DP-0 provisionB=DP-0 activateA=DP-0 activateB=DA-0 rotateAB=DP-0 rotateBA=DP-0 mailA=DP-0 mailB=DPR0 retryA=DP-0 retryB=DP-0 
+rotated-ingested DAI1 | provisionA=DAI1 provisionB=DAI1 activateA=DAI1 activateB=DAI1 rotateAB=DAI1 rotateBA=DAI1 mailA=DAI1 mailB=DAI1 retryA=DAI1 retryB=DAI1 
