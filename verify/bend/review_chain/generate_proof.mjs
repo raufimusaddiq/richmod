@@ -86,6 +86,7 @@ const fields = [
   ["rq", requests],
   ["cv", convs],
   ["tx", bools],
+  ["dead", bools],
 ];
 
 function bruteWorlds(depth) {
@@ -103,7 +104,7 @@ function bruteWorlds(depth) {
     }
   };
   lines.push("  ".repeat(depth) + "match w:");
-  lines.push("  ".repeat(depth + 1) + "case M.World{it, dc, rq, cv, tx}:");
+  lines.push("  ".repeat(depth + 1) + "case M.World{it, dc, rq, cv, tx, dead}:");
   walk(0, depth + 2);
   return lines;
 }
@@ -147,6 +148,8 @@ const invTerms = [
   "M.decision_ok({W})",
   "M.expired_item_live({W})",
   "M.dead_free({W})",
+  "M.orphan_free({W})",
+  "M.tx_state_ok({W})",
 ];
 const invNames = [
   "conv_ok",
@@ -154,6 +157,8 @@ const invNames = [
   "decision_ok",
   "expired_item_live",
   "dead_free",
+  "orphan_free",
+  "tx_state_ok",
 ];
 invTerms.forEach((term, index) => {
   const t = (w) => term.replace("{W}", w);
@@ -165,7 +170,7 @@ invTerms.forEach((term, index) => {
 
 const after = "M.run(es, M.fresh_world())";
 for (const name of invNames) {
-  out.push(`def L.${name === "conv_ok" ? "live_conversation_has_live_request" : name === "agree" ? "item_and_request_agree" : name === "decision_ok" ? "live_item_has_decision" : name === "expired_item_live" ? "expired_request_has_live_item" : "no_dead_item_status"}(es):
+  out.push(`def L.${name === "conv_ok" ? "live_conversation_has_live_request" : name === "agree" ? "item_and_request_agree" : name === "decision_ok" ? "live_item_has_decision" : name === "expired_item_live" ? "expired_request_has_live_item" : name === "dead_free" ? "no_dead_item_status" : name === "orphan_free" ? "merchant_question_never_outlives_its_transaction" : "transaction_is_confirmed_or_voided"}(es):
   inv_gives_${name}(${after}, L.reachable_invariant(es))
 `);
 }
@@ -178,10 +183,14 @@ out.push("def L.db_revive_keeps_invariant(w):");
 out.push(...bruteWorlds(1));
 out.push("");
 
+out.push("def L.revival_only_reopens_expired(w):");
+out.push(...bruteWorlds(1));
+out.push("");
+
 for (const name of [
   "merchant_question_is_asked_after_resolution",
-  "void_after_merchant_question_leaves_it_open",
-  "answer_after_void_is_ignored",
+  "void_after_merchant_question_resolves_it",
+  "answer_after_void_stays_resolved",
 ]) {
   out.push(`def L.${name}():
   {==}

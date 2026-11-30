@@ -62,6 +62,10 @@ law no_dead_item_status:
   for +es: List<&2, M.GoEvent>
   {M.dead_free(M.run(es, M.fresh_world())) == True{} : Bool}
 
+law transaction_is_confirmed_or_voided:
+  for +es: List<&2, M.GoEvent>
+  {M.tx_state_ok(M.run(es, M.fresh_world())) == True{} : Bool}
+
 law only_reopen_revives_an_item:
   for +es: List<&2, M.GoEvent>
   for +e: M.GoEvent
@@ -70,11 +74,19 @@ law only_reopen_revives_an_item:
 law merchant_question_is_asked_after_resolution:
   {M.reaches_merchant_exception(M.run([M.AskMerchant{}], M.fresh_world())) == True{} : Bool}
 
-law void_after_merchant_question_leaves_it_open:
-  {M.stuck_merchant(M.run([M.AskMerchant{}, M.VoidTransaction{}], M.fresh_world())) == True{} : Bool}
+law merchant_question_never_outlives_its_transaction:
+  for +es: List<&2, M.GoEvent>
+  {M.orphan_free(M.run(es, M.fresh_world())) == True{} : Bool}
 
-law answer_after_void_is_ignored:
-  {M.answer_ignored_after_void(M.run([M.AskMerchant{}, M.VoidTransaction{}], M.fresh_world())) == True{} : Bool}
+law void_after_merchant_question_resolves_it:
+  {M.void_after_merchant_question_resolves_it(M.run([M.AskMerchant{}, M.VoidTransaction{}], M.fresh_world())) == True{} : Bool}
+
+law answer_after_void_stays_resolved:
+  {M.answer_after_void_stays_resolved(M.run([M.AskMerchant{}, M.VoidTransaction{}, M.AnswerMerchant{}], M.fresh_world())) == True{} : Bool}
+
+law revival_only_reopens_expired:
+  for +w: M.World
+  {M.revive_only_expired(w) == True{} : Bool}
 
 law db_revive_keeps_invariant:
   for +w: M.World

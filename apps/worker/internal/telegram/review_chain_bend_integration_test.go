@@ -14,7 +14,7 @@ func mustExecAgentTest(t *testing.T, f agentIntegrationFixture, ctx context.Cont
 	mustAgentTest(t, err)
 }
 
-func TestReviewChainMerchantQuestionOutlivesItsTransaction(t *testing.T) {
+func TestReviewChainMerchantQuestionResolvesWhenItsTransactionVoids(t *testing.T) {
 	t.Parallel()
 	if os.Getenv("TEST_DATABASE_URL") == "" {
 		t.Skip("TEST_DATABASE_URL is not configured")
@@ -26,7 +26,7 @@ func TestReviewChainMerchantQuestionOutlivesItsTransaction(t *testing.T) {
 		want   string
 	}{
 		{name: "confirmed transaction answers the question", voided: false, want: "RESOLVED"},
-		{name: "voided transaction leaves the question open", voided: true, want: "AWAITING_MERCHANT_DECISION"},
+		{name: "voided transaction resolves the question", voided: true, want: "RESOLVED"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newAgentIntegrationFixture(t, "review-chain")
@@ -50,6 +50,57 @@ func TestReviewChainMerchantQuestionOutlivesItsTransaction(t *testing.T) {
 			mustAgentTest(t, f.pool.QueryRow(ctx, `SELECT state FROM review_conversation WHERE review_request_id=$1`, requestID).Scan(&state))
 			if state != tc.want {
 				t.Fatalf("conversation=%s, want %s", state, tc.want)
+			}
+		})
+	}
+}
+
+func TestReviewChainRememberCardIgnoresNonConfirmedTransaction(t *testing.T) {
+	t.Parallel()
+	if os.Getenv("TEST_DATABASE_URL") == "" {
+		t.Skip("TEST_DATABASE_URL is not configured")
+	}
+	ctx := context.Background()
+	f := newAgentIntegrationFixture(t, "review-chain-remember")
+	var transactionID, itemID, requestID string
+	mustAgentTest(t, f.pool.QueryRow(ctx, `INSERT INTO transaction(household_id,type,status,amount,currency,transaction_at) VALUES($1,'EXPENSE','NEEDS_REVIEW',15000,'IDR',now()) RETURNING id`, f.householdID).Scan(&transactionID))
+	mustAgentTest(t, f.pool.QueryRow(ctx, `INSERT INTO review_item(household_id,transaction_id,review_type,status,decision,resolved_at,resolution_action) VALUES($1,$2,'AMBIGUOUS_CATEGORY','RESOLVED','{"version":1,"reasonCode":"AMBIGUOUS_CATEGORY","allowedActions":["CONFIRM_REVIEW"]}'::jsonb,now(),'CONFIRM_REVIEW') RETURNING id`, f.householdID, transactionID).Scan(&itemID))
+	mustAgentTest(t, f.pool.QueryRow(ctx, `INSERT INTO review_request(review_item_id,household_id,transaction_id,review_type,telegram_chat_id,telegram_message_id,status,resolved_at) VALUES($1,$2,$3,'AMBIGUOUS_CATEGORY',$4,17,'RESOLVED',now()) RETURNING id`, itemID, f.householdID, transactionID, f.chatID).Scan(&requestID))
+	mustExecAgentTest(t, f, ctx, `INSERT INTO review_conversation(review_request_id,state) VALUES($1,'AWAITING_MERCHANT_DECISION')`, requestID)
+	mustExecAgentTest(t, f, ctx, `INSERT INTO review_request_recipient(review_request_id,telegram_chat_id,telegram_message_id,delivered_text) VALUES($1,$2,17,'Pilih merchant')`, requestID, f.chatID)
+	card, found, err := NewProcessor(f.pool, nil).rememberCard(ctx, f.householdID, f.chatID)
+	mustAgentTest(t, err)
+	if found {
+		t.Fatalf("rememberCard bound %+v to a transaction that is not CONFIRMED", card)
+	}
+}
+
+func TestReviewChainReviveDoesNotReopenNonExpiredRequest(t *testing.T) {
+	t.Parallel()
+	if os.Getenv("TEST_DATABASE_URL") == "" {
+		t.Skip("TEST_DATABASE_URL is not configured")
+	}
+	ctx := context.Background()
+	f := newAgentIntegrationFixture(t, "review-chain-revive")
+	for i, tc := range []struct {
+		name   string
+		status string
+	}{
+		{name: "cancelled request stays cancelled", status: "CANCELLED"},
+		{name: "resolved request stays resolved", status: "RESOLVED"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			row := seedReviewChainRow(t, ctx, f, "CONFIRMED")
+			mustExecAgentTest(t, f, ctx, `UPDATE review_item SET status='RESOLVED',resolved_at=now() WHERE id=$1`, row.item)
+			mustExecAgentTest(t, f, ctx, `UPDATE review_request SET status=$2,resolved_at=CASE WHEN $2='RESOLVED' THEN now() END,expires_at=now()-interval '1 day' WHERE id=$1`, row.request, tc.status)
+			var recipientID string
+			mustAgentTest(t, f.pool.QueryRow(ctx, `INSERT INTO review_request_recipient(review_request_id,telegram_chat_id,telegram_message_id,delivery_status,card_expires_at) VALUES($1,$2,$3,'EXPIRED',now()-interval '1 day') RETURNING id`, row.request, f.chatID, 20+i).Scan(&recipientID))
+			var revived bool
+			mustAgentTest(t, f.pool.QueryRow(ctx, `SELECT revive_review_card($1::uuid)`, recipientID).Scan(&revived))
+			var status string
+			mustAgentTest(t, f.pool.QueryRow(ctx, `SELECT status FROM review_request WHERE id=$1`, row.request).Scan(&status))
+			if status != tc.status {
+				t.Fatalf("request=%s after revival of an EXPIRED card, want %s", status, tc.status)
 			}
 		})
 	}

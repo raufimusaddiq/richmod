@@ -42,7 +42,7 @@ def outcome(+w: M.World) -> String:
   request_name(M.request_of(w)) ++ "/" ++ conv_name(M.conv_of(w))
 
 def row(+i: M.ItemSt, +r: M.ReqSt) -> String:
-  +w : M.World = M.World{i, M.DecisionPresent{}, r, M.ConvAwaiting{}, True{}}
+  +w : M.World = M.World{i, M.DecisionPresent{}, r, M.ConvAwaiting{}, True{}, False{}}
   item_name(i) ++ " " ++ request_name(r)
     ++ " | resolve " ++ outcome(M.run([M.ResolveReview{}], w))
     ++ " | cancel " ++ outcome(M.run([M.CancelReview{}], w))

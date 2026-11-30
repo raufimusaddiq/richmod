@@ -25,7 +25,7 @@ type ConvSt is Data:
   ConvResolved{}
 
 type World is Data:
-  World{item: ItemSt, decision: DecisionSt, request: ReqSt, conv: ConvSt, txLive: Bool}
+  World{item: ItemSt, decision: DecisionSt, request: ReqSt, conv: ConvSt, txLive: Bool, txDead: Bool}
 
 type GoEvent is Data:
   ResolveReview{}
@@ -41,79 +41,91 @@ type GoEvent is Data:
 
 def item_of(+w: World) -> ItemSt:
   match w:
-    case World{item, decision, request, conv, txLive}:
+    case World{item, decision, request, conv, txLive, txDead}:
       item
 
 def decision_of(+w: World) -> DecisionSt:
   match w:
-    case World{item, decision, request, conv, txLive}:
+    case World{item, decision, request, conv, txLive, txDead}:
       decision
 
 def request_of(+w: World) -> ReqSt:
   match w:
-    case World{item, decision, request, conv, txLive}:
+    case World{item, decision, request, conv, txLive, txDead}:
       request
 
 def conv_of(+w: World) -> ConvSt:
   match w:
-    case World{item, decision, request, conv, txLive}:
+    case World{item, decision, request, conv, txLive, txDead}:
       conv
 
 def tx_live_of(+w: World) -> Bool:
   match w:
-    case World{item, decision, request, conv, txLive}:
+    case World{item, decision, request, conv, txLive, txDead}:
       txLive
+
+def tx_dead_of(+w: World) -> Bool:
+  match w:
+    case World{item, decision, request, conv, txLive, txDead}:
+      txDead
 
 def with_item(+w: World, +i: ItemSt) -> World:
   match i:
     case ItemOpen{}:
-      World{ItemOpen{}, decision_of(w), request_of(w), conv_of(w), tx_live_of(w)}
+      World{ItemOpen{}, decision_of(w), request_of(w), conv_of(w), tx_live_of(w), tx_dead_of(w)}
     case ItemPending{}:
-      World{ItemPending{}, decision_of(w), request_of(w), conv_of(w), tx_live_of(w)}
+      World{ItemPending{}, decision_of(w), request_of(w), conv_of(w), tx_live_of(w), tx_dead_of(w)}
     case ItemResolved{}:
-      World{ItemResolved{}, decision_of(w), request_of(w), conv_of(w), tx_live_of(w)}
+      World{ItemResolved{}, decision_of(w), request_of(w), conv_of(w), tx_live_of(w), tx_dead_of(w)}
     case ItemCancelled{}:
-      World{ItemCancelled{}, decision_of(w), request_of(w), conv_of(w), tx_live_of(w)}
+      World{ItemCancelled{}, decision_of(w), request_of(w), conv_of(w), tx_live_of(w), tx_dead_of(w)}
     case ItemExpired{}:
-      World{ItemExpired{}, decision_of(w), request_of(w), conv_of(w), tx_live_of(w)}
+      World{ItemExpired{}, decision_of(w), request_of(w), conv_of(w), tx_live_of(w), tx_dead_of(w)}
 
 def with_decision(+w: World, +d: DecisionSt) -> World:
   match d:
     case DecisionMissing{}:
-      World{item_of(w), DecisionMissing{}, request_of(w), conv_of(w), tx_live_of(w)}
+      World{item_of(w), DecisionMissing{}, request_of(w), conv_of(w), tx_live_of(w), tx_dead_of(w)}
     case DecisionPresent{}:
-      World{item_of(w), DecisionPresent{}, request_of(w), conv_of(w), tx_live_of(w)}
+      World{item_of(w), DecisionPresent{}, request_of(w), conv_of(w), tx_live_of(w), tx_dead_of(w)}
 
 def with_request(+w: World, +r: ReqSt) -> World:
   match r:
     case ReqPending{}:
-      World{item_of(w), decision_of(w), ReqPending{}, conv_of(w), tx_live_of(w)}
+      World{item_of(w), decision_of(w), ReqPending{}, conv_of(w), tx_live_of(w), tx_dead_of(w)}
     case ReqOpen{}:
-      World{item_of(w), decision_of(w), ReqOpen{}, conv_of(w), tx_live_of(w)}
+      World{item_of(w), decision_of(w), ReqOpen{}, conv_of(w), tx_live_of(w), tx_dead_of(w)}
     case ReqResolved{}:
-      World{item_of(w), decision_of(w), ReqResolved{}, conv_of(w), tx_live_of(w)}
+      World{item_of(w), decision_of(w), ReqResolved{}, conv_of(w), tx_live_of(w), tx_dead_of(w)}
     case ReqExpired{}:
-      World{item_of(w), decision_of(w), ReqExpired{}, conv_of(w), tx_live_of(w)}
+      World{item_of(w), decision_of(w), ReqExpired{}, conv_of(w), tx_live_of(w), tx_dead_of(w)}
     case ReqCancelled{}:
-      World{item_of(w), decision_of(w), ReqCancelled{}, conv_of(w), tx_live_of(w)}
+      World{item_of(w), decision_of(w), ReqCancelled{}, conv_of(w), tx_live_of(w), tx_dead_of(w)}
 
 def with_conv(+w: World, +c: ConvSt) -> World:
   match c:
     case ConvMissing{}:
-      World{item_of(w), decision_of(w), request_of(w), ConvMissing{}, tx_live_of(w)}
+      World{item_of(w), decision_of(w), request_of(w), ConvMissing{}, tx_live_of(w), tx_dead_of(w)}
     case ConvAwaiting{}:
-      World{item_of(w), decision_of(w), request_of(w), ConvAwaiting{}, tx_live_of(w)}
+      World{item_of(w), decision_of(w), request_of(w), ConvAwaiting{}, tx_live_of(w), tx_dead_of(w)}
     case ConvMerchant{}:
-      World{item_of(w), decision_of(w), request_of(w), ConvMerchant{}, tx_live_of(w)}
+      World{item_of(w), decision_of(w), request_of(w), ConvMerchant{}, tx_live_of(w), tx_dead_of(w)}
     case ConvResolved{}:
-      World{item_of(w), decision_of(w), request_of(w), ConvResolved{}, tx_live_of(w)}
+      World{item_of(w), decision_of(w), request_of(w), ConvResolved{}, tx_live_of(w), tx_dead_of(w)}
 
 def with_tx(+w: World, +b: Bool) -> World:
   match b:
     case False{}:
-      World{item_of(w), decision_of(w), request_of(w), conv_of(w), False{}}
+      World{item_of(w), decision_of(w), request_of(w), conv_of(w), False{}, tx_dead_of(w)}
     case True{}:
-      World{item_of(w), decision_of(w), request_of(w), conv_of(w), True{}}
+      World{item_of(w), decision_of(w), request_of(w), conv_of(w), True{}, tx_dead_of(w)}
+
+def with_tx_dead(+w: World, +b: Bool) -> World:
+  match b:
+    case False{}:
+      World{item_of(w), decision_of(w), request_of(w), conv_of(w), tx_live_of(w), False{}}
+    case True{}:
+      World{item_of(w), decision_of(w), request_of(w), conv_of(w), tx_live_of(w), True{}}
 
 def item_live(i: ItemSt) -> Bool:
   match i:
@@ -222,6 +234,17 @@ def decision_present(d: DecisionSt) -> Bool:
     case DecisionPresent{}:
       True{}
 
+def conv_resolved(c: ConvSt) -> Bool:
+  match c:
+    case ConvMissing{}:
+      False{}
+    case ConvAwaiting{}:
+      False{}
+    case ConvMerchant{}:
+      False{}
+    case ConvResolved{}:
+      True{}
+
 def implies(a: Bool, b: Bool) -> Bool:
   Bool.or(Bool.not(a), b)
 
@@ -310,7 +333,7 @@ def go_step(+w: World) -> World:
 
 def go_ask_merchant(+w: World) -> World:
   +r2 = request_after_item(ItemResolved{}, request_of(w))
-  when(item_live(item_of(w)), with_conv(with_request(with_item(w, ItemResolved{}), r2), ConvMerchant{}), w)
+  when(Bool.and(item_live(item_of(w)), tx_live_of(w)), with_conv(with_request(with_item(w, ItemResolved{}), r2), ConvMerchant{}), w)
 
 def go_answer_merchant(+w: World) -> World:
   when(Bool.and(conv_merchant(conv_of(w)), tx_live_of(w)), with_conv(w, ConvResolved{}), w)
@@ -321,8 +344,19 @@ def go_reopen(+w: World) -> World:
 def go_project(+w: World) -> World:
   when(Bool.and(item_live(item_of(w)), Bool.not(request_live(request_of(w)))), with_conv(with_request(w, ReqOpen{}), ConvAwaiting{}), w)
 
+def conv_after_void(+c: ConvSt) -> ConvSt:
+  match c:
+    case ConvMissing{}:
+      ConvMissing{}
+    case ConvAwaiting{}:
+      ConvAwaiting{}
+    case ConvMerchant{}:
+      ConvResolved{}
+    case ConvResolved{}:
+      ConvResolved{}
+
 def go_void(+w: World) -> World:
-  when(tx_live_of(w), with_tx(w, False{}), w)
+  when(tx_live_of(w), with_conv(with_tx_dead(with_tx(w, False{}), True{}), conv_after_void(conv_of(w))), w)
 
 def step(+w: World, e: GoEvent) -> World:
   match e:
@@ -372,8 +406,14 @@ def closed_item_request_closed(+w: World) -> Bool:
 def dead_free(+w: World) -> Bool:
   Bool.not(item_dead(item_of(w)))
 
+def orphan_free(+w: World) -> Bool:
+  implies(conv_merchant(conv_of(w)), Bool.not(tx_dead_of(w)))
+
+def tx_state_ok(+w: World) -> Bool:
+  Bool.not(Bool.and(tx_live_of(w), tx_dead_of(w)))
+
 def inv(+w: World) -> Bool:
-  Bool.and(conv_ok(w), Bool.and(agree(w), Bool.and(decision_ok(w), Bool.and(expired_item_live(w), dead_free(w)))))
+  Bool.and(conv_ok(w), Bool.and(agree(w), Bool.and(decision_ok(w), Bool.and(expired_item_live(w), Bool.and(dead_free(w), Bool.and(orphan_free(w), tx_state_ok(w)))))))
 
 def revived_item(+before: World, +after: World) -> Bool:
   Bool.and(item_resolved(item_of(before)), item_live(item_of(after)))
@@ -411,7 +451,7 @@ def all_events_ok(+w: World) -> Bool:
   Bool.and(event_ok(w, ResolveReview{}), Bool.and(event_ok(w, CancelReview{}), Bool.and(event_ok(w, ExpireReview{}), Bool.and(event_ok(w, ReviveReview{}), Bool.and(event_ok(w, StepConversation{}), Bool.and(event_ok(w, AskMerchant{}), Bool.and(event_ok(w, AnswerMerchant{}), Bool.and(event_ok(w, ReopenReview{}), Bool.and(event_ok(w, ProjectReview{}), event_ok(w, VoidTransaction{}))))))))))
 
 def fresh_world() -> World:
-  World{ItemOpen{}, DecisionPresent{}, ReqPending{}, ConvAwaiting{}, True{}}
+  World{ItemOpen{}, DecisionPresent{}, ReqPending{}, ConvAwaiting{}, True{}, False{}}
 
 def request_resolved(r: ReqSt) -> Bool:
   match r:
@@ -432,14 +472,30 @@ def reaches_merchant_exception(+w: World) -> Bool:
 def stack_after_ask_and_void(w: World) -> World:
   run([AskMerchant{}, VoidTransaction{}], w)
 
-def stuck_merchant(+w: World) -> Bool:
-  Bool.and(conv_merchant(conv_of(w)), Bool.not(tx_live_of(w)))
+def void_after_merchant_question_resolves_it(+w: World) -> Bool:
+  Bool.and(conv_resolved(conv_of(w)), Bool.not(tx_live_of(w)))
 
-def answer_ignored_after_void(+w: World) -> Bool:
-  conv_merchant(conv_of(run([AnswerMerchant{}], w)))
+def answer_after_void_stays_resolved(+w: World) -> Bool:
+  conv_resolved(conv_of(run([AnswerMerchant{}], w)))
+
+def request_open(r: ReqSt) -> Bool:
+  match r:
+    case ReqPending{}:
+      False{}
+    case ReqOpen{}:
+      True{}
+    case ReqResolved{}:
+      False{}
+    case ReqExpired{}:
+      False{}
+    case ReqCancelled{}:
+      False{}
 
 def db_revive(+w: World) -> World:
   when(request_expired(request_of(w)), with_request(w, ReqOpen{}), w)
+
+def revive_only_expired(+w: World) -> Bool:
+  implies(Bool.and(request_open(request_of(db_revive(w))), Bool.not(request_open(request_of(w)))), request_expired(request_of(w)))
 
 def db_event_ok(+w: World) -> Bool:
   implies(inv(w), inv(db_revive(w)))
