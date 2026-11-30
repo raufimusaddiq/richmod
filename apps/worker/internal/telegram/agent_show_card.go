@@ -169,13 +169,7 @@ func renewShownProjection(ctx context.Context, tx pgx.Tx, requestID, recipientID
 	if _, err := tx.Exec(ctx, `SELECT lock_review_card_chat($1)`, chatID); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, `UPDATE review_request_recipient rr SET delivery_status='SENT',card_expires_at=now()+interval '7 days'
-		FROM review_request r
-		WHERE rr.id=$1 AND r.id=rr.review_request_id AND rr.delivery_status IN ('EXPIRED','SENT')
-		  AND (rr.delivery_status='EXPIRED' OR r.status='EXPIRED' OR COALESCE(rr.card_expires_at,r.expires_at)<=now())`, recipientID); err != nil {
-		return err
-	}
-	_, err := tx.Exec(ctx, `UPDATE review_request SET status='OPEN',expires_at=GREATEST(expires_at,now()+interval '7 days') WHERE id=$1 AND (status='EXPIRED' OR expires_at<=now())`, requestID)
+	_, err := tx.Exec(ctx, `SELECT revive_review_card($1::uuid)`, recipientID)
 	return err
 }
 
