@@ -49,13 +49,7 @@ func (p *Processor) renewExpiredReviewProjection(ctx context.Context, householdI
 	if _, err := tx.Exec(ctx, `SELECT lock_review_card_chat($1)`, update.Message.Chat.ID); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, `UPDATE review_request_recipient rr SET delivery_status='SENT',card_expires_at=now()+interval '7 days'
-		FROM review_request r
-		WHERE rr.id=$1 AND r.id=rr.review_request_id AND rr.delivery_status IN ('EXPIRED','SENT')
-		  AND (rr.delivery_status='EXPIRED' OR r.status='EXPIRED' OR COALESCE(rr.card_expires_at,r.expires_at)<=now())`, recipientID); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, `UPDATE review_request SET status='OPEN',expires_at=GREATEST(expires_at,now()+interval '7 days') WHERE id=$1 AND (status='EXPIRED' OR expires_at<=now())`, requestID); err != nil {
+	if _, err := tx.Exec(ctx, `SELECT revive_review_card($1::uuid)`, recipientID); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
@@ -66,11 +60,22 @@ func (p *Processor) BindReviewMessage(ctx context.Context, reviewRequestID strin
 }
 
 func (p *Processor) BindReviewMessageAs(ctx context.Context, reviewRequestID string, chatID, messageID int64, text string, assistantShown bool) error {
+	return p.bindReviewMessage(ctx, reviewRequestID, chatID, messageID, text, assistantShown, nil, false)
+}
+
+func (p *Processor) BindDeliveredReviewMessage(ctx context.Context, reviewRequestID string, chatID, messageID int64, text string, assistantShown bool, markup *InlineKeyboardMarkup) error {
+	return p.bindReviewMessage(ctx, reviewRequestID, chatID, messageID, text, assistantShown, markup, true)
+}
+
+func (p *Processor) bindReviewMessage(ctx context.Context, reviewRequestID string, chatID, messageID int64, text string, assistantShown bool, markup *InlineKeyboardMarkup, yield bool) error {
 	tx, err := p.pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("bind Telegram review message: %w", err)
 	}
 	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `SELECT lock_review_card_chat($1)`, chatID); err != nil {
+		return fmt.Errorf("lock Telegram review chat: %w", err)
+	}
 	var status, householdID string
 	if err := tx.QueryRow(ctx, `SELECT status,household_id::text FROM review_request WHERE id=$1 FOR UPDATE`, reviewRequestID).Scan(&status, &householdID); err != nil {
 		return fmt.Errorf("load Telegram review request after send: %w", err)
@@ -135,7 +140,28 @@ func (p *Processor) BindReviewMessageAs(ctx context.Context, reviewRequestID str
 			return fmt.Errorf("open Telegram review request: %w", err)
 		}
 	}
+	if yield && firstDelivery && !terminal && deliveryStatus == "PENDING" && !assistantShown {
+		if err := yieldToLiveCard(ctx, tx, chatID, recipientID, markup); err != nil {
+			return err
+		}
+	}
 	return tx.Commit(ctx)
+}
+
+func yieldToLiveCard(ctx context.Context, tx pgx.Tx, chatID int64, recipientID string, markup *InlineKeyboardMarkup) error {
+	var encoded *string
+	if markup != nil {
+		raw, err := json.Marshal(markup)
+		if err != nil {
+			return err
+		}
+		text := string(raw)
+		encoded = &text
+	}
+	if _, err := tx.Exec(ctx, `SELECT CASE WHEN review_card_live_count($1::bigint,$2::uuid) >= 1 THEN demote_review_card($2::uuid,$3::jsonb) ELSE false END`, chatID, recipientID, encoded); err != nil {
+		return fmt.Errorf("yield Telegram review card to the live card: %w", err)
+	}
+	return nil
 }
 
 func recordStepShown(ctx context.Context, tx pgx.Tx, reviewRequestID string) {

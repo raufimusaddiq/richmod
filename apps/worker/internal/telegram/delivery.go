@@ -62,7 +62,7 @@ func (p *Processor) DeliverSend(ctx context.Context, bot *Bot, jobID, householdI
 				return err
 			}
 		}
-		if err := p.BindReviewMessageAs(ctx, payload.ReviewRequestID, payload.ChatID, messageID, payload.Text, payload.AssistantShown); err != nil {
+		if err := p.BindDeliveredReviewMessage(ctx, payload.ReviewRequestID, payload.ChatID, messageID, payload.Text, payload.AssistantShown, payload.ReplyMarkup); err != nil {
 			return err
 		}
 		p.recordReviewCardMarkup(ctx, payload.ChatID, messageID, payload.ReplyMarkup)

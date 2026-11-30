@@ -247,3 +247,37 @@ func TestRereadOfAnUnpaidInvoiceSaysSoOnTheCard(t *testing.T) {
 		t.Fatalf("the card says %q", got)
 	}
 }
+
+func TestReprocessedDocumentContinuationTakesTheLiveSlotFromTheQueuedCard(t *testing.T) {
+	t.Parallel()
+	p := newPipe(t)
+	u, _, message := p.unreadableUpload()
+	var transactionID, sourceID string
+	p.must(p.pool.QueryRow(p.ctx, `INSERT INTO transaction(household_id,type,status,amount,transaction_at) VALUES($1,'EXPENSE','NEEDS_REVIEW',42000,now()) RETURNING id`, p.household).Scan(&transactionID))
+	p.must(p.pool.QueryRow(p.ctx, `INSERT INTO source_event(household_id,source_type,external_id,received_at,payload_hash,processing_status) VALUES($1,'BANK_EMAIL',$2,now(),$3,'PROCESSED') RETURNING id`, p.household, fmt.Sprintf("queued-%d", p.chat), []byte(fmt.Sprint(p.chat))).Scan(&sourceID))
+	_, err := p.pool.Exec(p.ctx, `INSERT INTO transaction_evidence(transaction_id,source_event_id,evidence_type) VALUES($1,$2,'TEST')`, transactionID, sourceID)
+	p.must(err)
+	tx, err := p.pool.Begin(p.ctx)
+	p.must(err)
+	p.must(telegram.EnqueueReviewRequest(p.ctx, tx, transactionID, "UNKNOWN_PURPOSE", p.chat, 0, "Perlu ditinjau"))
+	p.must(tx.Commit(p.ctx))
+	if p.n(`SELECT count(*) FROM review_request_recipient WHERE telegram_chat_id=$1 AND delivery_status='QUEUED'`, p.chat) != 1 {
+		t.Fatal("the second card must wait behind the live card")
+	}
+	if _, err := p.press("review:reprocess", message, p.tgUser); err != nil {
+		t.Fatal(err)
+	}
+
+	p.gw.extraction = p.readableExtraction("")
+	p.must(p.docs.ProcessScreenshot(p.ctx, u.document))
+
+	if live := p.n(`SELECT review_card_live_count($1)`, p.chat); live != 1 {
+		t.Fatalf("%d live cards in one chat after the reprocessed card continued", live)
+	}
+	if got := p.str(`SELECT delivery_status FROM review_request_recipient WHERE telegram_chat_id=$1 AND telegram_message_id=$2`, p.chat, message); got != "SENT" {
+		t.Fatalf("the continued card is %s, want SENT", got)
+	}
+	if p.n(`SELECT count(*) FROM review_request_recipient WHERE telegram_chat_id=$1 AND delivery_status='QUEUED'`, p.chat) != 1 {
+		t.Fatal("the displaced card is not waiting")
+	}
+}

@@ -23,6 +23,7 @@ const (
 	interactionEvidenceNotice   interactionKind = "EVIDENCE_NOTICE"
 	interactionAmbiguous        interactionKind = "AMBIGUOUS"
 	interactionClosedCard       interactionKind = "CLOSED_CARD"
+	interactionWaitingCard      interactionKind = "WAITING_CARD"
 	interactionAnswerOrNew      interactionKind = "ANSWER_OR_NEW"
 )
 
@@ -74,6 +75,7 @@ const (
 	stopNothing          messageStop = ""
 	stopLiveCard         messageStop = "LIVE_CARD"
 	stopClosedCard       messageStop = "CLOSED_CARD"
+	stopWaitingCard      messageStop = "WAITING_CARD"
 	stopMerchantLearning messageStop = "MERCHANT_LEARNING"
 	stopEvidence         messageStop = "EVIDENCE"
 )
@@ -141,6 +143,9 @@ func (p *Processor) resolveReply(ctx context.Context, householdID string, update
 		case stopClosedCard:
 			result.Kind, result.Card = interactionClosedCard, classified.Card
 			return result, nil
+		case stopWaitingCard:
+			result.Kind, result.Card = interactionWaitingCard, classified.Card
+			return result, nil
 		case stopMerchantLearning:
 			if hop == 0 {
 				result.Kind, result.Card = interactionMerchantLearning, classified.Card
@@ -191,12 +196,12 @@ func (p *Processor) landOnCard(ctx context.Context, householdID string, update t
 
 func (p *Processor) classifyMessage(ctx context.Context, householdID string, chatID, messageID int64) (classifiedMessage, error) {
 	var out classifiedMessage
-	var requestStatus, itemStatus, conversation string
+	var requestStatus, itemStatus, conversation, delivery string
 	var current int64
 	var learningMessage bool
 	card := &out.Card
 	err := p.pool.QueryRow(ctx, `SELECT r.id::text,ri.id::text,ri.review_type,COALESCE(c.state,''),r.status,ri.status,
-			COALESCE(rr.telegram_message_id,0),COALESCE(rr.delivered_text,''),COALESCE(rr.merchant_learning_message_id=$3,false)
+			COALESCE(rr.telegram_message_id,0),COALESCE(rr.delivered_text,''),COALESCE(rr.merchant_learning_message_id=$3,false),rr.delivery_status
 		FROM review_request_recipient rr
 		JOIN review_request r ON r.id=rr.review_request_id
 		JOIN review_item ri ON ri.id=r.review_item_id AND ri.household_id=r.household_id
@@ -205,7 +210,7 @@ func (p *Processor) classifyMessage(ctx context.Context, householdID string, cha
 		  AND (rr.telegram_message_id=$3 OR rr.merchant_learning_message_id=$3
 		       OR EXISTS(SELECT 1 FROM review_request_message m WHERE m.recipient_id=rr.id AND m.telegram_chat_id=$2 AND m.telegram_message_id=$3))
 		ORDER BY (rr.telegram_message_id=$3) DESC,(r.status='OPEN' AND ri.status IN ('OPEN','PENDING_SEND')) DESC,r.created_at DESC LIMIT 1`, householdID, chatID, messageID).
-		Scan(&card.ReviewRequestID, &card.ReviewItemID, &card.ReviewType, &conversation, &requestStatus, &itemStatus, &current, &card.DeliveredText, &learningMessage)
+		Scan(&card.ReviewRequestID, &card.ReviewItemID, &card.ReviewType, &conversation, &requestStatus, &itemStatus, &current, &card.DeliveredText, &learningMessage, &delivery)
 	switch {
 	case err == nil:
 	case errors.Is(err, pgx.ErrNoRows):
@@ -215,6 +220,8 @@ func (p *Processor) classifyMessage(ctx context.Context, householdID string, cha
 	}
 	card.ChatID, card.MessageID, card.State = chatID, current, conversation
 	switch {
+	case !learningMessage && delivery == "QUEUED" && current == 0 && (itemStatus == "OPEN" || itemStatus == "PENDING_SEND"):
+		out.Stop = stopWaitingCard
 	case !learningMessage && conversation == "AWAITING_MERCHANT_DECISION" && engineReviewType(card.ReviewType) && current == messageID:
 		out.Stop = stopLiveCard
 	case learningMessage || conversation == "AWAITING_MERCHANT_DECISION":
