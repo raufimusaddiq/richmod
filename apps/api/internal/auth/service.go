@@ -188,7 +188,7 @@ func (s *Service) AcceptDashboardInvite(ctx context.Context, token, password str
 	var inviteID, userID string
 	err = tx.QueryRow(ctx, `SELECT i.id,i.user_id FROM dashboard_account_invite i
 		JOIN household_member hm ON hm.household_id=i.household_id AND hm.user_id=i.user_id AND hm.active
-		WHERE i.token_hash=$1 AND i.status='PENDING' AND i.expires_at>now() FOR UPDATE OF i`, h).Scan(&inviteID, &userID)
+		WHERE i.token_hash=$1 AND i.status='PENDING' AND i.expires_at>now() FOR UPDATE OF i FOR SHARE OF hm`, h).Scan(&inviteID, &userID)
 	if err != nil {
 		return Principal{}, "", time.Time{}, ErrInvalidCredentials
 	}

@@ -57,6 +57,7 @@ type Processor struct {
 	now                          func() time.Time
 	bot                          *Bot
 	documentTyping               *DocumentTyping
+	cardChoiceFault              func() error
 }
 
 type telegramUpdate struct {

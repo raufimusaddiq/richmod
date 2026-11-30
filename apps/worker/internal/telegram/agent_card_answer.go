@@ -466,19 +466,26 @@ func (p *Processor) processCardChoiceCallback(ctx context.Context, sourceEventID
 	if binding == nil || binding.ReviewRequestID != reviewRequestID {
 		return true, p.finishWithoutTransaction(ctx, sourceEventID, "IGNORED", update, "Kartu itu sudah selesai atau berubah, jadi belum ada yang diubah.")
 	}
-	claimed, err := p.pool.Exec(ctx, `UPDATE telegram_pending_card_choice SET status='RESOLVED',resolved_at=now() WHERE id=$1 AND status='PENDING' AND expires_at>now()`, choiceID)
+	tx, err := p.pool.Begin(ctx)
+	if err != nil {
+		return true, err
+	}
+	defer tx.Rollback(ctx)
+	claimed, err := tx.Exec(ctx, `UPDATE telegram_pending_card_choice SET status='RESOLVED',resolved_at=now() WHERE id=$1 AND status='PENDING' AND expires_at>now()`, choiceID)
 	if err != nil {
 		return true, err
 	}
 	if claimed.RowsAffected() != 1 {
+		if err := tx.Rollback(ctx); err != nil {
+			return true, err
+		}
 		return true, p.finishWithoutTransaction(ctx, sourceEventID, "IGNORED", update, cardChoiceStaleMessage)
 	}
-	applied := false
-	defer func() {
-		if !applied {
-			_, _ = p.pool.Exec(context.WithoutCancel(ctx), `UPDATE telegram_pending_card_choice SET status='PENDING',resolved_at=NULL WHERE id=$1 AND status='RESOLVED'`, choiceID)
+	if p.cardChoiceFault != nil {
+		if err := p.cardChoiceFault(); err != nil {
+			return true, err
 		}
-	}()
+	}
 	if engineOwnedType(binding.ReviewType) {
 		asTyped := update
 		asTyped.CallbackQuery = nil
@@ -487,22 +494,19 @@ func (p *Processor) processCardChoiceCallback(ctx context.Context, sourceEventID
 		if field == string(cardAnswerCategory) {
 			input = engineInput{CategorySlug: value, Targeted: true}
 		}
-		handled, err := p.runStepEngine(ctx, householdID, sourceEventID, asTyped, card, input)
+		handled, err := p.runStepEngineTx(ctx, tx, householdID, sourceEventID, asTyped, card, input)
 		if err != nil {
 			return true, err
 		}
 		if handled {
-			applied = true
-			tx, err := p.pool.Begin(ctx)
-			if err != nil {
-				return true, err
-			}
-			defer tx.Rollback(ctx)
 			if err := enqueueRetireButtons(ctx, tx, update, "Sudah dipilih."); err != nil {
 				return true, err
 			}
 			return true, tx.Commit(ctx)
 		}
+	}
+	if err := tx.Rollback(ctx); err != nil {
+		return true, err
 	}
 	return true, p.finishWithoutTransaction(ctx, sourceEventID, "IGNORED", update, "Kartu itu sudah selesai atau berubah, jadi belum ada yang diubah.")
 }
