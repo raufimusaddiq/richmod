@@ -1,0 +1,118 @@
+invite PENDING false false consume=PENDING link=false revoke=REVOKED expire=EXPIRED deactivate=REVOKED deactivatedMember=false reactivate=PENDING
+invite PENDING false true consume=CONSUMED link=true revoke=REVOKED expire=EXPIRED deactivate=REVOKED deactivatedMember=false reactivate=PENDING
+invite PENDING true false consume=PENDING link=false revoke=REVOKED expire=EXPIRED deactivate=REVOKED deactivatedMember=false reactivate=PENDING
+invite PENDING true true consume=PENDING link=false revoke=REVOKED expire=EXPIRED deactivate=REVOKED deactivatedMember=false reactivate=PENDING
+invite CONSUMED false false consume=CONSUMED link=false revoke=CONSUMED expire=CONSUMED deactivate=CONSUMED deactivatedMember=false reactivate=CONSUMED
+invite CONSUMED false true consume=CONSUMED link=false revoke=CONSUMED expire=CONSUMED deactivate=CONSUMED deactivatedMember=false reactivate=CONSUMED
+invite CONSUMED true false consume=CONSUMED link=false revoke=CONSUMED expire=CONSUMED deactivate=CONSUMED deactivatedMember=false reactivate=CONSUMED
+invite CONSUMED true true consume=CONSUMED link=false revoke=CONSUMED expire=CONSUMED deactivate=CONSUMED deactivatedMember=false reactivate=CONSUMED
+invite REVOKED false false consume=REVOKED link=false revoke=REVOKED expire=REVOKED deactivate=REVOKED deactivatedMember=false reactivate=REVOKED
+invite REVOKED false true consume=REVOKED link=false revoke=REVOKED expire=REVOKED deactivate=REVOKED deactivatedMember=false reactivate=REVOKED
+invite REVOKED true false consume=REVOKED link=false revoke=REVOKED expire=REVOKED deactivate=REVOKED deactivatedMember=false reactivate=REVOKED
+invite REVOKED true true consume=REVOKED link=false revoke=REVOKED expire=REVOKED deactivate=REVOKED deactivatedMember=false reactivate=REVOKED
+invite EXPIRED false false consume=EXPIRED link=false revoke=EXPIRED expire=EXPIRED deactivate=EXPIRED deactivatedMember=false reactivate=EXPIRED
+invite EXPIRED false true consume=EXPIRED link=false revoke=EXPIRED expire=EXPIRED deactivate=EXPIRED deactivatedMember=false reactivate=EXPIRED
+invite EXPIRED true false consume=EXPIRED link=false revoke=EXPIRED expire=EXPIRED deactivate=EXPIRED deactivatedMember=false reactivate=EXPIRED
+invite EXPIRED true true consume=EXPIRED link=false revoke=EXPIRED expire=EXPIRED deactivate=EXPIRED deactivatedMember=false reactivate=EXPIRED
+action PENDING false CONFIRMED ONE ONE confirm=CONFIRMED confirmCur=ONE cancel=CANCELLED confirmAgain=CONFIRMED
+action PENDING false CONFIRMED ONE TWO confirm=CONFIRMED confirmCur=TWO cancel=CANCELLED confirmAgain=CONFIRMED
+action PENDING false CONFIRMED TWO ONE confirm=CONFIRMED confirmCur=ONE cancel=CANCELLED confirmAgain=CONFIRMED
+action PENDING false CONFIRMED TWO TWO confirm=CONFIRMED confirmCur=TWO cancel=CANCELLED confirmAgain=CONFIRMED
+action PENDING false VOIDED ONE ONE confirm=CANCELLED confirmCur=ONE cancel=CANCELLED confirmAgain=CANCELLED
+action PENDING false VOIDED ONE TWO confirm=CANCELLED confirmCur=ONE cancel=CANCELLED confirmAgain=CANCELLED
+action PENDING false VOIDED TWO ONE confirm=CANCELLED confirmCur=TWO cancel=CANCELLED confirmAgain=CANCELLED
+action PENDING false VOIDED TWO TWO confirm=CANCELLED confirmCur=TWO cancel=CANCELLED confirmAgain=CANCELLED
+action PENDING false NEEDS_REVIEW ONE ONE confirm=CANCELLED confirmCur=ONE cancel=CANCELLED confirmAgain=CANCELLED
+action PENDING false NEEDS_REVIEW ONE TWO confirm=CANCELLED confirmCur=ONE cancel=CANCELLED confirmAgain=CANCELLED
+action PENDING false NEEDS_REVIEW TWO ONE confirm=CANCELLED confirmCur=TWO cancel=CANCELLED confirmAgain=CANCELLED
+action PENDING false NEEDS_REVIEW TWO TWO confirm=CANCELLED confirmCur=TWO cancel=CANCELLED confirmAgain=CANCELLED
+action PENDING true CONFIRMED ONE ONE confirm=PENDING confirmCur=ONE cancel=PENDING confirmAgain=PENDING
+action PENDING true CONFIRMED ONE TWO confirm=PENDING confirmCur=ONE cancel=PENDING confirmAgain=PENDING
+action PENDING true CONFIRMED TWO ONE confirm=PENDING confirmCur=TWO cancel=PENDING confirmAgain=PENDING
+action PENDING true CONFIRMED TWO TWO confirm=PENDING confirmCur=TWO cancel=PENDING confirmAgain=PENDING
+action PENDING true VOIDED ONE ONE confirm=PENDING confirmCur=ONE cancel=PENDING confirmAgain=PENDING
+action PENDING true VOIDED ONE TWO confirm=PENDING confirmCur=ONE cancel=PENDING confirmAgain=PENDING
+action PENDING true VOIDED TWO ONE confirm=PENDING confirmCur=TWO cancel=PENDING confirmAgain=PENDING
+action PENDING true VOIDED TWO TWO confirm=PENDING confirmCur=TWO cancel=PENDING confirmAgain=PENDING
+action PENDING true NEEDS_REVIEW ONE ONE confirm=PENDING confirmCur=ONE cancel=PENDING confirmAgain=PENDING
+action PENDING true NEEDS_REVIEW ONE TWO confirm=PENDING confirmCur=ONE cancel=PENDING confirmAgain=PENDING
+action PENDING true NEEDS_REVIEW TWO ONE confirm=PENDING confirmCur=TWO cancel=PENDING confirmAgain=PENDING
+action PENDING true NEEDS_REVIEW TWO TWO confirm=PENDING confirmCur=TWO cancel=PENDING confirmAgain=PENDING
+action CONFIRMED false CONFIRMED ONE ONE confirm=CONFIRMED confirmCur=ONE cancel=CONFIRMED confirmAgain=CONFIRMED
+action CONFIRMED false CONFIRMED ONE TWO confirm=CONFIRMED confirmCur=ONE cancel=CONFIRMED confirmAgain=CONFIRMED
+action CONFIRMED false CONFIRMED TWO ONE confirm=CONFIRMED confirmCur=TWO cancel=CONFIRMED confirmAgain=CONFIRMED
+action CONFIRMED false CONFIRMED TWO TWO confirm=CONFIRMED confirmCur=TWO cancel=CONFIRMED confirmAgain=CONFIRMED
+action CONFIRMED false VOIDED ONE ONE confirm=CONFIRMED confirmCur=ONE cancel=CONFIRMED confirmAgain=CONFIRMED
+action CONFIRMED false VOIDED ONE TWO confirm=CONFIRMED confirmCur=ONE cancel=CONFIRMED confirmAgain=CONFIRMED
+action CONFIRMED false VOIDED TWO ONE confirm=CONFIRMED confirmCur=TWO cancel=CONFIRMED confirmAgain=CONFIRMED
+action CONFIRMED false VOIDED TWO TWO confirm=CONFIRMED confirmCur=TWO cancel=CONFIRMED confirmAgain=CONFIRMED
+action CONFIRMED false NEEDS_REVIEW ONE ONE confirm=CONFIRMED confirmCur=ONE cancel=CONFIRMED confirmAgain=CONFIRMED
+action CONFIRMED false NEEDS_REVIEW ONE TWO confirm=CONFIRMED confirmCur=ONE cancel=CONFIRMED confirmAgain=CONFIRMED
+action CONFIRMED false NEEDS_REVIEW TWO ONE confirm=CONFIRMED confirmCur=TWO cancel=CONFIRMED confirmAgain=CONFIRMED
+action CONFIRMED false NEEDS_REVIEW TWO TWO confirm=CONFIRMED confirmCur=TWO cancel=CONFIRMED confirmAgain=CONFIRMED
+action CONFIRMED true CONFIRMED ONE ONE confirm=CONFIRMED confirmCur=ONE cancel=CONFIRMED confirmAgain=CONFIRMED
+action CONFIRMED true CONFIRMED ONE TWO confirm=CONFIRMED confirmCur=ONE cancel=CONFIRMED confirmAgain=CONFIRMED
+action CONFIRMED true CONFIRMED TWO ONE confirm=CONFIRMED confirmCur=TWO cancel=CONFIRMED confirmAgain=CONFIRMED
+action CONFIRMED true CONFIRMED TWO TWO confirm=CONFIRMED confirmCur=TWO cancel=CONFIRMED confirmAgain=CONFIRMED
+action CONFIRMED true VOIDED ONE ONE confirm=CONFIRMED confirmCur=ONE cancel=CONFIRMED confirmAgain=CONFIRMED
+action CONFIRMED true VOIDED ONE TWO confirm=CONFIRMED confirmCur=ONE cancel=CONFIRMED confirmAgain=CONFIRMED
+action CONFIRMED true VOIDED TWO ONE confirm=CONFIRMED confirmCur=TWO cancel=CONFIRMED confirmAgain=CONFIRMED
+action CONFIRMED true VOIDED TWO TWO confirm=CONFIRMED confirmCur=TWO cancel=CONFIRMED confirmAgain=CONFIRMED
+action CONFIRMED true NEEDS_REVIEW ONE ONE confirm=CONFIRMED confirmCur=ONE cancel=CONFIRMED confirmAgain=CONFIRMED
+action CONFIRMED true NEEDS_REVIEW ONE TWO confirm=CONFIRMED confirmCur=ONE cancel=CONFIRMED confirmAgain=CONFIRMED
+action CONFIRMED true NEEDS_REVIEW TWO ONE confirm=CONFIRMED confirmCur=TWO cancel=CONFIRMED confirmAgain=CONFIRMED
+action CONFIRMED true NEEDS_REVIEW TWO TWO confirm=CONFIRMED confirmCur=TWO cancel=CONFIRMED confirmAgain=CONFIRMED
+action CANCELLED false CONFIRMED ONE ONE confirm=CANCELLED confirmCur=ONE cancel=CANCELLED confirmAgain=CANCELLED
+action CANCELLED false CONFIRMED ONE TWO confirm=CANCELLED confirmCur=ONE cancel=CANCELLED confirmAgain=CANCELLED
+action CANCELLED false CONFIRMED TWO ONE confirm=CANCELLED confirmCur=TWO cancel=CANCELLED confirmAgain=CANCELLED
+action CANCELLED false CONFIRMED TWO TWO confirm=CANCELLED confirmCur=TWO cancel=CANCELLED confirmAgain=CANCELLED
+action CANCELLED false VOIDED ONE ONE confirm=CANCELLED confirmCur=ONE cancel=CANCELLED confirmAgain=CANCELLED
+action CANCELLED false VOIDED ONE TWO confirm=CANCELLED confirmCur=ONE cancel=CANCELLED confirmAgain=CANCELLED
+action CANCELLED false VOIDED TWO ONE confirm=CANCELLED confirmCur=TWO cancel=CANCELLED confirmAgain=CANCELLED
+action CANCELLED false VOIDED TWO TWO confirm=CANCELLED confirmCur=TWO cancel=CANCELLED confirmAgain=CANCELLED
+action CANCELLED false NEEDS_REVIEW ONE ONE confirm=CANCELLED confirmCur=ONE cancel=CANCELLED confirmAgain=CANCELLED
+action CANCELLED false NEEDS_REVIEW ONE TWO confirm=CANCELLED confirmCur=ONE cancel=CANCELLED confirmAgain=CANCELLED
+action CANCELLED false NEEDS_REVIEW TWO ONE confirm=CANCELLED confirmCur=TWO cancel=CANCELLED confirmAgain=CANCELLED
+action CANCELLED false NEEDS_REVIEW TWO TWO confirm=CANCELLED confirmCur=TWO cancel=CANCELLED confirmAgain=CANCELLED
+action CANCELLED true CONFIRMED ONE ONE confirm=CANCELLED confirmCur=ONE cancel=CANCELLED confirmAgain=CANCELLED
+action CANCELLED true CONFIRMED ONE TWO confirm=CANCELLED confirmCur=ONE cancel=CANCELLED confirmAgain=CANCELLED
+action CANCELLED true CONFIRMED TWO ONE confirm=CANCELLED confirmCur=TWO cancel=CANCELLED confirmAgain=CANCELLED
+action CANCELLED true CONFIRMED TWO TWO confirm=CANCELLED confirmCur=TWO cancel=CANCELLED confirmAgain=CANCELLED
+action CANCELLED true VOIDED ONE ONE confirm=CANCELLED confirmCur=ONE cancel=CANCELLED confirmAgain=CANCELLED
+action CANCELLED true VOIDED ONE TWO confirm=CANCELLED confirmCur=ONE cancel=CANCELLED confirmAgain=CANCELLED
+action CANCELLED true VOIDED TWO ONE confirm=CANCELLED confirmCur=TWO cancel=CANCELLED confirmAgain=CANCELLED
+action CANCELLED true VOIDED TWO TWO confirm=CANCELLED confirmCur=TWO cancel=CANCELLED confirmAgain=CANCELLED
+action CANCELLED true NEEDS_REVIEW ONE ONE confirm=CANCELLED confirmCur=ONE cancel=CANCELLED confirmAgain=CANCELLED
+action CANCELLED true NEEDS_REVIEW ONE TWO confirm=CANCELLED confirmCur=ONE cancel=CANCELLED confirmAgain=CANCELLED
+action CANCELLED true NEEDS_REVIEW TWO ONE confirm=CANCELLED confirmCur=TWO cancel=CANCELLED confirmAgain=CANCELLED
+action CANCELLED true NEEDS_REVIEW TWO TWO confirm=CANCELLED confirmCur=TWO cancel=CANCELLED confirmAgain=CANCELLED
+action EXPIRED false CONFIRMED ONE ONE confirm=EXPIRED confirmCur=ONE cancel=EXPIRED confirmAgain=EXPIRED
+action EXPIRED false CONFIRMED ONE TWO confirm=EXPIRED confirmCur=ONE cancel=EXPIRED confirmAgain=EXPIRED
+action EXPIRED false CONFIRMED TWO ONE confirm=EXPIRED confirmCur=TWO cancel=EXPIRED confirmAgain=EXPIRED
+action EXPIRED false CONFIRMED TWO TWO confirm=EXPIRED confirmCur=TWO cancel=EXPIRED confirmAgain=EXPIRED
+action EXPIRED false VOIDED ONE ONE confirm=EXPIRED confirmCur=ONE cancel=EXPIRED confirmAgain=EXPIRED
+action EXPIRED false VOIDED ONE TWO confirm=EXPIRED confirmCur=ONE cancel=EXPIRED confirmAgain=EXPIRED
+action EXPIRED false VOIDED TWO ONE confirm=EXPIRED confirmCur=TWO cancel=EXPIRED confirmAgain=EXPIRED
+action EXPIRED false VOIDED TWO TWO confirm=EXPIRED confirmCur=TWO cancel=EXPIRED confirmAgain=EXPIRED
+action EXPIRED false NEEDS_REVIEW ONE ONE confirm=EXPIRED confirmCur=ONE cancel=EXPIRED confirmAgain=EXPIRED
+action EXPIRED false NEEDS_REVIEW ONE TWO confirm=EXPIRED confirmCur=ONE cancel=EXPIRED confirmAgain=EXPIRED
+action EXPIRED false NEEDS_REVIEW TWO ONE confirm=EXPIRED confirmCur=TWO cancel=EXPIRED confirmAgain=EXPIRED
+action EXPIRED false NEEDS_REVIEW TWO TWO confirm=EXPIRED confirmCur=TWO cancel=EXPIRED confirmAgain=EXPIRED
+action EXPIRED true CONFIRMED ONE ONE confirm=EXPIRED confirmCur=ONE cancel=EXPIRED confirmAgain=EXPIRED
+action EXPIRED true CONFIRMED ONE TWO confirm=EXPIRED confirmCur=ONE cancel=EXPIRED confirmAgain=EXPIRED
+action EXPIRED true CONFIRMED TWO ONE confirm=EXPIRED confirmCur=TWO cancel=EXPIRED confirmAgain=EXPIRED
+action EXPIRED true CONFIRMED TWO TWO confirm=EXPIRED confirmCur=TWO cancel=EXPIRED confirmAgain=EXPIRED
+action EXPIRED true VOIDED ONE ONE confirm=EXPIRED confirmCur=ONE cancel=EXPIRED confirmAgain=EXPIRED
+action EXPIRED true VOIDED ONE TWO confirm=EXPIRED confirmCur=ONE cancel=EXPIRED confirmAgain=EXPIRED
+action EXPIRED true VOIDED TWO ONE confirm=EXPIRED confirmCur=TWO cancel=EXPIRED confirmAgain=EXPIRED
+action EXPIRED true VOIDED TWO TWO confirm=EXPIRED confirmCur=TWO cancel=EXPIRED confirmAgain=EXPIRED
+action EXPIRED true NEEDS_REVIEW ONE ONE confirm=EXPIRED confirmCur=ONE cancel=EXPIRED confirmAgain=EXPIRED
+action EXPIRED true NEEDS_REVIEW ONE TWO confirm=EXPIRED confirmCur=ONE cancel=EXPIRED confirmAgain=EXPIRED
+action EXPIRED true NEEDS_REVIEW TWO ONE confirm=EXPIRED confirmCur=TWO cancel=EXPIRED confirmAgain=EXPIRED
+action EXPIRED true NEEDS_REVIEW TWO TWO confirm=EXPIRED confirmCur=TWO cancel=EXPIRED confirmAgain=EXPIRED
+card PENDING false false attempt=RESOLVED attemptApplied=true fail=PENDING failApplied=false crash=PENDING crashApplied=false attemptTwice=RESOLVED attemptTwiceApplied=true
+card PENDING true false attempt=PENDING attemptApplied=false fail=PENDING failApplied=false crash=PENDING crashApplied=false attemptTwice=PENDING attemptTwiceApplied=false
+card CLAIMED false false attempt=RESOLVED attemptApplied=true fail=PENDING failApplied=false crash=PENDING crashApplied=false attemptTwice=RESOLVED attemptTwiceApplied=true
+card CLAIMED true false attempt=PENDING attemptApplied=false fail=PENDING failApplied=false crash=PENDING crashApplied=false attemptTwice=PENDING attemptTwiceApplied=false
+card RESOLVED false true attempt=RESOLVED attemptApplied=true fail=RESOLVED failApplied=true crash=RESOLVED crashApplied=true attemptTwice=RESOLVED attemptTwiceApplied=true
+card RESOLVED true true attempt=RESOLVED attemptApplied=true fail=RESOLVED failApplied=true crash=RESOLVED crashApplied=true attemptTwice=RESOLVED attemptTwiceApplied=true

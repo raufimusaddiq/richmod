@@ -206,6 +206,19 @@ func engineNavigation(data string) bool {
 }
 
 func (p *Processor) runStepEngine(ctx context.Context, householdID, sourceEventID string, update telegramUpdate, card interactionCard, in engineInput) (bool, error) {
+	tx, err := p.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback(ctx)
+	handled, err := p.runStepEngineTx(ctx, tx, householdID, sourceEventID, update, card, in)
+	if err != nil || !handled {
+		return handled, err
+	}
+	return true, tx.Commit(ctx)
+}
+
+func (p *Processor) runStepEngineTx(ctx context.Context, tx pgx.Tx, householdID, sourceEventID string, update telegramUpdate, card interactionCard, in engineInput) (bool, error) {
 	if card.ReviewRequestID == "" || !engineOwnedType(card.ReviewType) || (navigationCallback(in.Tap) && !engineNavigation(in.Tap)) {
 		return false, nil
 	}
@@ -222,11 +235,6 @@ func (p *Processor) runStepEngine(ctx context.Context, householdID, sourceEventI
 	case in.Tap == "" && peeked.Fact == factCategory && !strings.Contains(in.Text, "?"):
 		picked = p.preselectCategory(ctx, householdID, sourceEventID, in.Text)
 	}
-	tx, err := p.pool.BeginTx(ctx, pgx.TxOptions{})
-	if err != nil {
-		return false, err
-	}
-	defer tx.Rollback(ctx)
 	review, err := loadEngineReview(ctx, tx, householdID, card.ReviewRequestID, update.Message.From.ID, true)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
@@ -272,7 +280,7 @@ func (p *Processor) runStepEngine(ctx context.Context, householdID, sourceEventI
 			return false, err
 		}
 	}
-	return true, tx.Commit(ctx)
+	return true, nil
 }
 
 func (p *Processor) remember(ctx context.Context, tx pgx.Tx, householdID, sourceEventID string, update telegramUpdate, outcome stepOutcome) error {
