@@ -688,13 +688,8 @@ func (h *Handler) Unmerge(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 500, map[string]string{"error": "unable to reverse merge"})
 		return
 	}
-	reopened, err := tx.Exec(r.Context(), `UPDATE transaction SET status='NEEDS_REVIEW',confirmed_at=NULL,voided_at=NULL,updated_at=now() WHERE id=$1 AND household_id=$2 AND status='VOIDED'`, sourceID, household)
-	if err != nil {
+	if _, err := tx.Exec(r.Context(), `UPDATE transaction SET status='NEEDS_REVIEW',confirmed_at=NULL,voided_at=NULL,updated_at=now() WHERE id=$1 AND household_id=$2 AND status='VOIDED'`, sourceID, household); err != nil {
 		writeJSON(w, 500, map[string]string{"error": "unable to reverse merge"})
-		return
-	}
-	if reopened.RowsAffected() != 1 {
-		writeJSON(w, http.StatusConflict, map[string]string{"error": "the merged transaction is no longer voided"})
 		return
 	}
 	if err := reviewdomain.ReopenTransactionReview(r.Context(), tx, household, sourceID); err != nil {
