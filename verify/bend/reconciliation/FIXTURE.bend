@@ -49,8 +49,10 @@ def copies(c: M.CopySt) -> String:
   match c:
     case M.CopyNone{}:
       "-"
-    case M.CopyActive{}:
-      "A"
+    case M.CopyMerged{}:
+      "M"
+    case M.CopyAccepted{}:
+      "C"
     case M.CopyReversed{}:
       "r"
 
@@ -105,7 +107,6 @@ def events() -> List<&2, M.GoEvent>:
 def row(name: String, +w: M.World) -> String:
   name ++ " " ++ snap(w) ++ " | " ++ outcomes(events(), w) ++ "\n"
 
-
 def world_fresh() -> M.World:
   M.World{M.PropNone{}, M.EvNone{}, M.TxNone{}, M.TxNone{}, M.LinkNone{}, M.CopyNone{}}
 
@@ -136,11 +137,23 @@ def world_pre_merge_a() -> M.World:
 def world_pre_merge_b() -> M.World:
   M.World{M.PropReview{}, M.EvActive{}, M.TxCF{}, M.TxNR{}, M.LinkNone{}, M.CopyNone{}}
 
+def world_pre_merge_nr_a() -> M.World:
+  M.World{M.PropReview{}, M.EvActive{}, M.TxNR{}, M.TxNR{}, M.LinkNone{}, M.CopyNone{}}
+
 def world_merge_a() -> M.World:
-  M.World{M.PropMerged{}, M.EvActive{}, M.TxVD{}, M.TxCF{}, M.LinkA{}, M.CopyActive{}}
+  M.World{M.PropAccepted{}, M.EvActive{}, M.TxVD{}, M.TxCF{}, M.LinkA{}, M.CopyMerged{}}
 
 def world_merge_b() -> M.World:
-  M.World{M.PropMerged{}, M.EvActive{}, M.TxCF{}, M.TxVD{}, M.LinkB{}, M.CopyActive{}}
+  M.World{M.PropAccepted{}, M.EvActive{}, M.TxCF{}, M.TxVD{}, M.LinkB{}, M.CopyMerged{}}
+
+def world_merge_nr_a() -> M.World:
+  M.World{M.PropReview{}, M.EvActive{}, M.TxVD{}, M.TxNR{}, M.LinkA{}, M.CopyMerged{}}
+
+def world_merge_nr_a_confirmed() -> M.World:
+  M.World{M.PropAccepted{}, M.EvActive{}, M.TxVD{}, M.TxCF{}, M.LinkA{}, M.CopyMerged{}}
+
+def world_merge_nr_a_flipped() -> M.World:
+  M.World{M.PropAccepted{}, M.EvActive{}, M.TxVD{}, M.TxCF{}, M.LinkA{}, M.CopyAccepted{}}
 
 def world_unmerged_a() -> M.World:
   M.World{M.PropReview{}, M.EvActive{}, M.TxNR{}, M.TxCF{}, M.LinkNone{}, M.CopyReversed{}}
@@ -149,14 +162,19 @@ def worlds() -> String:
   row("fresh", world_fresh())
     ++ row("created", world_created())
     ++ row("review", world_review())
+    ++ row("review_b", world_review_b())
     ++ row("proposal_only", world_proposal_only())
     ++ row("rejected_proposal", world_rejected_proposal())
     ++ row("rejected_tx", world_rejected_tx())
     ++ row("merged_link", world_merged_link())
     ++ row("pre_merge_a", world_pre_merge_a())
     ++ row("pre_merge_b", world_pre_merge_b())
+    ++ row("pre_merge_nr_a", world_pre_merge_nr_a())
     ++ row("merge_a", world_merge_a())
     ++ row("merge_b", world_merge_b())
+    ++ row("merge_nr_a", world_merge_nr_a())
+    ++ row("merge_nr_a_confirmed", world_merge_nr_a_confirmed())
+    ++ row("merge_nr_a_flipped", world_merge_nr_a_flipped())
     ++ row("unmerged_a", world_unmerged_a())
 
 def main() -> IO(Unit):

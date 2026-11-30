@@ -23,3 +23,6 @@ def main() -> IO(Unit):
     IO.print(line("seq_create_noops", F.world_created(), [M.ProcessCreate{}, M.MergeA{}, M.Reprocess{}, M.ConfirmA{}]))
     IO.print(line("seq_review_confirm_noopmerge", F.world_review(), [M.ConfirmA{}, M.MergeA{}, M.RejectA{}]))
     IO.print(line("seq_mergeb_remerge", F.world_pre_merge_b(), [M.MergeB{}, M.UnmergeB{}, M.MergeB{}]))
+    IO.print(line("seq_nr_target_merge_confirm_unmerge", F.world_pre_merge_nr_a(), [M.MergeA{}, M.ConfirmB{}, M.UnmergeA{}]))
+    IO.print(line("seq_flipped_merge_unmerge", F.world_merge_nr_a_flipped(), [M.UnmergeA{}]))
+    IO.print(line("seq_confirmed_merge_unmerge", F.world_merge_nr_a_confirmed(), [M.UnmergeA{}]))

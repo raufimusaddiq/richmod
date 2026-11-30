@@ -1,9 +1,12 @@
-seq_merge_unmerge_confirm RARC-- mergeA>MAVCAA unmergeA>RARC-r confirmA>CACC-r
-seq_merge_unmerge_reject RARC-- mergeA>MAVCAA unmergeA>RARC-r rejectA>XAVC-r
-seq_merge_unmerge_remerge RARC-- mergeA>MAVCAA unmergeA>RARC-r mergeA>MAVCAA
-seq_mergeb_unmergeb_confirmb RACR-- mergeB>MACVBA unmergeB>RACR-r confirmB>CACC-r
-seq_mergeb_unmergeb_rejectb RACR-- mergeB>MACVBA unmergeB>RACR-r rejectB>XACV-r
+seq_merge_unmerge_confirm RARC-- mergeA>CAVCAM unmergeA>RARC-r confirmA>CACC-r
+seq_merge_unmerge_reject RARC-- mergeA>CAVCAM unmergeA>RARC-r rejectA>XAVC-r
+seq_merge_unmerge_remerge RARC-- mergeA>CAVCAM unmergeA>RARC-r mergeA>CAVCAM
+seq_mergeb_unmergeb_confirmb RACR-- mergeB>CACVBM unmergeB>RACR-r confirmB>CACC-r
+seq_mergeb_unmergeb_rejectb RACR-- mergeB>CACVBM unmergeB>RACR-r rejectB>XACV-r
 seq_proposal_reopen_accept X----- reopen>R----- accept>CAC---
 seq_create_noops CAC--- processCreate>CAC--- mergeA>CAC--- reprocess>CAC--- confirmA>CAC---
 seq_review_confirm_noopmerge RAR--- confirmA>CAC--- mergeA>CAC--- rejectA>CAC---
-seq_mergeb_remerge RACR-- mergeB>MACVBA unmergeB>RACR-r mergeB>MACVBA
+seq_mergeb_remerge RACR-- mergeB>CACVBM unmergeB>RACR-r mergeB>CACVBM
+seq_nr_target_merge_confirm_unmerge RARR-- mergeA>RAVRAM confirmB>CAVCAM unmergeA>RARC-r
+seq_flipped_merge_unmerge CAVCAC unmergeA>CAVCAC
+seq_confirmed_merge_unmerge CAVCAM unmergeA>RARC-r

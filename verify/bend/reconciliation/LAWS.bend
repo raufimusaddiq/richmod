@@ -73,3 +73,11 @@ law process_idempotent:
 law mirror_symmetry:
   for +w: M.World
   {M.law_mirror(w) == True{} : Bool}
+
+law merge_target_actions_keep_source:
+  for +w: M.World
+  {M.law_target_actions_keep_source(w) == True{} : Bool}
+
+law unmerge_after_confirm_reopens_source:
+  for +w: M.World
+  {M.law_unmerge_reopens_source(w) == True{} : Bool}

@@ -9,10 +9,13 @@ rejectB RA-R-- XA-V--
 accept R----- CAC---
 rejectProposal R----- X-----
 reopen X----- R-----
-mergeA RARC-- MAVCAA
-mergeB RACR-- MACVBA
-unmergeA MAVCAA RARC-r
-unmergeB MACVBA RACR-r
+mergeA RARC-- CAVCAM
+mergeB RACR-- CACVBM
+mergeNrA RARR-- RAVRAM
+confirmNrTarget RAVRAM CAVCAM
+rejectNrTarget RAVRAM RAVRAM
+unmergeA CAVCAM RARC-r
+unmergeB CACVBM RACR-r
 reprocess RAR--- RAR---
 noop_confirmA CAC--- CAC---
 noop_mergeA ------ ------
@@ -20,3 +23,4 @@ noop_unmergeA ------ ------
 noop_processCreate CAC--- CAC---
 noop_accept CAC--- CAC---
 noop_reopen R----- R-----
+noop_unmergeFlipped CAVCAC CAVCAC

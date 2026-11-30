@@ -26,7 +26,8 @@ type LinkSt is Data:
 
 type CopySt is Data:
   CopyNone{}
-  CopyActive{}
+  CopyMerged{}
+  CopyAccepted{}
   CopyReversed{}
 
 type Verdict is Data:
@@ -145,8 +146,10 @@ def with_copy(+w: World, +v: CopySt) -> World:
   match v:
     case CopyNone{}:
       World{prop_of(w), ev_of(w), a_of(w), b_of(w), link_of(w), CopyNone{}}
-    case CopyActive{}:
-      World{prop_of(w), ev_of(w), a_of(w), b_of(w), link_of(w), CopyActive{}}
+    case CopyMerged{}:
+      World{prop_of(w), ev_of(w), a_of(w), b_of(w), link_of(w), CopyMerged{}}
+    case CopyAccepted{}:
+      World{prop_of(w), ev_of(w), a_of(w), b_of(w), link_of(w), CopyAccepted{}}
     case CopyReversed{}:
       World{prop_of(w), ev_of(w), a_of(w), b_of(w), link_of(w), CopyReversed{}}
 
@@ -275,9 +278,16 @@ def c_none(c: CopySt) -> Bool:
     case _:
       False{}
 
-def c_active(c: CopySt) -> Bool:
+def c_merged(c: CopySt) -> Bool:
   match c:
-    case CopyActive{}:
+    case CopyMerged{}:
+      True{}
+    case _:
+      False{}
+
+def c_accepted(c: CopySt) -> Bool:
+  match c:
+    case CopyAccepted{}:
       True{}
     case _:
       False{}
@@ -340,8 +350,10 @@ def copy_eq(a: CopySt, b: CopySt) -> Bool:
   match a:
     case CopyNone{}:
       c_none(b)
-    case CopyActive{}:
-      c_active(b)
+    case CopyMerged{}:
+      c_merged(b)
+    case CopyAccepted{}:
+      c_accepted(b)
     case CopyReversed{}:
       c_reversed(b)
 
@@ -376,6 +388,13 @@ def mirror(+w: World) -> World:
 def fresh_world() -> World:
   World{PropNone{}, EvNone{}, TxNone{}, TxNone{}, LinkNone{}, CopyNone{}}
 
+def target_prop(+b: TxSt) -> PropSt:
+  match b:
+    case TxCF{}:
+      PropAccepted{}
+    case _:
+      PropReview{}
+
 def guard_process(+w: World) -> Bool:
   p_none(prop_of(w))
 
@@ -390,52 +409,74 @@ def process(+w: World, +v: Verdict) -> World:
     case VAmbiguous{}:
       with_copy(with_link(with_b(with_a(with_ev(with_prop(w, PropReview{}), EvActive{}), TxNR{}), TxNone{}), LinkNone{}), CopyNone{})
 
+def guard_confirm_a(+w: World) -> Bool:
+  Bool.and(Bool.and(tx_nr(a_of(w)), reviewish(prop_of(w))), e_active(ev_of(w)))
+
+def guard_confirm_b(+w: World) -> Bool:
+  Bool.and(Bool.and(tx_nr(b_of(w)), reviewish(prop_of(w))), e_active(ev_of(w)))
+
 def confirm_a(+w: World) -> World:
-  when(Bool.and(Bool.and(tx_nr(a_of(w)), reviewish(prop_of(w))), Bool.and(e_active(ev_of(w)), l_none(link_of(w)))),
+  when(guard_confirm_a(w),
     with_prop(with_a(w, TxCF{}), PropAccepted{}),
     w)
 
 def confirm_b(+w: World) -> World:
-  when(Bool.and(Bool.and(tx_nr(b_of(w)), reviewish(prop_of(w))), Bool.and(e_active(ev_of(w)), l_none(link_of(w)))),
+  when(guard_confirm_b(w),
     with_prop(with_b(w, TxCF{}), PropAccepted{}),
     w)
 
+def prefix_confirm_a(+w: World) -> World:
+  when(Bool.and(guard_confirm_a(w), c_merged(copy_of(w))),
+    with_copy(with_prop(with_a(w, TxCF{}), PropAccepted{}), CopyAccepted{}),
+    w)
+
+def prefix_confirm_b(+w: World) -> World:
+  when(Bool.and(guard_confirm_b(w), c_merged(copy_of(w))),
+    with_copy(with_prop(with_b(w, TxCF{}), PropAccepted{}), CopyAccepted{}),
+    w)
+
+def guard_reject_a(+w: World) -> Bool:
+  Bool.and(Bool.and(tx_nr(a_of(w)), reviewish(prop_of(w))), Bool.and(e_active(ev_of(w)), Bool.not(l_b(link_of(w)))))
+
+def guard_reject_b(+w: World) -> Bool:
+  Bool.and(Bool.and(tx_nr(b_of(w)), reviewish(prop_of(w))), Bool.and(e_active(ev_of(w)), Bool.not(l_a(link_of(w)))))
+
 def reject_a(+w: World) -> World:
-  when(Bool.and(Bool.and(tx_nr(a_of(w)), reviewish(prop_of(w))), Bool.and(e_active(ev_of(w)), l_none(link_of(w)))),
+  when(guard_reject_a(w),
     with_prop(with_a(w, TxVD{}), PropRejected{}),
     w)
 
 def reject_b(+w: World) -> World:
-  when(Bool.and(Bool.and(tx_nr(b_of(w)), reviewish(prop_of(w))), Bool.and(e_active(ev_of(w)), l_none(link_of(w)))),
+  when(guard_reject_b(w),
     with_prop(with_b(w, TxVD{}), PropRejected{}),
     w)
 
 def accept_proposal(+w: World) -> World:
-  when(Bool.and(Bool.and(p_review(prop_of(w)), tx_none(a_of(w))), Bool.and(tx_none(b_of(w)), Bool.and(l_none(link_of(w)), Bool.not(c_active(copy_of(w)))))),
+  when(Bool.and(Bool.and(p_review(prop_of(w)), tx_none(a_of(w))), Bool.and(tx_none(b_of(w)), Bool.and(l_none(link_of(w)), c_none(copy_of(w))))),
     with_copy(with_link(with_b(with_a(with_ev(with_prop(w, PropAccepted{}), EvActive{}), TxCF{}), TxNone{}), LinkNone{}), CopyNone{}),
     w)
 
 def guard_merge_a(+w: World) -> Bool:
-  Bool.and(Bool.and(p_review(prop_of(w)), tx_nr(a_of(w))), Bool.and(tx_cf(b_of(w)), Bool.and(l_none(link_of(w)), Bool.and(e_active(ev_of(w)), Bool.not(c_active(copy_of(w)))))))
+  Bool.and(Bool.and(reviewish(prop_of(w)), tx_nr(a_of(w))), Bool.and(tx_live(b_of(w)), Bool.and(l_none(link_of(w)), e_active(ev_of(w)))))
 
 def guard_merge_b(+w: World) -> Bool:
-  Bool.and(Bool.and(p_review(prop_of(w)), tx_nr(b_of(w))), Bool.and(tx_cf(a_of(w)), Bool.and(l_none(link_of(w)), Bool.and(e_active(ev_of(w)), Bool.not(c_active(copy_of(w)))))))
+  Bool.and(Bool.and(reviewish(prop_of(w)), tx_nr(b_of(w))), Bool.and(tx_live(a_of(w)), Bool.and(l_none(link_of(w)), e_active(ev_of(w)))))
 
 def merge_a(+w: World) -> World:
   when(guard_merge_a(w),
-    with_copy(with_link(with_a(with_prop(w, PropMerged{}), TxVD{}), LinkA{}), CopyActive{}),
+    with_copy(with_link(with_a(with_prop(w, target_prop(b_of(w))), TxVD{}), LinkA{}), CopyMerged{}),
     w)
 
 def merge_b(+w: World) -> World:
   when(guard_merge_b(w),
-    with_copy(with_link(with_b(with_prop(w, PropMerged{}), TxVD{}), LinkB{}), CopyActive{}),
+    with_copy(with_link(with_b(with_prop(w, target_prop(a_of(w))), TxVD{}), LinkB{}), CopyMerged{}),
     w)
 
 def guard_unmerge_a(+w: World) -> Bool:
-  Bool.and(l_a(link_of(w)), Bool.and(tx_vd(a_of(w)), Bool.and(e_active(ev_of(w)), p_merged(prop_of(w)))))
+  Bool.and(l_a(link_of(w)), Bool.and(tx_vd(a_of(w)), Bool.and(e_active(ev_of(w)), c_merged(copy_of(w)))))
 
 def guard_unmerge_b(+w: World) -> Bool:
-  Bool.and(l_b(link_of(w)), Bool.and(tx_vd(b_of(w)), Bool.and(e_active(ev_of(w)), p_merged(prop_of(w)))))
+  Bool.and(l_b(link_of(w)), Bool.and(tx_vd(b_of(w)), Bool.and(e_active(ev_of(w)), c_merged(copy_of(w)))))
 
 def unmerge_a(+w: World) -> World:
   when(guard_unmerge_a(w),
@@ -506,13 +547,13 @@ def applies(+w: World, e: GoEvent) -> Bool:
     case ProcessAmbiguous{}:
       guard_process(w)
     case ConfirmA{}:
-      Bool.and(tx_nr(a_of(w)), reviewish(prop_of(w)))
+      guard_confirm_a(w)
     case ConfirmB{}:
-      Bool.and(tx_nr(b_of(w)), reviewish(prop_of(w)))
+      guard_confirm_b(w)
     case RejectA{}:
-      Bool.and(tx_nr(a_of(w)), reviewish(prop_of(w)))
+      guard_reject_a(w)
     case RejectB{}:
-      Bool.and(tx_nr(b_of(w)), reviewish(prop_of(w)))
+      guard_reject_b(w)
     case AcceptProposal{}:
       Bool.and(p_review(prop_of(w)), Bool.and(tx_none(a_of(w)), tx_none(b_of(w))))
     case RejectProposal{}:
@@ -537,6 +578,21 @@ def run(es: List<&2, GoEvent>, +w: World) -> World:
     case Con{e, rest}:
       run(rest, step(w, e))
 
+def target_confirm(+w: World) -> World:
+  when(l_a(link_of(w)),
+    confirm_b(w),
+    when(l_b(link_of(w)), confirm_a(w), w))
+
+def target_reject(+w: World) -> World:
+  when(l_a(link_of(w)),
+    reject_b(w),
+    when(l_b(link_of(w)), reject_a(w), w))
+
+def target_unmerge(+w: World) -> World:
+  when(l_a(link_of(w)),
+    unmerge_a(w),
+    when(l_b(link_of(w)), unmerge_b(w), w))
+
 def law_none_flat(+w: World) -> Bool:
   implies(p_none(prop_of(w)),
     Bool.and(e_none(ev_of(w)),
@@ -550,29 +606,28 @@ def law_evidence_tracks(+w: World) -> Bool:
 def law_accepted_has_transaction(+w: World) -> Bool:
   implies(p_accepted(prop_of(w)), Bool.not(Bool.and(tx_none(a_of(w)), tx_none(b_of(w)))))
 
-def law_review_not_merged(+w: World) -> Bool:
-  implies(reviewish(prop_of(w)), l_none(link_of(w)))
-
 def law_rejected_not_merged(+w: World) -> Bool:
-  implies(p_rejected(prop_of(w)), Bool.and(l_none(link_of(w)), Bool.not(c_active(copy_of(w)))))
+  implies(p_rejected(prop_of(w)), Bool.and(l_none(link_of(w)), Bool.not(Bool.or(c_merged(copy_of(w)), c_accepted(copy_of(w))))))
 
 def law_merged_shape(+w: World) -> Bool:
   implies(p_merged(prop_of(w)),
-    Bool.or(Bool.and(l_a(link_of(w)),
-      Bool.and(tx_vd(a_of(w)),
-        Bool.and(tx_cf(b_of(w)), c_active(copy_of(w))))),
-      Bool.or(Bool.and(l_b(link_of(w)),
-        Bool.and(tx_vd(b_of(w)),
-          Bool.and(tx_cf(a_of(w)), c_active(copy_of(w))))),
-        Bool.and(l_none(link_of(w)),
-          Bool.and(tx_none(a_of(w)),
-            Bool.and(tx_cf(b_of(w)), c_none(copy_of(w))))))))
+    Bool.and(l_none(link_of(w)),
+      Bool.and(tx_none(a_of(w)),
+        Bool.and(tx_cf(b_of(w)), c_none(copy_of(w))))))
 
 def law_link_implies_merged(+w: World) -> Bool:
-  implies(Bool.not(l_none(link_of(w))), p_merged(prop_of(w)))
+  implies(Bool.not(l_none(link_of(w))), c_merged(copy_of(w)))
 
 def law_copy_needs_link(+w: World) -> Bool:
-  implies(c_active(copy_of(w)), Bool.not(l_none(link_of(w))))
+  implies(Bool.or(c_merged(copy_of(w)), c_accepted(copy_of(w))), Bool.not(l_none(link_of(w))))
+
+def law_copy_reversed_unlinked(+w: World) -> Bool:
+  implies(c_reversed(copy_of(w)), l_none(link_of(w)))
+
+def law_review_target_waits(+w: World) -> Bool:
+  implies(reviewish(prop_of(w)),
+    Bool.and(implies(l_a(link_of(w)), tx_nr(b_of(w))),
+      implies(l_b(link_of(w)), tx_nr(a_of(w)))))
 
 def law_merge_one_live(+w: World) -> Bool:
   Bool.and(implies(l_a(link_of(w)), Bool.and(Bool.not(tx_live(a_of(w))), tx_live(b_of(w)))),
@@ -581,15 +636,25 @@ def law_merge_one_live(+w: World) -> Bool:
 def law_one_live_per_merge(+w: World) -> Bool:
   implies(Bool.not(l_none(link_of(w))), Bool.not(Bool.and(tx_live(a_of(w)), tx_live(b_of(w)))))
 
+def law_target_actions_keep_source(+w: World) -> Bool:
+  implies(c_merged(copy_of(w)),
+    Bool.and(c_merged(copy_of(target_confirm(w))), c_merged(copy_of(target_reject(w)))))
+
+def law_unmerge_reopens_source(+w: World) -> Bool:
+  implies(Bool.and(c_merged(copy_of(w)), Bool.or(guard_unmerge_a(w), guard_unmerge_b(w))),
+    Bool.and(c_reversed(copy_of(target_unmerge(target_confirm(w)))),
+      p_review(prop_of(target_unmerge(target_confirm(w))))))
+
 def inv(+w: World) -> Bool:
   Bool.and(law_none_flat(w),
     Bool.and(law_evidence_tracks(w),
       Bool.and(law_accepted_has_transaction(w),
-        Bool.and(law_review_not_merged(w),
-          Bool.and(law_rejected_not_merged(w),
-            Bool.and(law_merged_shape(w),
-              Bool.and(law_link_implies_merged(w),
-                Bool.and(law_copy_needs_link(w), law_merge_one_live(w)))))))))
+        Bool.and(law_rejected_not_merged(w),
+          Bool.and(law_merged_shape(w),
+            Bool.and(law_link_implies_merged(w),
+              Bool.and(law_copy_needs_link(w),
+                Bool.and(law_copy_reversed_unlinked(w),
+                  Bool.and(law_review_target_waits(w), law_merge_one_live(w))))))))))
 
 def verdict_shape(+w: World, +v: Verdict) -> Bool:
   match v:

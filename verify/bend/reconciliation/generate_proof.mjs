@@ -12,7 +12,7 @@ const fields = [
   ["a", ["M.TxNone{}", "M.TxNR{}", "M.TxCF{}", "M.TxVD{}"]],
   ["b", ["M.TxNone{}", "M.TxNR{}", "M.TxCF{}", "M.TxVD{}"]],
   ["link", ["M.LinkNone{}", "M.LinkA{}", "M.LinkB{}"]],
-  ["copy", ["M.CopyNone{}", "M.CopyActive{}", "M.CopyReversed{}"]],
+  ["copy", ["M.CopyNone{}", "M.CopyMerged{}", "M.CopyAccepted{}", "M.CopyReversed{}"]],
 ];
 
 const events = [
@@ -34,24 +34,33 @@ const events = [
   "Reprocess",
 ];
 
-const laws = [
-  ["none_stays_flat", "M.law_none_flat", 0],
-  ["evidence_tracks_status", "M.law_evidence_tracks", 1],
-  ["accepted_has_transaction", "M.law_accepted_has_transaction", 2],
-  ["merged_shape", "M.law_merged_shape", 5],
-  ["merge_one_live", "M.law_merge_one_live", 8],
-];
-
 const invTerms = [
   "M.law_none_flat(w)",
   "M.law_evidence_tracks(w)",
   "M.law_accepted_has_transaction(w)",
-  "M.law_review_not_merged(w)",
   "M.law_rejected_not_merged(w)",
   "M.law_merged_shape(w)",
   "M.law_link_implies_merged(w)",
   "M.law_copy_needs_link(w)",
+  "M.law_copy_reversed_unlinked(w)",
+  "M.law_review_target_waits(w)",
   "M.law_merge_one_live(w)",
+];
+
+const laws = [
+  ["none_stays_flat", "M.law_none_flat", 0],
+  ["evidence_tracks_status", "M.law_evidence_tracks", 1],
+  ["accepted_has_transaction", "M.law_accepted_has_transaction", 2],
+  ["merged_shape", "M.law_merged_shape", 4],
+  ["merge_one_live", "M.law_merge_one_live", 9],
+];
+
+const standalone = [
+  ["matching_verdicts", "M.all_verdicts_ok"],
+  ["process_idempotent", "M.all_idempotent_ok"],
+  ["mirror_symmetry", "M.law_mirror"],
+  ["merge_target_actions_keep_source", "M.law_target_actions_keep_source"],
+  ["unmerge_after_confirm_reopens_source", "M.law_unmerge_reopens_source"],
 ];
 
 const and = (a, b) => `Bool.and(${a}, ${b})`;
@@ -133,17 +142,11 @@ out.push("def L.all_states_checked(w):");
 out.push(...bruteWorlds(1));
 out.push("");
 
-out.push("def L.matching_verdicts(w):");
-out.push(...bruteWorlds(1));
-out.push("");
-
-out.push("def L.process_idempotent(w):");
-out.push(...bruteWorlds(1));
-out.push("");
-
-out.push("def L.mirror_symmetry(w):");
-out.push(...bruteWorlds(1));
-out.push("");
+for (const [name, fn] of standalone) {
+  out.push(`def L.${name}(w):`);
+  out.push(...bruteWorlds(1));
+  out.push("");
+}
 
 const terms = events.map((ev) => `M.law_ok(w, M.${ev}{})`);
 out.push("def L.event_checked(w, e):");
