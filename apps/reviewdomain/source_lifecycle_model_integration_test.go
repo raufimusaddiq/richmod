@@ -95,10 +95,54 @@ func TestSourceLifecycleRefreshMatchesBendModel(t *testing.T) {
 		if gotSource != fields[5] || gotDocument != fields[6] {
 			t.Errorf("%s: database (%s,%s), Bend (%s,%s)", row, gotSource, gotDocument, fields[5], fields[6])
 		}
+		if gotSource == "IGNORED" && gotDocument == "NEEDS_REVIEW" {
+			t.Errorf("%s: ignored source has a NEEDS_REVIEW document", row)
+		}
 	}
 }
 
-func TestIgnoringWealthObservationLeavesExtractedDocumentWithIgnoredSource(t *testing.T) {
+func TestRefreshKeepsFailedSourceFailedWithoutAcceptedEvidence(t *testing.T) {
+	f := newSourceLifecycleModelFixture(t)
+	cases := []struct {
+		name                      string
+		pending, accepted, reject bool
+		wantSource                string
+	}{
+		{"rejected proposal", false, false, true, "FAILED"},
+		{"open review", true, false, false, "FAILED"},
+		{"accepted evidence", false, true, false, "PROCESSED"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			gotSource, _ := f.apply("FAILED", "CLASSIFIED", tc.pending, tc.accepted, tc.reject, fmt.Sprintf("%d-%s", f.stamp, tc.name))
+			if gotSource != tc.wantSource {
+				t.Fatalf("source after refresh = %s, want %s", gotSource, tc.wantSource)
+			}
+		})
+	}
+}
+
+func TestIgnoreFailedSourceStillIgnoresFailedSource(t *testing.T) {
+	f := newSourceLifecycleModelFixture(t)
+	var source string
+	f.must(f.pool.QueryRow(f.ctx, `INSERT INTO source_event(household_id,source_type,external_id,received_at,payload_hash,processing_status) VALUES($1,'TELEGRAM_TEXT',$2,now(),$3,'FAILED') RETURNING id`, f.household, fmt.Sprintf("ext-%d-ignore", f.stamp), []byte(fmt.Sprintf("payload-%d-ignore", f.stamp))).Scan(&source))
+	tx, err := f.pool.Begin(f.ctx)
+	f.must(err)
+	defer tx.Rollback(f.ctx)
+	ignored, err := IgnoreFailedSource(f.ctx, tx, f.household, source)
+	f.must(err)
+	if !ignored {
+		t.Fatal("IgnoreFailedSource did not change the failed source")
+	}
+	f.must(tx.Commit(f.ctx))
+	var status string
+	f.must(f.pool.QueryRow(f.ctx, `SELECT processing_status FROM source_event WHERE id=$1`, source).Scan(&status))
+	if status != "IGNORED" {
+		t.Fatalf("source after IgnoreFailedSource = %s, want IGNORED", status)
+	}
+}
+
+func TestIgnoringWealthObservationKeepsDocumentExtractedAndSourceIgnored(t *testing.T) {
 	f := newSourceLifecycleModelFixture(t)
 	tx, err := f.pool.Begin(f.ctx)
 	f.must(err)
