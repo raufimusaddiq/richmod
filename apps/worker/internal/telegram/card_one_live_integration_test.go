@@ -330,3 +330,131 @@ func TestDemotedCardIsReleasedAgainAfterTheRevivedCardSettles(t *testing.T) {
 	}
 	c.wantOrderlyChat("the displaced card was delivered again")
 }
+
+func (c *liveCardChat) messageOf(i int) int64 {
+	c.t.Helper()
+	var id int64
+	c.must(c.pool.QueryRow(c.ctx, `SELECT COALESCE(telegram_message_id,0) FROM review_request_recipient WHERE id=$1`, c.recipients[i]).Scan(&id))
+	return id
+}
+
+func (c *liveCardChat) claimSend(i int) queuedSend {
+	c.t.Helper()
+	send, ok := c.pendingSend(i)
+	if !ok {
+		c.t.Fatalf("card %d has no pending send job", i)
+	}
+	_, err := c.pool.Exec(c.ctx, `UPDATE job SET status='RUNNING' WHERE id=$1`, send.JobID)
+	c.must(err)
+	return send
+}
+
+func (c *liveCardChat) completeSend(send queuedSend) {
+	c.t.Helper()
+	bot, _ := messageBot(c.t, int(70000+liveCardMessageSeq.Add(1)))
+	c.must(c.processor.DeliverSend(c.ctx, bot, send.JobID, c.household, send.Payload))
+	c.finishJob(send.JobID, "SUCCEEDED")
+}
+
+func (c *liveCardChat) replyTo(messageID int64) telegramUpdate {
+	reply := telegramUpdate{}
+	reply.Message.Chat.ID, reply.Message.From.ID, reply.Message.MessageID = c.chat, c.chat, 80000+liveCardMessageSeq.Add(1)
+	reply.Message.Text = "kemarin"
+	reply.Message.ReplyToMessage = &struct {
+		MessageID int64 `json:"message_id"`
+	}{MessageID: messageID}
+	return reply
+}
+
+func (c *liveCardChat) retirementJobs(i int) int {
+	c.t.Helper()
+	var n int
+	c.must(c.pool.QueryRow(c.ctx, `SELECT count(*) FROM job WHERE type='RETIRE_TELEGRAM_REVIEW_CARD' AND payload_json->>'review_request_id'=$1 AND (payload_json->>'superseded')::boolean`, c.requests[i]).Scan(&n))
+	return n
+}
+
+func TestSendRunningDuringRevivalYieldsToTheRevivedCard(t *testing.T) {
+	c := newLiveCardChat(t)
+	for _, event := range []string{"A", "D0", "Y0", "A"} {
+		c.apply(event)
+	}
+	send := c.claimSend(1)
+	c.apply("R0")
+	if got := c.row(1).delivery; got != "PENDING" {
+		t.Fatalf("the card with a running send is %s, want PENDING until its send finishes", got)
+	}
+	c.completeSend(send)
+	c.wantOrderlyChat("the running send finished")
+	if live := c.liveCards(); live != 1 {
+		t.Fatalf("%d live cards, want the revived card only", live)
+	}
+	if got := c.row(0).delivery; got != "SENT" {
+		t.Fatalf("the revived card is %s, want SENT", got)
+	}
+	yielded := c.row(1)
+	if yielded.delivery != "QUEUED" || yielded.message {
+		t.Fatalf("the card that finished sending late is %+v, want QUEUED without a message", yielded)
+	}
+	if c.retirementJobs(1) != 1 {
+		t.Fatal("the message sent late was not retired")
+	}
+	c.apply("C0")
+	c.apply("D1")
+	if after := c.row(1); after.delivery != "SENT" || !after.message {
+		t.Fatalf("the yielded card is %+v after the revived card settled, want SENT with a message", after)
+	}
+	c.wantOrderlyChat("the yielded card was delivered again")
+}
+
+func TestDemotedMidStepCardRejectsOldReplyThenResumesOnItsNewMessage(t *testing.T) {
+	c := newLiveCardChat(t)
+	for _, event := range []string{"A", "D0", "Y0", "A", "D1"} {
+		c.apply(event)
+	}
+	_, err := c.pool.Exec(c.ctx, `UPDATE review_conversation SET state='AWAITING_DATE' WHERE review_request_id=$1`, c.requests[1])
+	c.must(err)
+	oldMessage := c.messageOf(1)
+	var oldMarkup string
+	c.must(c.pool.QueryRow(c.ctx, `SELECT COALESCE(delivered_markup::text,'') FROM review_request_message WHERE telegram_chat_id=$1 AND telegram_message_id=$2`, c.chat, oldMessage).Scan(&oldMarkup))
+
+	c.apply("R0")
+	waiting, err := c.processor.resolveReply(c.ctx, c.household, c.replyTo(oldMessage))
+	c.must(err)
+	if waiting.Kind != interactionWaitingCard {
+		t.Fatalf("a reply to the retired message resolved to %s, want %s", waiting.Kind, interactionWaitingCard)
+	}
+	var state string
+	c.must(c.pool.QueryRow(c.ctx, `SELECT state FROM review_conversation WHERE review_request_id=$1`, c.requests[1]).Scan(&state))
+	if state != "AWAITING_DATE" {
+		t.Fatalf("the reply to the retired message moved the step to %s", state)
+	}
+
+	c.apply("C0")
+	c.apply("D1")
+	newMessage := c.messageOf(1)
+	if newMessage == 0 || newMessage == oldMessage {
+		t.Fatalf("the demoted card is bound to message %d (old %d), want a new message", newMessage, oldMessage)
+	}
+	var newMarkup string
+	c.must(c.pool.QueryRow(c.ctx, `SELECT COALESCE(delivered_markup::text,'') FROM review_request_message WHERE telegram_chat_id=$1 AND telegram_message_id=$2`, c.chat, newMessage).Scan(&newMarkup))
+	if newMarkup != oldMarkup || newMarkup == "" || newMarkup == `{"inline_keyboard": []}` {
+		t.Fatalf("the resent card carries markup %q, want the original %q", newMarkup, oldMarkup)
+	}
+	resumed, err := c.processor.resolveReply(c.ctx, c.household, c.replyTo(newMessage))
+	c.must(err)
+	if resumed.Kind != interactionCardStep || resumed.Card.ReviewRequestID != c.requests[1] || resumed.Card.State != "AWAITING_DATE" || resumed.Card.MessageID != newMessage {
+		t.Fatalf("a reply to the resent card resolved to %+v", resumed)
+	}
+	viaOld, err := c.processor.resolveReply(c.ctx, c.household, c.replyTo(oldMessage))
+	c.must(err)
+	if viaOld.Kind != interactionCardStep || viaOld.Card.MessageID != newMessage {
+		t.Fatalf("a reply to the retired message resolved to %+v, want the resent card", viaOld)
+	}
+	tap := telegramUpdate{CallbackQuery: &telegramCallbackQuery{}}
+	tap.CallbackQuery.Message.Chat.ID, tap.CallbackQuery.Message.MessageID = c.chat, newMessage
+	tapped, err := c.processor.resolveTap(c.ctx, c.household, tap)
+	c.must(err)
+	if tapped.Kind != interactionCardStep || tapped.Card.ReviewRequestID != c.requests[1] {
+		t.Fatalf("a tap on the resent card resolved to %+v", tapped)
+	}
+}

@@ -10,6 +10,7 @@ import (
 const (
 	callbackInteractionAnswer = "interaction:answer"
 	callbackInteractionNew    = "interaction:new"
+	waitingCardReply          = "Kartu ini sedang menunggu giliran, jadi pesanmu tadi tidak mengubah apa pun. Selesaikan kartu yang sedang tampil dulu."
 	closedCardReply           = "Kartu ini sudah selesai, jadi pesanmu tadi tidak mengubah apa pun."
 	answerOrNewQuestion       = "Ini jawaban untuk kartu yang menunggu, atau transaksi baru? Pesanmu memuat nominal."
 	interactionChoiceStale    = "Pilihan ini sudah tidak berlaku. Kirim lagi pesanmu kalau masih perlu, ya."
