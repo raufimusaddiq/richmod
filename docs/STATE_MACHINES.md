@@ -15,7 +15,7 @@ Last audited: 2026-11 (see ADR-049 amendment, migrations 00097, 00098, 00100 and
 |---|---|---|
 | `transaction.status` | NEEDS_REVIEW → CONFIRMED / VOIDED; CONFIRMED → VOIDED / NEEDS_REVIEW; VOIDED → NEEDS_REVIEW; anything else raises. Any → VOIDED is refused while the row is the target of an `ACTIVE` `reconciliation_merge` unless it is itself the source of an `ACTIVE` merge (`transaction_active_merge_target`). VOIDED → NEEDS_REVIEW is accepted only when, in the same database transaction, a `reconciliation_merge` with this row as source was set `REVERSED` (`reversed_at = now()`) and no `ACTIVE` merge has it as source (`transaction_revive_requires_merge_reversal`). The reversal and the revival must run in one database transaction, and the reversal must stamp `reversed_at = now()`. A writer that reverses in an earlier transaction or stamps `clock_timestamp()` is refused; today the only writer is the Unmerge handler. CONFIRMED → NEEDS_REVIEW is refused while a `CONFIRMED` `salary_event` points at the row (`transaction_confirmed_salary_event`) | trigger `transaction_status_transition` (00097, merge-target guard 00100, dead `PENDING` branch dropped 00102, revive and salary guards 00118); `transaction_status_check`; timestamp CHECKs |
 | `reconciliation_merge` | on insert, re-activation or repoint to `ACTIVE`: the source has no `salary_event` of any status (`reconciliation_merge_source_without_salary`). This is a permanent block: a transaction that ever had a salary event, even a voided one, can never be merged as a source, because reversing such a merge would revive a row whose voided salary event no longer follows it. Further, the target is not `VOIDED` (`reconciliation_merge_target_not_voided`), and following `ACTIVE` merges from the target never reaches the source (`reconciliation_merge_acyclic`). At commit, the source of every `ACTIVE` merge is `VOIDED` (`reconciliation_merge_source_voided`, deferred), and a merge moved `ACTIVE` → `REVERSED` must leave its source out of `VOIDED` unless another `ACTIVE` merge has it as source (`reconciliation_merge_reversal_revives_source`, deferred) | trigger `reconciliation_merge_target`, constraint triggers `reconciliation_merge_source_voided` and `reconciliation_merge_reversal_revives_source` (00118) |
-| `salary_event.status` | follows its transaction (VOIDED ⇄ CONFIRMED); on insert and on any change of `status` or `transaction_id`, a `CONFIRMED` event needs a `CONFIRMED` transaction (`salary_event_confirmed_transaction`), and no event may point at the source of an `ACTIVE` merge (`salary_event_not_on_merge_source`) | triggers `transaction_salary_event_status` (00097), `salary_event_confirmed_transaction` (00118) |
+| `salary_event.status` | follows its transaction (VOIDED ⇄ CONFIRMED); on insert and on any change of `status` or `transaction_id`, a `CONFIRMED` event needs a `CONFIRMED` transaction (`salary_event_confirmed_transaction`), and no event may point at the source of an `ACTIVE` merge (`salary_event_not_on_merge_source`). Confirming the event again after a void advances `revision` (status trigger `transaction_salary_event_status`, `RecordSalaryEvent`'s VOIDED-only repoint) | triggers `transaction_salary_event_status` (00097, revision bump 00120), `salary_event_confirmed_transaction` (00118) |
 | `review_item` → `review_request` → `review_conversation` | item RESOLVED closes its request; request RESOLVED/CANCELLED resolves its conversations (not EXPIRED); a transaction leaving `CONFIRMED` (`VOIDED` or `NEEDS_REVIEW`) resolves its `AWAITING_MERCHANT_DECISION` conversations | triggers `review_item_close_request`, `review_request_close_conversation` (00098), `transaction_void_resolve_merchant_conversation` (00119) |
 | `review_request` card delivery | see `review_request_recipient` below | triggers/functions of 00079 and 00094 |
 | `review_item.decision` | an item may never be (re)opened without a valid decision | trigger `review_item_require_decision` (00078) |
@@ -156,7 +156,11 @@ added: `CONFIRMED` → `VOIDED` was already legal. There is no direct "confirm t
   (`OPEN`/`PENDING_SEND`) residual case whose start or end salary event is that
   transaction: its review item resolves `NO_LONGER_APPLICABLE` with reason
   `SALARY_VOIDED` and an audited `RESOLVE_REVIEW` row, because the case bounds no
-  longer describe a real cycle; already-resolved cases stay history. Voiding a
+  longer describe a real cycle; already-resolved cases stay history. Re-marking a
+  voided salary for the same period revives the event, advances `salary_event.revision`
+  and enqueues one fresh `GENERATE_CYCLE_RESIDUAL_REVIEW` for that revision, which
+  regenerates the case with the new pay date as `cycle_end` and raises a fresh review.
+  Voiding a
   `CONFIRMED` transaction also re-runs `RefreshOpenCycleResiduals` for its cycle,
   so an open residual review shows the new basis (or closes as
   `NO_LONGER_APPLICABLE` when nothing is left to allocate).
@@ -182,6 +186,7 @@ income that was confirmed as ordinary income, so no `salary_event` exists.
 - **Writes** (one DB transaction, household salary advisory lock, row locked
   `FOR UPDATE`): `RecordSalaryEvent` with the household policy (the source becomes
   primary only if none is), pay date = the transaction's Jakarta date; a primary result
-  enqueues `GENERATE_CYCLE_RESIDUAL_REVIEW`; an `audit_log` row `MARK_PAYSLIP_SALARY` on
+  enqueues `GENERATE_CYCLE_RESIDUAL_REVIEW` carrying the event's `revision`; an
+  `audit_log` row `MARK_PAYSLIP_SALARY` on
   the transaction with `salary_event_id`, `period` and `primary`. The transaction itself
   is unchanged.

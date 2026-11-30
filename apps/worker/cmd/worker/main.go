@@ -151,6 +151,7 @@ func run(logger *slog.Logger) error {
 	}
 	catchUpResidualReviews(ctx, logger, pool, 100)
 	sweepOrphanedInsights(ctx, logger, pool)
+	sweepOrphanedPreviews(ctx, logger, pool)
 	if err := documentProcessor.EvictTerminalCaches(ctx); err != nil {
 		logger.Warn("attachment cache eviction failed", "error", err)
 	}
@@ -185,6 +186,7 @@ func run(logger *slog.Logger) error {
 			}
 			catchUpResidualReviews(ctx, logger, pool, 25)
 			sweepOrphanedInsights(ctx, logger, pool)
+			sweepOrphanedPreviews(ctx, logger, pool)
 			if expired, released, err := processor.SweepReviewProjections(ctx, 100); err != nil {
 				logger.Warn("review projection sweep failed", "error", err)
 			} else if expired > 0 || released > 0 {
@@ -259,6 +261,19 @@ func sweepOrphanedInsights(ctx context.Context, logger *slog.Logger, pool *pgxpo
 	}
 }
 
+func sweepOrphanedPreviews(ctx context.Context, logger *slog.Logger, pool *pgxpool.Pool) {
+	failed, err := financialemail.SweepOrphanedPreviews(ctx, pool)
+	if err != nil {
+		if ctx.Err() == nil {
+			logger.Warn("orphaned preview sweep failed", "error", err)
+		}
+		return
+	}
+	if failed > 0 {
+		logger.Info("orphaned preview sweep", "failed", failed)
+	}
+}
+
 func catchUpResidualReviews(ctx context.Context, logger *slog.Logger, pool *pgxpool.Pool, limit int) {
 	_, err := pool.Exec(ctx, residualCatchUpSQL, limit)
 	if err != nil && ctx.Err() == nil {
@@ -268,17 +283,16 @@ func catchUpResidualReviews(ctx context.Context, logger *slog.Logger, pool *pgxp
 
 const residualCatchUpSQL = `
 WITH eligible AS (
-	SELECT se.id,se.household_id,se.pay_date,
+	SELECT se.id,se.household_id,se.pay_date,se.revision,
 	       row_number() OVER (PARTITION BY se.household_id ORDER BY se.pay_date DESC,se.id) AS household_rank
 	FROM salary_event se
 	JOIN salary_source ss ON ss.id=se.salary_source_id AND ss.household_id=se.household_id
 	WHERE se.status='CONFIRMED' AND ss.active AND ss.is_primary
 	  AND EXISTS(SELECT 1 FROM salary_event prior JOIN salary_source ps ON ps.id=prior.salary_source_id AND ps.household_id=prior.household_id WHERE prior.household_id=se.household_id AND prior.status='CONFIRMED' AND ps.active AND ps.is_primary AND prior.pay_date<se.pay_date)
-	  AND NOT EXISTS(SELECT 1 FROM cycle_residual_case c WHERE c.household_id=se.household_id AND c.end_salary_event_id=se.id)
-	  AND NOT EXISTS(SELECT 1 FROM job j WHERE j.type='GENERATE_CYCLE_RESIDUAL_REVIEW' AND j.status IN('PENDING','RUNNING','SUCCEEDED','FAILED') AND j.payload_json->>'end_salary_event_id'=se.id::text)
+	  AND NOT EXISTS(SELECT 1 FROM job j WHERE j.type='GENERATE_CYCLE_RESIDUAL_REVIEW' AND j.status IN('PENDING','RUNNING','SUCCEEDED','FAILED') AND j.payload_json->>'end_salary_event_id'=se.id::text AND COALESCE((j.payload_json->>'end_salary_event_revision')::int,0)=se.revision)
 )
 INSERT INTO job(type,household_id,payload_json,max_attempts)
-SELECT 'GENERATE_CYCLE_RESIDUAL_REVIEW',e.household_id,jsonb_build_object('household_id',e.household_id,'end_salary_event_id',e.id),5
+SELECT 'GENERATE_CYCLE_RESIDUAL_REVIEW',e.household_id,jsonb_build_object('household_id',e.household_id,'end_salary_event_id',e.id,'end_salary_event_revision',e.revision),5
 FROM eligible e
 ORDER BY e.household_rank,e.pay_date DESC,e.id
 LIMIT $1

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"math/big"
 	"strings"
@@ -829,8 +830,27 @@ func (p *Processor) ProcessPreview(ctx context.Context, payload PreviewPayload) 
 		results = append(results, item)
 	}
 	raw, _ := json.Marshal(map[string]any{"observations": results, "canonicalMutations": 0})
-	_, err = p.pool.Exec(ctx, `UPDATE financial_email_preview SET status='SUCCEEDED',result_json=$2::jsonb,error_message=NULL,updated_at=now() WHERE id=$1`, payload.PreviewID, string(raw))
-	return err
+	tag, err := p.pool.Exec(ctx, `UPDATE financial_email_preview SET status='SUCCEEDED',result_json=$2::jsonb,error_message=NULL,updated_at=now() WHERE id=$1 AND status IN ('PENDING','PROCESSING')`, payload.PreviewID, string(raw))
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		slog.Default().Info("preview success write skipped", "preview_id", payload.PreviewID)
+	}
+	return nil
+}
+
+const orphanedPreviewSQL = `
+UPDATE financial_email_preview p SET status='FAILED',error_message='preview abandoned',updated_at=now()
+WHERE p.status IN ('PENDING','PROCESSING') AND p.created_at<now()-interval '15 minutes'
+  AND NOT EXISTS (SELECT 1 FROM job j WHERE j.type='PROCESS_FINANCIAL_EMAIL_PREVIEW' AND j.status IN ('PENDING','RUNNING') AND j.payload_json->>'preview_id'=p.id::text)`
+
+func SweepOrphanedPreviews(ctx context.Context, pool *pgxpool.Pool) (int64, error) {
+	tag, err := pool.Exec(ctx, orphanedPreviewSQL)
+	if err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected(), nil
 }
 func emptyNil(value string) any {
 	if value == "" {
