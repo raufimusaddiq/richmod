@@ -1,10 +1,81 @@
-confirm CrrrD---
-reject VrxrI---
-merge VrxrDs--
-void RLLaV---
-reopen RLLaV---
-ask RLLaV---
-salary RLLaV---
-expire RLLaV---
-fail RLLaF---
-refresh RLLaV---
+confirm RLLaV--l confirm>CrrrD--e
+confirm-void RLLaV--l confirm>CrrrD--e void>VrrrD--e
+confirm-reopen RLLaV--l confirm>CrrrD--e reopen>RLLaV--e
+confirm-reopen-confirm RLLaV--l confirm>CrrrD--e reopen>RLLaV--e confirm>CrrrD--e
+confirm-reopen-reject RLLaV--l confirm>CrrrD--e reopen>RLLaV--e reject>VrxrI--e
+confirm-reopen-merge RLLaV--l confirm>CrrrD--e reopen>RLLaV--e merge>VrxrDs-e
+confirm-reopen-revive RLLaV--l confirm>CrrrD--e reopen>RLLaV--e revive>RLLaV--l
+confirm-reopen-fail RLLaV--l confirm>CrrrD--e reopen>RLLaV--e fail>RLLaF--e
+confirm-reopen-transferIgnore RLLaV--l confirm>CrrrD--e reopen>RLLaV--e transferIgnore>VrrrI--e
+confirm-ask RLLaV--l confirm>CrrrD--e ask>CrrmD--e
+confirm-ask-void RLLaV--l confirm>CrrrD--e ask>CrrmD--e void>VrrrD--e
+confirm-ask-reopen RLLaV--l confirm>CrrrD--e ask>CrrmD--e reopen>RLLaV--e
+confirm-ask-answer RLLaV--l confirm>CrrrD--e ask>CrrmD--e answer>CrrrD--e
+confirm-ask-salary RLLaV--l confirm>CrrrD--e ask>CrrmD--e salary>CrrmD-ce
+confirm-salary RLLaV--l confirm>CrrrD--e salary>CrrrD-ce
+confirm-salary-void RLLaV--l confirm>CrrrD--e salary>CrrrD-ce void>VrrrD-ve
+confirm-salary-ask RLLaV--l confirm>CrrrD--e salary>CrrrD-ce ask>CrrmD-ce
+reject RLLaV--l reject>VrxrI--e
+merge RLLaV--l merge>VrxrDs-e
+merge-unmerge RLLaV--l merge>VrxrDs-e unmerge>RLLaV--e
+merge-unmerge-confirm RLLaV--l merge>VrxrDs-e unmerge>RLLaV--e confirm>CrrrD--e
+merge-unmerge-reject RLLaV--l merge>VrxrDs-e unmerge>RLLaV--e reject>VrxrI--e
+merge-unmerge-merge RLLaV--l merge>VrxrDs-e unmerge>RLLaV--e merge>VrxrDs-e
+merge-unmerge-revive RLLaV--l merge>VrxrDs-e unmerge>RLLaV--e revive>RLLaV--l
+merge-unmerge-fail RLLaV--l merge>VrxrDs-e unmerge>RLLaV--e fail>RLLaF--e
+merge-unmerge-transferIgnore RLLaV--l merge>VrxrDs-e unmerge>RLLaV--e transferIgnore>VrrrI--e
+expire RLLaV--l expire>RLeaV--e
+expire-revive RLLaV--l expire>RLeaV--e revive>RLLaV--l
+expire-revive-confirm RLLaV--l expire>RLeaV--e revive>RLLaV--l confirm>CrrrD--e
+expire-revive-reject RLLaV--l expire>RLeaV--e revive>RLLaV--l reject>VrxrI--e
+expire-revive-merge RLLaV--l expire>RLeaV--e revive>RLLaV--l merge>VrxrDs-e
+expire-revive-expire RLLaV--l expire>RLeaV--e revive>RLLaV--l expire>RLeaV--e
+expire-revive-copy RLLaV--l expire>RLeaV--e revive>RLLaV--l copy>RLLaV--e
+expire-revive-fail RLLaV--l expire>RLeaV--e revive>RLLaV--l fail>RLLaF--l
+expire-revive-transferIgnore RLLaV--l expire>RLeaV--e revive>RLLaV--l transferIgnore>VrrrI--e
+expire-fail RLLaV--l expire>RLeaV--e fail>RLeaF--e
+expire-fail-revive RLLaV--l expire>RLeaV--e fail>RLeaF--e revive>RLLaF--l
+copy RLLaV--l copy>RLLaV--e
+copy-confirm RLLaV--l copy>RLLaV--e confirm>CrrrD--e
+copy-confirm-void RLLaV--l copy>RLLaV--e confirm>CrrrD--e void>VrrrD--e
+copy-confirm-reopen RLLaV--l copy>RLLaV--e confirm>CrrrD--e reopen>RLLaV--e
+copy-confirm-ask RLLaV--l copy>RLLaV--e confirm>CrrrD--e ask>CrrmD--e
+copy-confirm-salary RLLaV--l copy>RLLaV--e confirm>CrrrD--e salary>CrrrD-ce
+copy-reject RLLaV--l copy>RLLaV--e reject>VrxrI--e
+copy-merge RLLaV--l copy>RLLaV--e merge>VrxrDs-e
+copy-merge-unmerge RLLaV--l copy>RLLaV--e merge>VrxrDs-e unmerge>RLLaV--e
+copy-revive RLLaV--l copy>RLLaV--e revive>RLLaV--l
+copy-revive-confirm RLLaV--l copy>RLLaV--e revive>RLLaV--l confirm>CrrrD--e
+copy-revive-reject RLLaV--l copy>RLLaV--e revive>RLLaV--l reject>VrxrI--e
+copy-revive-merge RLLaV--l copy>RLLaV--e revive>RLLaV--l merge>VrxrDs-e
+copy-revive-expire RLLaV--l copy>RLLaV--e revive>RLLaV--l expire>RLeaV--e
+copy-revive-copy RLLaV--l copy>RLLaV--e revive>RLLaV--l copy>RLLaV--e
+copy-revive-fail RLLaV--l copy>RLLaV--e revive>RLLaV--l fail>RLLaF--l
+copy-revive-transferIgnore RLLaV--l copy>RLLaV--e revive>RLLaV--l transferIgnore>VrrrI--e
+copy-fail RLLaV--l copy>RLLaV--e fail>RLLaF--e
+copy-fail-confirm RLLaV--l copy>RLLaV--e fail>RLLaF--e confirm>CrrrD--e
+copy-fail-reject RLLaV--l copy>RLLaV--e fail>RLLaF--e reject>VrxrF--e
+copy-fail-merge RLLaV--l copy>RLLaV--e fail>RLLaF--e merge>VrxrDs-e
+copy-fail-revive RLLaV--l copy>RLLaV--e fail>RLLaF--e revive>RLLaF--l
+copy-fail-transferIgnore RLLaV--l copy>RLLaV--e fail>RLLaF--e transferIgnore>VrrrF--e
+copy-transferIgnore RLLaV--l copy>RLLaV--e transferIgnore>VrrrI--e
+fail RLLaV--l fail>RLLaF--l
+fail-confirm RLLaV--l fail>RLLaF--l confirm>CrrrD--e
+fail-confirm-void RLLaV--l fail>RLLaF--l confirm>CrrrD--e void>VrrrD--e
+fail-confirm-reopen RLLaV--l fail>RLLaF--l confirm>CrrrD--e reopen>RLLaV--e
+fail-confirm-ask RLLaV--l fail>RLLaF--l confirm>CrrrD--e ask>CrrmD--e
+fail-confirm-salary RLLaV--l fail>RLLaF--l confirm>CrrrD--e salary>CrrrD-ce
+fail-reject RLLaV--l fail>RLLaF--l reject>VrxrF--e
+fail-merge RLLaV--l fail>RLLaF--l merge>VrxrDs-e
+fail-merge-unmerge RLLaV--l fail>RLLaF--l merge>VrxrDs-e unmerge>RLLaV--e
+fail-expire RLLaV--l fail>RLLaF--l expire>RLeaF--e
+fail-expire-revive RLLaV--l fail>RLLaF--l expire>RLeaF--e revive>RLLaF--l
+fail-copy RLLaV--l fail>RLLaF--l copy>RLLaF--e
+fail-copy-confirm RLLaV--l fail>RLLaF--l copy>RLLaF--e confirm>CrrrD--e
+fail-copy-reject RLLaV--l fail>RLLaF--l copy>RLLaF--e reject>VrxrF--e
+fail-copy-merge RLLaV--l fail>RLLaF--l copy>RLLaF--e merge>VrxrDs-e
+fail-copy-revive RLLaV--l fail>RLLaF--l copy>RLLaF--e revive>RLLaF--l
+fail-copy-transferIgnore RLLaV--l fail>RLLaF--l copy>RLLaF--e transferIgnore>VrrrF--e
+fail-transferIgnore RLLaV--l fail>RLLaF--l transferIgnore>VrrrF--e
+transferIgnore RLLaV--l transferIgnore>VrrrI--e
+

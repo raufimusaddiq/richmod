@@ -82,17 +82,12 @@ def cards(c: M.CardSt) -> String:
       "q"
     case M.CardLive{}:
       "l"
+    case M.CardExp{}:
+      "e"
 
 def snap(+w: M.World) -> String:
   txs(M.tx_of(w)) ++ items(M.item_of(w)) ++ reqs(M.req_of(w)) ++ convs(M.conv_of(w))
     ++ srcs(M.src_of(w)) ++ merges(M.merge_of(w)) ++ sals(M.sal_of(w)) ++ cards(M.card_of(w))
-
-def hdr(names: List<String>) -> String:
-  match names:
-    case Nil{}:
-      ""
-    case Con{x, rest}:
-      x ++ " " ++ hdr(rest)
 
 def evname(e: M.GoEvent) -> String:
   match e:
@@ -128,6 +123,12 @@ def evname(e: M.GoEvent) -> String:
       "fail"
     case M.RefreshSource{}:
       "refresh"
+    case M.TransferIgnore{}:
+      "transferIgnore"
+    case M.SalaryIgnore{}:
+      "salaryIgnore"
+    case M.EvidenceDispute{}:
+      "dispute"
 
 def outcomes(es: List<&2, M.GoEvent>, +w: M.World) -> String:
   match es:
@@ -137,7 +138,7 @@ def outcomes(es: List<&2, M.GoEvent>, +w: M.World) -> String:
       evname(e) ++ "=" ++ snap(M.step(w, e)) ++ " " ++ outcomes(rest, w)
 
 def events() -> List<&2, M.GoEvent>:
-  [M.ConfirmReview{}, M.RejectReview{}, M.MergeDuplicate{}, M.Unmerge{}, M.VoidWeb{}, M.ReopenReview{}, M.AskMerchant{}, M.AnswerMerchant{}, M.MarkSalary{}, M.ResolveCycle{}, M.ExpireRequest{}, M.ReviveCard{}, M.ReleaseCard{}, M.ExpireCopy{}, M.SourceFailure{}, M.RefreshSource{}]
+  [M.ConfirmReview{}, M.RejectReview{}, M.MergeDuplicate{}, M.Unmerge{}, M.VoidWeb{}, M.ReopenReview{}, M.AskMerchant{}, M.AnswerMerchant{}, M.MarkSalary{}, M.ResolveCycle{}, M.ExpireRequest{}, M.ReviveCard{}, M.ReleaseCard{}, M.ExpireCopy{}, M.SourceFailure{}, M.RefreshSource{}, M.TransferIgnore{}, M.SalaryIgnore{}, M.EvidenceDispute{}]
 
 def row(name: String, +w: M.World) -> String:
   name ++ " " ++ snap(w) ++ " | " ++ outcomes(events(), w) ++ "\n"
@@ -145,11 +146,11 @@ def row(name: String, +w: M.World) -> String:
 def worlds() -> String:
   row("fresh", M.fresh_world())
     ++ row("confirmed", M.World{M.TxCF{}, M.ItemRes{}, M.ReqRes{}, M.ConvRes{}, M.SrcDone{}, M.MergeNone{}, M.SalNone{}, M.CardNone{}})
-    ++ row("voided", M.World{M.TxVD{}, M.ItemRes{}, M.ReqCanc{}, M.ConvRes{}, M.SrcIgnore{}, M.MergeNone{}, M.SalNone{}, M.CardNone{}})
-    ++ row("merged", M.World{M.TxVD{}, M.ItemRes{}, M.ReqCanc{}, M.ConvRes{}, M.SrcDone{}, M.MergeSource{}, M.SalNone{}, M.CardNone{}})
+    ++ row("voided", M.World{M.TxVD{}, M.ItemRes{}, M.ReqCanc{}, M.ConvRes{}, M.SrcIgnore{}, M.MergeNone{}, M.SalNone{}, M.CardExp{}})
+    ++ row("merged", M.World{M.TxVD{}, M.ItemRes{}, M.ReqCanc{}, M.ConvRes{}, M.SrcDone{}, M.MergeSource{}, M.SalNone{}, M.CardExp{}})
     ++ row("salary", M.World{M.TxCF{}, M.ItemLive{}, M.ReqLive{}, M.ConvAwait{}, M.SrcDone{}, M.MergeNone{}, M.SalCF{}, M.CardLive{}})
-    ++ row("merchant", M.World{M.TxCF{}, M.ItemRes{}, M.ReqRes{}, M.ConvMerchant{}, M.SrcDone{}, M.MergeNone{}, M.SalNone{}, M.CardNone{}})
-    ++ row("expired", M.World{M.TxNR{}, M.ItemLive{}, M.ReqExp{}, M.ConvAwait{}, M.SrcReview{}, M.MergeNone{}, M.SalNone{}, M.CardNone{}})
+    ++ row("merchant", M.World{M.TxCF{}, M.ItemRes{}, M.ReqRes{}, M.ConvMerchant{}, M.SrcDone{}, M.MergeNone{}, M.SalNone{}, M.CardExp{}})
+    ++ row("expired", M.World{M.TxNR{}, M.ItemLive{}, M.ReqExp{}, M.ConvAwait{}, M.SrcReview{}, M.MergeNone{}, M.SalNone{}, M.CardExp{}})
     ++ row("target", M.World{M.TxCF{}, M.ItemRes{}, M.ReqRes{}, M.ConvRes{}, M.SrcDone{}, M.MergeTarget{}, M.SalNone{}, M.CardNone{}})
 
 def main() -> IO(Unit):

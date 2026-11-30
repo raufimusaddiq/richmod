@@ -14,7 +14,7 @@ const fields = [
   ["src", ["M.SrcRecv{}", "M.SrcDone{}", "M.SrcReview{}", "M.SrcFail{}", "M.SrcIgnore{}"]],
   ["merge", ["M.MergeNone{}", "M.MergeTarget{}", "M.MergeSource{}"]],
   ["sal", ["M.SalNone{}", "M.SalCF{}", "M.SalVD{}"]],
-  ["card", ["M.CardNone{}", "M.CardQueued{}", "M.CardLive{}"]],
+  ["card", ["M.CardNone{}", "M.CardQueued{}", "M.CardLive{}", "M.CardExp{}"]],
 ];
 
 const events = [
@@ -34,6 +34,9 @@ const events = [
   "ExpireCopy",
   "SourceFailure",
   "RefreshSource",
+  "TransferIgnore",
+  "SalaryIgnore",
+  "EvidenceDispute",
 ];
 
 const laws = [

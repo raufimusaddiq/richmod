@@ -82,23 +82,93 @@ def cards(c: M.CardSt) -> String:
       "q"
     case M.CardLive{}:
       "l"
+    case M.CardExp{}:
+      "e"
 
 def snap(+w: M.World) -> String:
   txs(M.tx_of(w)) ++ items(M.item_of(w)) ++ reqs(M.req_of(w)) ++ convs(M.conv_of(w))
     ++ srcs(M.src_of(w)) ++ merges(M.merge_of(w)) ++ sals(M.sal_of(w)) ++ cards(M.card_of(w))
 
-def line(name: String, +e: M.GoEvent) -> String:
-  name ++ " " ++ snap(M.step(M.fresh_world(), e)) ++ "\n"
+def evname(e: M.GoEvent) -> String:
+  match e:
+    case M.ConfirmReview{}:
+      "confirm"
+    case M.RejectReview{}:
+      "reject"
+    case M.MergeDuplicate{}:
+      "merge"
+    case M.Unmerge{}:
+      "unmerge"
+    case M.VoidWeb{}:
+      "void"
+    case M.ReopenReview{}:
+      "reopen"
+    case M.AskMerchant{}:
+      "ask"
+    case M.AnswerMerchant{}:
+      "answer"
+    case M.MarkSalary{}:
+      "salary"
+    case M.ResolveCycle{}:
+      "cycle"
+    case M.ExpireRequest{}:
+      "expire"
+    case M.ReviveCard{}:
+      "revive"
+    case M.ReleaseCard{}:
+      "release"
+    case M.ExpireCopy{}:
+      "copy"
+    case M.SourceFailure{}:
+      "fail"
+    case M.RefreshSource{}:
+      "refresh"
+    case M.TransferIgnore{}:
+      "transferIgnore"
+    case M.SalaryIgnore{}:
+      "salaryIgnore"
+    case M.EvidenceDispute{}:
+      "dispute"
+
+def whens(+c: Bool, +yes: String, +no: String) -> String:
+  match c:
+    case False{}:
+      no
+    case True{}:
+      yes
+
+def evs_all() -> List<&2, M.GoEvent>:
+  [M.ConfirmReview{}, M.RejectReview{}, M.MergeDuplicate{}, M.Unmerge{}, M.VoidWeb{}, M.ReopenReview{}, M.AskMerchant{}, M.AnswerMerchant{}, M.MarkSalary{}, M.ResolveCycle{}, M.ExpireRequest{}, M.ReviveCard{}, M.ReleaseCard{}, M.ExpireCopy{}, M.SourceFailure{}, M.TransferIgnore{}, M.SalaryIgnore{}]
+
+def emit3(+w: M.World, +id: String, +acc: String, es: List<&2, M.GoEvent>) -> String:
+  match es:
+    case Nil{}:
+      ""
+    case Con{+e, rest}:
+      whens(M.applies(w, e),
+        id ++ evname(e) ++ " " ++ acc ++ " " ++ evname(e) ++ ">" ++ snap(M.step(w, e)) ++ "\n",
+        "") ++ emit3(w, id, acc, rest)
+
+def emit2(+w: M.World, +id: String, +acc: String, es: List<&2, M.GoEvent>) -> String:
+  match es:
+    case Nil{}:
+      ""
+    case Con{+e, rest}:
+      whens(M.applies(w, e),
+        id ++ evname(e) ++ " " ++ acc ++ " " ++ evname(e) ++ ">" ++ snap(M.step(w, e)) ++ "\n"
+          ++ emit3(M.step(w, e), id ++ evname(e) ++ "-", acc ++ " " ++ evname(e) ++ ">" ++ snap(M.step(w, e)), evs_all()),
+        "") ++ emit2(w, id, acc, rest)
+
+def emit1(+w: M.World, +id: String, +acc: String, es: List<&2, M.GoEvent>) -> String:
+  match es:
+    case Nil{}:
+      ""
+    case Con{+e, rest}:
+      whens(M.applies(w, e),
+        id ++ evname(e) ++ " " ++ acc ++ " " ++ evname(e) ++ ">" ++ snap(M.step(w, e)) ++ "\n"
+          ++ emit2(M.step(w, e), id ++ evname(e) ++ "-", acc ++ " " ++ evname(e) ++ ">" ++ snap(M.step(w, e)), evs_all()),
+        "") ++ emit1(w, id, acc, rest)
 
 def main() -> IO(Unit):
   do IO<Unit>:
-    IO.print(line("confirm", M.ConfirmReview{}))
-    IO.print(line("reject", M.RejectReview{}))
-    IO.print(line("merge", M.MergeDuplicate{}))
-    IO.print(line("void", M.VoidWeb{}))
-    IO.print(line("reopen", M.ReopenReview{}))
-    IO.print(line("ask", M.AskMerchant{}))
-    IO.print(line("salary", M.MarkSalary{}))
-    IO.print(line("expire", M.ExpireRequest{}))
-    IO.print(line("fail", M.SourceFailure{}))
-    IO.print(line("refresh", M.RefreshSource{}))
+    IO.print(emit1(M.fresh_world(), "", snap(M.fresh_world()), evs_all()))

@@ -44,6 +44,7 @@ type CardSt is Data:
   CardNone{}
   CardQueued{}
   CardLive{}
+  CardExp{}
 
 type World is Data:
   World{tx: TxSt, item: ItemSt, req: ReqSt, conv: ConvSt, src: SrcSt, merge: MergeSt, sal: SalSt, card: CardSt}
@@ -65,6 +66,9 @@ type GoEvent is Data:
   ExpireCopy{}
   SourceFailure{}
   RefreshSource{}
+  TransferIgnore{}
+  SalaryIgnore{}
+  EvidenceDispute{}
 
 def tx_of(+w: World) -> TxSt:
   match w:
@@ -187,6 +191,8 @@ def with_card(+w: World, +v: CardSt) -> World:
       World{tx_of(w), item_of(w), req_of(w), conv_of(w), src_of(w), merge_of(w), sal_of(w), CardQueued{}}
     case CardLive{}:
       World{tx_of(w), item_of(w), req_of(w), conv_of(w), src_of(w), merge_of(w), sal_of(w), CardLive{}}
+    case CardExp{}:
+      World{tx_of(w), item_of(w), req_of(w), conv_of(w), src_of(w), merge_of(w), sal_of(w), CardExp{}}
 
 def tx_nr(t: TxSt) -> Bool:
   match t:
@@ -339,6 +345,22 @@ def card_none(c: CardSt) -> Bool:
     case _:
       False{}
 
+def card_exp(c: CardSt) -> Bool:
+  match c:
+    case CardExp{}:
+      True{}
+    case _:
+      False{}
+
+def card_open(c: CardSt) -> Bool:
+  match c:
+    case CardLive{}:
+      True{}
+    case CardQueued{}:
+      True{}
+    case _:
+      False{}
+
 def not2(a: Bool) -> Bool:
   Bool.not(a)
 
@@ -347,6 +369,9 @@ def and2(a: Bool, b: Bool) -> Bool:
 
 def and3(a: Bool, b: Bool, c: Bool) -> Bool:
   Bool.and(a, Bool.and(b, c))
+
+def and4(a: Bool, b: Bool, c: Bool, d: Bool) -> Bool:
+  Bool.and(a, Bool.and(b, Bool.and(c, d)))
 
 def implies(a: Bool, b: Bool) -> Bool:
   Bool.or(Bool.not(a), b)
@@ -359,7 +384,14 @@ def when(+c: Bool, +yes: World, +no: World) -> World:
       yes
 
 def fresh_world() -> World:
-  World{TxNR{}, ItemLive{}, ReqLive{}, ConvAwait{}, SrcReview{}, MergeNone{}, SalNone{}, CardNone{}}
+  World{TxNR{}, ItemLive{}, ReqLive{}, ConvAwait{}, SrcReview{}, MergeNone{}, SalNone{}, CardLive{}}
+
+def sal_after_void(s: SalSt) -> SalSt:
+  match s:
+    case SalCF{}:
+      SalVD{}
+    case _:
+      s
 
 def sal_after_confirm(s: SalSt) -> SalSt:
   match s:
@@ -374,6 +406,13 @@ def src_after_reject(s: SrcSt) -> SrcSt:
       SrcFail{}
     case _:
       SrcIgnore{}
+
+def card_after_close(c: CardSt) -> CardSt:
+  match c:
+    case CardNone{}:
+      CardNone{}
+    case _:
+      CardExp{}
 
 def item_after_void_sal(s: SalSt, +w: World) -> ItemSt:
   match s:
@@ -438,83 +477,152 @@ def src_after_refresh_src(s: SrcSt, +w: World) -> SrcSt:
 def src_after_refresh(+w: World) -> SrcSt:
   src_after_refresh_src(src_of(w), w)
 
+def guard_confirm(+w: World) -> Bool:
+  and3(tx_nr(tx_of(w)), item_live(item_of(w)), req_live(req_of(w)))
+
 def confirm_review(+w: World) -> World:
-  when(and2(tx_nr(tx_of(w)), item_live(item_of(w))),
-    with_card(with_sal(with_src(with_conv(with_req(with_item(with_tx(w, TxCF{}), ItemRes{}), ReqRes{}), ConvRes{}), SrcDone{}), sal_after_confirm(sal_of(w))), CardNone{}),
+  when(guard_confirm(w),
+    with_card(with_sal(with_src(with_conv(with_req(with_item(with_tx(w, TxCF{}), ItemRes{}), ReqRes{}), ConvRes{}), SrcDone{}), sal_after_confirm(sal_of(w))), card_after_close(card_of(w))),
     w)
+
+def guard_reject(+w: World) -> Bool:
+  and3(tx_nr(tx_of(w)), req_live(req_of(w)), not2(merge_target(merge_of(w))))
 
 def reject_review(+w: World) -> World:
-  when(and2(tx_nr(tx_of(w)), not2(merge_target(merge_of(w)))),
-    with_card(with_src(with_conv(with_req(with_item(with_tx(w, TxVD{}), ItemRes{}), ReqCanc{}), ConvRes{}), src_after_reject(src_of(w))), CardNone{}),
+  when(guard_reject(w),
+    with_card(with_src(with_conv(with_req(with_item(with_tx(w, TxVD{}), ItemRes{}), ReqCanc{}), ConvRes{}), src_after_reject(src_of(w))), card_after_close(card_of(w))),
     w)
+
+def guard_merge(+w: World) -> Bool:
+  and4(tx_nr(tx_of(w)), req_live(req_of(w)), not2(merge_target(merge_of(w))), sal_none(sal_of(w)))
 
 def merge_duplicate(+w: World) -> World:
-  when(and3(tx_nr(tx_of(w)), not2(merge_target(merge_of(w))), sal_none(sal_of(w))),
-    with_merge(with_card(with_src(with_conv(with_req(with_item(with_tx(w, TxVD{}), ItemRes{}), ReqCanc{}), ConvRes{}), SrcDone{}), CardNone{}), MergeSource{}),
+  when(guard_merge(w),
+    with_merge(with_card(with_src(with_conv(with_req(with_item(with_tx(w, TxVD{}), ItemRes{}), ReqCanc{}), ConvRes{}), SrcDone{}), card_after_close(card_of(w))), MergeSource{}),
     w)
+
+def guard_unmerge(+w: World) -> Bool:
+  and2(merge_source(merge_of(w)), tx_vd(tx_of(w)))
 
 def unmerge(+w: World) -> World:
-  when(and2(merge_source(merge_of(w)), tx_vd(tx_of(w))),
-    with_merge(with_card(with_src(with_conv(with_req(with_item(with_tx(w, TxNR{}), ItemLive{}), ReqLive{}), ConvRes{}), SrcReview{}), CardNone{}), MergeNone{}),
+  when(guard_unmerge(w),
+    with_merge(with_src(with_conv(with_req(with_item(with_tx(w, TxNR{}), ItemLive{}), ReqLive{}), ConvAwait{}), SrcReview{}), MergeNone{}),
     w)
+
+def guard_void(+w: World) -> Bool:
+  and3(tx_cf(tx_of(w)), Bool.or(not2(item_live(item_of(w))), sal_cf(sal_of(w))), not2(merge_target(merge_of(w))))
 
 def void_web(+w: World) -> World:
-  when(and3(tx_cf(tx_of(w)), Bool.or(not2(item_live(item_of(w))), sal_cf(sal_of(w))), not2(merge_target(merge_of(w)))),
-    with_sal(with_card(with_src(with_conv(with_req(with_item(with_tx(w, TxVD{}), item_after_void(w)), req_after_void(w)), ConvRes{}), src_of(w)), CardNone{}), SalVD{}),
+  when(guard_void(w),
+    with_sal(with_card(with_src(with_conv(with_req(with_item(with_tx(w, TxVD{}), item_after_void(w)), req_after_void(w)), ConvRes{}), src_of(w)), card_after_close(card_of(w))), sal_after_void(sal_of(w))),
     w)
+
+def guard_reopen(+w: World) -> Bool:
+  and4(tx_cf(tx_of(w)), not2(item_live(item_of(w))), not2(merge_target(merge_of(w))), not2(sal_cf(sal_of(w))))
 
 def reopen_review(+w: World) -> World:
-  when(and3(tx_cf(tx_of(w)), not2(item_live(item_of(w))), and2(not2(merge_target(merge_of(w))), not2(sal_cf(sal_of(w))))),
-    with_card(with_src(with_conv(with_req(with_item(with_tx(w, TxNR{}), ItemLive{}), ReqLive{}), ConvRes{}), SrcReview{}), CardNone{}),
+  when(guard_reopen(w),
+    with_src(with_conv(with_req(with_item(with_tx(w, TxNR{}), ItemLive{}), ReqLive{}), ConvAwait{}), SrcReview{}),
     w)
 
+def guard_ask(+w: World) -> Bool:
+  and3(tx_cf(tx_of(w)), not2(item_live(item_of(w))), not2(conv_open(conv_of(w))))
+
 def ask_merchant(+w: World) -> World:
-  when(and3(tx_cf(tx_of(w)), not2(item_live(item_of(w))), not2(conv_open(conv_of(w)))),
+  when(guard_ask(w),
     with_conv(w, ConvMerchant{}),
     w)
 
+def guard_answer(+w: World) -> Bool:
+  and2(conv_merchant(conv_of(w)), tx_cf(tx_of(w)))
+
 def answer_merchant(+w: World) -> World:
-  when(and2(conv_merchant(conv_of(w)), tx_cf(tx_of(w))),
+  when(guard_answer(w),
     with_conv(w, ConvRes{}),
     w)
 
+def guard_salary(+w: World) -> Bool:
+  and3(tx_cf(tx_of(w)), sal_none(sal_of(w)), not2(item_live(item_of(w))))
+
 def mark_salary(+w: World) -> World:
-  when(and3(tx_cf(tx_of(w)), sal_none(sal_of(w)), not2(item_live(item_of(w)))),
-    with_card(with_conv(with_req(with_item(with_sal(w, SalCF{}), ItemLive{}), ReqLive{}), ConvAwait{}), CardLive{}),
+  when(guard_salary(w),
+    with_sal(w, SalCF{}),
     w)
+
+def guard_cycle(+w: World) -> Bool:
+  and4(item_live(item_of(w)), req_live(req_of(w)), tx_cf(tx_of(w)), sal_cf(sal_of(w)))
 
 def resolve_cycle(+w: World) -> World:
-  when(and3(item_live(item_of(w)), tx_cf(tx_of(w)), sal_cf(sal_of(w))),
-    with_src(with_card(with_conv(with_req(with_item(w, ItemRes{}), ReqRes{}), ConvRes{}), CardNone{}), SrcDone{}),
+  when(guard_cycle(w),
+    with_card(with_src(with_conv(with_req(with_item(w, ItemRes{}), ReqRes{}), ConvRes{}), SrcDone{}), card_after_close(card_of(w))),
     w)
+
+def guard_expire(+w: World) -> Bool:
+  and2(req_live(req_of(w)), card_live(card_of(w)))
 
 def expire_request(+w: World) -> World:
-  when(and2(req_live(req_of(w)), card_live(card_of(w))),
-    with_card(with_req(w, ReqExp{}), CardNone{}),
+  when(guard_expire(w),
+    with_card(with_req(w, ReqExp{}), CardExp{}),
     w)
 
+def guard_revive(+w: World) -> Bool:
+  and4(card_exp(card_of(w)), item_live(item_of(w)), req_openable(req_of(w)), not2(merge_source(merge_of(w))))
+
 def revive_card(+w: World) -> World:
-  when(and3(item_live(item_of(w)), req_openable(req_of(w)), and2(not2(card_queued(card_of(w))), not2(merge_source(merge_of(w))))),
+  when(guard_revive(w),
     with_card(with_req(w, ReqLive{}), CardLive{}),
     w)
 
+def guard_release(+w: World) -> Bool:
+  and3(card_queued(card_of(w)), item_live(item_of(w)), req_openable(req_of(w)))
+
 def release_card(+w: World) -> World:
-  when(and3(card_queued(card_of(w)), req_live(req_of(w)), item_live(item_of(w))),
-    with_card(w, CardLive{}),
+  when(guard_release(w),
+    with_card(with_req(w, ReqLive{}), CardLive{}),
     w)
+
+def guard_copy(+w: World) -> Bool:
+  card_live(card_of(w))
 
 def expire_copy(+w: World) -> World:
-  when(not2(card_none(card_of(w))),
-    with_card(w, CardNone{}),
+  when(guard_copy(w),
+    with_card(w, CardExp{}),
     w)
 
+def guard_fail(+w: World) -> Bool:
+  and2(src_review(src_of(w)), not2(tx_cf(tx_of(w))))
+
 def source_failure(+w: World) -> World:
-  when(and2(src_review(src_of(w)), not2(tx_cf(tx_of(w)))),
+  when(guard_fail(w),
     with_src(w, SrcFail{}),
     w)
 
 def refresh_source(+w: World) -> World:
   with_src(w, src_after_refresh(w))
+
+def guard_transfer_ignore(+w: World) -> Bool:
+  and4(tx_nr(tx_of(w)), Bool.and(item_live(item_of(w)), req_live(req_of(w))), sal_none(sal_of(w)), not2(merge_target(merge_of(w))))
+
+def transfer_ignore(+w: World) -> World:
+  when(guard_transfer_ignore(w),
+    with_card(with_src(with_conv(with_req(with_item(with_tx(w, TxVD{}), ItemRes{}), ReqRes{}), ConvRes{}), src_after_reject(src_of(w))), card_after_close(card_of(w))),
+    w)
+
+def guard_salary_ignore(+w: World) -> Bool:
+  and4(tx_nr(tx_of(w)), Bool.and(item_live(item_of(w)), req_live(req_of(w))), sal_vd(sal_of(w)), not2(merge_target(merge_of(w))))
+
+def salary_ignore(+w: World) -> World:
+  when(guard_salary_ignore(w),
+    with_card(with_src(with_conv(with_req(with_item(with_tx(w, TxVD{}), ItemRes{}), ReqRes{}), ConvRes{}), src_after_reject(src_of(w))), card_after_close(card_of(w))),
+    w)
+
+def guard_dispute(+w: World) -> Bool:
+  and4(tx_cf(tx_of(w)), not2(item_live(item_of(w))), sal_none(sal_of(w)), not2(merge_target(merge_of(w))))
+
+def evidence_dispute(+w: World) -> World:
+  when(guard_dispute(w),
+    with_card(with_src(with_conv(with_req(with_item(with_tx(w, TxNR{}), ItemLive{}), ReqLive{}), ConvAwait{}), SrcReview{}), CardNone{}),
+    w)
 
 def step(+w: World, e: GoEvent) -> World:
   match e:
@@ -550,6 +658,53 @@ def step(+w: World, e: GoEvent) -> World:
       source_failure(w)
     case RefreshSource{}:
       refresh_source(w)
+    case TransferIgnore{}:
+      transfer_ignore(w)
+    case SalaryIgnore{}:
+      salary_ignore(w)
+    case EvidenceDispute{}:
+      evidence_dispute(w)
+
+def applies(+w: World, e: GoEvent) -> Bool:
+  match e:
+    case ConfirmReview{}:
+      guard_confirm(w)
+    case RejectReview{}:
+      guard_reject(w)
+    case MergeDuplicate{}:
+      guard_merge(w)
+    case Unmerge{}:
+      guard_unmerge(w)
+    case VoidWeb{}:
+      guard_void(w)
+    case ReopenReview{}:
+      guard_reopen(w)
+    case AskMerchant{}:
+      guard_ask(w)
+    case AnswerMerchant{}:
+      guard_answer(w)
+    case MarkSalary{}:
+      guard_salary(w)
+    case ResolveCycle{}:
+      guard_cycle(w)
+    case ExpireRequest{}:
+      guard_expire(w)
+    case ReviveCard{}:
+      guard_revive(w)
+    case ReleaseCard{}:
+      guard_release(w)
+    case ExpireCopy{}:
+      guard_copy(w)
+    case SourceFailure{}:
+      guard_fail(w)
+    case RefreshSource{}:
+      True{}
+    case TransferIgnore{}:
+      guard_transfer_ignore(w)
+    case SalaryIgnore{}:
+      guard_salary_ignore(w)
+    case EvidenceDispute{}:
+      guard_dispute(w)
 
 def run(es: List<&2, GoEvent>, +w: World) -> World:
   match es:
@@ -562,7 +717,7 @@ def law_void_closed(+w: World) -> Bool:
   implies(tx_vd(tx_of(w)),
     Bool.and(not2(item_live(item_of(w))),
       Bool.and(not2(req_live(req_of(w))),
-        Bool.and(not2(conv_open(conv_of(w))), card_none(card_of(w))))))
+        Bool.and(not2(conv_open(conv_of(w))), not2(card_open(card_of(w)))))))
 
 def law_needs_review_path(+w: World) -> Bool:
   implies(tx_nr(tx_of(w)), Bool.and(item_live(item_of(w)), req_openable(req_of(w))))
@@ -583,7 +738,7 @@ def law_merge_source_closed(+w: World) -> Bool:
         Bool.and(not2(item_live(item_of(w))),
           Bool.and(not2(req_live(req_of(w))),
             Bool.and(not2(conv_open(conv_of(w))),
-              Bool.and(card_none(card_of(w)), sal_none(sal_of(w)))))))),
+              Bool.and(not2(card_open(card_of(w))), sal_none(sal_of(w)))))))),
     implies(merge_target(merge_of(w)), not2(tx_vd(tx_of(w)))))
 
 def law_salary_follows(+w: World) -> Bool:
@@ -594,7 +749,8 @@ def law_card_chain(+w: World) -> Bool:
   Bool.and(implies(card_live(card_of(w)), req_live(req_of(w))),
     Bool.and(implies(card_live(card_of(w)), item_live(item_of(w))),
       Bool.and(implies(card_live(card_of(w)), not2(merge_source(merge_of(w)))),
-        implies(card_queued(card_of(w)), req_live(req_of(w))))))
+        Bool.and(implies(card_queued(card_of(w)), req_openable(req_of(w))),
+          implies(card_queued(card_of(w)), item_live(item_of(w)))))))
 
 def law_item_request(+w: World) -> Bool:
   Bool.and(implies(item_live(item_of(w)), req_openable(req_of(w))),
@@ -630,4 +786,7 @@ def all_events_ok(+w: World) -> Bool:
                           Bool.and(law_ok(w, ReleaseCard{}),
                             Bool.and(law_ok(w, ExpireCopy{}),
                               Bool.and(law_ok(w, SourceFailure{}),
-                                law_ok(w, RefreshSource{}))))))))))))))))
+                                Bool.and(law_ok(w, RefreshSource{}),
+                                  Bool.and(law_ok(w, TransferIgnore{}),
+                                    Bool.and(law_ok(w, SalaryIgnore{}),
+                                      law_ok(w, EvidenceDispute{})))))))))))))))))))
