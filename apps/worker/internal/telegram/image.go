@@ -131,7 +131,7 @@ func (p *ImageProcessor) Process(ctx context.Context, input ImagePayload) error 
 		if err = tx.QueryRow(ctx, `SELECT count(*),COALESCE(sum(a.byte_size),0),COALESCE(bool_or(dp.source_event_id=$2),false),COALESCE(MAX(dp.page_index)+1,0) FROM document_page dp JOIN attachment a ON a.id=dp.attachment_id WHERE dp.document_id=$1`, documentID, input.SourceEventID).Scan(&pages, &pageBytes, &alreadyPage, &pageIndex); err != nil {
 			return err
 		}
-		if !alreadyPage && (pages >= MaxAlbumPages || pageBytes+int64(len(normalized)) > MaxAlbumBytes) {
+		if !alreadyPage && albumPageOverflow(pages, pageBytes, int64(len(normalized))) {
 			return p.rejectAlbumOverflow(ctx, tx, householdID, input.SourceEventID, documentID)
 		}
 	}
@@ -174,6 +174,10 @@ func sequenceAlbumPages(ctx context.Context, tx pgx.Tx, documentID string) error
 		FROM document_page p JOIN source_event s ON s.id=p.source_event_id WHERE p.document_id=$1
 	) ordered WHERE dp.id=ordered.id`, documentID)
 	return err
+}
+
+func albumPageOverflow(pages int, pageBytes, size int64) bool {
+	return pages >= MaxAlbumPages || pageBytes+size > MaxAlbumBytes
 }
 
 func (p *ImageProcessor) rejectAlbumOverflow(ctx context.Context, tx pgx.Tx, householdID, sourceEventID, documentID string) error {
