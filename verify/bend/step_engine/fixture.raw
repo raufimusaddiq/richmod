@@ -1,0 +1,79 @@
+payslip DETAIL choice
+payslip AMOUNT none
+payslip DATE fact
+payslip BANK_ACCOUNT none
+payslip CONFIRMATION none
+payslip MERCHANT none
+payslip CATEGORY none
+payslip CYCLE_ACCOUNT none
+payslip CYCLE_AMOUNT none
+payslip DONE none
+payslip QUEUED none
+bank DETAIL none
+bank AMOUNT fact
+bank DATE fact
+bank BANK_ACCOUNT choice
+bank CONFIRMATION choice
+bank MERCHANT none
+bank CATEGORY none
+bank CYCLE_ACCOUNT none
+bank CYCLE_AMOUNT none
+bank DONE none
+bank QUEUED none
+screenshot DETAIL fact
+screenshot AMOUNT fact
+screenshot DATE fact
+screenshot BANK_ACCOUNT fact
+screenshot CONFIRMATION choice
+screenshot MERCHANT fact
+screenshot CATEGORY fact
+screenshot CYCLE_ACCOUNT fact
+screenshot CYCLE_AMOUNT fact
+screenshot DONE none
+screenshot QUEUED none
+facts DETAIL fact
+facts AMOUNT fact
+facts DATE fact
+facts BANK_ACCOUNT fact
+facts CONFIRMATION fact
+facts MERCHANT fact
+facts CATEGORY choice
+facts CYCLE_ACCOUNT fact
+facts CYCLE_AMOUNT fact
+facts DONE none
+facts QUEUED none
+cycle DETAIL choice
+cycle AMOUNT none
+cycle DATE none
+cycle BANK_ACCOUNT none
+cycle CONFIRMATION none
+cycle MERCHANT none
+cycle CATEGORY none
+cycle CYCLE_ACCOUNT choice
+cycle CYCLE_AMOUNT fact
+cycle DONE none
+cycle QUEUED none
+evidence DETAIL choice
+evidence AMOUNT none
+evidence DATE none
+evidence BANK_ACCOUNT none
+evidence CONFIRMATION choice
+evidence MERCHANT none
+evidence CATEGORY none
+evidence CYCLE_ACCOUNT none
+evidence CYCLE_AMOUNT none
+evidence DONE none
+evidence QUEUED none
+ACCOUNT|A:1|-|2|-
+DONE|A:1|B:2|0|-
+DONE|A:3|-|0|-
+DONE|A:3|-|0|-
+DETAIL|-|-|3|-
+ACCOUNT|-|-|2|-
+ACCOUNT|-|-|3|-
+DONE|B:3|-|0|-
+BEFORE|open|edits=2|created=0|CONFIRMED
+AT|closed|edits=0|created=0|CONFIRMED
+AT|open|edits=1|created=0|CONFIRMED
+AFTER|closed|edits=0|created=0|CONFIRMED
+
