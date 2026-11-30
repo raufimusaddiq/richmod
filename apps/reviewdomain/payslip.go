@@ -109,7 +109,7 @@ func FinalizePayslip(ctx context.Context, tx pgx.Tx, cmd PayslipFinalization) (P
 			return PayslipResult{}, ErrPayslipReviewInvalid
 		}
 		if salary.Primary {
-			if _, err := tx.Exec(ctx, `INSERT INTO job(type,payload_json,max_attempts) VALUES('GENERATE_CYCLE_RESIDUAL_REVIEW',jsonb_build_object('household_id',$1::uuid,'end_salary_event_id',$2::uuid),5) ON CONFLICT DO NOTHING`, cmd.HouseholdID, salary.SalaryEventID); err != nil {
+			if _, err := tx.Exec(ctx, `INSERT INTO job(type,payload_json,max_attempts) VALUES('GENERATE_CYCLE_RESIDUAL_REVIEW',jsonb_build_object('household_id',$1::uuid,'end_salary_event_id',$2::uuid,'end_salary_event_revision',$3::int),5) ON CONFLICT DO NOTHING`, cmd.HouseholdID, salary.SalaryEventID, salary.SalaryEventRevision); err != nil {
 				return PayslipResult{}, err
 			}
 		}
