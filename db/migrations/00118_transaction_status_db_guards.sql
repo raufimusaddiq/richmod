@@ -53,6 +53,10 @@ BEGIN
        AND OLD.target_transaction_id = NEW.target_transaction_id THEN
         RETURN NEW;
     END IF;
+    IF EXISTS (SELECT 1 FROM salary_event se WHERE se.transaction_id = NEW.source_transaction_id) THEN
+        RAISE EXCEPTION 'a transaction with a salary event cannot be a reconciliation merge source'
+            USING ERRCODE = 'check_violation', TABLE = 'reconciliation_merge', CONSTRAINT = 'reconciliation_merge_source_without_salary';
+    END IF;
     IF EXISTS (SELECT 1 FROM transaction t WHERE t.id = NEW.target_transaction_id AND t.status = 'VOIDED') THEN
         RAISE EXCEPTION 'a reconciliation merge cannot target a voided transaction'
             USING ERRCODE = 'check_violation', TABLE = 'reconciliation_merge', CONSTRAINT = 'reconciliation_merge_target_not_voided';
@@ -99,6 +103,28 @@ CREATE CONSTRAINT TRIGGER reconciliation_merge_source_voided
     FOR EACH ROW EXECUTE FUNCTION enforce_reconciliation_merge_source_voided();
 
 -- +goose StatementBegin
+CREATE FUNCTION enforce_reconciliation_merge_reversal_revives() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM reconciliation_merge m JOIN transaction t ON t.id = m.source_transaction_id
+               WHERE m.id = NEW.id AND m.status = 'REVERSED' AND t.status = 'VOIDED'
+                 AND NOT EXISTS (SELECT 1 FROM reconciliation_merge a
+                                 WHERE a.source_transaction_id = m.source_transaction_id AND a.status = 'ACTIVE')) THEN
+        RAISE EXCEPTION 'reversing a reconciliation merge must return its source to review'
+            USING ERRCODE = 'check_violation', TABLE = 'reconciliation_merge', CONSTRAINT = 'reconciliation_merge_reversal_revives_source';
+    END IF;
+    RETURN NULL;
+END;
+$$;
+-- +goose StatementEnd
+
+CREATE CONSTRAINT TRIGGER reconciliation_merge_reversal_revives_source
+    AFTER UPDATE OF status ON reconciliation_merge
+    DEFERRABLE INITIALLY DEFERRED
+    FOR EACH ROW WHEN (OLD.status = 'ACTIVE' AND NEW.status = 'REVERSED')
+    EXECUTE FUNCTION enforce_reconciliation_merge_reversal_revives();
+
+-- +goose StatementBegin
 CREATE FUNCTION enforce_salary_event_confirmed_transaction() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
@@ -106,6 +132,10 @@ BEGIN
        AND NOT EXISTS (SELECT 1 FROM transaction t WHERE t.id = NEW.transaction_id AND t.status = 'CONFIRMED') THEN
         RAISE EXCEPTION 'a confirmed salary event needs a confirmed transaction'
             USING ERRCODE = 'check_violation', TABLE = 'salary_event', CONSTRAINT = 'salary_event_confirmed_transaction';
+    END IF;
+    IF EXISTS (SELECT 1 FROM reconciliation_merge m WHERE m.source_transaction_id = NEW.transaction_id AND m.status = 'ACTIVE') THEN
+        RAISE EXCEPTION 'a salary event cannot point at the source of an active reconciliation merge'
+            USING ERRCODE = 'check_violation', TABLE = 'salary_event', CONSTRAINT = 'salary_event_not_on_merge_source';
     END IF;
     RETURN NEW;
 END;
@@ -119,6 +149,8 @@ CREATE TRIGGER salary_event_confirmed_transaction
 -- +goose Down
 DROP TRIGGER salary_event_confirmed_transaction ON salary_event;
 DROP FUNCTION enforce_salary_event_confirmed_transaction();
+DROP TRIGGER reconciliation_merge_reversal_revives_source ON reconciliation_merge;
+DROP FUNCTION enforce_reconciliation_merge_reversal_revives();
 DROP TRIGGER reconciliation_merge_source_voided ON reconciliation_merge;
 DROP FUNCTION enforce_reconciliation_merge_source_voided();
 DROP TRIGGER reconciliation_merge_target ON reconciliation_merge;

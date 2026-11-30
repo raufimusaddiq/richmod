@@ -287,6 +287,47 @@ func TestDatabaseRefusesGapsFoundByBendModel(t *testing.T) {
 			t.Fatalf("salary insert: %v", err)
 		}
 	})
+	t.Run("merge reversed without reviving its source", func(t *testing.T) {
+		f := newStatusModelFixture(t, "bend guard reversal")
+		a, b := f.transaction("NEEDS_REVIEW", "EXPENSE"), f.transaction("CONFIRMED", "EXPENSE")
+		f.must(f.inTx(func(tx pgx.Tx) error {
+			if err := f.mergeIn(tx, a, b, "ACTIVE", 0); err != nil {
+				return err
+			}
+			return f.rawStatusIn(tx, a, "VOIDED")
+		}))
+		_, err := f.pool.Exec(f.ctx, `UPDATE reconciliation_merge SET status='REVERSED',reversed_at=now() WHERE source_transaction_id=$1 AND status='ACTIVE'`, a)
+		if !refusedBy(err, "reconciliation_merge_reversal_revives_source") || f.status(a) != "VOIDED" {
+			t.Fatalf("reversal without revival: %v, status %s", err, f.status(a))
+		}
+	})
+	t.Run("merge of a transaction with a salary event", func(t *testing.T) {
+		f := newStatusModelFixture(t, "bend guard salary source")
+		a, b := f.transaction("CONFIRMED", "INCOME"), f.transaction("CONFIRMED", "INCOME")
+		f.must(f.salaryEvent(a, "2026-04"))
+		err := f.inTx(func(tx pgx.Tx) error {
+			if err := f.mergeIn(tx, a, b, "ACTIVE", 0); err != nil {
+				return err
+			}
+			return f.rawStatusIn(tx, a, "VOIDED")
+		})
+		if !refusedBy(err, "reconciliation_merge_source_without_salary") {
+			t.Fatalf("salary source merge: %v", err)
+		}
+	})
+	t.Run("salary event on an active merge source", func(t *testing.T) {
+		f := newStatusModelFixture(t, "bend guard salary on source")
+		a, b := f.transaction("NEEDS_REVIEW", "INCOME"), f.transaction("CONFIRMED", "INCOME")
+		f.must(f.inTx(func(tx pgx.Tx) error {
+			if err := f.mergeIn(tx, a, b, "ACTIVE", 0); err != nil {
+				return err
+			}
+			return f.rawStatusIn(tx, a, "VOIDED")
+		}))
+		if err := f.salaryEventIn(f.pool, a, "2026-05", "VOIDED"); !refusedBy(err, "salary_event_not_on_merge_source") {
+			t.Fatalf("salary on merge source: %v", err)
+		}
+	})
 }
 
 func TestGoPathsCloseDatabaseGapsFoundByBendModel(t *testing.T) {

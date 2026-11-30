@@ -46,11 +46,11 @@ def show_world(+w: M.World) -> String:
 def go_case(name: String, es: List<&2, M.GoEvent>) -> String:
   name ++ ": " ++ show_world(M.run(es, M.fresh_world())) ++ "\n"
 
-def db_case(name: String, es: List<M.DbEvent>) -> String:
+def db_case(name: String, es: List<&2, M.DbEvent>) -> String:
   name ++ ": " ++ show_world(M.db_run(es, M.fresh_world())) ++ "\n"
 
 def report() -> String:
-  go_case("go chain A->B->C (literal target-never-voided fails by design)", [M.Merge{M.SlotA{}, M.Next{}}, M.Merge{M.SlotB{}, M.Next{}}]) ++ db_case("db refuses merge into voided target", [M.RawSet{M.SlotB{}, M.VD{}}, M.RawMerge{M.SlotA{}, M.Next{}}]) ++ db_case("db refuses reopening a confirmed salary transaction", [M.RawSet{M.SlotA{}, M.CF{}}, M.RawSalary{M.SlotA{}}, M.RawSet{M.SlotA{}, M.NR{}}]) ++ db_case("db refuses reviving a voided row without reversal", [M.RawSet{M.SlotA{}, M.VD{}}, M.RawSet{M.SlotA{}, M.NR{}}]) ++ db_case("db refuses salary event on unconfirmed row", [M.RawSalary{M.SlotA{}}]) ++ db_case("db revives on merge reversal", [M.RawMerge{M.SlotA{}, M.Next{}}, M.RawUnmerge{M.SlotA{}}]) ++ db_case("db gap: reversal without revival", [M.RawMerge{M.SlotA{}, M.Next{}}, M.RawMerge{M.SlotB{}, M.Next{}}, M.RawReverse{M.SlotB{}}]) ++ db_case("db gap: confirmed salary source merged", [M.RawSet{M.SlotA{}, M.CF{}}, M.RawSalary{M.SlotA{}}, M.RawMerge{M.SlotA{}, M.Next{}}, M.RawUnmerge{M.SlotA{}}])
+  go_case("go chain A->B->C (literal target-never-voided fails by design)", [M.Merge{M.SlotA{}, M.Next{}}, M.Merge{M.SlotB{}, M.Next{}}]) ++ db_case("db refuses merge into voided target", [M.RawSet{M.SlotB{}, M.VD{}}, M.RawMerge{M.SlotA{}, M.Next{}}]) ++ db_case("db refuses reopening a confirmed salary transaction", [M.RawSet{M.SlotA{}, M.CF{}}, M.RawSalary{M.SlotA{}}, M.RawSet{M.SlotA{}, M.NR{}}]) ++ db_case("db refuses reviving a voided row without reversal", [M.RawSet{M.SlotA{}, M.VD{}}, M.RawSet{M.SlotA{}, M.NR{}}]) ++ db_case("db refuses salary event on unconfirmed row", [M.RawSalary{M.SlotA{}}]) ++ db_case("db revives on merge reversal", [M.RawMerge{M.SlotA{}, M.Next{}}, M.RawUnmerge{M.SlotA{}}]) ++ db_case("db refuses reversal without revival", [M.RawMerge{M.SlotA{}, M.Next{}}, M.RawMerge{M.SlotB{}, M.Next{}}, M.RawReverse{M.SlotB{}}]) ++ db_case("db refuses merging a salary transaction", [M.RawSet{M.SlotA{}, M.CF{}}, M.RawSalary{M.SlotA{}}, M.RawMerge{M.SlotA{}, M.Next{}}, M.RawUnmerge{M.SlotA{}}])
 
 def main() -> IO(Unit):
   do IO<Unit>:

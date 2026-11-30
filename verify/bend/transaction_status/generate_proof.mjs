@@ -103,6 +103,10 @@ function brute(level, depth) {
 if (process.env.SKIP_BRUTE) emit(3, "?TODO"); else brute(0, 3);
 out.push("");
 
+const goAll = "M.all_events_ok(w)";
+const dbAll = "M.all_db_events_ok(w)";
+const goChecked = `L.and_left(${goAll}, ${dbAll}, L.all_states_checked(w))`;
+const dbChecked = `L.and_right(${goAll}, ${dbAll}, L.all_states_checked(w))`;
 const seo = (x) => `M.slot_events_ok(w, ${x})`;
 const slotTerms = slots.map(seo);
 out.push("def L.event_checked(w, e):");
@@ -122,7 +126,7 @@ for (const [pattern, base, hasDir] of cases) {
   emit(3, "match x:");
   slots.forEach((slot, si) => {
     emit(4, `case ${slot}:`);
-    const slotProof = pick(slotTerms, si, "L.all_states_checked(w)");
+    const slotProof = pick(slotTerms, si, goChecked);
     const events = slotEvents(slot).map((ev) => `M.event_ok(w, ${ev})`);
     if (hasDir) {
       emit(5, "match d:");
@@ -136,6 +140,56 @@ for (const [pattern, base, hasDir] of cases) {
   });
 }
 out.push("");
+
+const dbSlotTerms = slots.map((x) => `M.slot_db_events_ok(w, ${x})`);
+const dbSlotEvents = (x) => [
+  `M.RawSet{${x}, M.NR{}}`,
+  `M.RawSet{${x}, M.CF{}}`,
+  `M.RawSet{${x}, M.VD{}}`,
+  `M.RawMerge{${x}, M.Next{}}`,
+  `M.RawMerge{${x}, M.Prev{}}`,
+  `M.RawReverse{${x}}`,
+  `M.RawUnmerge{${x}}`,
+  `M.RawSalary{${x}}`,
+];
+const dbCases = [
+  ["M.RawSet{x, to}", 0, "to", statuses],
+  ["M.RawMerge{x, d}", 3, "d", dirs],
+  ["M.RawReverse{x}", 5, null, null],
+  ["M.RawUnmerge{x}", 6, null, null],
+  ["M.RawSalary{x}", 7, null, null],
+];
+out.push("def L.db_event_checked(w, e):");
+emit(1, "match e:");
+for (const [pattern, base, field, values] of dbCases) {
+  emit(2, `case ${pattern}:`);
+  emit(3, "match x:");
+  slots.forEach((slot, si) => {
+    emit(4, `case ${slot}:`);
+    const slotProof = pick(dbSlotTerms, si, dbChecked);
+    const events = dbSlotEvents(slot).map((ev) => `M.db_event_ok(w, ${ev})`);
+    if (field) {
+      emit(5, `match ${field}:`);
+      values.forEach((value, vi) => {
+        emit(6, `case ${value}:`);
+        emit(7, pick(events, base + vi, slotProof));
+      });
+    } else {
+      emit(5, pick(events, base, slotProof));
+    }
+  });
+}
+out.push("");
+out.push(`def L.db_step_preserves_invariant(w, e):
+  h => L.implies_elim(M.inv(w), M.inv(M.db_step(w, e)), L.db_event_checked(w, e), h)
+
+def L.db_run_preserves_invariant(es, w):
+  match es:
+    case Nil{}:
+      h => h
+    case Con{e, rest}:
+      h => L.db_run_preserves_invariant(rest, M.db_step(w, e), L.db_step_preserves_invariant(w, e, h))
+`);
 
 const after = "M.step(w, e)";
 const triple = `M.and3(M.inv(${after}), M.no_revive(w, e), M.go_legal(w, e))`;
@@ -162,6 +216,9 @@ def L.fresh_world_ok():
 
 def L.reachable_invariant(es):
   L.run_preserves_invariant(es, M.fresh_world(), L.fresh_world_ok())
+
+def L.db_reachable_invariant(es):
+  L.db_run_preserves_invariant(es, M.fresh_world(), L.fresh_world_ok())
 
 def inv_gives_chains(+w: M.World, h: {M.inv(w) == True{} : Bool}) -> {M.chains_live_all(w) == True{} : Bool}:
   L.and_left(M.chains_live_all(w), Bool.and(M.salary_all(w), M.structure_ok(w)), h)
@@ -201,8 +258,8 @@ for (const name of [
   "db_refuses_revive_without_reversal",
   "db_refuses_salary_on_unconfirmed_transaction",
   "db_revives_on_merge_reversal",
-  "db_gap_reversal_without_revival_loses_live_transaction",
-  "db_gap_confirmed_salary_source_merge_breaks_salary_sync",
+  "db_refuses_reversal_without_revival",
+  "db_refuses_salary_source_merge",
 ]) {
   out.push(`def L.${name}():\n  {==}\n`);
 }

@@ -18,12 +18,17 @@ law implies_elim:
 
 law all_states_checked:
   for +w: M.World
-  {M.all_events_ok(w) == True{} : Bool}
+  {M.all_ok(w) == True{} : Bool}
 
 law event_checked:
   for +w: M.World
   for +e: M.GoEvent
   {M.event_ok(w, e) == True{} : Bool}
+
+law db_event_checked:
+  for +w: M.World
+  for +e: M.DbEvent
+  {M.db_event_ok(w, e) == True{} : Bool}
 
 law step_preserves_invariant:
   for +w: M.World
@@ -35,12 +40,26 @@ law run_preserves_invariant:
   for +w: M.World
   {M.inv(w) == True{} : Bool} -> {M.inv(M.run(es, w)) == True{} : Bool}
 
+law db_step_preserves_invariant:
+  for +w: M.World
+  for +e: M.DbEvent
+  {M.inv(w) == True{} : Bool} -> {M.inv(M.db_step(w, e)) == True{} : Bool}
+
+law db_run_preserves_invariant:
+  for +es: List<&2, M.DbEvent>
+  for +w: M.World
+  {M.inv(w) == True{} : Bool} -> {M.inv(M.db_run(es, w)) == True{} : Bool}
+
 law fresh_world_ok:
   {M.inv(M.fresh_world()) == True{} : Bool}
 
 law reachable_invariant:
   for +es: List<&2, M.GoEvent>
   {M.inv(M.run(es, M.fresh_world())) == True{} : Bool}
+
+law db_reachable_invariant:
+  for +es: List<&2, M.DbEvent>
+  {M.inv(M.db_run(es, M.fresh_world())) == True{} : Bool}
 
 law merged_event_keeps_live_transaction:
   for +es: List<&2, M.GoEvent>
@@ -100,8 +119,8 @@ law db_refuses_salary_on_unconfirmed_transaction:
 law db_revives_on_merge_reversal:
   {M.status_at(M.db_run([M.RawMerge{M.SlotA{}, M.Next{}}, M.RawUnmerge{M.SlotA{}}], M.fresh_world()), M.SlotA{}) == M.NR{} : M.St}
 
-law db_gap_reversal_without_revival_loses_live_transaction:
-  {M.chains_live_all(M.db_run([M.RawMerge{M.SlotA{}, M.Next{}}, M.RawMerge{M.SlotB{}, M.Next{}}, M.RawReverse{M.SlotB{}}], M.fresh_world())) == False{} : Bool}
+law db_refuses_reversal_without_revival:
+  {M.linked_at(M.db_run([M.RawMerge{M.SlotA{}, M.Next{}}, M.RawMerge{M.SlotB{}, M.Next{}}, M.RawReverse{M.SlotB{}}], M.fresh_world()), M.SlotB{}) == True{} : Bool}
 
-law db_gap_confirmed_salary_source_merge_breaks_salary_sync:
-  {M.salary_all(M.db_run([M.RawSet{M.SlotA{}, M.CF{}}, M.RawSalary{M.SlotA{}}, M.RawMerge{M.SlotA{}, M.Next{}}, M.RawUnmerge{M.SlotA{}}], M.fresh_world())) == False{} : Bool}
+law db_refuses_salary_source_merge:
+  {M.linked_at(M.db_run([M.RawSet{M.SlotA{}, M.CF{}}, M.RawSalary{M.SlotA{}}, M.RawMerge{M.SlotA{}, M.Next{}}], M.fresh_world()), M.SlotA{}) == False{} : Bool}

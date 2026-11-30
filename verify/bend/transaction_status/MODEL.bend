@@ -404,7 +404,7 @@ def reaches(+w: World, +y: Slot, +x: Slot) -> Bool:
   Bool.or(slot_eq(y, x), Bool.or(follows_to(w, y, x), Bool.and(linked_at(w, y), follows_to(w, merge_target_of(w, y), x))))
 
 def merge_target_ok(+w: World, +x: Slot, +t: Slot) -> Bool:
-  Bool.and(Bool.not(is_vd(status_at(w, t))), Bool.not(reaches(w, t, x)))
+  and3(no_salary(tx_sl(get(w, x))), Bool.not(is_vd(status_at(w, t))), Bool.not(reaches(w, t, x)))
 
 def merge_insert_allowed(+w: World, +x: Slot, +d: Dir) -> Bool:
   Bool.and(Bool.not(linked_at(w, x)), merge_target_ok(w, x, dest(x, d)))
@@ -476,11 +476,14 @@ def legal_at(+w: World, +after: World, +x: Slot) -> Bool:
 def merge_guard_at(+w: World, +after: World, +x: Slot) -> Bool:
   implies(Bool.and(Bool.not(linked_at(w, x)), linked_at(after, x)), merge_target_ok(w, x, merge_target_of(after, x)))
 
-def salary_guard_at(+after: World, +x: Slot) -> Bool:
-  implies(salary_confirmed_at(after, x), is_cf(status_at(after, x)))
+def salary_guard_at(+w: World, +after: World, +x: Slot) -> Bool:
+  Bool.and(implies(salary_confirmed_at(after, x), is_cf(status_at(after, x))), implies(Bool.and(no_salary(tx_sl(get(w, x))), Bool.not(no_salary(tx_sl(get(after, x))))), Bool.not(linked_at(after, x))))
+
+def reversal_guard_at(+w: World, +after: World, +x: Slot) -> Bool:
+  implies(Bool.and(linked_at(w, x), Bool.not(linked_at(after, x))), Bool.not(is_vd(status_at(after, x))))
 
 def db_accepts_at(+w: World, +after: World, +x: Slot) -> Bool:
-  Bool.and(legal_at(w, after, x), and3(merge_guard_at(w, after, x), salary_guard_at(after, x), source_voided(after, x)))
+  and3(legal_at(w, after, x), and3(merge_guard_at(w, after, x), salary_guard_at(w, after, x), source_voided(after, x)), reversal_guard_at(w, after, x))
 
 def go_legal(+w: World, +e: GoEvent) -> Bool:
   and3(db_accepts_at(w, step(w, e), SlotA{}), db_accepts_at(w, step(w, e), SlotB{}), db_accepts_at(w, step(w, e), SlotC{}))
@@ -507,13 +510,13 @@ def db_merge(+w: World, +x: Slot, +d: Dir) -> World:
   when(Bool.and(merge_insert_allowed(w, x, d), trigger_allows(status_at(w, x), VD{}, targeted(w, x), True{}, False{}, salary_confirmed_at(w, x))), put(w, x, write_status(relink(get(w, x), link_of(d)), VD{})), w)
 
 def db_reverse(+w: World, +x: Slot) -> World:
-  when(linked_at(w, x), put(w, x, relink(get(w, x), Unlinked{})), w)
+  when(Bool.and(linked_at(w, x), Bool.not(is_vd(status_at(w, x)))), put(w, x, relink(get(w, x), Unlinked{})), w)
 
 def db_unmerge(+w: World, +x: Slot) -> World:
   when(Bool.and(linked_at(w, x), trigger_allows(status_at(w, x), NR{}, targeted(w, x), False{}, True{}, salary_confirmed_at(w, x))), put(w, x, write_status(relink(get(w, x), Unlinked{}), NR{})), w)
 
 def db_salary(+w: World, +x: Slot) -> World:
-  when(Bool.and(no_salary(tx_sl(get(w, x))), is_cf(status_at(w, x))), put(w, x, resalary(get(w, x), SalaryConfirmed{})), w)
+  when(and3(no_salary(tx_sl(get(w, x))), is_cf(status_at(w, x)), Bool.not(linked_at(w, x))), put(w, x, resalary(get(w, x), SalaryConfirmed{})), w)
 
 def db_step(+w: World, e: DbEvent) -> World:
   match e:
@@ -528,9 +531,21 @@ def db_step(+w: World, e: DbEvent) -> World:
     case RawSalary{x}:
       db_salary(w, x)
 
-def db_run(es: List<DbEvent>, +w: World) -> World:
+def db_run(es: List<&2, DbEvent>, +w: World) -> World:
   match es:
     case Nil{}:
       w
     case Con{e, rest}:
       db_run(rest, db_step(w, e))
+
+def db_event_ok(+w: World, +e: DbEvent) -> Bool:
+  implies(inv(w), inv(db_step(w, e)))
+
+def slot_db_events_ok(+w: World, +x: Slot) -> Bool:
+  Bool.and(db_event_ok(w, RawSet{x, NR{}}), Bool.and(db_event_ok(w, RawSet{x, CF{}}), Bool.and(db_event_ok(w, RawSet{x, VD{}}), Bool.and(db_event_ok(w, RawMerge{x, Next{}}), Bool.and(db_event_ok(w, RawMerge{x, Prev{}}), Bool.and(db_event_ok(w, RawReverse{x}), Bool.and(db_event_ok(w, RawUnmerge{x}), db_event_ok(w, RawSalary{x}))))))))
+
+def all_db_events_ok(+w: World) -> Bool:
+  and3(slot_db_events_ok(w, SlotA{}), slot_db_events_ok(w, SlotB{}), slot_db_events_ok(w, SlotC{}))
+
+def all_ok(+w: World) -> Bool:
+  Bool.and(all_events_ok(w), all_db_events_ok(w))
