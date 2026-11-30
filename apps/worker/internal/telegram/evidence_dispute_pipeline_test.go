@@ -506,3 +506,26 @@ func TestDisputeRejectRefusesActiveMergeTarget(t *testing.T) {
 		t.Fatal("the callback's source event must settle, not fail")
 	}
 }
+
+func TestOpenEvidenceDisputeKeepsTheReplySourceInReview(t *testing.T) {
+	t.Parallel()
+	p := newPipe(t)
+	_, second, _ := p.mergedPair()
+	source, err := p.text("tapi ini transaksi baru", second.message, p.tgUser)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := p.str(`SELECT processing_status FROM source_event WHERE id=$1::uuid`, source); got != "NEEDS_REVIEW" {
+		t.Fatalf("reply source committed with an open dispute review = %s", got)
+	}
+	if p.staged() != 1 || p.n(`SELECT count(*) FROM review_item WHERE household_id=$1 AND transaction_id=$2::uuid AND status IN ('OPEN','PENDING_SEND')`, p.household, p.stagedID()) != 1 {
+		t.Fatal("the dispute review must stay live while the source is in review")
+	}
+	card := p.card()
+	if _, err := p.press("review:dispute:confirm", card, p.tgUser); err != nil {
+		t.Fatal(err)
+	}
+	if got := p.str(`SELECT processing_status FROM source_event WHERE id=$1::uuid`, source); got != "PROCESSED" {
+		t.Fatalf("reply source after the dispute resolves = %s", got)
+	}
+}

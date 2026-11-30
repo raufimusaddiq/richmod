@@ -424,7 +424,7 @@ func (f *cmFixture) apply(name string) {
 		f.item = itemID
 		f.projectRequest("AWAITING_CATEGORY")
 		f.inTx(func(tx pgx.Tx) error {
-			return RefreshSourceLifecycle(f.ctx, tx, f.household, f.source)
+			return SettleEvidenceDisputeSource(f.ctx, tx, f.household, f.source)
 		})
 	default:
 		f.t.Fatalf("unknown event %q", name)
