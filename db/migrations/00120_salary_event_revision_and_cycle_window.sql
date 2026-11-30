@@ -16,7 +16,7 @@ $$;
 -- +goose StatementEnd
 
 DROP INDEX job_cycle_residual_event_unique;
-CREATE UNIQUE INDEX job_cycle_residual_event_unique ON job ((payload_json->>'end_salary_event_id'), ((payload_json->>'end_salary_event_revision')::int)) WHERE type='GENERATE_CYCLE_RESIDUAL_REVIEW' AND status IN ('PENDING','RUNNING','SUCCEEDED');
+CREATE UNIQUE INDEX job_cycle_residual_event_unique ON job ((payload_json->>'end_salary_event_id'), ((COALESCE((payload_json->>'end_salary_event_revision')::int,0)))) WHERE type='GENERATE_CYCLE_RESIDUAL_REVIEW' AND status IN ('PENDING','RUNNING','SUCCEEDED');
 
 -- +goose Down
 DROP INDEX job_cycle_residual_event_unique;

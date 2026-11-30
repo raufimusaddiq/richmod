@@ -287,6 +287,72 @@ func TestResidualCatchUpDoesNotReenqueueAnUnchangedSalaryEvent(t *testing.T) {
 	}
 }
 
+func TestResidualJobIndexTreatsMissingRevisionAsZero(t *testing.T) {
+	databaseURL := os.Getenv("TEST_DATABASE_URL")
+	if databaseURL == "" {
+		t.Skip("TEST_DATABASE_URL is not configured")
+	}
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, databaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	event := fmt.Sprintf("index-revision-%d", time.Now().UnixNano())
+	enqueue := func(payload string) int64 {
+		t.Helper()
+		tag, err := pool.Exec(ctx, `INSERT INTO job(type,status,payload_json,max_attempts) VALUES('GENERATE_CYCLE_RESIDUAL_REVIEW','SUCCEEDED',$1::jsonb,5) ON CONFLICT DO NOTHING`, payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tag.RowsAffected()
+	}
+	if got := enqueue(fmt.Sprintf(`{"end_salary_event_id":%q}`, event)); got != 1 {
+		t.Fatalf("legacy job inserted=%d, want 1", got)
+	}
+	if got := enqueue(fmt.Sprintf(`{"end_salary_event_id":%q,"end_salary_event_revision":0}`, event)); got != 0 {
+		t.Fatalf("legacy job did not block revision 0: inserted=%d, want 0", got)
+	}
+	if got := enqueue(fmt.Sprintf(`{"end_salary_event_id":%q,"end_salary_event_revision":1}`, event)); got != 1 {
+		t.Fatalf("legacy job blocked revision 1: inserted=%d, want 1", got)
+	}
+}
+
+func TestResidualCatchUpDoesNotReenqueueWithCaseAndLegacySucceededJob(t *testing.T) {
+	databaseURL := os.Getenv("TEST_DATABASE_URL")
+	if databaseURL == "" {
+		t.Skip("TEST_DATABASE_URL is not configured")
+	}
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, databaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	seed := seedResidualCycle(t, ctx, pool, "LegacyJob")
+	catchUpAndRun(t, ctx, pool, seed)
+	var cases int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM cycle_residual_case WHERE household_id=$1 AND end_salary_event_id=$2`, seed.household, seed.endEvent).Scan(&cases); err != nil {
+		t.Fatal(err)
+	}
+	if cases != 1 {
+		t.Fatalf("cycle cases=%d, want the seeded case", cases)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE job SET payload_json=payload_json-'end_salary_event_revision' WHERE type='GENERATE_CYCLE_RESIDUAL_REVIEW' AND payload_json->>'end_salary_event_id'=$1`, seed.endEvent); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, residualCatchUpSQL, 10000); err != nil {
+		t.Fatalf("catch-up failed: %v", err)
+	}
+	var jobs int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM job WHERE type='GENERATE_CYCLE_RESIDUAL_REVIEW' AND payload_json->>'end_salary_event_id'=$1`, seed.endEvent).Scan(&jobs); err != nil {
+		t.Fatal(err)
+	}
+	if jobs != 1 {
+		t.Fatalf("jobs with a case and a legacy succeeded job=%d, want no re-enqueue", jobs)
+	}
+}
+
 func TestCycleRemarkMatchesBendFixture(t *testing.T) {
 	databaseURL := os.Getenv("TEST_DATABASE_URL")
 	if databaseURL == "" {
