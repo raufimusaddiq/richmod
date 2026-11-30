@@ -111,17 +111,12 @@ func ApplyCycleResidual(ctx context.Context, tx pgx.Tx, cmd CycleResidualCommand
 	if !ok {
 		return result, errors.New("reviewdomain: invalid residual basis")
 	}
+	var total *big.Int
 	if cmd.Action == "ALLOCATE_RETAINED_BALANCE" {
-		total, err := ValidateCycleAllocations(ctx, tx, cmd.HouseholdID, residual, cmd.Allocations)
+		total, err = ValidateCycleAllocations(ctx, tx, cmd.HouseholdID, residual, cmd.Allocations)
 		if err != nil {
 			return result, err
 		}
-		for _, allocation := range cmd.Allocations {
-			if _, err := tx.Exec(ctx, `INSERT INTO cycle_residual_allocation(cycle_residual_case_id,wealth_account_id,amount_idr,note,created_by_user_id) VALUES($1,$2,$3,$4,$5)`, cmd.CaseID, allocation.WealthAccountID, allocation.AmountIDR, cleanText(allocation.Note, 1000), cmd.ActorUserID); err != nil {
-				return result, err
-			}
-		}
-		result.Allocated = total.String()
 	}
 	if residualInt.Sign() <= 0 {
 		result.Allocated = "0"
@@ -132,6 +127,14 @@ func ApplyCycleResidual(ctx context.Context, tx pgx.Tx, cmd CycleResidualCommand
 	}
 	if resolved.RowsAffected() != 1 {
 		return result, ErrCycleCaseNotFound
+	}
+	if total != nil {
+		for _, allocation := range cmd.Allocations {
+			if _, err := tx.Exec(ctx, `INSERT INTO cycle_residual_allocation(cycle_residual_case_id,wealth_account_id,amount_idr,note,created_by_user_id) VALUES($1,$2,$3,$4,$5)`, cmd.CaseID, allocation.WealthAccountID, allocation.AmountIDR, cleanText(allocation.Note, 1000), cmd.ActorUserID); err != nil {
+				return result, err
+			}
+		}
+		result.Allocated = total.String()
 	}
 	if err := resolveCycleRequest(ctx, tx, cmd); err != nil {
 		return result, err
