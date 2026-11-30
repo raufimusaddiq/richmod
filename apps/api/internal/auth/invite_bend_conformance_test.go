@@ -3,11 +3,13 @@ package auth
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/raufimusaddiq/richmod/apps/reviewdomain/testsupport"
@@ -185,6 +187,49 @@ func TestInviteLifecycleMatchesBendModel(t *testing.T) {
 				t.Fatalf("after reactivate status=%s want %s", got, want.reactivateStatus)
 			}
 		})
+	}
+}
+
+func TestDashboardInviteAcceptWaitsForConcurrentDeactivation(t *testing.T) {
+	t.Parallel()
+	f := newInviteBendFixture(t)
+	member, token, err := f.seed2(true, "PENDING", false)
+	f.must(err)
+	ctx := context.Background()
+	holder, err := f.pool.Acquire(ctx)
+	f.must(err)
+	defer holder.Release()
+	_, err = holder.Exec(ctx, `BEGIN`)
+	f.must(err)
+	_, err = holder.Exec(ctx, `UPDATE household_member SET active=false,deactivated_at=now() WHERE household_id=$1 AND user_id=$2`, f.household, member)
+	f.must(err)
+	accepted := make(chan error, 1)
+	go func() {
+		_, _, _, acceptErr := NewService(f.pool).AcceptDashboardInvite(ctx, token, "a-long-enough-password")
+		accepted <- acceptErr
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var waiting int
+		f.must(f.pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND query ILIKE '%dashboard_account_invite%' AND pid<>pg_backend_pid()`).Scan(&waiting))
+		if waiting > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("accept did not wait on the household_member row")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	_, err = holder.Exec(ctx, `COMMIT`)
+	f.must(err)
+	if acceptErr := <-accepted; !errors.Is(acceptErr, ErrInvalidCredentials) {
+		t.Fatalf("accept after deactivation err=%v want %v", acceptErr, ErrInvalidCredentials)
+	}
+	if got := f.status(member); got != "PENDING" {
+		t.Fatalf("invite status=%s want PENDING", got)
+	}
+	if got := f.sessions(member); got != 0 {
+		t.Fatalf("deactivated member got %d session(s)", got)
 	}
 }
 
