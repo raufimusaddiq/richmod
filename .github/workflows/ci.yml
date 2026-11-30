@@ -191,7 +191,7 @@ jobs:
     defaults:
       run:
         shell: bash
-        working-directory: verify/bend/transaction_status
+        working-directory: verify/bend
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
@@ -218,16 +218,21 @@ jobs:
           tar --zstd -xf "$RUNNER_TEMP/lean.tar.zst" -C "$RUNNER_TEMP"
           rm "$RUNNER_TEMP/lean.tar.zst"
           echo "$RUNNER_TEMP/lean-$LEAN_VERSION-linux/bin" >> "$GITHUB_PATH"
-      - name: Check the trigger fixture against the model
+      - name: Check each fixture against its model
         run: |
           set -euo pipefail
-          bend FIXTURE.bend | sed '/^$/d' | diff -u trigger_fixture.txt -
-      - name: Prove the transaction status model
+          for model in */; do
+            echo "fixture: $model"
+            (cd "$model" && bend FIXTURE.bend | sed '/^$/d' | diff -u fixture.txt -)
+          done
+      - name: Prove each model
         run: |
           set -euo pipefail
-          node generate_proof.mjs
-          bend PROOF.bend --verdict | tee "$RUNNER_TEMP/verdict.log"
-          [ "$(sed '/^$/d' "$RUNNER_TEMP/verdict.log" | tail -n 1)" = "ALL PROOFS CHECK" ]
+          for model in */; do
+            echo "proof: $model"
+            (cd "$model" && node generate_proof.mjs && bend PROOF.bend --verdict | tee "$RUNNER_TEMP/verdict.log")
+            [ "$(sed '/^$/d' "$RUNNER_TEMP/verdict.log" | tail -n 1)" = "ALL PROOFS CHECK" ]
+          done
 
   web-unit:
     name: web (unit)

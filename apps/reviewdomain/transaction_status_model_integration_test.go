@@ -224,7 +224,7 @@ func (f *statusModelFixture) conformanceRow(row string) {
 func TestTransactionStatusTriggerMatchesBendModel(t *testing.T) {
 	t.Parallel()
 	f := newStatusModelFixture(t, "bend trigger conformance")
-	raw, err := os.ReadFile(filepath.Join("..", "..", "verify", "bend", "transaction_status", "trigger_fixture.txt"))
+	raw, err := os.ReadFile(filepath.Join("..", "..", "verify", "bend", "transaction_status", "fixture.txt"))
 	f.must(err)
 	rows := strings.Split(strings.TrimSpace(string(raw)), "\n")
 	if len(rows) != 63 {

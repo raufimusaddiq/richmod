@@ -116,7 +116,7 @@ func activeRequest(status string) bool { return status == "PENDING_SEND" || stat
 func (c *liveCardChat) pendingSend(i int) (queuedSend, bool) {
 	c.t.Helper()
 	var id, raw string
-	err := c.pool.QueryRow(c.ctx, `SELECT id::text,payload_json::text FROM job WHERE type='SEND_TELEGRAM_MESSAGE' AND status='PENDING' AND payload_json->>'review_request_id'=$1 AND payload_json->>'chat_id'=$2::bigint::text ORDER BY created_at DESC,id LIMIT 1`, c.requests[i], c.chat).Scan(&id, &raw)
+	err := c.pool.QueryRow(c.ctx, `SELECT id::text,payload_json::text FROM job WHERE type='SEND_TELEGRAM_MESSAGE' AND status IN ('PENDING','RUNNING') AND payload_json->>'review_request_id'=$1 AND payload_json->>'chat_id'=$2::bigint::text ORDER BY created_at DESC,id LIMIT 1`, c.requests[i], c.chat).Scan(&id, &raw)
 	if err != nil {
 		return queuedSend{}, false
 	}
@@ -221,8 +221,12 @@ func (c *liveCardChat) continueInPlace(i int) {
 
 func (c *liveCardChat) apply(event string) {
 	c.t.Helper()
-	if event == "A" {
+	switch event {
+	case "A":
 		c.admit()
+		return
+	case "S":
+		c.sweep()
 		return
 	}
 	i, err := strconv.Atoi(event[1:])
@@ -233,6 +237,10 @@ func (c *liveCardChat) apply(event string) {
 	switch event[0] {
 	case 'D':
 		c.deliver(i)
+	case 'F':
+		c.failSend(i)
+	case 'K':
+		c.claim(i)
 	case 'C':
 		c.closeRequest(i)
 	case 'X':
