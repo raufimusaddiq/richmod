@@ -199,9 +199,10 @@ func TestDashboardInviteAcceptWaitsForConcurrentDeactivation(t *testing.T) {
 	holder, err := f.pool.Acquire(ctx)
 	f.must(err)
 	defer holder.Release()
-	_, err = holder.Exec(ctx, `BEGIN`)
+	tx, err := holder.Begin(ctx)
 	f.must(err)
-	_, err = holder.Exec(ctx, `UPDATE household_member SET active=false,deactivated_at=now() WHERE household_id=$1 AND user_id=$2`, f.household, member)
+	defer tx.Rollback(ctx)
+	_, err = tx.Exec(ctx, `UPDATE household_member SET active=false,deactivated_at=now() WHERE household_id=$1 AND user_id=$2`, f.household, member)
 	f.must(err)
 	accepted := make(chan error, 1)
 	go func() {
@@ -220,8 +221,7 @@ func TestDashboardInviteAcceptWaitsForConcurrentDeactivation(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	_, err = holder.Exec(ctx, `COMMIT`)
-	f.must(err)
+	f.must(tx.Commit(ctx))
 	if acceptErr := <-accepted; !errors.Is(acceptErr, ErrInvalidCredentials) {
 		t.Fatalf("accept after deactivation err=%v want %v", acceptErr, ErrInvalidCredentials)
 	}
