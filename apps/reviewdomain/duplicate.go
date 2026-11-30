@@ -72,7 +72,7 @@ func MergeDuplicateReview(ctx context.Context, tx pgx.Tx, cmd DuplicateCommand) 
 		}
 	}
 	if err = tx.QueryRow(ctx, "INSERT INTO reconciliation_merge(household_id,source_transaction_id,target_transaction_id,status,created_by_user_id) VALUES($1,$2,$3,'ACTIVE',$4) RETURNING id", cmd.HouseholdID, cmd.TransactionID, cmd.TargetTransactionID, cmd.ActorUserID).Scan(&result.MergeID); err != nil {
-		return result, ErrAlreadyMerged
+		return result, MergeInsertError(err)
 	}
 	type evidenceCopy struct {
 		originalID, sourceEventID, evidenceType string

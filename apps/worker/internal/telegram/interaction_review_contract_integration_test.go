@@ -361,6 +361,13 @@ func TestInteractionEngineDuplicateContract(t *testing.T) {
 				t.Fatalf("the refreshed card reuses the stale stamp %q", fresh)
 			}
 		}},
+		{"a merge the database refuses because the new record was once a salary says why and keeps the card", dupKind, []contractOption{one}, func(h *contractHarness) {
+			h.exec(`INSERT INTO salary_source(household_id,user_id,employer,normalized_employer,is_primary) VALUES($1,$2,'Kantor Contoh','kantor contoh',true)`, h.f.householdID, h.f.userID)
+			h.exec(`INSERT INTO salary_event(salary_source_id,household_id,payroll_period,pay_date,net_pay,currency,transaction_id,status,source_event_id) SELECT ss.id,$1,'2026-01-01',current_date,25000,'IDR',$2,'VOIDED',(SELECT id FROM source_event WHERE household_id=$1 ORDER BY created_at LIMIT 1) FROM salary_source ss WHERE ss.household_id=$1 AND ss.normalized_employer='kantor contoh'`, h.f.householdID, h.txID)
+			h.tapLabel("Sama, gabungkan")
+			h.wantCard("Transaksi ini pernah tercatat sebagai gaji, jadi tidak bisa digabung ke transaksi lain.", "Ini sama dengan transaksi yang sudah ada?")
+			h.wantType("EXPENSE", "NEEDS_REVIEW")
+		}},
 		{"several candidates are numbered and each button merges its own record", dupKind, []contractOption{withCandidates(2)}, func(h *contractHarness) {
 			h.wantCard("Sudah ada (1): ", "Sudah ada (2): ")
 			h.wantButtons("Sama, gabungkan 1", "Sama, gabungkan 2", "Beda, catat baru")

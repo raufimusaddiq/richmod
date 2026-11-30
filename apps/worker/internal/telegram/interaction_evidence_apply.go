@@ -160,6 +160,15 @@ func (p *Processor) mergeDuplicate(ctx context.Context, tx pgx.Tx, householdID s
 	case errors.Is(err, reviewdomain.ErrMergeTargetActive):
 		_ = sp.Rollback(ctx)
 		return reask(step, mergeTargetActiveAck), nil
+	case errors.Is(err, reviewdomain.ErrMergeSourceHasSalary):
+		_ = sp.Rollback(ctx)
+		return reask(step, mergeSourceSalaryAck), nil
+	case errors.Is(err, reviewdomain.ErrMergeTargetVoided):
+		_ = sp.Rollback(ctx)
+		return reask(step, mergeTargetVoidedAck), nil
+	case errors.Is(err, reviewdomain.ErrMergeCycle):
+		_ = sp.Rollback(ctx)
+		return reask(step, mergeCycleAck), nil
 	case err != nil:
 		_ = sp.Rollback(ctx)
 		return stepOutcome{}, err

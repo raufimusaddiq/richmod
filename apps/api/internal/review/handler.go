@@ -656,6 +656,18 @@ func (h *Handler) Merge(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 409, map[string]string{"error": "transactions do not satisfy deterministic merge rules"})
 		return
 	}
+	if errors.Is(err, reviewdomain.ErrMergeSourceHasSalary) {
+		httpx.WriteConflict(w, httpx.MergeSourceSalaryCode, "Transaksi ini pernah tercatat sebagai gaji, jadi tidak bisa digabung ke transaksi lain.")
+		return
+	}
+	if errors.Is(err, reviewdomain.ErrMergeTargetVoided) {
+		httpx.WriteConflict(w, httpx.MergeTargetVoidedCode, "Transaksi tujuan sudah dibatalkan, jadi tidak bisa jadi tujuan penggabungan.")
+		return
+	}
+	if errors.Is(err, reviewdomain.ErrMergeCycle) {
+		httpx.WriteConflict(w, httpx.MergeCycleCode, "Transaksi tujuan sudah digabung ke transaksi ini, jadi penggabungan ini tidak dilakukan.")
+		return
+	}
 	if err != nil {
 		writeJSON(w, 500, map[string]string{"error": "unable to merge review"})
 		return

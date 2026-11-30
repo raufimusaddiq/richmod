@@ -28,7 +28,7 @@ BEGIN
                         WHERE r.source_transaction_id = NEW.id AND r.status = 'REVERSED' AND r.reversed_at = now())
             OR EXISTS (SELECT 1 FROM reconciliation_merge a
                        WHERE a.source_transaction_id = NEW.id AND a.status = 'ACTIVE')) THEN
-        RAISE EXCEPTION 'a voided transaction returns to review only when its merge is reversed in the same database transaction'
+        RAISE EXCEPTION 'a voided transaction returns to review only when, in this same database transaction, a reconciliation merge with it as source was set REVERSED with reversed_at = now() and no ACTIVE merge from it remains'
             USING ERRCODE = 'check_violation', TABLE = 'transaction', CONSTRAINT = 'transaction_revive_requires_merge_reversal';
     END IF;
     IF OLD.status = 'CONFIRMED' AND NEW.status = 'NEEDS_REVIEW'
@@ -54,7 +54,7 @@ BEGIN
         RETURN NEW;
     END IF;
     IF EXISTS (SELECT 1 FROM salary_event se WHERE se.transaction_id = NEW.source_transaction_id) THEN
-        RAISE EXCEPTION 'a transaction with a salary event cannot be a reconciliation merge source'
+        RAISE EXCEPTION 'a transaction with a salary event of any status cannot be a reconciliation merge source'
             USING ERRCODE = 'check_violation', TABLE = 'reconciliation_merge', CONSTRAINT = 'reconciliation_merge_source_without_salary';
     END IF;
     IF EXISTS (SELECT 1 FROM transaction t WHERE t.id = NEW.target_transaction_id AND t.status = 'VOIDED') THEN
