@@ -179,7 +179,7 @@ func (f *cmFixture) snapshot() string {
 	}
 	src := map[string]byte{"RECEIVED": 'R', "PROCESSED": 'D', "NEEDS_REVIEW": 'V', "FAILED": 'F', "IGNORED": 'I'}[f.code(`SELECT processing_status FROM source_event WHERE id=$1`, f.source)]
 	merge := map[string]byte{"s": 's', "t": 't', "-": '-'}[f.code(`SELECT CASE WHEN EXISTS(SELECT 1 FROM reconciliation_merge WHERE household_id=$1 AND source_transaction_id=$2 AND status='ACTIVE') THEN 's' WHEN EXISTS(SELECT 1 FROM reconciliation_merge WHERE household_id=$1 AND target_transaction_id=$2 AND status='ACTIVE') THEN 't' ELSE '-' END`, f.household, f.tx)]
-	sal := map[string]byte{"NONE": '-', "CONFIRMED": 'c', "VOIDED": 'v'}[f.code(`SELECT COALESCE((SELECT status FROM salary_event WHERE transaction_id=$1 ORDER BY created_at DESC LIMIT 1),'NONE')`, f.tx)]
+	sal := map[string]byte{"NONE": '-', "CONFIRMED": 'c', "VOIDED": 'v'}[f.code(`SELECT COALESCE((SELECT status FROM salary_event WHERE transaction_id=$1 ORDER BY created_at DESC, id DESC LIMIT 1),'NONE')`, f.tx)]
 	card := byte('-')
 	recipient, delivery, requestStatus := f.cardRow()
 	if recipient != "" {
@@ -229,7 +229,7 @@ func (f *cmFixture) makeDue() {
 func (f *cmFixture) projectRequest(convState string) {
 	f.t.Helper()
 	var liveItem string
-	err := f.pool.QueryRow(f.ctx, `SELECT id::text FROM review_item WHERE transaction_id=$1 AND status IN ('OPEN','PENDING_SEND') ORDER BY created_at DESC LIMIT 1`, f.tx).Scan(&liveItem)
+	err := f.pool.QueryRow(f.ctx, `SELECT id::text FROM review_item WHERE transaction_id=$1 AND status IN ('OPEN','PENDING_SEND') ORDER BY created_at DESC, id DESC LIMIT 1`, f.tx).Scan(&liveItem)
 	if err == nil {
 		f.item = liveItem
 	}
