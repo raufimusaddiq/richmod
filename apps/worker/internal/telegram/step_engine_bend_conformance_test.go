@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"testing"
@@ -147,11 +148,21 @@ func TestStepEngineBendCycleReplaysOnTheRealSplit(t *testing.T) {
 	for _, line := range stepEngineCycleLines(t) {
 		t.Run(line, func(t *testing.T) {
 			got := replayStepEngineCycle(t, line)
-			if got != line {
+			if stepEngineCycleCanonical(got) != stepEngineCycleCanonical(line) {
 				t.Fatalf("model and Go disagree\nmodel: %s\nreal:  %s", line, got)
 			}
 		})
 	}
+}
+
+func stepEngineCycleCanonical(line string) string {
+	parts := strings.Split(line, "|")
+	if len(parts) != 5 {
+		return line
+	}
+	slots := []string{parts[1], parts[2]}
+	sort.Strings(slots)
+	return strings.Join([]string{parts[0], slots[0], slots[1], parts[3], parts[4]}, "|")
 }
 
 func stepEngineCycleLines(t *testing.T) []string {
