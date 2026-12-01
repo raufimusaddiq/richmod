@@ -7,6 +7,8 @@ Rule of thumb: a transition that must never happen is enforced in the database;
 a transition that depends on business context is guarded by a `WHERE status IN
 (...)` in the one function that owns it, and its row count is checked.
 
+Every machine listed here has a Bend model under `verify/bend/`, and that model is the checked statement of its rules, so this page and the model change together (ADR-133).
+
 Last audited: 2026-11 (see ADR-049 amendment, migrations 00097, 00098, 00100 and 00118; the `transaction.status` and `review_request_recipient.delivery_status` rows are model-checked in Bend, ADR-133).
 
 ## Enforced in the database
