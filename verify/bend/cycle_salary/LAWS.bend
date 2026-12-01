@@ -111,3 +111,21 @@ law remark_keeps_regenerated_case_open:
 
 law remark_without_superseded_job_keeps_case_resolved:
   {M.case_item(M.remark_case(M.CasePresent{20260205n, M.ItemResolved{}}, 20260207n, M.JobDone{False{}})) == M.ItemResolved{} : M.ItemTag}
+
+law sweep_skips_revision_zero_with_case:
+  {M.sweep(0n, M.CasePresent{20260205n, M.ItemResolved{}}, M.JobNone{}) == M.JobNone{} : M.JobTag}
+
+law sweep_enqueues_revision_zero_without_case:
+  {M.sweep(0n, M.CaseAbsent{}, M.JobNone{}) == M.JobPending{} : M.JobTag}
+
+law sweep_enqueues_remark_at_new_revision:
+  {M.sweep(1n, M.CasePresent{20260205n, M.ItemResolved{}}, M.JobNone{}) == M.JobPending{} : M.JobTag}
+
+law sweep_enqueues_remark_once:
+  {M.sweep(1n, M.CasePresent{20260205n, M.ItemResolved{}}, M.sweep(1n, M.CasePresent{20260205n, M.ItemResolved{}}, M.JobNone{})) == M.JobPending{} : M.JobTag}
+
+law sweep_keeps_a_current_job:
+  {M.sweep(0n, M.CaseAbsent{}, M.JobDone{False{}}) == M.JobDone{False{}} : M.JobTag}
+
+law sweep_keeps_a_superseded_job_current_at_its_revision:
+  {M.sweep(1n, M.CasePresent{20260205n, M.ItemOpen{}}, M.JobPending{}) == M.JobPending{} : M.JobTag}

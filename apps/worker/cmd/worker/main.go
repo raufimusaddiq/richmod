@@ -289,6 +289,7 @@ WITH eligible AS (
 	JOIN salary_source ss ON ss.id=se.salary_source_id AND ss.household_id=se.household_id
 	WHERE se.status='CONFIRMED' AND ss.active AND ss.is_primary
 	  AND EXISTS(SELECT 1 FROM salary_event prior JOIN salary_source ps ON ps.id=prior.salary_source_id AND ps.household_id=prior.household_id WHERE prior.household_id=se.household_id AND prior.status='CONFIRMED' AND ps.active AND ps.is_primary AND prior.pay_date<se.pay_date)
+	  AND (se.revision > 0 OR NOT EXISTS(SELECT 1 FROM cycle_residual_case c WHERE c.household_id=se.household_id AND c.end_salary_event_id=se.id))
 	  AND NOT EXISTS(SELECT 1 FROM job j WHERE j.type='GENERATE_CYCLE_RESIDUAL_REVIEW' AND j.status IN('PENDING','RUNNING','SUCCEEDED','FAILED') AND j.payload_json->>'end_salary_event_id'=se.id::text AND COALESCE((j.payload_json->>'end_salary_event_revision')::int,0)=se.revision)
 )
 INSERT INTO job(type,household_id,payload_json,max_attempts)
