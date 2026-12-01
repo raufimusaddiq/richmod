@@ -351,7 +351,7 @@ func (s *Service) Deliver(ctx context.Context, in deliveryInput) error {
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return err
 	}
-	if existingDeliveryID != "" {
+	if existingDeliveryID != "" && !(existingStatus == "PROVISIONED_RECEIVED" && address.Status == StatusActive) {
 		if address.Status == StatusProvisioned && authTrusted(in.Email, s.trustedAuthservs) {
 			if action, recognized := detectControlAction(in.Email, in.Signed.ContentHash); recognized {
 				if err := s.persistControlAction(ctx, tx, address.HouseholdID, existingDeliveryID, action); err != nil {
@@ -390,7 +390,7 @@ func (s *Service) Deliver(ctx context.Context, in deliveryInput) error {
 				var financialID string
 				financialErr := tx.QueryRow(ctx, `SELECT fs.id FROM financial_email_source fs JOIN email_sender_route r ON r.financial_source_id=fs.id AND r.household_id=fs.household_id AND r.active WHERE fs.household_id=$1 AND fs.sender_address=$2 AND fs.status='ACTIVE'`, address.HouseholdID, in.Email.Sender).Scan(&financialID)
 				if financialErr == nil {
-					if err := s.persistFinancialActive(ctx, tx, address, financialID, in); err != nil {
+					if err := s.persistFinancialActive(ctx, tx, address, financialID, in, existingDeliveryID); err != nil {
 						return err
 					}
 					if err := resolveForwardingProof(ctx, tx, address.HouseholdID, in); err != nil {
@@ -405,7 +405,7 @@ func (s *Service) Deliver(ctx context.Context, in deliveryInput) error {
 			} else if err != nil {
 				return err
 			} else {
-				if err := s.persistActive(ctx, tx, address, listenerID, in); err != nil {
+				if err := s.persistActive(ctx, tx, address, listenerID, in, existingDeliveryID); err != nil {
 					return err
 				}
 				if err := resolveForwardingProof(ctx, tx, address.HouseholdID, in); err != nil {
@@ -421,6 +421,11 @@ func (s *Service) Deliver(ctx context.Context, in deliveryInput) error {
 	deliveryID, err := s.persistDelivery(ctx, tx, address, "", in, status, reason, "")
 	if err != nil {
 		return err
+	}
+	if existingDeliveryID != "" {
+		if _, err := tx.Exec(ctx, `UPDATE email_ingress_delivery SET status=$2,reason_code=NULLIF($3,''),received_at=now() WHERE id=$1`, deliveryID, status, reason); err != nil {
+			return err
+		}
 	}
 	if address.Status == StatusProvisioned && authTrusted(in.Email, s.trustedAuthservs) {
 		if action, recognized := detectControlAction(in.Email, in.Signed.ContentHash); recognized {
@@ -440,17 +445,23 @@ func (s *Service) Deliver(ctx context.Context, in deliveryInput) error {
 	return tx.Commit(ctx)
 }
 
-func (s *Service) persistFinancialActive(ctx context.Context, tx pgx.Tx, address Address, sourceID string, in deliveryInput) error {
+func (s *Service) persistFinancialActive(ctx context.Context, tx pgx.Tx, address Address, sourceID string, in deliveryInput, existingDeliveryID string) error {
 	externalID := "rfc822:" + strings.TrimSpace(in.Email.MessageID)
 	if strings.TrimSpace(in.Email.MessageID) == "" {
 		externalID = "sha256:" + hex.EncodeToString(in.Signed.ContentHash[:])
 	}
 	var eventID string
 	if err := tx.QueryRow(ctx, `INSERT INTO source_event(household_id,source_type,external_id,received_at,raw_payload_ref,payload_hash,processing_status,parser_name,parser_version) VALUES($1,'FINANCIAL_EMAIL',$2,now(),$3,$4,'RECEIVED','cloudflare-financial-email','1') ON CONFLICT DO NOTHING RETURNING id`, address.HouseholdID, externalID, "r2://richmod-email-raw/"+in.Signed.ObjectKey, in.Signed.ContentHash[:]).Scan(&eventID); errors.Is(err, pgx.ErrNoRows) {
-		if _, err := s.persistFinancialDelivery(ctx, tx, address, sourceID, in, "DUPLICATE", "DUPLICATE_PAYLOAD", ""); err != nil {
+		deliveryID, err := s.persistFinancialDelivery(ctx, tx, address, sourceID, in, "DUPLICATE", "DUPLICATE_PAYLOAD", "")
+		if err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, `UPDATE email_ingress_address SET last_received_at=now() WHERE id=$1`, address.ID)
+		if existingDeliveryID != "" {
+			if _, err := tx.Exec(ctx, `UPDATE email_ingress_delivery SET status='DUPLICATE',reason_code='DUPLICATE_PAYLOAD',financial_source_id=$2,received_at=now() WHERE id=$1`, deliveryID, sourceID); err != nil {
+				return err
+			}
+		}
+		_, err = tx.Exec(ctx, `UPDATE email_ingress_address SET last_received_at=now() WHERE id=$1`, address.ID)
 		return err
 	} else if err != nil {
 		return err
@@ -472,6 +483,11 @@ func (s *Service) persistFinancialActive(ctx context.Context, tx pgx.Tx, address
 	}
 	if _, err := s.persistFinancialDelivery(ctx, tx, address, sourceID, in, "INGESTED", "", eventID); err != nil {
 		return err
+	}
+	if existingDeliveryID != "" {
+		if _, err := tx.Exec(ctx, `UPDATE email_ingress_delivery SET status='INGESTED',reason_code=NULL,financial_source_id=$2,source_event_id=$3,received_at=now() WHERE id=$1`, existingDeliveryID, sourceID, eventID); err != nil {
+			return err
+		}
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO job(type,payload_json) VALUES('PROCESS_FINANCIAL_EMAIL',jsonb_build_object('source_event_id',$1::uuid,'financial_source_id',$2::uuid))`, eventID, sourceID); err != nil {
 		return err
@@ -505,7 +521,7 @@ func trustedAuthConfigured(values []string) bool {
 	return false
 }
 
-func (s *Service) persistActive(ctx context.Context, tx pgx.Tx, address Address, listenerID string, in deliveryInput) error {
+func (s *Service) persistActive(ctx context.Context, tx pgx.Tx, address Address, listenerID string, in deliveryInput, existingDeliveryID string) error {
 	externalID := "rfc822:" + strings.TrimSpace(in.Email.MessageID)
 	if strings.TrimSpace(in.Email.MessageID) == "" {
 		externalID = "sha256:" + hex.EncodeToString(in.Signed.ContentHash[:])
@@ -513,8 +529,14 @@ func (s *Service) persistActive(ctx context.Context, tx pgx.Tx, address Address,
 	var sourceID string
 	err := tx.QueryRow(ctx, `INSERT INTO source_event(household_id,source_type,external_id,received_at,raw_payload_ref,payload_hash,processing_status,parser_name,parser_version) VALUES($1,'BANK_EMAIL',$2,now(),$3,$4,'RECEIVED','cloudflare-email-ingress','1') ON CONFLICT DO NOTHING RETURNING id`, address.HouseholdID, externalID, "r2://richmod-email-raw/"+in.Signed.ObjectKey, in.Signed.ContentHash[:]).Scan(&sourceID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		if _, err := s.persistDelivery(ctx, tx, address, listenerID, in, "DUPLICATE", "DUPLICATE_PAYLOAD", ""); err != nil {
+		deliveryID, err := s.persistDelivery(ctx, tx, address, listenerID, in, "DUPLICATE", "DUPLICATE_PAYLOAD", "")
+		if err != nil {
 			return err
+		}
+		if existingDeliveryID != "" {
+			if _, err := tx.Exec(ctx, `UPDATE email_ingress_delivery SET status='DUPLICATE',reason_code='DUPLICATE_PAYLOAD',listener_id=NULLIF($2,'')::uuid,received_at=now() WHERE id=$1`, deliveryID, listenerID); err != nil {
+				return err
+			}
 		}
 		if _, err := tx.Exec(ctx, `UPDATE email_ingress_address SET last_received_at=now() WHERE id=$1`, address.ID); err != nil {
 			return err
@@ -539,8 +561,14 @@ func (s *Service) persistActive(ctx context.Context, tx pgx.Tx, address Address,
 	if _, err = tx.Exec(ctx, `INSERT INTO bank_email_event(source_event_id,listener_id,observed_sender,message_id,subject,email_date,authentication_results,body) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, sourceID, listenerID, in.Email.Sender, messageID, in.Email.Subject, in.Email.Date, in.Email.AuthenticationResults+"\n"+in.Email.ARCAuthenticationResults, visibleHTML(body)); err != nil {
 		return err
 	}
-	if _, err = s.persistDelivery(ctx, tx, address, listenerID, in, "INGESTED", "", sourceID); err != nil {
+	deliveryID, err := s.persistDelivery(ctx, tx, address, listenerID, in, "INGESTED", "", sourceID)
+	if err != nil {
 		return err
+	}
+	if existingDeliveryID != "" {
+		if _, err := tx.Exec(ctx, `UPDATE email_ingress_delivery SET status='INGESTED',reason_code=NULL,listener_id=$2,source_event_id=$3,received_at=now() WHERE id=$1`, deliveryID, listenerID, sourceID); err != nil {
+			return err
+		}
 	}
 	if _, err = tx.Exec(ctx, `INSERT INTO job(type,payload_json) VALUES('PROCESS_BANK_EMAIL',jsonb_build_object('source_event_id',$1::uuid,'shadow',false))`, sourceID); err != nil {
 		return err

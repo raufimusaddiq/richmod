@@ -151,6 +151,7 @@ func run(logger *slog.Logger) error {
 	}
 	catchUpResidualReviews(ctx, logger, pool, 100)
 	sweepOrphanedInsights(ctx, logger, pool)
+	sweepOrphanedPreviews(ctx, logger, pool)
 	if err := documentProcessor.EvictTerminalCaches(ctx); err != nil {
 		logger.Warn("attachment cache eviction failed", "error", err)
 	}
@@ -185,6 +186,7 @@ func run(logger *slog.Logger) error {
 			}
 			catchUpResidualReviews(ctx, logger, pool, 25)
 			sweepOrphanedInsights(ctx, logger, pool)
+			sweepOrphanedPreviews(ctx, logger, pool)
 			if expired, released, err := processor.SweepReviewProjections(ctx, 100); err != nil {
 				logger.Warn("review projection sweep failed", "error", err)
 			} else if expired > 0 || released > 0 {
@@ -256,6 +258,19 @@ func sweepOrphanedInsights(ctx context.Context, logger *slog.Logger, pool *pgxpo
 	}
 	if failed > 0 {
 		logger.Info("orphaned insight sweep", "failed", failed)
+	}
+}
+
+func sweepOrphanedPreviews(ctx context.Context, logger *slog.Logger, pool *pgxpool.Pool) {
+	failed, err := financialemail.SweepOrphanedPreviews(ctx, pool)
+	if err != nil {
+		if ctx.Err() == nil {
+			logger.Warn("orphaned preview sweep failed", "error", err)
+		}
+		return
+	}
+	if failed > 0 {
+		logger.Info("orphaned preview sweep", "failed", failed)
 	}
 }
 
