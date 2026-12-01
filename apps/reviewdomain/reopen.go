@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/raufimusaddiq/richmod/apps/reviewdomain/reviewdec"
@@ -144,8 +145,10 @@ func ReopenReview(ctx context.Context, tx pgx.Tx, cmd ReopenCommand) (string, er
 		if result.RowsAffected() != 1 {
 			return "", ErrReopenNotReversible
 		}
-		if _, err := tx.Exec(ctx, `UPDATE financial_email_observation SET status='REVIEW',updated_at=now() WHERE household_id=$2 AND transaction_id IS NULL AND id=(SELECT financial_email_observation_id FROM wealth_observation WHERE id=$1 AND household_id=$2) AND status IN ('APPLIED','IGNORED')`, *wealth, cmd.HouseholdID); err != nil {
+		if tag, err := tx.Exec(ctx, `UPDATE financial_email_observation SET status='REVIEW',updated_at=now() WHERE household_id=$2 AND transaction_id IS NULL AND id=(SELECT financial_email_observation_id FROM wealth_observation WHERE id=$1 AND household_id=$2) AND status IN ('APPLIED','IGNORED')`, *wealth, cmd.HouseholdID); err != nil {
 			return "", err
+		} else if tag.RowsAffected() == 0 {
+			slog.Default().Info("wealth observation has no terminal financial email observation to reopen", "observation_id", *wealth)
 		}
 		id, err := insertReopened(ctx, tx, cmd, kind, "wealth_observation_id", *wealth, "wealth_observation", decision)
 		if err != nil {

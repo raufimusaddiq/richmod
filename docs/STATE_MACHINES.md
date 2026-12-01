@@ -51,7 +51,8 @@ remove them only together with a migration and the code that reads them.
 - `review_item` / `review_request`: `CANCELLED` is written (reject/duplicate), `review_item` `EXPIRED` and `CANCELLED` are not.
 - `review_conversation`: `AWAITING_PURPOSE` (older transfer cards may still carry it; the engine ignores it and derives the first step from the decision).
 - `salary_pending_choice`: the whole table (no producer, no reader since ADR-129 Stage F2 removed the assistant resolver). Do not revive without reconciling it with the pending-choice flow.
-- `telegram_pending_*` `EXPIRED`, `integration_action` `DISMISSED` / `EXPIRED`: expiry is a read-time `expires_at` filter.
+- `telegram_pending_*` `EXPIRED`: expiry is a read-time `expires_at` filter.
+- `integration_action` `DISMISSED` / `EXPIRED`: never written. The Tindakan list reads only `status='OPEN'` (`apps/api/internal/integrationaction/handler.go`), `Resolve` and `AutoResolve` close an action only to `RESOLVED`, and `expires_at` is never set nor filtered. The CHECK members stay until a migration and their readers are retired.
 - `document` `RECEIVED` after creation. `transaction.status = 'PENDING'` and `transaction.type = 'ADJUSTMENT'` were removed in migration `00102` (no producer ever wrote them).
 
 ## Frontend

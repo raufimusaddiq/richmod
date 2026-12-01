@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"strings"
 	"unicode"
 
@@ -88,8 +89,13 @@ func ResolveFinancialEmailEntities(ctx context.Context, tx pgx.Tx, cmd Financial
 		result.HumanSupplied = append(result.HumanSupplied, "wealth_account")
 	}
 	result.Complete = accountID != "" && wealthAccountID != ""
-	if _, err := tx.Exec(ctx, `UPDATE financial_email_observation SET resolved_account_id=NULLIF($2,'')::uuid,resolved_wealth_account_id=NULLIF($3,'')::uuid,status=CASE WHEN $4::boolean THEN 'PENDING' ELSE 'REVIEW' END,updated_at=now() WHERE id=$1 AND household_id=$5`, observationID, accountID, wealthAccountID, result.Complete, cmd.HouseholdID); err != nil {
+	tag, err := tx.Exec(ctx, `UPDATE financial_email_observation SET resolved_account_id=NULLIF($2,'')::uuid,resolved_wealth_account_id=NULLIF($3,'')::uuid,status=CASE WHEN $4::boolean THEN 'PENDING' ELSE 'REVIEW' END,updated_at=now() WHERE id=$1 AND household_id=$5 AND status='REVIEW'`, observationID, accountID, wealthAccountID, result.Complete, cmd.HouseholdID)
+	if err != nil {
 		return result, err
+	}
+	if tag.RowsAffected() == 0 {
+		slog.Default().Info("financial email observation left review before its entities were saved", "observation_id", observationID)
+		return result, ErrFinancialObservationUnavailable
 	}
 	if err := LearnEntityAliasIfNew(ctx, tx, cmd.HouseholdID, "ACCOUNT", accountID, fundingHint, knownAccount); err != nil {
 		return result, err
@@ -121,8 +127,12 @@ func ResolveFinancialEmailReview(ctx context.Context, tx pgx.Tx, cmd FinancialEm
 		return result, err
 	}
 	if cmd.Ignore {
-		if _, err := tx.Exec(ctx, `UPDATE financial_email_observation SET status='IGNORED',updated_at=now() WHERE id=$1 AND household_id=$2`, cmd.ObservationID, cmd.HouseholdID); err != nil {
+		tag, err := tx.Exec(ctx, `UPDATE financial_email_observation SET status='IGNORED',updated_at=now() WHERE id=$1 AND household_id=$2 AND status='REVIEW'`, cmd.ObservationID, cmd.HouseholdID)
+		if err != nil {
 			return result, err
+		}
+		if tag.RowsAffected() == 0 {
+			slog.Default().Info("financial email observation left review before it was ignored", "observation_id", cmd.ObservationID)
 		}
 		result.Complete = true
 	} else {
