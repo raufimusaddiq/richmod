@@ -353,6 +353,143 @@ func TestResidualCatchUpDoesNotReenqueueWithCaseAndLegacySucceededJob(t *testing
 	}
 }
 
+func deleteResidualJobs(t *testing.T, ctx context.Context, pool *pgxpool.Pool, event string) {
+	t.Helper()
+	if _, err := pool.Exec(ctx, `DELETE FROM job WHERE type='GENERATE_CYCLE_RESIDUAL_REVIEW' AND payload_json->>'end_salary_event_id'=$1`, event); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func residualJobRevisions(t *testing.T, ctx context.Context, pool *pgxpool.Pool, event string) []int {
+	t.Helper()
+	rows, err := pool.Query(ctx, `SELECT COALESCE((payload_json->>'end_salary_event_revision')::int,0) FROM job WHERE type='GENERATE_CYCLE_RESIDUAL_REVIEW' AND payload_json->>'end_salary_event_id'=$1 ORDER BY 1`, event)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var revisions []int
+	for rows.Next() {
+		var revision int
+		if err := rows.Scan(&revision); err != nil {
+			t.Fatal(err)
+		}
+		revisions = append(revisions, revision)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return revisions
+}
+
+func TestResidualCatchUpSkipsUnremarkedEventWithACaseAndNoJob(t *testing.T) {
+	databaseURL := os.Getenv("TEST_DATABASE_URL")
+	if databaseURL == "" {
+		t.Skip("TEST_DATABASE_URL is not configured")
+	}
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, databaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	seed := seedResidualCycle(t, ctx, pool, "ProductionShape")
+	catchUpAndRun(t, ctx, pool, seed)
+	if _, err := pool.Exec(ctx, `UPDATE review_item SET status='RESOLVED',resolved_at=now(),resolution_action='ALLOCATE_RETAINED_BALANCE' WHERE cycle_residual_case_id IN (SELECT id FROM cycle_residual_case WHERE household_id=$1 AND end_salary_event_id=$2) AND status IN ('OPEN','PENDING_SEND')`, seed.household, seed.endEvent); err != nil {
+		t.Fatal(err)
+	}
+	deleteResidualJobs(t, ctx, pool, seed.endEvent)
+	if _, err := pool.Exec(ctx, residualCatchUpSQL, 10000); err != nil {
+		t.Fatalf("catch-up failed: %v", err)
+	}
+	if got := residualJobRevisions(t, ctx, pool, seed.endEvent); len(got) != 0 {
+		t.Fatalf("jobs for a revision 0 event that already has a case = %v, want none", got)
+	}
+	if got := seed.openReviews(t, ctx, pool); got != 0 {
+		t.Fatalf("open reviews after the sweep = %d, want none", got)
+	}
+}
+
+func TestResidualCatchUpEnqueuesARemarkedEventOncePerRevision(t *testing.T) {
+	databaseURL := os.Getenv("TEST_DATABASE_URL")
+	if databaseURL == "" {
+		t.Skip("TEST_DATABASE_URL is not configured")
+	}
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, databaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	seed := seedResidualCycle(t, ctx, pool, "RemarkRevision")
+	catchUpAndRun(t, ctx, pool, seed)
+	seed.revise(t, ctx, pool, "2026-02-07")
+	deleteResidualJobs(t, ctx, pool, seed.endEvent)
+	var cases int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM cycle_residual_case WHERE household_id=$1 AND end_salary_event_id=$2`, seed.household, seed.endEvent).Scan(&cases); err != nil {
+		t.Fatal(err)
+	}
+	if cases != 1 {
+		t.Fatalf("cycle cases after the re-mark = %d, want the older case retained", cases)
+	}
+	if _, err := pool.Exec(ctx, residualCatchUpSQL, 10000); err != nil {
+		t.Fatalf("catch-up failed: %v", err)
+	}
+	if got := residualJobRevisions(t, ctx, pool, seed.endEvent); len(got) != 1 || got[0] != 1 {
+		t.Fatalf("jobs after the re-mark = %v, want exactly one at revision 1", got)
+	}
+	if _, err := pool.Exec(ctx, residualCatchUpSQL, 10000); err != nil {
+		t.Fatalf("second catch-up failed: %v", err)
+	}
+	if got := residualJobRevisions(t, ctx, pool, seed.endEvent); len(got) != 1 || got[0] != 1 {
+		t.Fatalf("jobs after the second sweep = %v, want exactly one at revision 1", got)
+	}
+}
+
+func TestResidualCatchUpEnqueuesACycleWithoutACaseOnce(t *testing.T) {
+	databaseURL := os.Getenv("TEST_DATABASE_URL")
+	if databaseURL == "" {
+		t.Skip("TEST_DATABASE_URL is not configured")
+	}
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, databaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	seed := seedResidualCycle(t, ctx, pool, "NoCase")
+	for i := 0; i < 2; i++ {
+		if _, err := pool.Exec(ctx, residualCatchUpSQL, 10000); err != nil {
+			t.Fatalf("catch-up %d failed: %v", i, err)
+		}
+	}
+	if got := residualJobRevisions(t, ctx, pool, seed.endEvent); len(got) != 1 || got[0] != 0 {
+		t.Fatalf("jobs for a revision 0 event with no case = %v, want exactly one at revision 0", got)
+	}
+}
+
+func TestResidualCatchUpKeepsALegacyJobWithoutRevisionCurrent(t *testing.T) {
+	databaseURL := os.Getenv("TEST_DATABASE_URL")
+	if databaseURL == "" {
+		t.Skip("TEST_DATABASE_URL is not configured")
+	}
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, databaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	seed := seedResidualCycle(t, ctx, pool, "LegacyOnly")
+	if _, err := pool.Exec(ctx, `INSERT INTO job(type,household_id,status,payload_json,max_attempts,finished_at) VALUES('GENERATE_CYCLE_RESIDUAL_REVIEW',$1,'SUCCEEDED',jsonb_build_object('household_id',$1::uuid,'end_salary_event_id',$2::uuid),5,now())`, seed.household, seed.endEvent); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, residualCatchUpSQL, 10000); err != nil {
+		t.Fatalf("catch-up failed: %v", err)
+	}
+	if got := residualJobRevisions(t, ctx, pool, seed.endEvent); len(got) != 1 || got[0] != 0 {
+		t.Fatalf("jobs with a legacy job and no case = %v, want no new job", got)
+	}
+}
+
 func TestCycleRemarkMatchesBendFixture(t *testing.T) {
 	databaseURL := os.Getenv("TEST_DATABASE_URL")
 	if databaseURL == "" {
@@ -382,7 +519,7 @@ func TestCycleRemarkMatchesBendFixture(t *testing.T) {
 			t.Run(line, func(t *testing.T) {
 				seed := seedResidualCycle(t, ctx, pool, "Remark")
 				catchUpAndRun(t, ctx, pool, seed)
-				superseded := parts[2] == "DONE:SUPERSEDED"
+				superseded := parts[2] == "DONE:SUPERSEDED" || parts[2] == "NONE"
 				switch parts[2] {
 				case "NONE":
 					if _, err := pool.Exec(ctx, `DELETE FROM job WHERE type='GENERATE_CYCLE_RESIDUAL_REVIEW' AND payload_json->>'end_salary_event_id'=$1`, seed.endEvent); err != nil {

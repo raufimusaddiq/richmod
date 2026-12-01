@@ -361,3 +361,26 @@ def case_item(c: CaseTag) -> ItemTag:
       ItemResolved{}
     case CasePresent{window, item}:
       item
+
+def case_present(c: CaseTag) -> Bool:
+  match c:
+    case CaseAbsent{}:
+      False{}
+    case CasePresent{window, item}:
+      True{}
+
+def sweep_allowed(revision: Nat, c: CaseTag) -> Bool:
+  Bool.or(Nat.is_gt(revision, 0n), Bool.not(case_present(c)))
+
+def sweep_when(allowed: Bool, job: JobTag) -> JobTag:
+  match allowed:
+    case False{}:
+      job
+    case True{}:
+      enqueue(job)
+
+def sweep(revision: Nat, c: CaseTag, job: JobTag) -> JobTag:
+  sweep_when(sweep_allowed(revision, c), job)
+
+def sweep_unguarded(job: JobTag) -> JobTag:
+  enqueue(job)

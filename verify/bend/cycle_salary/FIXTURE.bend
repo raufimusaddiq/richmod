@@ -139,6 +139,16 @@ def remark_line(+item: M.ItemTag, +job: M.JobTag) -> String:
 def window_line(+oldWindow: Nat, +payDate: Nat, +item: M.ItemTag, +job: M.JobTag) -> String:
   "window|" ++ Nat.show(oldWindow) ++ "|" ++ Nat.show(payDate) ++ "|" ++ Nat.show(M.case_window(M.remark_case(M.CasePresent{oldWindow, item}, payDate, job))) ++ "|" ++ show_item(M.case_item(M.remark_case(M.CasePresent{oldWindow, item}, payDate, job)))
 
+def show_case(c: M.CaseTag) -> String:
+  match c:
+    case M.CaseAbsent{}:
+      "ABSENT"
+    case M.CasePresent{window, item}:
+      "PRESENT:" ++ Nat.show(window) ++ ":" ++ show_item(item)
+
+def sweep_line(+revision: Nat, +c: M.CaseTag, +job: M.JobTag) -> String:
+  "sweep|" ++ Nat.show(revision) ++ "|" ++ show_case(c) ++ "|" ++ show_job(job) ++ "|" ++ show_job(M.sweep(revision, c, job))
+
 def table() -> String:
   show_basis([M.Tx{M.KIncome{}, M.SConfirmed{}, M.PInside{}, 100n}]) ++ "\n"
     ++ show_basis([M.Tx{M.KExpense{}, M.SConfirmed{}, M.PInside{}, 30n}]) ++ "\n"
@@ -171,6 +181,12 @@ def table() -> String:
     ++ remark_line(M.ItemResolved{}, M.JobDone{False{}}) ++ "\n"
     ++ remark_line(M.ItemResolved{}, M.JobDone{True{}}) ++ "\n"
     ++ window_line(20260205n, 20260207n, M.ItemResolved{}, M.JobDone{True{}}) ++ "\n"
+    ++ sweep_line(0n, M.CaseAbsent{}, M.JobNone{}) ++ "\n"
+    ++ sweep_line(0n, M.CasePresent{20260205n, M.ItemResolved{}}, M.JobNone{}) ++ "\n"
+    ++ sweep_line(1n, M.CasePresent{20260205n, M.ItemResolved{}}, M.JobNone{}) ++ "\n"
+    ++ sweep_line(1n, M.CasePresent{20260205n, M.ItemOpen{}}, M.JobPending{}) ++ "\n"
+    ++ sweep_line(1n, M.CasePresent{20260205n, M.ItemResolved{}}, M.JobDone{False{}}) ++ "\n"
+    ++ sweep_line(0n, M.CaseAbsent{}, M.JobDone{True{}}) ++ "\n"
 
 def main() -> IO(Unit):
   do IO<Unit>:
