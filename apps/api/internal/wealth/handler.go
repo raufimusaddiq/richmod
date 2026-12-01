@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"math/big"
 	"net/http"
 	"strconv"
@@ -829,12 +830,18 @@ func applyObservation(r *http.Request, tx pgx.Tx, householdID, userID, observati
 	if !matched {
 		return false
 	}
-	if _, err := tx.Exec(r.Context(), `UPDATE wealth_observation SET status='APPLIED',updated_at=now() WHERE id=$1`, observationID); err != nil {
+	if tag, err := tx.Exec(r.Context(), `UPDATE wealth_observation SET status='APPLIED',updated_at=now() WHERE id=$1 AND household_id=$2 AND status IN ('PENDING','ACCEPTED')`, observationID, householdID); err != nil {
+		return false
+	} else if tag.RowsAffected() == 0 {
 		return false
 	}
 	if financialObservationID != "" {
-		if _, err := tx.Exec(r.Context(), `UPDATE financial_email_observation SET status='APPLIED',updated_at=now() WHERE id=$1 AND household_id=$2`, financialObservationID, householdID); err != nil {
+		tag, err := tx.Exec(r.Context(), `UPDATE financial_email_observation SET status='APPLIED',updated_at=now() WHERE id=$1 AND household_id=$2 AND status IN ('PENDING','REVIEW')`, financialObservationID, householdID)
+		if err != nil {
 			return false
+		}
+		if tag.RowsAffected() == 0 {
+			slog.Default().Info("financial email observation is no longer live for a wealth snapshot", "observation_id", financialObservationID)
 		}
 		if _, err := tx.Exec(r.Context(), `UPDATE source_event SET parser_name='financial-email-wealth-review',parser_version='1' WHERE id=(SELECT source_event_id FROM financial_email_observation WHERE id=$1 AND household_id=$2)`, financialObservationID, householdID); err != nil {
 			return false

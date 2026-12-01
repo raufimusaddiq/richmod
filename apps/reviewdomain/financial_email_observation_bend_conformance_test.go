@@ -256,7 +256,7 @@ func (f *feBendFixture) apply(event, obsID, wealthID, itemID, sourceID string) {
 				return err
 			}
 			if financialObservationID != "" {
-				if _, err := tx.Exec(f.ctx, `UPDATE financial_email_observation SET status='APPLIED',updated_at=now() WHERE id=$1 AND household_id=$2`, financialObservationID, f.household); err != nil {
+				if _, err := tx.Exec(f.ctx, `UPDATE financial_email_observation SET status='APPLIED',updated_at=now() WHERE id=$1 AND household_id=$2 AND status IN ('PENDING','REVIEW')`, financialObservationID, f.household); err != nil {
 					return err
 				}
 			}

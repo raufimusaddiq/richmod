@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -49,11 +50,17 @@ func ResolveWealthObservation(ctx context.Context, tx pgx.Tx, cmd WealthObservat
 		}
 		return err
 	}
-	if _, err := tx.Exec(ctx, `UPDATE wealth_observation SET resolved_wealth_account_id=$2,status='ACCEPTED',updated_at=now() WHERE id=$1 AND household_id=$3`, cmd.ObservationID, cmd.WealthAccountID, cmd.HouseholdID); err != nil {
+	tag, err := tx.Exec(ctx, `UPDATE wealth_observation SET resolved_wealth_account_id=$2,status='ACCEPTED',updated_at=now() WHERE id=$1 AND household_id=$3 AND status='PENDING'`, cmd.ObservationID, cmd.WealthAccountID, cmd.HouseholdID)
+	if err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, `UPDATE financial_email_observation SET status='APPLIED',updated_at=now() WHERE household_id=$2 AND id=(SELECT financial_email_observation_id FROM wealth_observation WHERE id=$1 AND household_id=$2) AND status IN ('PENDING','REVIEW')`, cmd.ObservationID, cmd.HouseholdID); err != nil {
+	if tag.RowsAffected() == 0 {
+		return ErrWealthObservationNotFound
+	}
+	if tag, err := tx.Exec(ctx, `UPDATE financial_email_observation SET status='APPLIED',updated_at=now() WHERE household_id=$2 AND id=(SELECT financial_email_observation_id FROM wealth_observation WHERE id=$1 AND household_id=$2) AND status IN ('PENDING','REVIEW')`, cmd.ObservationID, cmd.HouseholdID); err != nil {
 		return err
+	} else if tag.RowsAffected() == 0 {
+		slog.Default().Info("wealth observation has no pending financial email observation to apply", "observation_id", cmd.ObservationID)
 	}
 	if cmd.Alias != "" {
 		if _, err := tx.Exec(ctx, `INSERT INTO financial_entity_alias(household_id,entity_type,wealth_account_id,alias,normalized_alias,source) VALUES($1,'WEALTH_ACCOUNT',$2,$3,$4,'REVIEW_LEARNED') ON CONFLICT (household_id,entity_type,normalized_alias) WHERE active DO UPDATE SET wealth_account_id=EXCLUDED.wealth_account_id,alias=EXCLUDED.alias,source='REVIEW_LEARNED',updated_at=now() WHERE financial_entity_alias.source <> 'USER'`, cmd.HouseholdID, cmd.WealthAccountID, strings.TrimSpace(hint), cmd.Alias); err != nil {
@@ -116,8 +123,12 @@ func DismissWealthObservation(ctx context.Context, tx pgx.Tx, cmd WealthObservat
 		return ErrWealthObservationNotFound
 	}
 	if cmd.IgnoreFinancialEmail {
-		if _, err := tx.Exec(ctx, `UPDATE financial_email_observation SET status='IGNORED',updated_at=now() WHERE household_id=$2 AND id=(SELECT financial_email_observation_id FROM wealth_observation WHERE id=$1 AND household_id=$2)`, cmd.ObservationID, cmd.HouseholdID); err != nil {
+		tag, err := tx.Exec(ctx, `UPDATE financial_email_observation SET status='IGNORED',updated_at=now() WHERE household_id=$2 AND id=(SELECT financial_email_observation_id FROM wealth_observation WHERE id=$1 AND household_id=$2) AND status IN ('PENDING','REVIEW')`, cmd.ObservationID, cmd.HouseholdID)
+		if err != nil {
 			return err
+		}
+		if tag.RowsAffected() == 0 {
+			slog.Default().Info("dismissed wealth observation has no live financial email observation to ignore", "observation_id", cmd.ObservationID)
 		}
 	}
 	return nil

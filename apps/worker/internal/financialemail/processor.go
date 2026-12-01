@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"math/big"
 	"strings"
@@ -296,7 +297,10 @@ func (p *Processor) persist(ctx context.Context, tx pgx.Tx, household, source, f
 	}
 	switch v.Kind {
 	case "NON_ACTIONABLE":
-		_, err := tx.Exec(ctx, `UPDATE financial_email_observation SET status='IGNORED' WHERE id=$1`, id)
+		tag, err := tx.Exec(ctx, `UPDATE financial_email_observation SET status='IGNORED' WHERE id=$1 AND status='PENDING'`, id)
+		if err == nil && tag.RowsAffected() == 0 {
+			slog.Default().Info("financial email observation left pending before it was ignored", "observation_id", id)
+		}
 		return err
 	case "WEALTH_VALUE":
 		if !nonNegativeWholeMoney(v.ValueIDR) || !validObservedDate(v.ObservedDate) {
@@ -322,8 +326,13 @@ func (p *Processor) persist(ctx context.Context, tx pgx.Tx, household, source, f
 		if err = tx.QueryRow(ctx, `INSERT INTO wealth_observation(household_id,document_id,resolved_wealth_account_id,institution,account_hint,observed_value_idr,observed_date,financial_email_observation_id,status) VALUES($1,NULL,$2,'',$3,$4,$5,$6,'ACCEPTED') ON CONFLICT(financial_email_observation_id) WHERE financial_email_observation_id IS NOT NULL DO UPDATE SET updated_at=now(),status='ACCEPTED' RETURNING id`, household, wealth, hint, *v.ValueIDR, date, id).Scan(&observationID); err != nil {
 			return err
 		}
-		if _, err = tx.Exec(ctx, `UPDATE financial_email_observation SET wealth_observation_id=$2,status='APPLIED' WHERE id=$1`, id, observationID); err != nil {
-			return err
+		tag, applyErr := tx.Exec(ctx, `UPDATE financial_email_observation SET wealth_observation_id=$2,status='APPLIED' WHERE id=$1 AND status='PENDING'`, id, observationID)
+		if applyErr != nil {
+			return applyErr
+		}
+		if tag.RowsAffected() == 0 {
+			slog.Default().Info("financial email observation left pending before its wealth observation was applied", "observation_id", id)
+			return nil
 		}
 		_, err = tx.Exec(ctx, `INSERT INTO audit_log(household_id,actor_type,action,entity_type,entity_id,after_json) VALUES($1,'WORKER','ACCEPT_WEALTH_OBSERVATION','wealth_observation',$2,jsonb_build_object('resolved_wealth_account_id',$3::uuid,'observed_value_idr',$4::text,'financial_email_observation_id',$5::uuid))`, household, observationID, wealth, *v.ValueIDR, id)
 		return err
@@ -334,9 +343,13 @@ func (p *Processor) persist(ctx context.Context, tx pgx.Tx, household, source, f
 	}
 }
 func (p *Processor) review(ctx context.Context, tx pgx.Tx, household, source, id string) error {
-	_, err := tx.Exec(ctx, `UPDATE financial_email_observation SET status='REVIEW' WHERE id=$1`, id)
+	tag, err := tx.Exec(ctx, `UPDATE financial_email_observation SET status='REVIEW' WHERE id=$1 AND status='PENDING'`, id)
 	if err != nil {
 		return err
+	}
+	if tag.RowsAffected() == 0 {
+		slog.Default().Info("financial email observation left pending before it could open a review", "observation_id", id)
+		return nil
 	}
 	return p.insertReviewDecision(ctx, tx, household, id, "TRANSFER_CLASSIFICATION")
 }
@@ -385,8 +398,11 @@ func (p *Processor) wealthReview(ctx context.Context, tx pgx.Tx, household, id, 
 	if err != nil {
 		return err
 	}
-	if _, err = tx.Exec(ctx, `UPDATE financial_email_observation SET wealth_observation_id=$2,status='REVIEW' WHERE id=$1`, id, observationID); err != nil {
+	if tag, err := tx.Exec(ctx, `UPDATE financial_email_observation SET wealth_observation_id=$2,status='REVIEW' WHERE id=$1 AND status='PENDING'`, id, observationID); err != nil {
 		return err
+	} else if tag.RowsAffected() == 0 {
+		slog.Default().Info("financial email observation left pending before its wealth review opened", "observation_id", id)
+		return nil
 	}
 	return p.wealthObservationReview(ctx, tx, household, id, observationID, "", hint, *v.ValueIDR)
 }
@@ -634,13 +650,22 @@ func (p *Processor) cash(ctx context.Context, tx pgx.Tx, household, source, fina
 	if _, err = tx.Exec(ctx, `INSERT INTO transaction_evidence(transaction_id,source_event_id,evidence_type,confidence,metadata_json) VALUES($1,$2,'FINANCIAL_EMAIL',$3,$4::jsonb) ON CONFLICT DO NOTHING`, plan.existing, source, v.Confidence, string(metadata)); err != nil {
 		return err
 	}
-	_, err = tx.Exec(ctx, `UPDATE financial_email_observation SET transaction_id=$2,status='APPLIED' WHERE id=$1`, id, plan.existing)
-	return err
+	tag, err := tx.Exec(ctx, `UPDATE financial_email_observation SET transaction_id=$2,status='APPLIED' WHERE id=$1 AND status='PENDING'`, id, plan.existing)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		slog.Default().Info("financial email observation left pending before its transfer was applied", "observation_id", id)
+	}
+	return nil
 }
 
 func (p *Processor) conflictingReferenceReview(ctx context.Context, tx pgx.Tx, household, source, observation string) error {
-	if _, err := tx.Exec(ctx, `UPDATE financial_email_observation SET status='REVIEW' WHERE id=$1`, observation); err != nil {
+	if tag, err := tx.Exec(ctx, `UPDATE financial_email_observation SET status='REVIEW' WHERE id=$1 AND status='PENDING'`, observation); err != nil {
 		return err
+	} else if tag.RowsAffected() == 0 {
+		slog.Default().Info("financial email observation left pending before its conflict review opened", "observation_id", observation)
+		return nil
 	}
 	decision, ok := reviewdec.Preset("CONFLICTING_EVIDENCE", "financial_email_observation", observation)
 	if !ok {
@@ -656,8 +681,11 @@ func (p *Processor) conflictingReferenceReview(ctx context.Context, tx pgx.Tx, h
 }
 
 func (p *Processor) resolutionReview(ctx context.Context, tx pgx.Tx, household, source, id, account, wealth string, missingEntities []string, conflictHint string) error {
-	if _, err := tx.Exec(ctx, `UPDATE financial_email_observation SET status='REVIEW',resolved_account_id=NULLIF($2,'')::uuid,resolved_wealth_account_id=NULLIF($3,'')::uuid,updated_at=now() WHERE id=$1`, id, account, wealth); err != nil {
+	if tag, err := tx.Exec(ctx, `UPDATE financial_email_observation SET status='REVIEW',resolved_account_id=NULLIF($2,'')::uuid,resolved_wealth_account_id=NULLIF($3,'')::uuid,updated_at=now() WHERE id=$1 AND status='PENDING'`, id, account, wealth); err != nil {
 		return err
+	} else if tag.RowsAffected() == 0 {
+		slog.Default().Info("financial email observation left pending before its entity review opened", "observation_id", id)
+		return nil
 	}
 	if missingEntities == nil {
 		missingEntities = resolutionGaps(account, wealth)
@@ -699,8 +727,11 @@ func (p *Processor) resolutionReview(ctx context.Context, tx pgx.Tx, household, 
 	return p.projectObservationReview(ctx, tx, household, id, "FINANCIAL_EMAIL_RESOLUTION", string(encoded))
 }
 func (p *Processor) reconcileReview(ctx context.Context, tx pgx.Tx, household, source, observation, account, amount string, at time.Time, purpose, wealth string, candidates []string) error {
-	if _, err := tx.Exec(ctx, `UPDATE financial_email_observation SET status='REVIEW' WHERE id=$1`, observation); err != nil {
+	if tag, err := tx.Exec(ctx, `UPDATE financial_email_observation SET status='REVIEW' WHERE id=$1 AND status='PENDING'`, observation); err != nil {
 		return err
+	} else if tag.RowsAffected() == 0 {
+		slog.Default().Info("financial email observation left pending before its transfer review opened", "observation_id", observation)
+		return nil
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO transfer_reconciliation_case(household_id,source_event_id,financial_email_observation_id,account_id,amount_idr,transaction_at,description,proposed_purpose,proposed_wealth_account_id,candidate_transaction_ids) VALUES($1,$2,$3,$4,$5,$6,'Financial provider email',$7,NULLIF($8,'')::uuid,$9::uuid[]) ON CONFLICT(financial_email_observation_id) WHERE financial_email_observation_id IS NOT NULL DO UPDATE SET candidate_transaction_ids=EXCLUDED.candidate_transaction_ids,status='OPEN',updated_at=now()`, household, source, observation, account, amount, at, purpose, wealth, candidates); err != nil {
 		return err

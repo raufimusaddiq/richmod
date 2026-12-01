@@ -67,5 +67,8 @@ proof("reopen_returns_to_review", [["e", events], ["s", states]]);
 proof("dismissed_wealth_is_never_applied", [["e", events], ["s", states]]);
 proof("review_resolution_returns_pending", [["s", states]]);
 proof("wealth_apply_needs_wealth_row", [["s", states]]);
+proof("wealth_apply_never_rewrites_terminal", [["s", states]]);
+proof("trx_apply_never_rewrites_terminal", [["s", states]]);
+proof("unguarded_wealth_apply_rewrites_terminal", [["s", states]]);
 
 writeFileSync(join(here, "PROOF.bend"), out.join("\n"));

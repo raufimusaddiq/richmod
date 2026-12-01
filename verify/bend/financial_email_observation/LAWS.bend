@@ -45,3 +45,15 @@ law review_resolution_returns_pending:
 law wealth_apply_needs_wealth_row:
   for +s: M.St
   {Bool.or(Bool.not(M.inv(s)), Bool.or(M.st_same(M.step(M.EvWealthApplyUI{}, s), s), Bool.or(M.w_same(M.w_of(s), M.WP{}), M.w_same(M.w_of(s), M.WC{})))) == True{} : Bool}
+
+law wealth_apply_never_rewrites_terminal:
+  for +s: M.St
+  {Bool.or(Bool.not(M.inv(s)), Bool.or(Bool.not(M.terminal(M.x_of(s))), M.x_same(M.x_of(M.step(M.EvWealthApplyUI{}, s)), M.x_of(s)))) == True{} : Bool}
+
+law trx_apply_never_rewrites_terminal:
+  for +s: M.St
+  {Bool.or(Bool.not(M.inv(s)), Bool.or(Bool.not(M.terminal(M.x_of(s))), M.x_same(M.x_of(M.step(M.EvTrxApply{}, s)), M.x_of(s)))) == True{} : Bool}
+
+law unguarded_wealth_apply_rewrites_terminal:
+  for +s: M.St
+  {Bool.or(Bool.or(Bool.not(M.terminal(M.x_of(s))), Bool.not(M.w_same(M.w_of(s), M.WP{}))), M.x_same(M.x_of(M.unguarded_wealth_apply(s)), M.XA{})) == True{} : Bool}

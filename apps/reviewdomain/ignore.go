@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"slices"
 
 	"github.com/jackc/pgx/v5"
@@ -120,8 +121,12 @@ func IgnoreReview(ctx context.Context, tx pgx.Tx, cmd IgnoreCommand) error {
 		}
 	}
 	if financialObservation != nil {
-		if _, err := tx.Exec(ctx, `UPDATE financial_email_observation SET status='IGNORED',updated_at=now() WHERE id=$1 AND household_id=$2 AND status IN ('PENDING','REVIEW')`, *financialObservation, cmd.HouseholdID); err != nil {
+		tag, err := tx.Exec(ctx, `UPDATE financial_email_observation SET status='IGNORED',updated_at=now() WHERE id=$1 AND household_id=$2 AND status IN ('PENDING','REVIEW')`, *financialObservation, cmd.HouseholdID)
+		if err != nil {
 			return err
+		}
+		if tag.RowsAffected() == 0 {
+			slog.Default().Info("financial email observation already settled before it was ignored", "observation_id", *financialObservation)
 		}
 	}
 	if wealthObservation != nil {

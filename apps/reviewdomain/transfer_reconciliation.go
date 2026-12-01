@@ -3,6 +3,7 @@ package reviewdomain
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -103,8 +104,12 @@ func ReconcileTransfer(ctx context.Context, tx pgx.Tx, cmd TransferReconciliatio
 			return "", err
 		}
 		if observationID != "" {
-			if _, err := tx.Exec(ctx, `UPDATE financial_email_observation SET transaction_id=$2,status='APPLIED',updated_at=now() WHERE id=$1 AND household_id=$3`, observationID, id, cmd.HouseholdID); err != nil {
+			tag, err := tx.Exec(ctx, `UPDATE financial_email_observation SET transaction_id=$2,status='APPLIED',updated_at=now() WHERE id=$1 AND household_id=$3 AND status='REVIEW'`, observationID, id, cmd.HouseholdID)
+			if err != nil {
 				return "", err
+			}
+			if tag.RowsAffected() == 0 {
+				slog.Default().Info("financial email observation left review before its transfer was applied", "observation_id", observationID)
 			}
 		}
 	}
@@ -112,8 +117,12 @@ func ReconcileTransfer(ctx context.Context, tx pgx.Tx, cmd TransferReconciliatio
 	if cmd.Action == "IGNORE" {
 		caseStatus, resolution, processing = "DISMISSED", "IGNORED", "IGNORED"
 		if observationID != "" {
-			if _, err := tx.Exec(ctx, `UPDATE financial_email_observation SET status='IGNORED',updated_at=now() WHERE id=$1 AND household_id=$2 AND status='REVIEW'`, observationID, cmd.HouseholdID); err != nil {
+			tag, err := tx.Exec(ctx, `UPDATE financial_email_observation SET status='IGNORED',updated_at=now() WHERE id=$1 AND household_id=$2 AND status='REVIEW'`, observationID, cmd.HouseholdID)
+			if err != nil {
 				return "", err
+			}
+			if tag.RowsAffected() == 0 {
+				slog.Default().Info("financial email observation left review before its transfer was ignored", "observation_id", observationID)
 			}
 		}
 	}

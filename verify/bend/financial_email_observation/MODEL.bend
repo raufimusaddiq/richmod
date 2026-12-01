@@ -146,6 +146,15 @@ def reopen_x(s: St) -> St:
     case _:
       s
 
+def financial_apply(s: St) -> St:
+  match s:
+    case St{XP{}, w, i}:
+      set_x(XA{}, s)
+    case St{XR{}, w, i}:
+      set_x(XA{}, s)
+    case _:
+      s
+
 def step(e: Ev, s: St) -> St:
   match e:
     case EvWorkerReview{}:
@@ -197,9 +206,9 @@ def step(e: Ev, s: St) -> St:
     case EvWealthApplyUI{}:
       match s:
         case St{a, WP{}, i}:
-          set_i(In{}, set_w(WA{}, set_x(XA{}, s)))
+          set_i(In{}, set_w(WA{}, financial_apply(s)))
         case St{a, WC{}, i}:
-          set_i(In{}, set_w(WA{}, set_x(XA{}, s)))
+          set_i(In{}, set_w(WA{}, financial_apply(s)))
         case _:
           s
     case EvWealthResolve{}:
@@ -214,14 +223,20 @@ def step(e: Ev, s: St) -> St:
           s
     case EvWealthDismiss{}:
       match s:
-        case St{a, WP{}, i}:
+        case St{XP{}, WP{}, i}:
           set_i(In{}, set_w(WD{}, set_x(XI{}, s)))
+        case St{XR{}, WP{}, i}:
+          set_i(In{}, set_w(WD{}, set_x(XI{}, s)))
+        case St{a, WP{}, i}:
+          set_i(In{}, set_w(WD{}, s))
         case _:
           s
     case EvTrxApply{}:
       match s:
-        case St{a, w, Itx{}}:
+        case St{XR{}, w, Itx{}}:
           set_i(In{}, set_x(XA{}, s))
+        case St{a, w, Itx{}}:
+          set_i(In{}, s)
         case _:
           s
     case EvTrxIgnore{}:
@@ -300,3 +315,12 @@ def ignores_from_pending(e: Ev) -> Bool:
       True{}
     case _:
       False{}
+
+def unguarded_wealth_apply(s: St) -> St:
+  match s:
+    case St{a, WP{}, i}:
+      set_x(XA{}, s)
+    case St{a, WC{}, i}:
+      set_x(XA{}, s)
+    case _:
+      s

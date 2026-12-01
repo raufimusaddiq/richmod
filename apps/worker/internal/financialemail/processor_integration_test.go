@@ -683,7 +683,7 @@ func TestResolutionReviewPersistsTheResolvedEntity(t *testing.T) {
 	if err = pool.QueryRow(ctx, `INSERT INTO source_event(household_id,source_type,external_id,received_at,payload_hash,processing_status) VALUES($1,'FINANCIAL_EMAIL',$2,now(),$3,'NEEDS_REVIEW') RETURNING id`, household, fmt.Sprintf("res-%d", stamp), []byte(fmt.Sprintf("res-%d", stamp))).Scan(&source); err != nil {
 		t.Fatal(err)
 	}
-	if err = pool.QueryRow(ctx, `INSERT INTO financial_email_observation(household_id,source_event_id,ordinal,kind,facts_json,status) VALUES($1,$2,0,'CASH_MOVEMENT','{}'::jsonb,'REVIEW') RETURNING id`, household, source).Scan(&observation); err != nil {
+	if err = pool.QueryRow(ctx, `INSERT INTO financial_email_observation(household_id,source_event_id,ordinal,kind,facts_json,status) VALUES($1,$2,0,'CASH_MOVEMENT','{}'::jsonb,'PENDING') RETURNING id`, household, source).Scan(&observation); err != nil {
 		t.Fatal(err)
 	}
 	tx, err := pool.Begin(ctx)
