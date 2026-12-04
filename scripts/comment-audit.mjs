@@ -5,7 +5,6 @@ import { join, resolve } from "node:path";
 import { collect } from "./check-comments.mjs";
 
 const CATEGORIES = new Set(["T", "S", "E", "D", "K"]);
-const ADR_FILE = "docs/adr/README.md";
 
 function repoRoot() {
   return execFileSync("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim();
@@ -151,90 +150,6 @@ function report(message) {
   return 1;
 }
 
-function cmdAdrIn(dir, maxPerCluster) {
-  const blocks = readJson(join(dir, "blocks.json"));
-  const entries = readJson(join(dir, "cls-all.json"))
-    .filter((e) => e.c === "D" && !e.existing_adr)
-    .map((e) => ({ e, b: blocks[e.id] }))
-    .sort((x, y) => (x.b.path < y.b.path ? -1 : x.b.path > y.b.path ? 1 : x.b.line - y.b.line));
-
-  const area = (p) => p.split("/").slice(0, 3).join("/");
-  const groups = new Map();
-  for (const x of entries) {
-    const key = area(x.b.path);
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key).push(x);
-  }
-
-  const clusters = [];
-  let cur = { names: [], items: [] };
-  for (const [key, items] of [...groups].sort((a, b) => b[1].length - a[1].length)) {
-    if (cur.items.length > 0 && cur.items.length + items.length > maxPerCluster) {
-      clusters.push(cur);
-      cur = { names: [], items: [] };
-    }
-    cur.names.push(key);
-    cur.items.push(...items);
-  }
-  if (cur.items.length > 0) clusters.push(cur);
-
-  mkdirSync(join(dir, "adrin"), { recursive: true });
-  mkdirSync(join(dir, "adrout"), { recursive: true });
-  clusters.forEach((c, i) => {
-    const name = `cluster-${String(i + 1).padStart(2, "0")}`;
-    const text = c.items
-      .map(
-        ({ e, b }) =>
-          `### id=${e.id} ${b.path}:${b.line}\nCOMMENT:\n${b.text}\nCLASSIFIER TOPIC: ${e.topic}\nCLASSIFIER DECISION: ${e.decision}${
-            e.adr?.length ? `\nCITES: ${e.adr.join(", ")}` : ""
-          }\n`,
-      )
-      .join("\n");
-    writeFileSync(join(dir, "adrin", `${name}.txt`), text);
-    process.stdout.write(`${name}: ${c.items.length} decisions (${c.names.slice(0, 4).join(", ")}${c.names.length > 4 ? ", ..." : ""})\n`);
-  });
-}
-
-function slug(title) {
-  return title.toLowerCase().replace(/[^a-z0-9 _-]/g, "").trim().replace(/ /g, "-");
-}
-
-function cmdAdrMerge(dir) {
-  const root = repoRoot();
-  const path = resolve(root, ADR_FILE);
-  let text = readFileSync(path, "utf8");
-  const eol = text.includes("\r\n") ? "\r\n" : "\n";
-  text = text.replace(/\r\n/g, "\n");
-
-  const existing = [...text.matchAll(/^## ADR-(\d+):/gm)].map((m) => parseInt(m[1], 10));
-  let next = Math.max(...existing) + 1;
-  const rows = [];
-  let body = "";
-  const files = readdirSync(join(dir, "adrout")).filter((f) => f.endsWith(".md")).sort();
-  for (const f of files) {
-    const md = readFileSync(join(dir, "adrout", f), "utf8")
-      .replace(/\r\n/g, "\n")
-      .replace(/\d{4}-\d{2}-\d{2}/, (d) => d)
-      .trim()
-      .replace(/^## ADR-NEW: (.+)$/gm, (_, title) => {
-        const num = String(next++).padStart(3, "0");
-        rows.push(`| [ADR-${num}](#${slug(`ADR-${num}: ${title.trim()}`)}) | ${title.trim()} | Accepted |`);
-        return `## ADR-${num}: ${title.trim()}`;
-      });
-    body += "\n" + md + "\n";
-  }
-
-  const lastRow = [...text.matchAll(/^\| \[ADR-\d+\]\(.*$/gm)].pop();
-  const insertAt = lastRow.index + lastRow[0].length + 1;
-  text = text.slice(0, insertAt) + rows.join("\n") + "\n" + text.slice(insertAt);
-  const guidance = /append an entry numbered \*\*ADR-\d+\*\*, in the heading form `## ADR-\d+: Title`/;
-  const label = String(next).padStart(3, "0");
-  text = text.replace(guidance, `append an entry numbered **ADR-${label}**, in the heading form \`## ADR-${label}: Title\``);
-  text = text.replace(/\n*$/, "\n") + body;
-  writeFileSync(path, text.replace(/\n/g, eol));
-  process.stdout.write(`appended ${rows.length} ADRs; next number is ADR-${label}\n`);
-}
-
 function cmdIssues(dir, sha) {
   const blocks = readJson(join(dir, "blocks.json"));
   const entries = readJson(join(dir, "cls-all.json")).filter((e) => e.c === "E");
@@ -274,15 +189,13 @@ function main() {
   const [command, dirArg, extra] = process.argv.slice(2);
   if (!command || !dirArg) {
     process.stderr.write(
-      "usage: comment-audit.mjs chunk <dir> [chunks=13] | merge <dir> | adr-in <dir> [max=100] | adr-merge <dir> | issues <dir> <sha>\n",
+      "usage: comment-audit.mjs chunk <dir> [chunks=13] | merge <dir> | issues <dir> <sha>\n",
     );
     process.exit(2);
   }
   const dir = resolve(dirArg);
   if (command === "chunk") cmdChunk(dir, parseInt(extra ?? "13", 10));
   else if (command === "merge") cmdMerge(dir);
-  else if (command === "adr-in") cmdAdrIn(dir, parseInt(extra ?? "100", 10));
-  else if (command === "adr-merge") cmdAdrMerge(dir);
   else if (command === "issues") cmdIssues(dir, extra ?? "HEAD");
   else {
     process.stderr.write(`unknown command ${command}\n`);

@@ -16,7 +16,7 @@ Caddyfile and validate it before reloading Caddy. The block proxies every path t
 The production override also sets `WEB_ORIGIN` to the public HTTPS URL, causing
 the API to issue `Secure` session cookies. Do not override it with an HTTP URL.
 
-## One-time cleanup after ADR-056
+## One-time cleanup after embedding the web app in Go
 
 The `web` service and its image no longer exist, and the release script does not
 remove orphans. After the first deploy of the single-container layout is healthy,
@@ -96,9 +96,6 @@ environment file.
 
 Use this order for every normal production release:
 
-The complete sprint preflight, test matrix, integration, cleanup, and handoff
-checklist is in [the sprint delivery runbook](sprint-delivery.md).
-
 1. Merge the verified branch to `main`; wait for `main` CI and `Release Images`
    to succeed.
 2. After immutable `sha-<main-commit>` images exist in GHCR, reclaim only safe
@@ -152,7 +149,7 @@ After `/healthz` and `/readyz` pass, use an owner session in one test household 
 Monitor the worker after deployment and after the smoke checks. The owner-only
 `GET /api/v1/operations/status` must show a current heartbeat, no failed jobs,
 and no unexpected queue backlog for that owner's household. Its job counts are
-household-scoped (ADR-058); check the platform-wide queue as Super Admin on
+household-scoped; check the platform-wide queue as Super Admin on
 `GET /api/v1/admin/overview`. Investigate residual-generation or wealth-related
 job failures before considering the release complete.
 
@@ -197,7 +194,7 @@ uses the same webhook secret. The bootstrap refuses to run after an owner exists
 
 ### Migration 00087 pre-check (same-household foreign keys)
 
-Migration `00087` (ADR-058) adds 61 same-household foreign keys and validates
+Migration `00087` adds 61 same-household foreign keys and validates
 every existing row in one transaction. It briefly holds write locks on the
 ledger, review, email and Telegram tables until it commits, so deploy it in a
 quiet window; on household-scale data it takes well under a second. If any
@@ -212,7 +209,7 @@ docker compose --env-file /opt/family-finance/finance.env -f compose.yaml -f com
 ```
 
 The same script also checks the 1:1 identity bindings migration `00088`
-(ADR-059) enforces: one household per user, one Telegram ID per user, and every
+enforces: one household per user, one Telegram ID per user, and every
 Telegram identity inside its user's own membership. Run it before the deploy
 that first includes `00088` too.
 
@@ -223,9 +220,9 @@ before deploying. Do not delete or rewrite them to make the migration pass.
 ### Adding another household
 
 One deployment hosts any number of households; `household_id` isolates them and
-the database rejects cross-household references (ADR-058).
+the database rejects cross-household references.
 
-**From the Super Admin console (preferred, ADR-059).** In *Admin → Rumah
+**From the Super Admin console (preferred).** In *Admin → Rumah
 tangga*, choose *Buat rumah tangga* and enter the household name, the owner's
 name and a new email, plus the owner's numeric Telegram user ID if known. The
 console shows a single-use owner invite link, valid for 24 hours and shown only
@@ -247,7 +244,7 @@ printf '%s\n' '<owner-password>' \
 It creates the household, the `OWNER`, the optional Telegram identity and the
 default categories in one audited transaction. It refuses an email that already
 has a user and a Telegram ID that is already linked: a user is never moved
-between households (ADR-035). The new owner then provisions the household's own
+between households. The new owner then provisions the household's own
 email ingress address and invites members from the dashboard.
 
 Verify `https://finance.musaddiqr.com` after deployment. Do not expose the

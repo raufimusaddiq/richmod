@@ -450,7 +450,7 @@ function main() {
   }
 
   if (grew.length > 0) {
-    process.stderr.write("Comments are banned in this repo. Delete these (see .claude/skills/delete-comment/SKILL.md):\n");
+    process.stderr.write("Comments are banned in this repo. Delete these (run: node scripts/delete-comments.mjs):\n");
     for (const g of grew) {
       process.stderr.write(`  ${g.path}: ${g.count} comments, baseline allows ${g.allowed}\n`);
       for (const c of files.get(g.path) ?? []) {

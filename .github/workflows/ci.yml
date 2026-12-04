@@ -43,14 +43,12 @@ jobs:
               - go.work.sum
               - scripts/check_native_only_llm.sh
               - compose.yaml
-              - docs/runbooks/stuck-source-events.md
             web:
               - *workflow
               - apps/web/**
               - apps/api/internal/webui/**
               - apps/worker/internal/document/processor.go
               - db/migrations/**
-              - docs/brand-guidelines.md
               - verify/bend/frontend_guard/**
             bend:
               - *workflow
@@ -102,6 +100,18 @@ jobs:
         run: node --test scripts/check-comments.test.mjs
       - name: Enforce the no-comments ratchet
         run: node scripts/check-comments.mjs
+
+  invariants:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 22.14.0
+      - name: Test repository invariants
+        run: node --test scripts/check-repo-invariants.test.mjs
+      - name: Enforce repository invariants
+        run: node scripts/check-repo-invariants.mjs
 
   secrets:
     runs-on: ubuntu-latest

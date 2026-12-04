@@ -2,7 +2,7 @@
 
 This runbook documents the external Cloudflare resources and delivery contract used by Richmod's production financial-email ingress.
 
-The architecture decision and migration rationale live in [`ADR-033`](../adr/README.md#adr-033-cloudflare-email-ingress-and-two-deploy-gmail-sunset). This document is the operational setup reference; the [Cloudflare CLI runbook](cloudflare-email-cli.md) gives the same setup as commands.
+This document is the operational setup reference for Richmod's production financial-email ingress; the [Cloudflare CLI runbook](cloudflare-email-cli.md) gives the same setup as commands.
 
 ## Architecture
 
@@ -249,7 +249,7 @@ EMAIL_INGRESS_TRUSTED_AUTHSERV_IDS=<production-authserv-id-list>
 
 Only the **topmost** `Authentication-Results` header is evaluated, because the
 receiving MTA prepends its own and any header below it may have been written by
-the sender (ADR-058). That header must name a trusted authserv-id, report
+the sender. That header must name a trusted authserv-id, report
 `dkim=pass` and `dmarc=pass` as method results (text inside comments is
 ignored), and a DMARC `header.from`, when present, must equal the From domain
 that routes the message. A sender-written "pass" header further down the
@@ -479,7 +479,6 @@ The action auto-resolves as soon as any non-Gmail-confirmation email reaches the
 
 ## Related files
 
-- [`ADR-033: Cloudflare email ingress and two-deploy Gmail sunset`](../adr/README.md#adr-033-cloudflare-email-ingress-and-two-deploy-gmail-sunset)
 - [`apps/api/internal/emailingress`](../../apps/api/internal/emailingress/)
 - [`db/migrations/00042_cloudflare_email_ingress.sql`](../../db/migrations/00042_cloudflare_email_ingress.sql)
 - [`db/migrations/00043_integration_action_inbox.sql`](../../db/migrations/00043_integration_action_inbox.sql)

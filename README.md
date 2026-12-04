@@ -21,7 +21,7 @@ Self-hosted household finance: email, Telegram and documents go into one ledger,
 | --- | --- | --- |
 | ![Laporan Arus kas: cycle KPIs, takeaways and category breakdown](docs/assets/analytics.png) | ![Laporan Kekayaan: net worth, what changed and composition](docs/assets/wealth.png) | ![Transaksi: day-grouped ledger on a tablet](docs/assets/transactions-tablet.png) |
 
-The screenshots use synthetic data. To regenerate them, see the [README showcase runbook](docs/runbooks/readme-showcase.md).
+The screenshots use synthetic data and are regenerated via `apps/web/scripts/capture-readme.mjs`.
 
 ## How it works
 
@@ -100,7 +100,7 @@ cd apps/api && go test ./... && go vet ./...
 cd apps/worker && go test ./... && go vet ./...
 ```
 
-Database-backed tests need an isolated PostgreSQL; the [disposable test matrix](docs/runbooks/disposable-test-matrix.md) has the commands. To ship a change, read [CONTRIBUTING.md](CONTRIBUTING.md) and the [sprint delivery runbook](docs/runbooks/sprint-delivery.md).
+Database-backed tests need an isolated PostgreSQL instance (`TEST_DATABASE_URL`). Changes require a dedicated feature branch, linked worktree, and pull request to protected `main`.
 
 ## Scope
 
@@ -112,4 +112,4 @@ The latest release is [v0.beta](https://github.com/raufimusaddiq/richmod/release
 
 ## Docs
 
-Start with the [documentation index](docs/README.md). Also see [AGENTS.md](AGENTS.md), [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
+See [AGENTS.md](AGENTS.md) and [SECURITY.md](SECURITY.md).

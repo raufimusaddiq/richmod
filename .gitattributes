@@ -3,3 +3,4 @@
 *.golden.json text eol=lf
 docs/**/*.md text eol=lf
 *.sql text eol=lf
+verify/bend/**/*.txt text eol=lf
