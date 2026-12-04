@@ -238,11 +238,14 @@ export function checkMigrationTypes(root) {
 
 export function checkNoCanonicalHardDeletes(root) {
   const errors = [];
-  const files = walkFiles(join(root, "apps"), (_full, name) => name.endsWith(".go") && !name.endsWith("_test.go"));
+  const goFiles = walkFiles(join(root, "apps"), (_full, name) => name.endsWith(".go") && !name.endsWith("_test.go"));
+  const sqlFiles = walkFiles(join(root, "db/migrations"), (_full, name) => name.endsWith(".sql"));
+  const webFiles = walkFiles(join(root, "apps/web/app"), (_full, name) => name.endsWith(".js"));
   const pattern = new RegExp(`\\bDELETE\\s+FROM\\s+(?:${CANONICAL_TABLES.join("|")})\\b`, "gi");
 
-  for (const file of files) {
-    const content = readFileSync(file, "utf8");
+  for (const file of [...goFiles, ...sqlFiles, ...webFiles]) {
+    const raw = readFileSync(file, "utf8");
+    const content = file.endsWith(".sql") ? stripSqlCommentsAndStrings(raw) : raw;
     for (const match of content.matchAll(pattern)) {
       const line = content.slice(0, match.index).split(/\r?\n/).length;
       const collapsed = match[0].replace(/\s+/g, " ");
@@ -256,15 +259,17 @@ export function checkTelegramDateFormatting(root) {
   const errors = [];
   const dir = join(root, "apps/worker/internal/telegram");
   const files = walkFiles(dir, (_full, name) => name.endsWith(".go") && !name.endsWith("_test.go"));
-  const englishLayout = /\.Format\(\s*"[^"]*\b(?:Jan|January|Mon|Monday)\b[^"]*"\s*\)/;
+  const englishLayout = /\.Format\(\s*"[^"]*\b(?:Jan|January|Mon|Monday)\b[^"]*"\s*\)/g;
   const bespokeFullMonth = /"(?:Januari|Februari|Agustus|Oktober|Desember)"/;
 
   for (const file of files) {
-    const lines = readFileSync(file, "utf8").split(/\r?\n/);
+    const content = readFileSync(file, "utf8");
+    for (const match of content.matchAll(englishLayout)) {
+      const line = content.slice(0, match.index).split(/\r?\n/).length;
+      errors.push(`${toPosix(relative(root, file))}:${line} uses English month/weekday in time.Format; use formatIDDate/formatIDDateTime`);
+    }
+    const lines = content.split(/\r?\n/);
     for (let i = 0; i < lines.length; i++) {
-      if (englishLayout.test(lines[i])) {
-        errors.push(`${toPosix(relative(root, file))}:${i + 1} uses English month/weekday in time.Format; use formatIDDate/formatIDDateTime`);
-      }
       if (bespokeFullMonth.test(lines[i])) {
         errors.push(`${toPosix(relative(root, file))}:${i + 1} defines bespoke full Indonesian month names; reuse formatIDDate/reviewdomain.FormatIndonesianDate`);
       }
@@ -320,13 +325,12 @@ export function checkWebAriaSpan(root) {
   const errors = [];
   const dir = join(root, "apps/web/app");
   const files = walkFiles(dir, (_full, name) => name.endsWith(".js"));
-  const rolelessAriaSpan = /<span(?![^>]*\brole=)[^>]*\baria-label=/;
+  const rolelessAriaSpan = /<span(?![^>]*\brole=)[^>]*\baria-label=/g;
   for (const file of files) {
-    const lines = readFileSync(file, "utf8").split(/\r?\n/);
-    for (let i = 0; i < lines.length; i++) {
-      if (rolelessAriaSpan.test(lines[i])) {
-        errors.push(`${toPosix(relative(root, file))}:${i + 1} puts aria-label on a roleless <span>; use visible text or an explicit ARIA role`);
-      }
+    const content = readFileSync(file, "utf8");
+    for (const match of content.matchAll(rolelessAriaSpan)) {
+      const line = content.slice(0, match.index).split(/\r?\n/).length;
+      errors.push(`${toPosix(relative(root, file))}:${line} puts aria-label on a roleless <span>; use visible text or an explicit ARIA role`);
     }
   }
   return errors;

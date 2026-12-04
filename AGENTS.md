@@ -17,4 +17,5 @@ Priority when requirements conflict:
 
 ## Testing & workflow
 - Test behavior proportional to risk: one test per behavior, extend existing files before adding new ones, never regex-test application source text, and run only touched packages/specs locally.
+- Code comments are banned (`node scripts/check-comments.mjs`); record any non-obvious *why* in the commit body, PR description, or a GitHub issue.
 - Use a dedicated branch and linked worktree for repo changes, open a PR to protected `main`, and run `node scripts/check-comments.mjs` and `node scripts/check-repo-invariants.mjs` before finishing.

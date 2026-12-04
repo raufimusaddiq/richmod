@@ -249,7 +249,7 @@ EMAIL_INGRESS_TRUSTED_AUTHSERV_IDS=<production-authserv-id-list>
 
 Only the **topmost** `Authentication-Results` header is evaluated, because the
 receiving MTA prepends its own and any header below it may have been written by
-the sender (ADR-058). That header must name a trusted authserv-id, report
+the sender. That header must name a trusted authserv-id, report
 `dkim=pass` and `dmarc=pass` as method results (text inside comments is
 ignored), and a DMARC `header.from`, when present, must equal the From domain
 that routes the message. A sender-written "pass" header further down the

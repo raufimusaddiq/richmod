@@ -99,33 +99,39 @@ test("checkMigrationTypes rejects float types and bare TIMESTAMP while allowing 
   );
 });
 
-test("checkNoCanonicalHardDeletes rejects single-line and multi-line DELETE FROM canonical tables in production Go", () => {
+test("checkNoCanonicalHardDeletes rejects single-line, multi-line, and SQL migration DELETE FROM canonical tables", () => {
   withTempRepo(
     {
       "apps/api/delete.go": 'package api\nconst q = "DELETE FROM transaction WHERE id = $1"\nconst m = `DELETE\n  FROM source_event WHERE id = $1`\n',
       "apps/api/delete_test.go": 'package api\nconst q = "DELETE FROM transaction WHERE id = $1"\n',
+      "db/migrations/0099_bad.sql": "-- DELETE FROM transaction\nDELETE FROM audit_log WHERE id = $1;\n",
+      "apps/web/app/bad.js": 'export const sql = "DELETE FROM document";\n',
     },
     (dir) => {
-      const errors = checkNoCanonicalHardDeletes(dir);
-      assert.equal(errors.length, 2);
+      const errors = checkNoCanonicalHardDeletes(dir).sort();
+      assert.equal(errors.length, 4);
       assert.match(errors[0], /delete\.go:2/);
       assert.match(errors[1], /delete\.go:3/);
+      assert.match(errors[2], /bad\.js:1/);
+      assert.match(errors[3], /0099_bad\.sql:2/);
     },
   );
 });
 
-test("checkTelegramDateFormatting rejects English layouts and bespoke full-month tables in non-test Telegram Go", () => {
+test("checkTelegramDateFormatting rejects English layouts (single/multiline) and bespoke full-month tables in non-test Telegram Go", () => {
   withTempRepo(
     {
       "apps/worker/internal/telegram/msg.go": 'package telegram\nfunc f(t time.Time) string { return t.Format("02 Jan 2006") }\n',
+      "apps/worker/internal/telegram/multi.go": 'package telegram\nfunc f(t time.Time) string { return t.Format(\n"02 Jan 2006") }\n',
       "apps/worker/internal/telegram/full.go": 'package telegram\nvar m = []string{"Januari", "Agustus"}\n',
       "apps/worker/internal/telegram/ok.go": 'package telegram\nfunc f(t time.Time) string { return t.Format("02 15:04") }\n',
     },
     (dir) => {
       const errors = checkTelegramDateFormatting(dir).sort();
-      assert.equal(errors.length, 2);
+      assert.equal(errors.length, 3);
       assert.match(errors[0], /full\.go:2/);
       assert.match(errors[1], /msg\.go:2/);
+      assert.match(errors[2], /multi\.go:2/);
     },
   );
 });
@@ -159,16 +165,17 @@ test("checkWebSafeIntegerBigInt rejects Number.isInteger in files that convert t
   );
 });
 
-test("checkWebAriaSpan rejects roleless span elements with aria-label", () => {
+test("checkWebAriaSpan rejects single-line and multi-line roleless span elements with aria-label", () => {
   withTempRepo(
     {
-      "apps/web/app/components/Bad.js": 'export const Bad = () => <span aria-label="status">x</span>;\n',
+      "apps/web/app/components/Bad.js": 'export const Bad = () => <span aria-label="status">x</span>;\nexport const Multi = () => <span\n  aria-label="status">x</span>;\n',
       "apps/web/app/components/Ok.js": 'export const Ok = () => <span role="status" aria-label="status">x</span>;\n',
     },
     (dir) => {
       const errors = checkWebAriaSpan(dir);
-      assert.equal(errors.length, 1);
+      assert.equal(errors.length, 2);
       assert.match(errors[0], /Bad\.js:1/);
+      assert.match(errors[1], /Bad\.js:2/);
     },
   );
 });
