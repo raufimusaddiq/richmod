@@ -247,13 +247,17 @@ export function checkTelegramDateFormatting(root) {
   const errors = [];
   const dir = join(root, "apps/worker/internal/telegram");
   const files = walkFiles(dir, (_full, name) => name.endsWith(".go") && !name.endsWith("_test.go"));
-  const pattern = /\.Format\(\s*"[^"]*\b(?:Jan|January|Mon|Monday)\b[^"]*"\s*\)/;
+  const englishLayout = /\.Format\(\s*"[^"]*\b(?:Jan|January|Mon|Monday)\b[^"]*"\s*\)/;
+  const bespokeFullMonth = /"(?:Januari|Februari|Agustus|Oktober|Desember)"/;
 
   for (const file of files) {
     const lines = readFileSync(file, "utf8").split(/\r?\n/);
     for (let i = 0; i < lines.length; i++) {
-      if (pattern.test(lines[i])) {
+      if (englishLayout.test(lines[i])) {
         errors.push(`${toPosix(relative(root, file))}:${i + 1} uses English month/weekday in time.Format; use formatIDDate/formatIDDateTime`);
+      }
+      if (bespokeFullMonth.test(lines[i])) {
+        errors.push(`${toPosix(relative(root, file))}:${i + 1} defines bespoke full Indonesian month names; reuse formatIDDate/reviewdomain.FormatIndonesianDate`);
       }
     }
   }
@@ -286,6 +290,39 @@ export function checkWebDialogsAndCopy(root) {
   return errors;
 }
 
+export function checkWebSafeIntegerBigInt(root) {
+  const errors = [];
+  const dir = join(root, "apps/web/app");
+  const files = walkFiles(dir, (_full, name) => name.endsWith(".js"));
+  for (const file of files) {
+    const content = readFileSync(file, "utf8");
+    if (!/\bBigInt\s*\(/.test(content)) continue;
+    const lines = content.split(/\r?\n/);
+    for (let i = 0; i < lines.length; i++) {
+      if (/\bNumber\.isInteger\s*\(/.test(lines[i])) {
+        errors.push(`${toPosix(relative(root, file))}:${i + 1} mixes Number.isInteger with BigInt; use Number.isSafeInteger`);
+      }
+    }
+  }
+  return errors;
+}
+
+export function checkWebAriaSpan(root) {
+  const errors = [];
+  const dir = join(root, "apps/web/app");
+  const files = walkFiles(dir, (_full, name) => name.endsWith(".js"));
+  const rolelessAriaSpan = /<span(?![^>]*\brole=)[^>]*\baria-label=/;
+  for (const file of files) {
+    const lines = readFileSync(file, "utf8").split(/\r?\n/);
+    for (let i = 0; i < lines.length; i++) {
+      if (rolelessAriaSpan.test(lines[i])) {
+        errors.push(`${toPosix(relative(root, file))}:${i + 1} puts aria-label on a roleless <span>; use visible text or an explicit ARIA role`);
+      }
+    }
+  }
+  return errors;
+}
+
 export function runAllChecks(root) {
   return [
     ...checkBunVersionParity(root),
@@ -295,6 +332,8 @@ export function runAllChecks(root) {
     ...checkNoCanonicalHardDeletes(root),
     ...checkTelegramDateFormatting(root),
     ...checkWebDialogsAndCopy(root),
+    ...checkWebSafeIntegerBigInt(root),
+    ...checkWebAriaSpan(root),
   ];
 }
 

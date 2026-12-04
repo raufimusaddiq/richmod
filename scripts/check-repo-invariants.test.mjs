@@ -11,7 +11,9 @@ import {
   checkNoCanonicalHardDeletes,
   checkStackBoundaries,
   checkTelegramDateFormatting,
+  checkWebAriaSpan,
   checkWebDialogsAndCopy,
+  checkWebSafeIntegerBigInt,
   runAllChecks,
 } from "./check-repo-invariants.mjs";
 
@@ -107,16 +109,18 @@ test("checkNoCanonicalHardDeletes rejects DELETE FROM canonical financial tables
   );
 });
 
-test("checkTelegramDateFormatting rejects English month/weekday layouts in non-test Telegram Go", () => {
+test("checkTelegramDateFormatting rejects English layouts and bespoke full-month tables in non-test Telegram Go", () => {
   withTempRepo(
     {
       "apps/worker/internal/telegram/msg.go": 'package telegram\nfunc f(t time.Time) string { return t.Format("02 Jan 2006") }\n',
+      "apps/worker/internal/telegram/full.go": 'package telegram\nvar m = []string{"Januari", "Agustus"}\n',
       "apps/worker/internal/telegram/ok.go": 'package telegram\nfunc f(t time.Time) string { return t.Format("02 15:04") }\n',
     },
     (dir) => {
-      const errors = checkTelegramDateFormatting(dir);
-      assert.equal(errors.length, 1);
-      assert.match(errors[0], /msg\.go:2/);
+      const errors = checkTelegramDateFormatting(dir).sort();
+      assert.equal(errors.length, 2);
+      assert.match(errors[0], /full\.go:2/);
+      assert.match(errors[1], /msg\.go:2/);
     },
   );
 });
@@ -132,6 +136,34 @@ test("checkWebDialogsAndCopy enforces useDialogs and Indonesian domain vocabular
       assert.equal(errors.length, 2);
       assert.match(errors[0], /window\.confirm/);
       assert.match(errors[1], /Review Inbox/);
+    },
+  );
+});
+
+test("checkWebSafeIntegerBigInt rejects Number.isInteger in files that convert to BigInt", () => {
+  withTempRepo(
+    {
+      "apps/web/app/lib/bad.js": "export const f = v => (Number.isInteger(v) ? BigInt(v) : null);\n",
+      "apps/web/app/lib/ok.js": "export const f = v => (Number.isSafeInteger(v) ? BigInt(v) : null);\n",
+    },
+    (dir) => {
+      const errors = checkWebSafeIntegerBigInt(dir);
+      assert.equal(errors.length, 1);
+      assert.match(errors[0], /bad\.js:1/);
+    },
+  );
+});
+
+test("checkWebAriaSpan rejects roleless span elements with aria-label", () => {
+  withTempRepo(
+    {
+      "apps/web/app/components/Bad.js": 'export const Bad = () => <span aria-label="status">x</span>;\n',
+      "apps/web/app/components/Ok.js": 'export const Ok = () => <span role="status" aria-label="status">x</span>;\n',
+    },
+    (dir) => {
+      const errors = checkWebAriaSpan(dir);
+      assert.equal(errors.length, 1);
+      assert.match(errors[0], /Bad\.js:1/);
     },
   );
 });
