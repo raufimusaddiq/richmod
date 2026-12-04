@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { existsSync, readdirSync } from "node:fs";
 import test from "node:test";
 import { Suspense, createElement } from "react";
 import { renderToString } from "react-dom/server";
@@ -135,6 +136,20 @@ test("useSearchParams renders on the client only, so a Suspense boundary prerend
   );
   assert.match(html, /<b>Memuat<\/b>/);
   assert.doesNotMatch(html, /jobs/);
+});
+
+test("every page.js route directory on disk is registered in routeMeta and resolves", () => {
+  const appDir = new URL("../app/", import.meta.url);
+  assert.ok(existsSync(new URL("page.js", appDir)), "root page.js exists");
+  assert.equal(typeof matchRoute("/").component, "function");
+  for (const entry of readdirSync(appDir, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    if (existsSync(new URL(`${entry.name}/page.js`, appDir))) {
+      const routePath = `/${entry.name}`;
+      assert.ok(routePath in routeMeta, `${routePath} must be registered in siteMeta.routeMeta`);
+      assert.equal(typeof matchRoute(routePath).component, "function", `${routePath} must resolve to a component`);
+    }
+  }
 });
 
 test("Link leaves modified clicks, new-tab targets and other origins to the browser", () => {

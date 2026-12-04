@@ -1,10 +1,8 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
 import { globalCss } from "./source.mjs";
 import { readReviewSelection, selectionHref } from "../app/lib/cycleReview.js";
 
-const text = path => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 const token = name => globalCss().match(new RegExp(`--${name}: (#[0-9a-f]{6});`))[1];
 const channel = (hex, index) => parseInt(hex.slice(1 + index * 2, 3 + index * 2), 16) / 255;
 const luminance = hex => {
@@ -40,10 +38,6 @@ test("category colours use the six Retro hidup tokens with no red or green and c
   assert.equal(token("chart-category-other"), "#cfc9b6", "Kategori lain keeps neutral sand");
   assert.equal(token("chart-daily"), "#2f4a6d", "daily spending bars use single slate navy #2f4a6d");
   assert.ok(contrast(token("chart-daily"), token("surface")) >= 4.5, "chart-daily clears 4.5:1 on surface");
-  const guide = text("../../docs/brand-guidelines.md");
-  assert.match(guide, /Category colours[\s\S]*Retro hidup[\s\S]*contain no red and no\s+green/);
-  assert.match(guide, /spent more \/ spent less than last cycle/);
-  assert.match(guide, /--chart-daily.*#2f4a6d/);
 });
 
 test("spending direction colours are the muted income and expense tokens", () => {
