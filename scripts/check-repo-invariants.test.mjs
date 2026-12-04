@@ -66,16 +66,20 @@ test("checkStackBoundaries rejects python, next.js, and forbidden infra dependen
   );
 });
 
-test("checkLiteRouterOnly rejects direct upstream LLM hosts and SDK imports outside tests", () => {
+test("checkLiteRouterOnly rejects direct upstream LLM hosts and SDK imports across apps, infra, and compose", () => {
   withTempRepo(
     {
       "apps/worker/client.go": 'package worker\nconst url = "https://api.openai.com/v1/responses"\n',
       "apps/worker/client_test.go": 'package worker\nconst url = "https://api.openai.com/v1/responses"\n',
+      "compose.yaml": 'services:\n  worker:\n    environment:\n      LLM_GATEWAY_BASE_URL: https://api.mistral.ai/v1\n',
+      "infra/proxy/conf": "proxy_pass https://myres.openai.azure.com;\n",
     },
     (dir) => {
-      const errors = checkLiteRouterOnly(dir);
-      assert.equal(errors.length, 1);
+      const errors = checkLiteRouterOnly(dir).sort();
+      assert.equal(errors.length, 3);
       assert.match(errors[0], /client\.go:2/);
+      assert.match(errors[1], /compose\.yaml:4/);
+      assert.match(errors[2], /infra\/proxy\/conf:1/);
     },
   );
 });
@@ -95,16 +99,17 @@ test("checkMigrationTypes rejects float types and bare TIMESTAMP while allowing 
   );
 });
 
-test("checkNoCanonicalHardDeletes rejects DELETE FROM canonical financial tables in production Go", () => {
+test("checkNoCanonicalHardDeletes rejects single-line and multi-line DELETE FROM canonical tables in production Go", () => {
   withTempRepo(
     {
-      "apps/api/delete.go": 'package api\nconst q = "DELETE FROM transaction WHERE id = $1"\n',
+      "apps/api/delete.go": 'package api\nconst q = "DELETE FROM transaction WHERE id = $1"\nconst m = `DELETE\n  FROM source_event WHERE id = $1`\n',
       "apps/api/delete_test.go": 'package api\nconst q = "DELETE FROM transaction WHERE id = $1"\n',
     },
     (dir) => {
       const errors = checkNoCanonicalHardDeletes(dir);
-      assert.equal(errors.length, 1);
+      assert.equal(errors.length, 2);
       assert.match(errors[0], /delete\.go:2/);
+      assert.match(errors[1], /delete\.go:3/);
     },
   );
 });

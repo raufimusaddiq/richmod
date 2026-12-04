@@ -34,6 +34,10 @@ const UPSTREAM_LLM_HOSTS = [
   "api.openai.com",
   "api.anthropic.com",
   "generativelanguage.googleapis.com",
+  "api.mistral.ai",
+  "api.groq.com",
+  "api.deepseek.com",
+  "openai.azure.com",
 ];
 
 const UPSTREAM_LLM_SDKS = [
@@ -177,19 +181,25 @@ export function checkStackBoundaries(root) {
 export function checkLiteRouterOnly(root) {
   const errors = [];
   const hostPattern = new RegExp(
-    `https?://(?:${UPSTREAM_LLM_HOSTS.map((h) => h.replaceAll(".", "\\.")).join("|")})`,
+    `https?://(?:[^/\\s"'\`]+\\.)?(?:${UPSTREAM_LLM_HOSTS.map((h) => h.replaceAll(".", "\\.")).join("|")})`,
     "i",
   );
   const sdkPattern = new RegExp(
     UPSTREAM_LLM_SDKS.map((s) => s.replaceAll(".", "\\.")).join("|"),
   );
-  const files = walkFiles(join(root, "apps"), (_full, name) => {
+  const appFiles = walkFiles(join(root, "apps"), (_full, name) => {
     const ext = extname(name);
     if (name.endsWith("_test.go") || name.endsWith(".test.mjs") || name.endsWith(".spec.js")) return false;
     return ext === ".go" || ext === ".js" || ext === ".mjs";
   });
+  const infraFiles = walkFiles(join(root, "infra"), (_full, name) => {
+    return !name.endsWith("_test.sh") && !name.endsWith(".md");
+  });
+  const rootConfigFiles = ["compose.yaml", "compose.production.yaml", ".env.example"]
+    .map((p) => join(root, p))
+    .filter((p) => existsSync(p));
 
-  for (const file of files) {
+  for (const file of [...appFiles, ...infraFiles, ...rootConfigFiles]) {
     const content = readFileSync(file, "utf8");
     const lines = content.split(/\r?\n/);
     for (let i = 0; i < lines.length; i++) {
@@ -229,15 +239,14 @@ export function checkMigrationTypes(root) {
 export function checkNoCanonicalHardDeletes(root) {
   const errors = [];
   const files = walkFiles(join(root, "apps"), (_full, name) => name.endsWith(".go") && !name.endsWith("_test.go"));
-  const pattern = new RegExp(`\\bDELETE\\s+FROM\\s+(?:${CANONICAL_TABLES.join("|")})\\b`, "i");
+  const pattern = new RegExp(`\\bDELETE\\s+FROM\\s+(?:${CANONICAL_TABLES.join("|")})\\b`, "gi");
 
   for (const file of files) {
-    const lines = readFileSync(file, "utf8").split(/\r?\n/);
-    for (let i = 0; i < lines.length; i++) {
-      const match = lines[i].match(pattern);
-      if (match) {
-        errors.push(`${toPosix(relative(root, file))}:${i + 1} forbids hard-delete "${match[0]}" on canonical financial tables`);
-      }
+    const content = readFileSync(file, "utf8");
+    for (const match of content.matchAll(pattern)) {
+      const line = content.slice(0, match.index).split(/\r?\n/).length;
+      const collapsed = match[0].replace(/\s+/g, " ");
+      errors.push(`${toPosix(relative(root, file))}:${line} forbids hard-delete "${collapsed}" on canonical financial tables`);
     }
   }
   return errors;
