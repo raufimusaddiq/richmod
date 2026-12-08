@@ -234,6 +234,7 @@ func TestMetricErrorClassSeparatesTransportFromStatus(t *testing.T) {
 		"not configured":    {ErrNotConfigured, "NOT_CONFIGURED"},
 		"deadline":          {fmt.Errorf("call: %w", context.DeadlineExceeded), "TIMEOUT"},
 		"decode":            {errors.New("decode LLM response: trailing JSON"), "INVALID_RESPONSE"},
+		"tool call shape":   {ToolCallShapeError{Reason: "no native tool call"}, "INVALID_RESPONSE"},
 	}
 	for name, tc := range cases {
 		if got := metricErrorClass(tc.err); got != tc.want {
