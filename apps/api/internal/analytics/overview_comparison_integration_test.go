@@ -1,6 +1,7 @@
 package analytics
 
 import (
+	"context"
 	"encoding/json"
 	"net/http/httptest"
 	"strings"
@@ -8,6 +9,7 @@ import (
 	"time"
 
 	"github.com/raufimusaddiq/richmod/apps/api/internal/auth"
+	"github.com/raufimusaddiq/richmod/apps/reviewdomain/analyticscore"
 	"github.com/raufimusaddiq/richmod/apps/reviewdomain/clock"
 )
 
@@ -18,6 +20,7 @@ type overviewComparison struct {
 	ConfirmedCount  int     `json:"confirmedCount"`
 	PreviousExpense *string `json:"previousExpense"`
 	PreviousDays    *int    `json:"previousDays"`
+	ElapsedDays     *int    `json:"elapsedDays"`
 	ExpenseDelta    *string `json:"expenseDelta"`
 }
 
@@ -40,8 +43,9 @@ func TestOverviewComparesAgainstPreviousSalaryCycle(t *testing.T) {
 	f := cycleReviewFixture(t)
 	f.anchor(t, "2026-08-24")
 	f.anchor(t, "2026-09-25")
-	f.transaction(t, "2026-09-24", "EXPENSE", "CONFIRMED", "1000000", true)
-	f.transaction(t, "2026-09-20", "REFUND", "CONFIRMED", "100000", true)
+	f.transaction(t, "2026-08-30", "EXPENSE", "CONFIRMED", "1000000", true)
+	f.transaction(t, "2026-08-29", "REFUND", "CONFIRMED", "100000", true)
+	f.transaction(t, "2026-08-31", "EXPENSE", "CONFIRMED", "7000000", true)
 	f.transaction(t, "2026-09-26", "EXPENSE", "CONFIRMED", "250000", true)
 	f.transaction(t, "2026-09-27", "REFUND", "CONFIRMED", "50000", true)
 	f.transaction(t, "2026-09-28", "EXPENSE", "NEEDS_REVIEW", "9999999", true)
@@ -49,8 +53,19 @@ func TestOverviewComparesAgainstPreviousSalaryCycle(t *testing.T) {
 	if got.PeriodKind != "CURRENT_CYCLE" || got.Expense != "200000" || got.ConfirmedCount != 3 {
 		t.Fatalf("overview=%+v", got)
 	}
-	if got.PreviousExpense == nil || *got.PreviousExpense != "900000" || got.PreviousDays == nil || *got.PreviousDays != 32 || got.ExpenseDelta == nil || *got.ExpenseDelta != "-700000" {
+	if got.PreviousExpense == nil || *got.PreviousExpense != "900000" || got.PreviousDays == nil || *got.PreviousDays != 7 || got.ElapsedDays == nil || *got.ElapsedDays != 7 || got.ExpenseDelta == nil || *got.ExpenseDelta != "-700000" {
 		t.Fatalf("comparison=%+v", got)
+	}
+	review, err := analyticscore.Load(context.Background(), f.pool, f.household, "", time.Date(2026, 10, 1, 12, 0, 0, 0, clock.HouseholdLocation()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if delta := review.Comparison.Expense.Delta; delta == nil || *delta != *got.ExpenseDelta {
+		t.Fatalf("Beranda delta %s must equal Laporan delta %v", *got.ExpenseDelta, delta)
+	}
+	late := f.overview(t, time.Date(2026, 10, 30, 12, 0, 0, 0, clock.HouseholdLocation()))
+	if late.PreviousExpense == nil || *late.PreviousExpense != "7900000" || late.PreviousDays == nil || *late.PreviousDays != 32 || late.ElapsedDays == nil || *late.ElapsedDays != 36 {
+		t.Fatalf("a shorter previous cycle is compared whole: %+v", late)
 	}
 }
 
@@ -76,8 +91,12 @@ func TestOverviewCalendarMonthComparisonAndEmptyHousehold(t *testing.T) {
 	f.transaction(t, "2026-09-10", "EXPENSE", "CONFIRMED", "400000", true)
 	f.transaction(t, "2026-10-05", "EXPENSE", "CONFIRMED", "150000", true)
 	got := f.overview(t, now)
-	if got.ConfirmedCount != 1 || got.PreviousExpense == nil || *got.PreviousExpense != "400000" || got.PreviousDays == nil || *got.PreviousDays != 30 || got.ExpenseDelta == nil || *got.ExpenseDelta != "-250000" {
+	if got.ConfirmedCount != 1 || got.PreviousExpense == nil || *got.PreviousExpense != "400000" || got.PreviousDays == nil || *got.PreviousDays != 15 || got.ElapsedDays == nil || *got.ElapsedDays != 15 || got.ExpenseDelta == nil || *got.ExpenseDelta != "-250000" {
 		t.Fatalf("calendar=%+v", got)
+	}
+	f.transaction(t, "2026-09-20", "EXPENSE", "CONFIRMED", "900000", true)
+	if later := f.overview(t, now); later.PreviousExpense == nil || *later.PreviousExpense != "400000" {
+		t.Fatalf("spend after the same day must not count: %+v", later)
 	}
 }
 

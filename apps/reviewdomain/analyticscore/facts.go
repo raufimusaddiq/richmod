@@ -566,12 +566,26 @@ func sameDayPeriod(p reviewPeriod, elapsed int) reviewPeriod {
 	if err != nil {
 		return p
 	}
-	if cut := start.AddDate(0, 0, elapsed).Format("2006-01-02"); cut < *p.End {
-		p.MeasuredUntil = cut
-	} else {
-		p.MeasuredUntil = *p.End
+	end, err := time.ParseInLocation("2006-01-02", *p.End, clock.HouseholdLocation())
+	if err != nil {
+		return p
 	}
+	p.MeasuredUntil = SameDayEnd(start, end, elapsed).Format("2006-01-02")
 	return p
+}
+
+func SameDayEnd(start, end time.Time, elapsed int) time.Time {
+	if cut := start.AddDate(0, 0, elapsed); cut.Before(end) {
+		return cut
+	}
+	return end
+}
+
+func (f Facts) PreviousDays() int {
+	if f.Comparison.Previous == nil {
+		return 0
+	}
+	return daysBetween(f.Comparison.Previous.Start, f.Comparison.Previous.MeasuredUntil)
 }
 
 func buildHistory(measures []cycleMeasure, window, sameDay []int, selectedStart string) ([]historyCycle, categoryHistory) {

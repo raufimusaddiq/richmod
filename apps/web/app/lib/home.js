@@ -14,7 +14,8 @@ export function comparisonLine(overview) {
   if (!overview || overview.expenseDelta == null || overview.previousExpense == null) return null;
   const delta = toRupiahInt(overview.expenseDelta);
   const unit = overview.periodKind === "CURRENT_CYCLE" ? "siklus lalu" : "bulan lalu";
-  const days = overview.previousDays ? ` (${overview.previousDays} hari)` : "";
+  const { previousDays, elapsedDays } = overview;
+  const days = !previousDays ? "" : elapsedDays > previousDays ? ` (penuh, ${previousDays} hari)` : ` di hari ke-${elapsedDays}`;
   if (delta === 0n) return { direction: "same", amount: "0", text: `Sama dengan ${unit}${days}` };
   const lower = delta < 0n;
   const amount = (lower ? -delta : delta).toString();
