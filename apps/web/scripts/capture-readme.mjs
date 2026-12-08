@@ -58,7 +58,7 @@ const wealthLatest = { id: "snapshot-2", observedAt: "2026-09-06T10:00:00+07:00"
 const wealthPrevious = { id: "snapshot-1", observedAt: "2026-08-06T10:00:00+07:00", netWorthIdr: "43400000" };
 const responses = new Map([
   ["/api/v1/auth/me", user],
-  ["/api/v1/analytics/overview", { periodKind: "CURRENT_CYCLE", confirmedCount: 38, income: "18500000", expense: "4679500", netCashflow: "13820500", savingsAllocated: "6500000", unallocatedSurplus: "7320500", previousExpense: "4210000", previousDays: 14, expenseDelta: "469500", reviewCount: 2 }],
+  ["/api/v1/analytics/overview", { periodKind: "CURRENT_CYCLE", confirmedCount: 38, income: "18500000", expense: "4679500", netCashflow: "13820500", savingsAllocated: "6500000", unallocatedSurplus: "7320500", previousExpense: "4210000", previousDays: 14, elapsedDays: 14, expenseDelta: "469500", reviewCount: 2 }],
   ["/api/v1/analytics/cycle-review", cycleFacts()],
   ["/api/v1/analytics/cycle-decisions", { items: [], previous: [], previousCycleStart: "2026-08-26" }],
   ["/api/v1/analytics/cycle", { kind: "CURRENT_CYCLE", start: "2026-09-01", end: "2026-09-30" }],

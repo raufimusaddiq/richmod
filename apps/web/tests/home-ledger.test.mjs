@@ -225,11 +225,12 @@ test("Beranda state: empty, expenses-only, or normal", () => {
   assert.equal(homeState(null, []), "normal", "no overview yet never claims an empty household");
 });
 
-test("the comparison line follows the server delta and names the previous period length", () => {
+test("the comparison line follows the server delta and names the compared day or the shorter previous period", () => {
   assert.equal(comparisonLine({ expenseDelta: null, previousExpense: null }), null);
-  const lower = comparisonLine({ periodKind: "CURRENT_CYCLE", previousExpense: "900000", previousDays: 32, expenseDelta: "-700000" });
+  const lower = comparisonLine({ periodKind: "CURRENT_CYCLE", previousExpense: "900000", previousDays: 15, elapsedDays: 15, expenseDelta: "-700000" });
   assert.deepEqual([lower.direction, lower.amount], ["down", "700000"]);
-  assert.match(lower.text, /lebih rendah dari siklus lalu \(32 hari\)/);
+  assert.equal(lower.text, "lebih rendah dari siklus lalu di hari ke-15");
+  assert.equal(comparisonLine({ periodKind: "CURRENT_CYCLE", previousExpense: "900000", previousDays: 28, elapsedDays: 31, expenseDelta: "0" }).text, "Sama dengan siklus lalu (penuh, 28 hari)");
   const higher = comparisonLine({ periodKind: "CALENDAR_MONTH", previousExpense: "100", previousDays: 30, expenseDelta: "50" });
   assert.deepEqual([higher.direction, higher.amount], ["up", "50"]);
   assert.match(higher.text, /lebih tinggi dari bulan lalu/);
