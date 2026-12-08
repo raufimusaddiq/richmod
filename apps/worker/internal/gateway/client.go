@@ -533,6 +533,8 @@ func metricErrorClass(err error) string {
 	switch {
 	case errors.Is(err, ErrNotConfigured):
 		return "NOT_CONFIGURED"
+	case errors.Is(err, ErrToolCallShape):
+		return "INVALID_RESPONSE"
 	case strings.Contains(message, "timeout") || strings.Contains(message, "deadline"):
 		return "TIMEOUT"
 	case errors.As(err, &status):
