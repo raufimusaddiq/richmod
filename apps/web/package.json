@@ -10,6 +10,7 @@
     "build:embed": "bun run build && bun scripts/sync-embed.mjs",
     "start": "bun scripts/static-server.mjs",
     "test": "bun test tests/",
+    "test:tear": "bunx tear test tests/router-navigate.tear.ts tests/use-load-state.tear.ts --runs 50",
     "test:e2e": "bun run build && playwright test",
     "test:visual": "sh scripts/visual-docker.sh",
     "test:visual:update": "sh scripts/visual-docker.sh --update",
@@ -22,6 +23,7 @@
     "recharts": "3.10.1"
   },
   "devDependencies": {
+    "@anomaly/tear": "0.3.0",
     "@playwright/test": "1.65.0",
     "playwright": "1.65.0"
   }
