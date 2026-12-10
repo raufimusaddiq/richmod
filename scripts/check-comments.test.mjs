@@ -51,6 +51,12 @@ test("shell and yaml: hash inside words and quotes is not a comment", () => {
   assert.deepEqual(texts("a.yml", ["key: value # trailing", 'url: "http://x/#frag"', ""].join("\n")), ["# trailing"]);
 });
 
+test("ts and tsx are scanned like js", () => {
+  const source = ["// ts note", "const el = <p>hi</p>; /* block */", ""].join("\n");
+  assert.deepEqual(texts("a.ts", source), ["// ts note", "/* block */"]);
+  assert.deepEqual(texts("a.tsx", source), texts("a.js", source));
+});
+
 test("trailing flag and line numbers", () => {
   const found = scanComments("a.go", ["package x", "var a = 1 // why", "// own line", ""].join("\n"));
   assert.deepEqual(

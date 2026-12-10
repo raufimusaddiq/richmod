@@ -1,0 +1,13 @@
+{
+  "name": "richmod-tear",
+  "private": true,
+  "type": "module",
+  "packageManager": "bun@1.4.4",
+  "devDependencies": {
+    "@anomaly/tear": "0.3.0"
+  },
+  "scripts": {
+    "test:go": "bun run-go-hosts.mjs",
+    "tear": "bunx tear"
+  }
+}

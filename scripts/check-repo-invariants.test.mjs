@@ -41,6 +41,7 @@ test("checkBunVersionParity catches version drift across the four pinned files",
   const base = {
     "apps/web/.bun-version": "1.4.4\n",
     "apps/web/package.json": JSON.stringify({ packageManager: "bun@1.4.4" }),
+    "verify/tear/package.json": JSON.stringify({ packageManager: "bun@1.4.4" }),
     ".github/workflows/ci.yml": "bun-version: 1.4.4\n",
     "infra/docker/api.Dockerfile": "FROM oven/bun:1.4.4-alpine AS web\n",
   };
@@ -49,6 +50,12 @@ test("checkBunVersionParity catches version drift across the four pinned files",
     const errors = checkBunVersionParity(dir);
     assert.equal(errors.length, 1);
     assert.match(errors[0], /Bun version mismatch/);
+  });
+  withTempRepo({ ...base, "verify/tear/package.json": JSON.stringify({ packageManager: "bun@1.4.3" }) }, (dir) => {
+    const errors = checkBunVersionParity(dir);
+    assert.equal(errors.length, 1);
+    assert.match(errors[0], /Bun version mismatch/);
+    assert.match(errors[0], /verify\/tear\/package\.json=bun@|verify\/tear\/package\.json=1\.4\.3/);
   });
 });
 
