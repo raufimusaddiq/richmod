@@ -1,0 +1,36 @@
+load|start-ok|L 1|loading:-|ready:1
+load|start-err|L a|loading:-|error:-
+load|ok-then-refresh|L 1 R 2|loading:-|ready:1|refreshing:1|ready:2
+load|refresh-fails|L 1 R b|loading:-|ready:1|refreshing:1|error:1
+load|late-stale-ok|L R 2 1|loading:-|loading:-|ready:2|ready:2
+load|error-retry|L a T 2|loading:-|error:-|loading:-|ready:2
+load|error-retry-fails|L a T b|loading:-|error:-|loading:-|error:-
+load|stale-before-second|L R 1 2|loading:-|loading:-|loading:-|ready:2
+load|key-change|L 1 K 2|loading:-|ready:1|refreshing:1|ready:2
+load|late-stale-err|L K b a|loading:-|loading:-|error:-|error:-
+load|unmount-then-response|L 1 U 2|loading:-|ready:1|ready:1|ready:1
+load|unmount-then-start|L 1 U R 2|loading:-|ready:1|ready:1|ready:1|ready:1
+load|double-start|L R 1|loading:-|loading:-|loading:-
+load|error-then-refresh|L 1 R b R 3|loading:-|ready:1|refreshing:1|error:1|refreshing:1|ready:3
+load|no-request-response|1|idle:-
+load|stale-err-after-ready|L R 2 a|loading:-|loading:-|ready:2|ready:2
+drawer|open-ok|O 1|loading:-:1|ready:1:1
+drawer|open-err|O a|loading:-:1|error:-:1
+drawer|open-err-retry|O a R 2|loading:-:1|error:-:1|loading:-:1|ready:2:1
+drawer|open-close|O 1 C|loading:-:1|ready:1:1|closed:-:-
+drawer|close-then-stale|O C 1|loading:-:1|closed:-:-|closed:-:-
+drawer|reopen-ok|O C P 2|loading:-:1|closed:-:-|loading:-:2|ready:2:2
+drawer|reopen-stale-first|O C P 1 2|loading:-:1|closed:-:-|loading:-:2|loading:-:2|ready:2:2
+drawer|open-open|O P 1|loading:-:1|loading:-:2|loading:-:2
+drawer|open-open-ok2|O P 2|loading:-:1|loading:-:2|ready:2:2
+drawer|open-seeded|Q a|loading:2:1|error:2:1
+drawer|unmount-then-ok|O U 1|loading:-:1|loading:-:1|loading:-:1
+drawer|error-retry-error|O a R b|loading:-:1|error:-:1|loading:-:1|error:-:1
+drawer|retry-from-closed|C R|closed:-:-|closed:-:-
+drawer|error-then-open-other|O a P 2|loading:-:1|error:-:1|loading:-:2|ready:2:2
+busy|begin-end|B E|held|free
+busy|begin-begin-end|B B E|held|held|free
+busy|begin-end-end|B E E|held|free|free
+busy|begin-end-begin-end|B E B E|held|free|held|free
+busy|begin-begin-end-end|B B E E|held|held|free|free
+busy|unmount-then-begin|B U B E|held|held|held|held

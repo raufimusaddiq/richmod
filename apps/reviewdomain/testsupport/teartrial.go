@@ -2,6 +2,7 @@ package testsupport
 
 import (
 	"fmt"
+	"os"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -22,8 +23,10 @@ type Trial struct {
 
 var trialNonce atomic.Uint64
 
+var processSalt = mix64(uint64(os.Getpid())<<32 ^ uint64(time.Now().UnixNano()))
+
 func NewTrial(ctx tearhost.Ctx, label string) Trial {
-	nonce := trialNonce.Add(1)
+	nonce := trialNonce.Add(1) ^ processSalt
 	mixed := mix64(ctx.Seed ^ (nonce * 0x9E3779B97F4A7C15))
 	stamp := int64(mixed % 900000000000000000)
 	if stamp <= 0 {

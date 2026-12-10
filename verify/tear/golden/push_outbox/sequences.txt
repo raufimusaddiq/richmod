@@ -1,0 +1,8 @@
+deliver SSL inv=yes
+retry-succeeds SSL inv=yes
+exhaust AFL inv=yes
+gone ADO inv=yes
+crash-retry SSL inv=yes
+expire-before-insert A-L inv=yes
+unsub-then-deliver S-O inv=yes
+unsub-drains-pending ADO inv=yes

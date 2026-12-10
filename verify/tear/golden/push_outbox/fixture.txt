@@ -1,0 +1,10 @@
+fresh N-L | claim=L-L insert=NPL ok=N-L dead=N-L fail=N-L exhaust=N-L finalize=S-L crash=N-L expire=A-L unsub=N-O sweep=N-L 
+leased L-L | claim=L-L insert=LPL ok=L-L dead=L-L fail=L-L exhaust=L-L finalize=S-L crash=N-L expire=A-L unsub=L-O sweep=L-L 
+pending LPL | claim=LPL insert=LPL ok=LSL dead=LDO fail=LPL exhaust=LFL finalize=NPL crash=NPL expire=ADL unsub=LPO sweep=LPL 
+retrying NPL | claim=LPL insert=NPL ok=NSL dead=NDO fail=NPL exhaust=NFL finalize=NPL crash=NPL expire=ADL unsub=NPO sweep=NPL 
+sent SSL | claim=SSL insert=SSL ok=SSL dead=SSL fail=SSL exhaust=SSL finalize=SSL crash=SSL expire=SSL unsub=SSO sweep=SSL 
+nodevice S-L | claim=S-L insert=S-L ok=S-L dead=S-L fail=S-L exhaust=S-L finalize=S-L crash=S-L expire=S-L unsub=S-O sweep=S-L 
+failed AFL | claim=AFL insert=AFL ok=AFL dead=AFL fail=AFL exhaust=AFL finalize=AFL crash=AFL expire=AFL unsub=AFO sweep=AFL 
+dead ADO | claim=ADO insert=ADO ok=ADO dead=ADO fail=ADO exhaust=ADO finalize=ADO crash=ADO expire=ADO unsub=ADO sweep=ADO 
+expired A-L | claim=A-L insert=A-L ok=A-L dead=A-L fail=A-L exhaust=A-L finalize=A-L crash=A-L expire=A-L unsub=A-O sweep=A-L 
+expired-pending APL | claim=APL insert=APL ok=ASL dead=ADO fail=APL exhaust=AFL finalize=APL crash=APL expire=APL unsub=APO sweep=ADL 
