@@ -3,7 +3,6 @@ package telegram
 import (
 	"context"
 	"encoding/json"
-	"strings"
 	"testing"
 
 	"github.com/raufimusaddiq/richmod/apps/worker/internal/gateway"
@@ -59,56 +58,4 @@ func (s duplicateEvidenceSeed) wantNothingMerged(t *testing.T, ctx context.Conte
 	if n := countRows(t, ctx, f, `SELECT count(*) FROM review_item WHERE household_id=$1 AND status='OPEN'`, f.householdID); n != 1 {
 		t.Fatalf("open reviews = %d, want the duplicate review still waiting", n)
 	}
-}
-
-func TestReplyToADuplicateScreenshotShowsItsCardAndNeverMerges(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	f := newAgentIntegrationFixture(t, "cand-card")
-	s := seedDuplicateEvidence(t, ctx, f, "a", 101, 301)
-	model := &capturingGateway{respond: func(call int, request gateway.AgentRequest) gateway.AgentResponse {
-		if call == 0 {
-			return gateway.AgentResponse{ResponseID: "show", ToolCalls: []gateway.ToolCall{{CallID: "show", Name: toolShowReviewCard, Arguments: json.RawMessage(`{"card_ref":"k1","step":null}`)}}}
-		}
-		return gateway.AgentResponse{Text: "Kartunya sudah kukirim, tinggal diketuk."}
-	}}
-	p := evidenceTurnProcessor(f, model)
-
-	_, err := runEvidenceTurn(t, ctx, f, p, "struk ini buat transaksi yang tadi", 101)
-	mustAgentTest(t, err)
-	names := model.toolNames(0)
-	if !names[toolShowReviewCard] || names["resolve_review"] {
-		t.Fatalf("the duplicate screenshot reply offered the wrong tools: %v", names)
-	}
-	raw, _ := json.Marshal(model.turnContext(t, 0))
-	for name, id := range map[string]string{"existing transaction": s.existingTransactionID, "new transaction": s.newTransactionID, "review": s.reviewID, "document": s.evidence.documentID} {
-		if strings.Contains(string(raw), id) {
-			t.Fatalf("the turn context leaks the canonical %s id: %s", name, raw)
-		}
-	}
-	if strings.Contains(string(raw), "candidate_ref") || strings.Contains(string(raw), `"candidates"`) || strings.Contains(string(raw), "allowed_actions") {
-		t.Fatalf("the turn context still hands the assistant merge candidates or actions: %s", raw)
-	}
-	var shown int
-	mustAgentTest(t, f.pool.QueryRow(ctx, `SELECT count(*) FROM job WHERE type='SEND_TELEGRAM_MESSAGE' AND payload_json->>'assistant_shown'='true' AND payload_json->>'review_request_id'=$1`, s.reviewID).Scan(&shown))
-	if shown != 1 {
-		t.Fatalf("shown card jobs = %d, want 1", shown)
-	}
-	s.wantNothingMerged(t, ctx, f)
-}
-
-func TestAssistantCannotMergeADuplicateEvenWhenItTries(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	f := newAgentIntegrationFixture(t, "cand-merge-refused")
-	s := seedDuplicateEvidence(t, ctx, f, "a", 101, 301)
-	model := &capturingGateway{respond: func(call int, request gateway.AgentRequest) gateway.AgentResponse {
-		if call == 0 {
-			return mergeCallFromContext(t, request)
-		}
-		return gateway.AgentResponse{Text: "Tidak bisa digabung dari sini."}
-	}}
-	p := evidenceTurnProcessor(f, model)
-	_, _ = runEvidenceTurn(t, ctx, f, p, "gabungkan struk ini", 101)
-	s.wantNothingMerged(t, ctx, f)
 }

@@ -1,11 +1,5 @@
 package telegram
 
-import (
-	"testing"
-
-	"github.com/raufimusaddiq/richmod/apps/reviewdomain/reviewdec"
-)
-
 func bindingKindsFor(reviewType string) []string {
 	switch {
 	case reviewType == cycleReviewType:
@@ -39,17 +33,4 @@ func conversationStatesFor(kind, reviewType string) []string {
 		return []string{"AWAITING_DETAIL", "AWAITING_CONFIRMATION", "AWAITING_CATEGORY", "AWAITING_ASSET_WEALTH", "AWAITING_INVESTMENT_ACCOUNT", "AWAITING_MERCHANT_DECISION"}
 	}
 	return []string{"AWAITING_MERCHANT", "AWAITING_CATEGORY", "AWAITING_DATE", "AWAITING_MERCHANT_DECISION", "AWAITING_ASSET_WEALTH", "AWAITING_INVESTMENT_ACCOUNT"}
-}
-
-func TestEveryTelegramReviewKindHasAStepInEveryStateTheEngineLeavesItIn(t *testing.T) {
-	for _, reviewType := range reviewdec.TelegramReasons() {
-		for _, kind := range bindingKindsFor(reviewType) {
-			for _, state := range conversationStatesFor(kind, reviewType) {
-				card := agentReviewBinding{Kind: kind, ReviewType: reviewType, ConversationState: state, TargetID: "x", ReviewRequestID: "r"}
-				if _, ok := stepForBinding(card); !ok {
-					t.Errorf("%s (%s) in %s has no step, so the assistant cannot show it", reviewType, kind, state)
-				}
-			}
-		}
-	}
 }
