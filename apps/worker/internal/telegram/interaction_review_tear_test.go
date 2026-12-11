@@ -3691,20 +3691,6 @@ func tg2RunDBCaseInner(TB *tg2TB, name string) {
 		return
 	}
 	switch name {
-	case "contract-dup":
-		tg2Run_TestInteractionEngineDuplicateContract(TB)
-	case "contract-email":
-		tg2Run_TestInteractionEngineFinancialEmailContract(TB)
-	case "contract-unsupported":
-		tg2Run_TestInteractionEngineUnsupportedEmailContract(TB)
-	case "contract-wealth":
-		tg2Run_TestInteractionEngineWealthContract(TB)
-	case "contract-document":
-		tg2Run_TestInteractionEngineDocumentContract(TB)
-	case "contract-receipt-mismatch":
-		tg2Run_TestInteractionEngineReceiptMismatchContract(TB)
-	case "contract-manual-correction":
-		tg2Run_TestInteractionEngineManualCorrectionContract(TB)
 	case "recent-context":
 		tg2DBRecentContext(TB)
 	case "record-similar":
@@ -3781,6 +3767,90 @@ func tg2DBDefFor(id string, cases []string) tearhost.TestDef {
 					}
 				}
 				b, _ := json.Marshal(map[string]any{"op": "all", "count": len(cases)})
+				return b, nil
+			}
+			if err := tg2RunDBCaseSafe(TB, act.Case); err != nil {
+				return nil, err
+			}
+			b, _ := json.Marshal(map[string]any{"op": "case", "case": act.Case})
+			return b, nil
+		},
+	}
+}
+
+type tg2RowsAct struct {
+	Op    string   `json:"op"`
+	Case  string   `json:"case"`
+	Cases []string `json:"cases"`
+}
+
+func tg2ChunkCases(cases []tg2ContractCase) [][]string {
+	if len(cases) == 0 {
+		return nil
+	}
+	chunks := (len(cases) + 1) / 2
+	base, rem := len(cases)/chunks, len(cases)%chunks
+	out := make([][]string, 0, chunks)
+	next := 0
+	for i := 0; i < chunks; i++ {
+		size := base
+		if i < rem {
+			size++
+		}
+		chunk := make([]string, 0, size)
+		for j := 0; j < size; j++ {
+			chunk = append(chunk, cases[next].caseName)
+			next++
+		}
+		out = append(out, chunk)
+	}
+	return out
+}
+
+func tg2RowsDefFor(tag string, cases []tg2ContractCase) tearhost.TestDef {
+	id := "tg2-rows-" + tag
+	chunks := tg2ChunkCases(cases)
+	return tearhost.TestDef{
+		Info: tearhost.TestInfo{
+			ID:          id,
+			Description: "tg2 " + tag + " contract rows (per-row exact + weighted 2-row chunks)",
+			MaxSteps:    2,
+			Hosts:       []string{"app"},
+		},
+		Open: func(ctx tearhost.Ctx) (any, error) {
+			return tg2OpenApp(ctx)
+		},
+		Close: func(app any) error {
+			a := app.(*tg2App)
+			if a.pool != nil {
+				a.pool.Close()
+			}
+			return nil
+		},
+		Choices: func(w *tearhost.World) ([]tearhost.Choice, error) {
+			choices := make([]tearhost.Choice, 0, len(cases)+len(chunks))
+			for _, c := range cases {
+				choices = append(choices, tearhost.Exact(map[string]any{"op": "case", "case": c.caseName}, 1))
+			}
+			for _, chunk := range chunks {
+				choices = append(choices, tearhost.Exact(map[string]any{"op": "chunk", "cases": chunk}, 8))
+			}
+			return choices, nil
+		},
+		Act: func(w *tearhost.World, raw tearhost.Raw) (tearhost.Raw, error) {
+			var act tg2RowsAct
+			if err := json.Unmarshal(raw, &act); err != nil {
+				return nil, err
+			}
+			zt := &testing.T{}
+			TB := &tg2TB{t: zt, name: id}
+			if act.Op == "chunk" {
+				for _, c := range act.Cases {
+					if err := tg2RunDBCaseSafe(TB, c); err != nil {
+						return nil, err
+					}
+				}
+				b, _ := json.Marshal(map[string]any{"op": "chunk", "count": len(act.Cases)})
 				return b, nil
 			}
 			if err := tg2RunDBCaseSafe(TB, act.Case); err != nil {
@@ -3879,6 +3949,8 @@ func tg2ContractCases() []tg2ContractCase {
 		{id: "r42", caseName: "row:unsupported:a question goes to the assistant"},
 		{id: "r43", caseName: "row:unsupported:two cards waiting keep the plain Abaikan label ambiguous and hand it to the assistant"},
 		{id: "r44", caseName: "row:unsupported:two members answering at once ignore once and the other copy closes"},
+		{id: "r100", caseName: "row:unsupported:evidence that two sources disagree on is explained without guessing"},
+		{id: "r101", caseName: "row:unsupported:a disagreement that has a record to merge with offers the duplicate choices"},
 		{id: "r45", caseName: "row:wealth:the card shows the balance, the institution and the date, then a tap records the snapshot"},
 		{id: "r46", caseName: "row:wealth:a recognised account is confirmed with one tap"},
 		{id: "r47", caseName: "row:wealth:Akun lain moves a recognised account to the account list"},
@@ -3958,7 +4030,17 @@ func init() {
 	for _, g := range tg2DBCaseGroups() {
 		tearTests = append(tearTests, tg2DBDefFor(g.id, g.cases))
 	}
+	grouped := map[string][]tg2ContractCase{}
+	var order []string
 	for _, tc := range tg2ContractCases() {
-		tearTests = append(tearTests, tg2DBDefFor("tg2-row-"+tc.id, []string{tc.caseName}))
+		rest := strings.TrimPrefix(tc.caseName, "row:")
+		tag, _, _ := strings.Cut(rest, ":")
+		if _, ok := grouped[tag]; !ok {
+			order = append(order, tag)
+		}
+		grouped[tag] = append(grouped[tag], tc)
+	}
+	for _, tag := range order {
+		tearTests = append(tearTests, tg2RowsDefFor(tag, grouped[tag]))
 	}
 }
