@@ -59,20 +59,23 @@ const PRERENDERED = [
 const SHELL_STATUS = ["/", "/login", "/transactions", "/documents", "/household", "/inbox", "/settings"];
 const SHELL_LOADING = ["/analytics", "/wealth", "/admin"];
 
-propTest("public pages prerender content, app shells prerender a loading state", property(gen.constantFrom(
-  ...PRERENDERED.map(([path]) => `content|${path}`),
-  ...SHELL_STATUS.map(path => `status|${path}`),
-  ...SHELL_LOADING.map(path => `loading|${path}`),
-), (choice) => {
+const PRERENDER_CHOICES = [
+  ...PRERENDERED.map(([path]) => ["content", path]),
+  ...SHELL_STATUS.map(path => ["status", path]),
+  ...SHELL_LOADING.map(path => ["loading", path]),
+];
+
+propTest("public pages prerender content, app shells prerender a loading state", property(gen.constant(0), () => {
   const { pageFor } = requireBuilt();
-  const [kind, path] = choice.split("|");
-  if (kind === "content") {
-    const pattern = PRERENDERED.find(([candidate]) => candidate === path)[1];
-    expect(pageFor(path)).toMatch(pattern);
-  } else if (kind === "status") {
-    expect(pageFor(path)).toMatch(/role="status"/);
-  } else {
-    expect(pageFor(path)).toMatch(/Memuat…/);
+  for (const [kind, path] of PRERENDER_CHOICES) {
+    if (kind === "content") {
+      const pattern = PRERENDERED.find(([candidate]) => candidate === path)[1];
+      expect(pageFor(path)).toMatch(pattern);
+    } else if (kind === "status") {
+      expect(pageFor(path)).toMatch(/role="status"/);
+    } else {
+      expect(pageFor(path)).toMatch(/Memuat…/);
+    }
   }
 }));
 
@@ -84,18 +87,14 @@ propTest("the legacy redirect pages are exactly the pinned paths and prerender a
 
 const STATIC_FILES = ["manifest.webmanifest", "sw.js", "build-id.txt", "icon.svg", "icons/icon-192.png", "fonts/inter-latin.woff2"];
 
-propTest("static files are copied and the opengraph image keeps its public URL as a PNG", property(gen.constantFrom(...STATIC_FILES, "opengraph-image", "build-id"), (choice) => {
+propTest("static files are copied and the opengraph image keeps its public URL as a PNG", property(gen.constant(0), () => {
   const { existsAsFile, readBytes, site } = requireBuilt();
-  if (choice === "opengraph-image") {
-    const og = readBytes("opengraph-image");
-    expect(og.subarray(1, 4).toString()).toBe("PNG");
-    expect(og.readUInt32BE(16)).toBe(1200);
-    expect(og.readUInt32BE(20)).toBe(630);
-  } else if (choice === "build-id") {
-    expect(readBytes("build-id.txt").toString()).toBe(`${site.buildId}\n`);
-  } else {
-    expect(existsAsFile(choice)).toBe(true);
-  }
+  for (const file of STATIC_FILES) expect(existsAsFile(file)).toBe(true);
+  const og = readBytes("opengraph-image");
+  expect(og.subarray(1, 4).toString()).toBe("PNG");
+  expect(og.readUInt32BE(16)).toBe(1200);
+  expect(og.readUInt32BE(20)).toBe(630);
+  expect(readBytes("build-id.txt").toString()).toBe(`${site.buildId}\n`);
 }));
 
 propTest("nothing from the old framework ships in the bundle", property(gen.constant(0), () => {
