@@ -110,16 +110,6 @@ propTest("easing starts at zero, ends at one and never overshoots", property(gen
   expect(countUpValue(900, 100, 0.5)).toBeGreaterThan(100);
 }));
 
-const moneyValueGen = gen.oneOf(
-  gen.int({ min: -999999999999, max: 999999999999 }),
-  gen.stringOf(gen.oneOf(gen.char({ charset: "alphanumeric" }), gen.constant(".")), { minLength: 0, maxLength: 14 }),
-);
-
-function safeMoneyString(value) {
-  if (typeof value === "number") return String(value);
-  return value;
-}
-
 propTest("every formatted amount round-trips through the count-up text exactly", property(gen.int({ min: -999999999999, max: 999999999999 }), (value) => {
   const formatted = money(String(value));
   const parsed = parseCountUpText(formatted);

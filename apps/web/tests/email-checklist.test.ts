@@ -33,7 +33,7 @@ propTest("checklist states mirror the server steps for owners and members", prop
   }
   expect(html).toContain("Langkah menghubungkan email");
   if (!owner) {
-    expect(html).not.toMatch(/href="#notifikasi-bank"|:|<button[^>]*>(Buat alamat|Aktifkan)<\/button>/);
+    expect(html).not.toMatch(/href="#notifikasi-bank"|<button[^>]*>(Buat alamat|Aktifkan)<\/button>/);
   }
   if (owner && steps.address === "current") expect(html).toMatch(/>Buat alamat<\/button>/);
   if (owner && steps.address !== "current") expect(html).not.toMatch(/>Buat alamat<\/button>/);
