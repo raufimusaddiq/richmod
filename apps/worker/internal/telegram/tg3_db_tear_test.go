@@ -10,6 +10,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/raufimusaddiq/richmod/apps/reviewdomain/tearhost"
@@ -27,6 +28,7 @@ type tg3Fixture struct {
 	chatA       int64
 	chatB       int64
 	stamp       int64
+	turn        atomic.Int64
 	ctx         context.Context
 }
 
@@ -64,6 +66,8 @@ func tg3Open(ctx tearhost.Ctx, label string) (*tg3Fixture, error) {
 	}
 	return f, nil
 }
+
+func (f *tg3Fixture) nextTurn() int64 { return f.turn.Add(1) }
 
 func tg3Must(err error) error { return err }
 

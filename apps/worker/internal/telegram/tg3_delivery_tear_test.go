@@ -126,6 +126,49 @@ func tg3Category(f *tg3Fixture) (string, error) {
 	return tg3Row(f.ctx, f.pool, `INSERT INTO category(household_id,name,slug) VALUES($1,'Makan','makan-tg3') RETURNING id`, f.householdID)
 }
 
+func tg3ConcurrentProjectionRound(f *tg3Fixture, nextTx func(string) (string, error)) error {
+	ctx := f.ctx
+	var txs [2]string
+	for i, user := range []string{f.userA, f.userB} {
+		tid, err := nextTx("BANK_EMAIL")
+		if err != nil {
+			return err
+		}
+		txs[i] = tid
+		if _, err := f.pool.Exec(ctx, `UPDATE transaction SET created_by_user_id=$2 WHERE id=$1`, tid, user); err != nil {
+			return err
+		}
+	}
+	start := make(chan struct{})
+	errs := make(chan error, 2)
+	for _, tid := range txs {
+		go func(tid string) {
+			cctx, cancel := context.WithTimeout(ctx, 120*time.Second)
+			defer cancel()
+			tx, err := f.pool.Begin(cctx)
+			if err != nil {
+				errs <- err
+				return
+			}
+			defer tx.Rollback(cctx)
+			<-start
+			if err := EnqueueReviewRequest(cctx, tx, tid, "UNKNOWN_PURPOSE", f.chatA, 0, "🟡 Perlu ditinjau"); err != nil {
+				errs <- err
+				return
+			}
+			time.Sleep(20 * time.Millisecond)
+			errs <- tx.Commit(cctx)
+		}(tid)
+	}
+	close(start)
+	for i := 0; i < 2; i++ {
+		if err := <-errs; err != nil {
+			return fmt.Errorf("concurrent projection failed: %v", err)
+		}
+	}
+	return nil
+}
+
 func tg3DeliveryCase(f *tg3Fixture, name string) error {
 	ctx := f.ctx
 	p := NewProcessor(f.pool, boundReviewGateway{})
@@ -1102,43 +1145,34 @@ func tg3DeliveryCase(f *tg3Fixture, name string) error {
 			return fmt.Errorf("copy = %s", st)
 		}
 		return nil
+	case "no-active-recipient":
+		if _, err := f.pool.Exec(ctx, `UPDATE household_member SET active=false WHERE household_id=$1`, f.householdID); err != nil {
+			return err
+		}
+		txID, err := nextTx("TELEGRAM_TEXT")
+		if err != nil {
+			return err
+		}
+		reqID, err := tg3Enqueue(f, txID, f.chatA, 0)
+		if err != nil {
+			return err
+		}
+		n, err := tg3Count(ctx, f.pool, `SELECT count(*) FROM review_request_recipient WHERE review_request_id=$1`, reqID)
+		if err != nil {
+			return err
+		}
+		sends, err := tg3Sends(f, reqID, f.chatA)
+		if err != nil {
+			return err
+		}
+		if n != 0 || len(sends) != 0 {
+			return fmt.Errorf("unauthorized originator must not receive a card: recipients=%d sends=%d", n, len(sends))
+		}
+		return nil
 	case "concurrent-projections":
-		var txs [2]string
-		for i, user := range []string{f.userA, f.userB} {
-			tid, err := nextTx("BANK_EMAIL")
-			if err != nil {
-				return err
-			}
-			txs[i] = tid
-			if _, err := f.pool.Exec(ctx, `UPDATE transaction SET created_by_user_id=$2 WHERE id=$1`, tid, user); err != nil {
-				return err
-			}
-		}
-		start := make(chan struct{})
-		errs := make(chan error, 2)
-		for _, tid := range txs {
-			go func(tid string) {
-				cctx, cancel := context.WithTimeout(ctx, 120*time.Second)
-				defer cancel()
-				tx, err := f.pool.Begin(cctx)
-				if err != nil {
-					errs <- err
-					return
-				}
-				defer tx.Rollback(cctx)
-				<-start
-				if err := EnqueueReviewRequest(cctx, tx, tid, "UNKNOWN_PURPOSE", f.chatA, 0, "🟡 Perlu ditinjau"); err != nil {
-					errs <- err
-					return
-				}
-				time.Sleep(20 * time.Millisecond)
-				errs <- tx.Commit(cctx)
-			}(tid)
-		}
-		close(start)
-		for i := 0; i < 2; i++ {
-			if err := <-errs; err != nil {
-				return fmt.Errorf("concurrent projection failed: %v", err)
+		for round := 0; round < 3; round++ {
+			if err := tg3ConcurrentProjectionRound(f, nextTx); err != nil {
+				return fmt.Errorf("round %d: %w", round, err)
 			}
 		}
 		return nil
@@ -1912,7 +1946,7 @@ func init() {
 	}, tg3DeliveryCase))
 	tearTests = append(tearTests, tg3DBDef("tg3-delivery3", []string{
 		"paced-release-close-lock", "card-window",
-		"lock-order", "concurrent-projections", "late-followup-no-revive",
+		"lock-order", "concurrent-projections", "late-followup-no-revive", "no-active-recipient",
 	}, tg3DeliveryCase))
 	tearTests = append(tearTests, tg3DBDef("tg3-delivery4", []string{
 		"queued-edit-skips",

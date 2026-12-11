@@ -77,16 +77,14 @@ func tg3DisputeModel() *capturingGateway {
 	}}
 }
 
-var tg3TurnSeq int64
-
 func tg3RunTurn(f *tg3Fixture, p *Processor, text string, replyTo int64, fromID int64) (string, error) {
 	ctx := f.ctx
-	tg3TurnSeq++
+	turn := f.nextTurn()
 	upd := telegramUpdate{}
 	upd.Message.From.ID = fromID
 	upd.Message.Chat.ID = f.chatA
 	upd.Message.Text = text
-	upd.Message.MessageID = 9000 + tg3TurnSeq
+	upd.Message.MessageID = 9000 + turn
 	if replyTo != 0 {
 		upd.Message.ReplyToMessage = &struct {
 			MessageID int64 `json:"message_id"`
@@ -97,7 +95,7 @@ func tg3RunTurn(f *tg3Fixture, p *Processor, text string, replyTo int64, fromID 
 		return "", err
 	}
 	srcID, err := tg3Row(ctx, f.pool, `INSERT INTO source_event(household_id,source_type,external_id,received_at,payload_hash,processing_status) VALUES($1,'TELEGRAM_TEXT',$2,now(),$3,'RECEIVED') RETURNING id`,
-		f.householdID, fmt.Sprintf("tg3-turn-%d-%d", f.stamp, tg3TurnSeq), []byte(fmt.Sprintf("tg3-turn-%d-%d", f.stamp, tg3TurnSeq)))
+		f.householdID, fmt.Sprintf("tg3-turn-%d-%d", f.stamp, turn), []byte(fmt.Sprintf("tg3-turn-%d-%d", f.stamp, turn)))
 	if err != nil {
 		return "", err
 	}
