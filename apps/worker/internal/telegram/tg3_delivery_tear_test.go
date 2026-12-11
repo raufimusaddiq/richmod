@@ -1103,44 +1103,42 @@ func tg3DeliveryCase(f *tg3Fixture, name string) error {
 		}
 		return nil
 	case "concurrent-projections":
-		for round := 0; round < 1; round++ {
-			var txs [2]string
-			for i, user := range []string{f.userA, f.userB} {
-				tid, err := nextTx("BANK_EMAIL")
+		var txs [2]string
+		for i, user := range []string{f.userA, f.userB} {
+			tid, err := nextTx("BANK_EMAIL")
+			if err != nil {
+				return err
+			}
+			txs[i] = tid
+			if _, err := f.pool.Exec(ctx, `UPDATE transaction SET created_by_user_id=$2 WHERE id=$1`, tid, user); err != nil {
+				return err
+			}
+		}
+		start := make(chan struct{})
+		errs := make(chan error, 2)
+		for _, tid := range txs {
+			go func(tid string) {
+				cctx, cancel := context.WithTimeout(ctx, 120*time.Second)
+				defer cancel()
+				tx, err := f.pool.Begin(cctx)
 				if err != nil {
-					return err
+					errs <- err
+					return
 				}
-				txs[i] = tid
-				if _, err := f.pool.Exec(ctx, `UPDATE transaction SET created_by_user_id=$2 WHERE id=$1`, tid, user); err != nil {
-					return err
+				defer tx.Rollback(cctx)
+				<-start
+				if err := EnqueueReviewRequest(cctx, tx, tid, "UNKNOWN_PURPOSE", f.chatA, 0, "🟡 Perlu ditinjau"); err != nil {
+					errs <- err
+					return
 				}
-			}
-			start := make(chan struct{})
-			errs := make(chan error, 2)
-			for _, tid := range txs {
-				go func(tid string) {
-					cctx, cancel := context.WithTimeout(ctx, 120*time.Second)
-					defer cancel()
-					tx, err := f.pool.Begin(cctx)
-					if err != nil {
-						errs <- err
-						return
-					}
-					defer tx.Rollback(cctx)
-					<-start
-					if err := EnqueueReviewRequest(cctx, tx, tid, "UNKNOWN_PURPOSE", f.chatA, 0, "🟡 Perlu ditinjau"); err != nil {
-						errs <- err
-						return
-					}
-					time.Sleep(20 * time.Millisecond)
-					errs <- tx.Commit(cctx)
-				}(tid)
-			}
-			close(start)
-			for i := 0; i < 2; i++ {
-				if err := <-errs; err != nil {
-					return fmt.Errorf("round %d: concurrent projection failed: %v", round, err)
-				}
+				time.Sleep(20 * time.Millisecond)
+				errs <- tx.Commit(cctx)
+			}(tid)
+		}
+		close(start)
+		for i := 0; i < 2; i++ {
+			if err := <-errs; err != nil {
+				return fmt.Errorf("concurrent projection failed: %v", err)
 			}
 		}
 		return nil
