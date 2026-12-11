@@ -19,7 +19,7 @@ function walk(dir, out) {
 }
 
 function run(cmd, args, cwd) {
-  const res = spawnSync(cmd, args, { cwd, stdio: "inherit" });
+  const res = spawnSync(cmd, args, { cwd, stdio: "inherit", env: { TEAR_CALL_TIMEOUT_MS: "60000", ...process.env } });
   return res.status ?? 1;
 }
 
