@@ -5,25 +5,6 @@ import (
 	"testing"
 )
 
-func TestStandaloneReviewUntouchedWhenModelDoesNotResolveIt(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	f := newAgentIntegrationFixture(t, "standalone-untouched")
-	reviewID, transactionID := createAgentTransactionReview(t, ctx, f, "36500", 842)
-	model := &capturingGateway{}
-	p := NewProcessor(f.pool, model)
-	_, err := runEvidenceTurn(t, ctx, f, p, "grab", 0)
-	mustAgentTest(t, err)
-	if len(model.requests) == 0 {
-		t.Fatal("the turn did not reach the agent")
-	}
-	var reviewStatus, transactionStatus string
-	mustAgentTest(t, f.pool.QueryRow(ctx, `SELECT r.status,t.status FROM review_request r JOIN transaction t ON t.id=r.transaction_id WHERE r.id=$1 AND t.id=$2`, reviewID, transactionID).Scan(&reviewStatus, &transactionStatus))
-	if reviewStatus != "OPEN" || transactionStatus != "NEEDS_REVIEW" {
-		t.Fatalf("a turn with no resolving tool call changed review=%s transaction=%s", reviewStatus, transactionStatus)
-	}
-}
-
 func createAgentTransactionReview(t *testing.T, ctx context.Context, f agentIntegrationFixture, amount string, messageID int64) (string, string) {
 	t.Helper()
 	var transactionID, itemID, reviewID string

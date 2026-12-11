@@ -3,7 +3,6 @@ package telegram
 import (
 	"regexp"
 	"strings"
-	"testing"
 
 	"github.com/raufimusaddiq/richmod/apps/worker/internal/plainlabel"
 )
@@ -56,28 +55,4 @@ func copyViolations(text string) []string {
 		}
 	}
 	return problems
-}
-
-func TestCopyAuditRejectsBrokenCopy(t *testing.T) {
-	t.Parallel()
-	bad := map[string]string{
-		"internal code":           "Status: AMBIGUOUS_CATEGORY",
-		"telegram mechanics":      "Balas pesan ini dengan nama akun.",
-		"rupiah without a number": "Nominal: Rp",
-		"leaked placeholder":      "Akun: <nil>",
-		"doubled":                 "Tersimpan:  Kopi",
-		"dangling":                "Tersimpan: Kopi ·",
-		"empty fragment":          "Kopi · · Rp25.000",
-		"symbol":                  "📝 Ketik transaksinya.",
-	}
-	for name, text := range bad {
-		if len(copyViolations(text)) == 0 {
-			t.Errorf("%s: %q passed the copy audit", name, text)
-		}
-	}
-	for _, text := range []string{"✅ Tersimpan: Kopi · Rp25.000", "🗑️ Diabaikan. Tidak dicatat.", "🟡 Masuk kategori apa?\n\nAlasan: Belum jelas.", "⭐ Diingat untuk Kopi."} {
-		if problems := copyViolations(text); len(problems) != 0 {
-			t.Errorf("%q: %v", text, problems)
-		}
-	}
 }

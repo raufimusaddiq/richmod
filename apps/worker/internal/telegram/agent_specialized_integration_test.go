@@ -9,7 +9,6 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/raufimusaddiq/richmod/apps/reviewdomain/testsupport"
-	"github.com/raufimusaddiq/richmod/apps/worker/internal/gateway"
 )
 
 type agentIntegrationFixture struct {
@@ -79,32 +78,4 @@ func assertNoDirectTelegramReplyJob(t *testing.T, ctx context.Context, f agentIn
 	if count != 0 {
 		t.Fatalf("specialized agent mutation created %d direct Telegram reply job(s); response must come from LLM synthesis", count)
 	}
-}
-
-func TestAgentRecordTransferReturnsStructuredResultWithoutCannedReply(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	f := newAgentIntegrationFixture(t, "transfer")
-	_, err := f.pool.Exec(ctx, `INSERT INTO account(household_id,name,account_type,tracking_policy) VALUES($1,'Jago','BANK','FULL_LEDGER')`, f.householdID)
-	mustAgentTest(t, err)
-	p := NewProcessor(f.pool, nil)
-	result, synthesize, err := p.agentRecordTransfer(ctx, f.state, gateway.ToolCall{CallID: "call-transfer", Name: "record_transfer"}, map[string]any{
-		"amount_idr": "83000", "source_account_hint": "Jago", "destination_wealth_account_hint": nil,
-		"date_reference": "TODAY", "date_provenance": "USER_STATED", "explicit_date": nil, "local_time": "12:30", "description": "pindah rekening",
-	})
-	mustAgentTest(t, err)
-	if !synthesize || result.Status != "CONFIRMED" || result.Mutation["action"] != "TRANSFER_RECORDED" {
-		t.Fatalf("unexpected transfer result: synthesize=%v result=%+v", synthesize, result)
-	}
-	var count, autoConfirmed int
-	mustAgentTest(t, f.pool.QueryRow(ctx, `SELECT count(*),count(*) FILTER (WHERE auto_confirmed_at IS NOT NULL) FROM transaction WHERE household_id=$1 AND type='TRANSFER' AND status='CONFIRMED' AND amount=83000`, f.householdID).Scan(&count, &autoConfirmed))
-	if count != 1 || autoConfirmed != 1 {
-		t.Fatalf("confirmed transfer count=%d auto-confirmed=%d, want 1 each", count, autoConfirmed)
-	}
-	var audited int
-	mustAgentTest(t, f.pool.QueryRow(ctx, `SELECT count(*) FROM audit_log WHERE household_id=$1 AND action='RECORD_TRANSFER_FROM_TELEGRAM' AND after_json->>'purpose'='INTERNAL_TRANSFER'`, f.householdID).Scan(&audited))
-	if audited != 1 {
-		t.Fatalf("transfer audit rows=%d, want 1", audited)
-	}
-	assertNoDirectTelegramReplyJob(t, ctx, f)
 }

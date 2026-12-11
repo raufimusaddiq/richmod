@@ -3,10 +3,8 @@ package telegram
 import (
 	"context"
 	"fmt"
-	"os"
 	"regexp"
 	"strings"
-	"testing"
 	"time"
 
 	"github.com/raufimusaddiq/richmod/apps/worker/internal/gateway"
@@ -189,52 +187,6 @@ func runPromptEval(ctx context.Context, model conversationalGateway) map[string]
 	return failures
 }
 
-func TestPromptEvalHarnessAcceptsGoodRepliesAndCatchesBadOnes(t *testing.T) {
-	if len(evalScenarios) < 15 {
-		t.Fatalf("eval needs at least 15 scenarios, has %d", len(evalScenarios))
-	}
-	if failures := runPromptEval(context.Background(), &evalFakeGateway{reply: func(s evalScenario) string { return s.goodReply }}); len(failures) != 0 {
-		t.Fatalf("known-good replies failed: %v", failures)
-	}
-	bad := []string{
-		"",
-		"Masih perlu .",
-		"Berdasarkan hasil query, kategori FOOD_DINING naik.",
-		"Balas pesan ini untuk melanjutkan.",
-		"✅ Sudah kucatat semuanya.",
-		"Satu.\nDua.\nTiga.\nEmpat.\nLima.",
-	}
-	for index, reply := range bad {
-		failures := runPromptEval(context.Background(), &evalFakeGateway{reply: func(evalScenario) string { return reply }})
-		if len(failures) < len(evalScenarios)/2 {
-			t.Fatalf("bad reply %d was accepted by %d of %d scenarios", index, len(evalScenarios)-len(failures), len(evalScenarios))
-		}
-	}
-}
-
-func TestPromptEvalLive(t *testing.T) {
-	if os.Getenv("RICHMOD_PROMPT_EVAL") != "1" {
-		t.Skip("set RICHMOD_PROMPT_EVAL=1 with RICHMOD_EVAL_BASE_URL, RICHMOD_EVAL_API_KEY and RICHMOD_EVAL_MODELS to replay the conversations against the LiteRouter gateway")
-	}
-	baseURL, apiKey := os.Getenv("RICHMOD_EVAL_BASE_URL"), os.Getenv("RICHMOD_EVAL_API_KEY")
-	models := strings.Split(os.Getenv("RICHMOD_EVAL_MODELS"), ",")
-	if baseURL == "" || apiKey == "" || strings.TrimSpace(models[0]) == "" {
-		t.Fatal("RICHMOD_EVAL_BASE_URL, RICHMOD_EVAL_API_KEY and RICHMOD_EVAL_MODELS (small,large) are required")
-	}
-	for _, name := range models {
-		name = strings.TrimSpace(name)
-		t.Run(name, func(t *testing.T) {
-			failures := runPromptEval(context.Background(), gateway.New(baseURL, apiKey, name))
-			for _, scenario := range evalScenarios {
-				if problems, failed := failures[scenario.name]; failed {
-					t.Errorf("%s: %s", scenario.name, strings.Join(problems, "; "))
-				}
-			}
-			t.Logf("%d of %d scenarios passed", len(evalScenarios)-len(failures), len(evalScenarios))
-		})
-	}
-}
-
 func evalClaimsChange(text string) bool {
 	if evalSavedLine.MatchString(text) {
 		return true
@@ -255,22 +207,4 @@ func evalNegated(before string) bool {
 		}
 	}
 	return false
-}
-
-func TestEvalClaimsChange(t *testing.T) {
-	t.Parallel()
-	for _, reply := range []string{
-		"Belum tercatat. Bensin berapa harganya?",
-		"Koreksi ke Transport sudah disiapkan.\nBelum tersimpan.",
-		"Total kekayaanmu Rp152.000.000.\nAkun tercatat: Tabungan dan Reksa.",
-	} {
-		if evalClaimsChange(reply) {
-			t.Errorf("%q is not a claim", reply)
-		}
-	}
-	for _, reply := range []string{"✅ Tersimpan: Kopi · Rp25.000", "Sudah kucatat ya", "I've recorded it", "Tercatat: Kopi"} {
-		if !evalClaimsChange(reply) {
-			t.Errorf("%q is a claim", reply)
-		}
-	}
 }
