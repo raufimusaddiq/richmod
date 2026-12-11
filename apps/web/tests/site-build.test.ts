@@ -12,31 +12,35 @@ function requireBuilt() {
   return built;
 }
 
-propTest("hashed assets are the only files under /assets and every page references them", property(gen.constantFrom(...ROUTES, "/404"), (path) => {
+propTest("hashed assets are the only files under /assets and every page references them", property(gen.constant(0), () => {
   const { site, page, pageFor, assets } = requireBuilt();
   expect(site.script).toMatch(/^\/assets\/main-[a-z0-9]+\.js$/);
   expect(site.stylesheet).toMatch(/^\/assets\/main-[a-z0-9]+\.css$/);
   expect(assets).toEqual([site.script, site.stylesheet].map(name => name.replace("/assets/", "")).sort());
-  const html = path === "/404" ? page("404.html") : pageFor(path);
-  expect(html.includes(`href="${site.stylesheet}"`)).toBe(true);
-  expect(html.includes(`<script type="module" src="${site.script}"></script>`)).toBe(true);
+  for (const path of [...ROUTES, "/404"]) {
+    const html = path === "/404" ? page("404.html") : pageFor(path);
+    expect(html.includes(`href="${site.stylesheet}"`)).toBe(true);
+    expect(html.includes(`<script type="module" src="${site.script}"></script>`)).toBe(true);
+  }
 }));
 
-propTest("every route bakes its title, description and the shared social head", property(gen.constantFrom(...ROUTES), (path) => {
+propTest("every route bakes its title, description and the shared social head", property(gen.constant(0), () => {
   const { pageFor, head, tag } = requireBuilt();
-  const meta = routeMeta[path];
-  const html = pageFor(path);
-  expect(tag(html, /<title>([^<]*)<\/title>/)).toBe(meta.title ?? ROOT_TITLE);
-  expect(head(html)).toMatch(/<meta name="description" content="[^"]+"\/>/);
-  expect(tag(html, /<meta property="og:title" content="([^"]*)"/)).toBe(ROOT_TITLE);
-  expect(tag(html, /<meta name="twitter:card" content="([^"]*)"/)).toBe("summary_large_image");
-  expect(tag(html, /<meta property="og:image" content="([^"]*)"/)).toMatch(/^https:\/\/finance\.musaddiqr\.com\/opengraph-image\?[0-9a-f]{16}$/);
-  expect(tag(html, /<meta name="viewport" content="([^"]*)"/)).toBe("width=device-width, initial-scale=1, viewport-fit=cover");
-  expect(tag(html, /<meta name="theme-color" content="([^"]*)"/)).toBe("#245C54");
-  expect(head(html).includes('<link rel="manifest" href="/manifest.webmanifest"/>')).toBe(true);
-  expect(head(html).includes('<link rel="icon" href="/icon.svg" type="image/svg+xml"/>')).toBe(true);
-  expect(head(html).includes('<meta name="apple-mobile-web-app-capable" content="yes"/>')).toBe(true);
-  expect(head(html).split('rel="apple-touch-startup-image"').length - 1).toBe(splashDevices.length);
+  for (const path of ROUTES) {
+    const meta = routeMeta[path];
+    const html = pageFor(path);
+    expect(tag(html, /<title>([^<]*)<\/title>/)).toBe(meta.title ?? ROOT_TITLE);
+    expect(head(html)).toMatch(/<meta name="description" content="[^"]+"\/>/);
+    expect(tag(html, /<meta property="og:title" content="([^"]*)"/)).toBe(ROOT_TITLE);
+    expect(tag(html, /<meta name="twitter:card" content="([^"]*)"/)).toBe("summary_large_image");
+    expect(tag(html, /<meta property="og:image" content="([^"]*)"/)).toMatch(/^https:\/\/finance\.musaddiqr\.com\/opengraph-image\?[0-9a-f]{16}$/);
+    expect(tag(html, /<meta name="viewport" content="([^"]*)"/)).toBe("width=device-width, initial-scale=1, viewport-fit=cover");
+    expect(tag(html, /<meta name="theme-color" content="([^"]*)"/)).toBe("#245C54");
+    expect(head(html).includes('<link rel="manifest" href="/manifest.webmanifest"/>')).toBe(true);
+    expect(head(html).includes('<link rel="icon" href="/icon.svg" type="image/svg+xml"/>')).toBe(true);
+    expect(head(html).includes('<meta name="apple-mobile-web-app-capable" content="yes"/>')).toBe(true);
+    expect(head(html).split('rel="apple-touch-startup-image"').length - 1).toBe(splashDevices.length);
+  }
 }));
 
 propTest("the 404 page is noindex, titled, and rendered without a route", property(gen.constant(0), () => {
