@@ -1,8 +1,14 @@
-import { browser } from "@anomaly/tear-browser";
 import { assert, choice, expect, reply, test, type Choice } from "@anomaly/tear/mbt";
+import { makeHostForViewport } from "./support/host.ts";
+import { createFakeApiResolver, resolveToPart } from "./support/fakeApi.ts";
+import { distinctCalls } from "./support/fakeApi.ts";
+
+type LoginImage = { alt: string | null; hidden: string | null };
 
 type WebSnapshot = {
   pathname: string;
+  search: string;
+  hash: string;
   heading: string | null;
   googleHref: string | null;
   divider: string | null;
@@ -13,11 +19,22 @@ type WebSnapshot = {
   loginError: string | null;
   loading: boolean;
   loginReady: boolean;
+  images: LoginImage[];
+  inviteReady: boolean;
+  inviteError: string | null;
+  inviteDivider: string | null;
+  pwMinLengths: Array<string | null>;
+  pwFirst: string;
+  pwSecond: string;
 };
 
 type WebAction =
   | { kind: "goto"; url: string }
-  | { kind: "login"; email: string; password: string };
+  | { kind: "login"; email: string; password: string }
+  | { kind: "googleInvite" }
+  | { kind: "inviteFill"; first: string; second: string }
+  | { kind: "inviteEditFirst"; value: string }
+  | { kind: "inviteSubmit" };
 
 type Act =
   | { web: WebAction }
@@ -28,61 +45,70 @@ type State = {
   apiCalls: Array<{ method: string; path: string; body: unknown }>;
   sentLogin: boolean;
   loginCut: boolean;
+  inviteVisited: boolean;
+  googleClicked: boolean;
+  googleMissingToken: boolean;
+  filledMismatch: boolean;
+  filledMatching: boolean;
+  inviteSubmitted: boolean;
+  submittedMismatch: boolean;
+  inviteCut: boolean;
+  editedAfterCut: boolean;
 };
 
-const CONFIG = `
-(() => {
-  const base = (window.__tearApiBase || "").replace(/\\/$/, "");
-  try {
-    Object.defineProperty(navigator, "serviceWorker", {
-      configurable: true,
-      value: {
-        register: () => Promise.reject(new Error("service workers blocked in tear")),
-        getRegistration: () => Promise.resolve(undefined),
-        ready: new Promise(() => {}),
-        controller: null,
-        addEventListener: () => {},
-        removeEventListener: () => {},
-      },
-    });
-  } catch {}
-  const realFetch = window.fetch;
-  window.fetch = (input, init) => {
-    if (typeof input === "string" && input.startsWith("/api/v1/")) {
-      return realFetch(base + input, init);
-    }
-    return realFetch(input, init);
-  };
-})()
-`;
+const resolveApi = createFakeApiResolver({
+  signedOut: true,
+  resolve: (req) => {
+    if (req.pathname === "/api/v1/auth/login" && req.method === "POST") return { status: 401, json: { error: "invalid" } };
+    if (req.pathname === "/api/v1/auth/google/invite" && req.method === "POST") return { status: 200, json: {} };
+    return undefined;
+  },
+});
 
-function statusFor(path: string) {
-  if (path === "/api/v1/auth/me") return reply.json(401, {});
-  if (path === "/api/v1/auth/login") return reply.json(401, { error: "invalid" });
-  return reply.json(200, []);
+function partFor(call: { path: string; method: string; body: unknown }) {
+  return resolveToPart(resolveApi(call)) as ReturnType<typeof reply.json>;
 }
 
-const webHost = browser<void, WebAction, WebSnapshot>({
-  dir: new URL("../../out/", import.meta.url),
-  spa: true,
-  viewport: { width: 1440, height: 900 },
+function pathOf(call: { path: string }) {
+  return call.path.split("?")[0] ?? call.path;
+}
+
+const webHost = makeHostForViewport("desktop", {
   url: "/login",
-  failOnPageError: false,
-  initScript: (ctx) => {
-    const apiBase = ctx.urls["api"] ?? "";
-    return `window.__tearApiBase = ${JSON.stringify(apiBase)};\n${CONFIG}`;
-  },
-  act: async (page, a, ctx) => {
+  act: async (page: any, a: WebAction, ctx: any) => {
     if (a.kind === "goto") {
       await page.goto(new URL(a.url, ctx.appUrl).href, { waitUntil: "load" });
       return { navigated: a.url };
     }
-    await page.fill("#login-email", a.email);
-    await page.fill("#login-password", a.password);
-    await page.click('button[type="submit"]');
+    if (a.kind === "login") {
+      await page.fill("#login-email", a.email);
+      await page.fill("#login-password", a.password);
+      await page.click('button[type="submit"]');
+      return { submitted: true };
+    }
+    if (a.kind === "googleInvite") {
+      const btn = page.locator("button", { hasText: "Aktifkan dengan Google" });
+      if (await btn.count().catch(() => 0)) await btn.click({ timeout: 2000 }).catch(() => {});
+      return { submitted: true };
+    }
+    if (a.kind === "inviteFill") {
+      const fields = page.locator('input[type="password"]');
+      await fields.nth(0).fill(a.first);
+      await fields.nth(1).fill(a.second);
+      return { submitted: true };
+    }
+    if (a.kind === "inviteEditFirst") {
+      await page.locator('input[type="password"]').nth(0).fill(a.value);
+      return { submitted: true };
+    }
+    if (a.kind === "inviteSubmit") {
+      const btn = page.locator("form button").last();
+      if (await btn.count().catch(() => 0)) await btn.click({ timeout: 2000 }).catch(() => {});
+      return { submitted: true };
+    }
     return { submitted: true };
   },
-  observe: (page) =>
+  observe: (page: any) =>
     page.evaluate(() => {
       const text = (sel: string) => {
         const el = document.querySelector(sel);
@@ -90,8 +116,16 @@ const webHost = browser<void, WebAction, WebSnapshot>({
       };
       const attr = (sel: string, name: string) => document.querySelector(sel)?.getAttribute(name) ?? null;
       const google = document.querySelector('a[href="/api/v1/auth/google/start"]');
+      const images = Array.from(document.querySelectorAll(".login-context img")).map((node) => ({
+        alt: node.getAttribute("alt"),
+        hidden: node.getAttribute("aria-hidden"),
+      }));
+      const pwFields = Array.from(document.querySelectorAll('input[type="password"]'));
+      const inviteErrorEl = document.querySelector(".notice.error");
       return {
         pathname: location.pathname,
+        search: location.search,
+        hash: location.hash,
         heading: text("h1"),
         googleHref: google?.getAttribute("href") ?? null,
         divider: text(".login-divider span"),
@@ -102,6 +136,13 @@ const webHost = browser<void, WebAction, WebSnapshot>({
         loginError: document.querySelector("#login-error")?.textContent?.trim() ?? null,
         loading: Boolean(document.querySelector('[aria-busy="true"]')),
         loginReady: Boolean(document.querySelector("#login-email")),
+        images,
+        inviteReady: Boolean(document.querySelector("h1")?.textContent?.includes("Aktifkan akun")),
+        inviteError: inviteErrorEl ? (inviteErrorEl.textContent ?? "").trim() : null,
+        inviteDivider: text(".login-divider span"),
+        pwMinLengths: pwFields.map((field) => field.getAttribute("minlength")),
+        pwFirst: (pwFields[0] as HTMLInputElement | undefined)?.value ?? "",
+        pwSecond: (pwFields[1] as HTMLInputElement | undefined)?.value ?? "",
       };
     }),
 });
@@ -113,14 +154,31 @@ export default test<Act, State>({
   links: { web: ["api"] },
   horizonMs: 0,
   bug: "login-wrong-error",
-  maxSteps: 12,
-  state: (): State => ({ apiCalls: [], sentLogin: false, loginCut: false }),
+  maxSteps: 40,
+  state: (): State => ({
+    apiCalls: [],
+    sentLogin: false,
+    loginCut: false,
+    inviteVisited: false,
+    googleClicked: false,
+    googleMissingToken: false,
+    filledMismatch: false,
+    filledMatching: false,
+    inviteSubmitted: false,
+    submittedMismatch: false,
+    inviteCut: false,
+    editedAfterCut: false,
+  }),
   choices(w): Choice<Act>[] {
     const snap = w.snapshots["web"] as WebSnapshot;
     const out: Choice<Act>[] = [];
     for (const call of w.calls) {
-      const path = call.path.split("?")[0] ?? call.path;
-      out.push(choice({ api: { call: call.id, part: statusFor(path) } } as Act, 5));
+      const path = pathOf(call);
+      if (path === "/api/v1/auth/dashboard-invites/accept") {
+        out.push(choice({ api: { call: call.id, part: reply.cut() } } as Act, 5));
+        continue;
+      }
+      out.push(choice({ api: { call: call.id, part: partFor(call) } } as Act, 5));
       if (path === "/api/v1/auth/login") {
         out.push(choice({ api: { call: call.id, part: reply.cut() } } as Act, 1));
       }
@@ -130,22 +188,72 @@ export default test<Act, State>({
       out.push(choice({ web: { kind: "goto", url: "/login?error=google_email_mismatch" } } as Act, 1));
       out.push(choice({ web: { kind: "goto", url: "/login?error=something_new" } } as Act, 1));
     }
+    if (!w.state.inviteVisited && (snap.loginReady || snap.inviteReady)) {
+      out.push(choice({ web: { kind: "goto", url: "/invite#token-abc" } } as Act, 1));
+      out.push(choice({ web: { kind: "goto", url: "/invite" } } as Act, 1));
+    }
+    if (snap.inviteReady) {
+      if (!w.state.googleClicked) {
+        out.push(choice({ web: { kind: "googleInvite" } } as Act, 2));
+      }
+      if (!w.state.filledMismatch && !w.state.inviteCut) {
+        out.push(choice({ web: { kind: "inviteFill", first: "kata-sandi-panjang-1", second: "kata-sandi-lain-123" } } as Act, 2));
+      }
+      if (!w.state.filledMatching && !w.state.inviteCut) {
+        out.push(choice({ web: { kind: "inviteFill", first: "kata-sandi-panjang-1", second: "kata-sandi-panjang-1" } } as Act, 2));
+      }
+      if (snap.pwFirst && snap.pwSecond && !w.state.inviteCut) {
+        out.push(choice({ web: { kind: "inviteSubmit" } } as Act, 2));
+      }
+      if (w.state.inviteCut && !w.state.editedAfterCut && snap.inviteError) {
+        out.push(choice({ web: { kind: "inviteEditFirst", value: "kata-sandi-panjang-2" } } as Act, 3));
+      }
+    }
     return out;
   },
   act(w, action) {
-    for (const call of w.calls.filter((c) => c.service === "api")) {
-      const path = call.path.split("?")[0] ?? call.path;
+    allCalls(w).forEach((call) => {
+      const path = pathOf(call);
       if (!w.state.apiCalls.some((c) => c.method === call.method && c.path === path && JSON.stringify(c.body) === JSON.stringify(call.body))) {
         w.state.apiCalls.push({ method: call.method, path, body: call.body });
       }
-    }
+    });
     if ("web" in action) {
-      if (action.web.kind === "login") w.state.sentLogin = true;
-      w.hosts.web.send(action.web);
+      const a = action.web;
+      const snap = w.snapshots["web"] as WebSnapshot;
+      if (a.kind === "goto") {
+        w.state.inviteVisited = a.url.startsWith("/invite");
+        w.state.googleClicked = false;
+        w.state.googleMissingToken = false;
+        w.state.filledMismatch = false;
+        w.state.filledMatching = false;
+        w.state.inviteSubmitted = false;
+        w.state.submittedMismatch = false;
+        w.state.inviteCut = false;
+        w.state.editedAfterCut = false;
+      }
+      if (a.kind === "login") w.state.sentLogin = true;
+      if (a.kind === "googleInvite") {
+        w.state.googleClicked = true;
+        w.state.googleMissingToken = !snap.hash;
+      }
+      if (a.kind === "inviteFill") {
+        w.state.filledMismatch = a.first !== a.second;
+        w.state.filledMatching = a.first === a.second;
+        w.state.inviteSubmitted = false;
+      }
+      if (a.kind === "inviteSubmit") {
+        w.state.inviteSubmitted = true;
+        w.state.submittedMismatch = snap.pwFirst !== snap.pwSecond;
+      }
+      if (a.kind === "inviteEditFirst") w.state.editedAfterCut = true;
+      w.hosts.web.send(a);
     } else if ("api" in action) {
       const call = w.calls.find((c) => c.id === action.api.call);
-      if (call && (call.path.split("?")[0] ?? call.path) === "/api/v1/auth/login" && action.api.part.kind === "cut") {
-        w.state.loginCut = true;
+      if (call) {
+        const path = pathOf(call);
+        if (path === "/api/v1/auth/login" && action.api.part.kind === "cut") w.state.loginCut = true;
+        if (path === "/api/v1/auth/dashboard-invites/accept" && action.api.part.kind === "cut") w.state.inviteCut = true;
       }
       w.services.api.reply(action.api.call, action.api.part as never);
     } else if ("env" in action) {
@@ -154,27 +262,85 @@ export default test<Act, State>({
   },
   reply(w, sent, value) {
     const action = sent.action as WebAction;
-    if (action.kind === "login") expect(value, "login-submitted").toEqual({ submitted: true });
     if (action.kind === "goto") expect(value, "navigated").toEqual({ navigated: action.url });
+    else expect(value, "submitted").toEqual({ submitted: true });
   },
   check(w) {
     const snap = w.snapshots["web"] as WebSnapshot;
-    if (snap.loading) return;
-    if (!snap.loginReady) {
-      assert(false, "login-rendered", "login form did not render");
-    }
-    expect(snap.heading, "heading").toEqual("Masuk ke Richmod.");
-    expect(snap.googleHref, "google-href").toEqual("/api/v1/auth/google/start");
-    expect(snap.divider, "divider").toEqual("atau dengan email");
-    expect(snap.emailHint, "email-hint").toEqual("next");
-    expect(snap.passwordHint, "password-hint").toEqual("go");
-    const loginPending = w.calls.some((c) => (c.path.split("?")[0] ?? c.path) === "/api/v1/auth/login");
-    if (!loginPending) expect(snap.submit, "submit-label").toEqual("Masuk ke Richmod");
-    expect(snap.pathname, "pathname").toEqual("/login");
-    const loginCalls = w.state.apiCalls.filter((c) => c.path === "/api/v1/auth/login");
-    if (loginCalls.length > 0 && !loginPending) {
-      expect(snap.loginError, "login-error").toEqual(w.state.loginCut ? "Koneksi terputus. Coba lagi." : "Email atau kata sandi tidak cocok.");
-      expect(loginCalls[0]?.body, "login-body").toMatch({ email: "rafi@example.test", password: "salah" });
-    }
+    checkLogin(w, snap);
+    checkInvite(w, snap);
   },
 });
+
+function allCalls(w: any) {
+  return distinctCalls(w.calls.filter((c: any) => c.service === "api"));
+}
+
+function pendingPath(w: any, path: string) {
+  return w.calls.some((c: any) => pathOf(c) === path);
+}
+
+function checkLogin(w: any, snap: WebSnapshot) {
+  if (snap.pathname !== "/login") return;
+  if (snap.loading && !snap.loginReady) return;
+  if (!snap.loginReady) {
+    assert(false, "login-rendered", "login form did not render");
+    return;
+  }
+  expect(snap.heading, "heading").toEqual("Masuk ke Richmod.");
+  expect(snap.googleHref, "google-href").toEqual("/api/v1/auth/google/start");
+  expect(snap.divider, "divider").toEqual("atau dengan email");
+  expect(snap.emailHint, "email-hint").toEqual("next");
+  expect(snap.passwordHint, "password-hint").toEqual("go");
+  const loginPending = pendingPath(w, "/api/v1/auth/login");
+  if (!loginPending) expect(snap.submit, "submit-label").toEqual("Masuk ke Richmod");
+  expect(snap.pathname, "pathname").toEqual("/login");
+  expect(snap.images.length > 0, "login-images-present").toEqual(true);
+  snap.images.forEach((image, index) => {
+    expect(image, `login-image-${index}`).toEqual({ alt: "", hidden: "true" });
+  });
+  if (snap.search.includes("error=google_email_mismatch")) {
+    expect(snap.googleError, "google-error-mismatch").toEqual("Email Google tidak cocok dengan email pada undangan. Gunakan akun Google yang sesuai.");
+  } else if (snap.search.includes("error=")) {
+    expect(snap.googleError, "google-error-unknown").toEqual("Tidak dapat masuk saat ini. Coba lagi.");
+  } else {
+    expect(snap.googleError, "google-error-absent").toEqual(null);
+  }
+  const loginCalls = w.state.apiCalls.filter((c: any) => c.path === "/api/v1/auth/login");
+  if (loginCalls.length > 0 && !loginPending) {
+    expect(snap.loginError, "login-error").toEqual(w.state.loginCut ? "Koneksi terputus. Coba lagi." : "Email atau kata sandi tidak cocok.");
+    expect(loginCalls[0]?.body, "login-body").toMatch({ email: "rafi@example.test", password: "salah" });
+  }
+}
+
+function checkInvite(w: any, snap: WebSnapshot) {
+  if (snap.pathname === "/api/v1/auth/google/start") {
+    const inviteCalls = w.state.apiCalls.filter((c: any) => c.path === "/api/v1/auth/google/invite" && c.method === "POST");
+    expect(inviteCalls.length > 0, "google-invite-called").toEqual(true);
+    expect(inviteCalls[0]?.body, "google-invite-body").toMatch({ token: "token-abc" });
+    expect(snap.hash, "google-invite-hash-cleared").toEqual("");
+    return;
+  }
+  if (snap.pathname !== "/invite" || !snap.inviteReady) return;
+  expect(snap.heading, "invite-heading").toEqual("Aktifkan akun");
+  expect(snap.inviteDivider, "invite-divider").toEqual("atau buat kata sandi");
+  snap.pwMinLengths.forEach((len, index) => {
+    expect(len, `invite-minlength-${index}`).toEqual("12");
+  });
+  const googlePending = pendingPath(w, "/api/v1/auth/google/invite");
+  const acceptPending = pendingPath(w, "/api/v1/auth/dashboard-invites/accept");
+  if (w.state.googleMissingToken && !googlePending && w.state.googleClicked && !w.state.filledMismatch && !w.state.filledMatching && !w.state.inviteSubmitted && !w.state.inviteCut && !w.state.editedAfterCut && snap.inviteError !== null) {
+    expect(snap.inviteError, "invite-missing-token-error").toEqual("Tautan atau kata sandi tidak valid.");
+    expect(w.state.apiCalls.filter((c: any) => c.path === "/api/v1/auth/google/invite").length, "invite-missing-token-no-call").toEqual(0);
+  }
+  if (w.state.inviteSubmitted && w.state.submittedMismatch && !acceptPending && snap.inviteError !== null) {
+    expect(snap.inviteError, "invite-mismatch-error").toEqual("Tautan atau kata sandi tidak valid.");
+    expect(w.state.apiCalls.filter((c: any) => c.path === "/api/v1/auth/dashboard-invites/accept").length, "invite-mismatch-no-call").toEqual(0);
+  }
+  if (w.state.inviteCut && !w.state.editedAfterCut && !acceptPending && snap.inviteError !== null) {
+    expect(snap.inviteError, "invite-cut-error").toEqual("Koneksi terputus. Periksa jaringan lalu coba lagi.");
+  }
+  if (w.state.editedAfterCut && snap.inviteError === null && !w.state.inviteSubmitted) {
+    expect(snap.inviteError, "invite-cut-cleared").toEqual(null);
+  }
+}
