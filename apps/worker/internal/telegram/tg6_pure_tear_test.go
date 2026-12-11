@@ -485,6 +485,30 @@ func tg6RefusedDupCase() error {
 	return nil
 }
 
+func tg6MerchantOracle(a, b []string) bool {
+	if len(a) == 0 || len(b) == 0 {
+		return false
+	}
+	short, long := a, b
+	if len(short) > len(long) {
+		short, long = long, short
+	}
+	present := map[string]bool{}
+	for _, word := range long {
+		present[word] = true
+	}
+	distinctive := false
+	for _, word := range short {
+		if !present[word] {
+			return false
+		}
+		if len([]rune(word)) >= 5 {
+			distinctive = true
+		}
+	}
+	return len(short) == len(long) || distinctive
+}
+
 func tg6MerchantCase(a, b string, want bool) error {
 	words := func(s string) []string { return strings.Fields(strings.ToLower(s)) }
 	if got := sameMerchantTokens(words(a), words(b)); got != want {
@@ -598,12 +622,12 @@ func tg6PureDef() tearhost.TestDef {
 			ch = append(ch, tearhost.Exact(map[string]any{"op": "all"}, 8))
 			ch = append(ch, tearhost.Generated("guard-gen", tearhost.GObject(
 				tearhost.GenField{Name: "op", Gen: tearhost.GConst("guard")},
-				tearhost.GenField{Name: "text", Gen: tearhost.GStringWith("ascii_printable", zeroInt(), intPtr(48))},
+				tearhost.GenField{Name: "text", Gen: tearhost.GStringWith("ascii_printable", tg6ZeroInt(), tg6IntPtr(48))},
 			), 2))
 			ch = append(ch, tearhost.Generated("merchant-gen", tearhost.GObject(
 				tearhost.GenField{Name: "op", Gen: tearhost.GConst("merchantgen")},
-				tearhost.GenField{Name: "a", Gen: tearhost.GStringWith("ascii", intPtr(0), intPtr(20))},
-				tearhost.GenField{Name: "b", Gen: tearhost.GStringWith("ascii", intPtr(0), intPtr(20))},
+				tearhost.GenField{Name: "a", Gen: tearhost.GStringWith("ascii", tg6IntPtr(0), tg6IntPtr(20))},
+				tearhost.GenField{Name: "b", Gen: tearhost.GStringWith("ascii", tg6IntPtr(0), tg6IntPtr(20))},
 			), 2))
 			return ch, nil
 		},
@@ -640,10 +664,22 @@ func tg6PureDef() tearhost.TestDef {
 						return nil, fmt.Errorf("no guard case %q", op.Case)
 					}
 					got, fault := guardReply(op.Text, replyFallbackMessage)
-					if _, again := guardReply(got, replyFallbackMessage); again != replyFaultNone {
-						return nil, fmt.Errorf("guard output must itself be clean, got fault %q for %q", again, got)
+					trimmed := strings.TrimSpace(op.Text)
+					if fault == replyFaultNone && got != trimmed {
+						return nil, fmt.Errorf("a clean reply changed: %q -> %q", trimmed, got)
 					}
-					_ = fault
+					if fault != replyFaultNone && got == trimmed {
+						return nil, fmt.Errorf("guard reported fault %q without changing the text", fault)
+					}
+					if got == "" || !strings.ContainsAny(got, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ") {
+						return nil, fmt.Errorf("guard returned text without letters: %q", got)
+					}
+					if strings.ContainsRune(got, '\x01') {
+						return nil, fmt.Errorf("guard leaked an internal marker: %q", got)
+					}
+					if again, againFault := guardReply(got, replyFallbackMessage); again != got || againFault != replyFaultNone {
+						return nil, fmt.Errorf("guard output is not clean: %q -> %q (%s)", got, again, againFault)
+					}
 					return tearhost.Raw(`{"op":"guard-gen"}`), nil
 				}
 				got, err := tg6GuardCheck(tc)
@@ -653,21 +689,15 @@ func tg6PureDef() tearhost.TestDef {
 				b, _ := json.Marshal(map[string]any{"op": "guard", "case": tc.name, "fault": string(tc.fault), "got": got})
 				return b, nil
 			case "merchantgen":
-				var ma, mb string
-				var m1, m2 struct{ A, B string }
-				_ = json.Unmarshal(raw, &m1)
-				_ = m2
-				var probe map[string]any
-				if err := json.Unmarshal(raw, &probe); err == nil {
-					if s, ok := probe["a"].(string); ok {
-						ma = s
-					}
-					if s, ok := probe["b"].(string); ok {
-						mb = s
-					}
+				var probe struct{ A, B string }
+				if err := json.Unmarshal(raw, &probe); err != nil {
+					return nil, err
 				}
 				words := func(s string) []string { return strings.Fields(strings.ToLower(s)) }
-				_ = sameMerchantTokens(words(ma), words(mb))
+				got := sameMerchantTokens(words(probe.A), words(probe.B))
+				if want := tg6MerchantOracle(words(probe.A), words(probe.B)); got != want {
+					return nil, fmt.Errorf("sameMerchantTokens(%q, %q) = %v, want %v", probe.A, probe.B, got, want)
+				}
 				return tearhost.Raw(`{"op":"merchantgen"}`), nil
 			case "pure":
 				if err := tg6PureRun(op.Case); err != nil {
@@ -692,7 +722,7 @@ func tg6PureDef() tearhost.TestDef {
 	}
 }
 
-func zeroInt() *int     { v := 0; return &v }
-func intPtr(v int) *int { return &v }
+func tg6ZeroInt() *int     { v := 0; return &v }
+func tg6IntPtr(v int) *int { return &v }
 
 func init() { RegisterTear(tg6PureDef()) }

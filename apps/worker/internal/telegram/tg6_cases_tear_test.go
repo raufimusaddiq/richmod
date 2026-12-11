@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"reflect"
 	"sync"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/raufimusaddiq/richmod/apps/reviewdomain/testsupport"
@@ -66,11 +68,38 @@ func tg6MakeAgent(label string) agentIntegrationFixture {
 	}
 }
 
+func tg6RunCleanups(t *testing.T) (failure any) {
+	field := reflect.ValueOf(t).Elem().FieldByName("cleanups")
+	if !field.IsValid() {
+		return nil
+	}
+	cleanups := (*[]func())(unsafe.Pointer(field.UnsafeAddr()))
+	for len(*cleanups) > 0 {
+		fn := (*cleanups)[len(*cleanups)-1]
+		*cleanups = (*cleanups)[:len(*cleanups)-1]
+		func() {
+			defer func() {
+				if r := recover(); r != nil && failure == nil {
+					failure = r
+				}
+			}()
+			fn()
+		}()
+	}
+	return failure
+}
+
 func tg6Shim(fn func(t *testing.T)) {
 	tt := &testing.T{}
 	done := make(chan any, 1)
 	go func() {
-		defer func() { done <- recover() }()
+		defer func() {
+			failure := recover()
+			if cleanupFailure := tg6RunCleanups(tt); failure == nil {
+				failure = cleanupFailure
+			}
+			done <- failure
+		}()
 		fn(tt)
 	}()
 	if r := <-done; r != nil {
@@ -183,18 +212,18 @@ func tg6EvidenceCase(name string) error {
 			turn := model.turnContext(0)
 			bound, _ := turn["bound_evidence"].(map[string]any)
 			raw, _ := json.Marshal(turn)
-			if bound == nil || !containsStr(string(raw), "Mirota") || containsStr(string(raw), "Gacoan") {
+			if bound == nil || !tg6ContainsStr(string(raw), "Mirota") || tg6ContainsStr(string(raw), "Gacoan") {
 				return fmt.Errorf("the model was not shown exactly receipt A: %s", raw)
 			}
 			for _, id := range []string{a.documentID, a.sourceID, a.transactionID, f.householdID, f.userID} {
-				if containsStr(string(raw), id) {
+				if tg6ContainsStr(string(raw), id) {
 					return fmt.Errorf("the model-visible turn leaks a canonical id: %s", raw)
 				}
 			}
 			if turn["explicit_reply_unbound"] != nil || turn["evidence_ambiguous"] != nil || turn["recent_evidence"] != nil {
 				return fmt.Errorf("an exact reply carried unbound/ambiguity state: %v", turn)
 			}
-			if text, _ := turn["current_user_text"].(string); !containsStr(text, "<untrusted_user_message>makan</untrusted_user_message>") {
+			if text, _ := turn["current_user_text"].(string); !tg6ContainsStr(text, "<untrusted_user_message>makan</untrusted_user_message>") {
 				return fmt.Errorf("current_user_text = %q", text)
 			}
 			tools := model.toolNames(0)
@@ -331,7 +360,7 @@ func tg6EvidenceCase(name string) error {
 	})
 }
 
-func containsStr(s, sub string) bool {
+func tg6ContainsStr(s, sub string) bool {
 	for i := 0; i+len(sub) <= len(s); i++ {
 		if s[i:i+len(sub)] == sub {
 			return true
@@ -574,7 +603,7 @@ func tg6AssetCase(name string) error {
 			if err := s.wantUntouched(); err != nil {
 				return err
 			}
-			if outcome := assetPurchaseOutcomeMessage("TRANSFER_RECONCILIATION_REQUIRED", assetPurchaseProposal{}); !containsStr(outcome, "Kartu saldonya masih menunggu") {
+			if outcome := assetPurchaseOutcomeMessage("TRANSFER_RECONCILIATION_REQUIRED", assetPurchaseProposal{}); !tg6ContainsStr(outcome, "Kartu saldonya masih menunggu") {
 				return fmt.Errorf("the refusal gives no next step: %q", outcome)
 			}
 			return nil
@@ -592,7 +621,7 @@ func tg6AssetCase(name string) error {
 			}
 			var reply string
 			tg6Chk(s.f.pool.QueryRow(ctx, `SELECT payload_json->>'text' FROM job WHERE type='SEND_TELEGRAM_MESSAGE' AND (payload_json->>'chat_id')::bigint=$1 ORDER BY created_at DESC LIMIT 1`, s.f.chatID).Scan(&reply))
-			if !containsStr(reply, "transaksi yang sudah ada") {
+			if !tg6ContainsStr(reply, "transaksi yang sudah ada") {
 				return fmt.Errorf("outcome does not say the existing row was used: %q", reply)
 			}
 			return nil

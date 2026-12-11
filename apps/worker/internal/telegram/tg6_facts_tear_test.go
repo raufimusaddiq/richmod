@@ -503,10 +503,7 @@ type tg6DefState struct {
 
 func tg6FactsDef(id, group string) tearhost.TestDef {
 	n := len(tg6FactsRowsGroup(group))
-	maxSteps := 4
-	if n+1 < maxSteps {
-		maxSteps = n + 1
-	}
+	maxSteps := n + 1
 	if maxSteps < 2 {
 		maxSteps = 2
 	}
@@ -605,9 +602,31 @@ func tg6FactsDef(id, group string) tearhost.TestDef {
 	}
 }
 
+var tg6EvidenceCases = []string{"reply-upload", "recent-unique", "two-recent", "bare-amount", "natural-reply-101", "natural-reply-0", "model-failure", "dup-same-merchant", "dup-variant-merchant", "dup-no-merchant", "dup-other-merchant", "dup-old-receipt", "fresh-guard", "standalone-untouched", "guard-telemetry"}
+
+var tg6AssetCases = []string{"confirm", "cancel", "rollback", "two-similar", "reuse", "stage-transfer"}
+
+func tg6CaseBatches() [][][2]string {
+	var all [][2]string
+	for _, n := range tg6EvidenceCases {
+		all = append(all, [2]string{"evidence", n})
+	}
+	for _, n := range tg6AssetCases {
+		all = append(all, [2]string{"asset", n})
+	}
+	var groups [][][2]string
+	for len(all) > 0 {
+		n := 4
+		if len(all) < n {
+			n = len(all)
+		}
+		groups = append(groups, all[:n])
+		all = all[n:]
+	}
+	return groups
+}
+
 func tg6CasesDef() tearhost.TestDef {
-	evidence := []string{"reply-upload", "recent-unique", "two-recent", "bare-amount", "natural-reply-101", "natural-reply-0", "model-failure", "dup-same-merchant", "dup-variant-merchant", "dup-no-merchant", "dup-other-merchant", "dup-old-receipt", "fresh-guard", "standalone-untouched", "guard-telemetry"}
-	asset := []string{"confirm", "cancel", "rollback", "two-similar", "reuse", "stage-transfer"}
 	runOne := func(op string, name string) error {
 		switch op {
 		case "evidence":
@@ -618,18 +637,18 @@ func tg6CasesDef() tearhost.TestDef {
 		return fmt.Errorf("unknown op %q", op)
 	}
 	return tearhost.TestDef{
-		Info: tearhost.TestInfo{ID: "tg6-db-cases", MaxSteps: 10, Hosts: []string{"app"}},
+		Info: tearhost.TestInfo{ID: "tg6-db-cases", MaxSteps: 6, Hosts: []string{"app"}},
 		Choices: func(*tearhost.World) ([]tearhost.Choice, error) {
 			var ch []tearhost.Choice
-			for _, n := range evidence {
+			for _, n := range tg6EvidenceCases {
 				ch = append(ch, tearhost.Exact(map[string]any{"op": "evidence", "case": n}, 1))
 			}
-			for _, n := range asset {
+			for _, n := range tg6AssetCases {
 				ch = append(ch, tearhost.Exact(map[string]any{"op": "asset", "case": n}, 1))
 			}
-			ch = append(ch, tearhost.Exact(map[string]any{"op": "chunk1"}, 8))
-			ch = append(ch, tearhost.Exact(map[string]any{"op": "chunk2"}, 8))
-			ch = append(ch, tearhost.Exact(map[string]any{"op": "chunk3"}, 8))
+			for i := range tg6CaseBatches() {
+				ch = append(ch, tearhost.Exact(map[string]any{"op": "chunk", "case": fmt.Sprint(i)}, 8))
+			}
 			return ch, nil
 		},
 		Act: func(w *tearhost.World, raw tearhost.Raw) (tearhost.Raw, error) {
@@ -640,30 +659,27 @@ func tg6CasesDef() tearhost.TestDef {
 			if err := json.Unmarshal(raw, &op); err != nil {
 				return nil, err
 			}
-			type batch = struct{ op, name string }
-			var todo []batch
-			switch op.Op {
-			case "chunk1":
-				todo = []batch{{"evidence", "reply-upload"}, {"evidence", "recent-unique"}}
-			case "chunk2":
-				todo = []batch{{"evidence", "two-recent"}, {"evidence", "bare-amount"}}
-			case "chunk3":
-				todo = []batch{{"asset", "confirm"}}
-			case "evidence", "asset":
-				if err := runOne(op.Op, op.Case); err != nil {
-					return nil, err
+			if op.Op == "chunk" {
+				var idx int
+				if _, err := fmt.Sscanf(op.Case, "%d", &idx); err != nil {
+					return nil, fmt.Errorf("bad chunk %q", op.Case)
 				}
-				b, _ := json.Marshal(map[string]any{"op": op.Op, "case": op.Case})
+				groups := tg6CaseBatches()
+				if idx < 0 || idx >= len(groups) {
+					return nil, fmt.Errorf("bad chunk %d", idx)
+				}
+				for _, b := range groups[idx] {
+					if err := runOne(b[0], b[1]); err != nil {
+						return nil, fmt.Errorf("%s/%s: %w", b[0], b[1], err)
+					}
+				}
+				b, _ := json.Marshal(map[string]any{"op": "chunk", "case": op.Case})
 				return b, nil
-			default:
-				return nil, fmt.Errorf("unknown cases op %q", op.Op)
 			}
-			for _, b := range todo {
-				if err := runOne(b.op, b.name); err != nil {
-					return nil, fmt.Errorf("%s/%s: %w", b.op, b.name, err)
-				}
+			if err := runOne(op.Op, op.Case); err != nil {
+				return nil, err
 			}
-			b, _ := json.Marshal(map[string]any{"op": op.Op})
+			b, _ := json.Marshal(map[string]any{"op": op.Op, "case": op.Case})
 			return b, nil
 		},
 	}
@@ -696,7 +712,7 @@ func tg6ImageTypingDef() tearhost.TestDef {
 				return tg6TypingCase(n)
 			}
 			if op.Op == "all" {
-				for _, pair := range [][2]string{{"image", "generic-doc-idempotent"}, {"typing", "types-in-source-chat"}} {
+				for _, pair := range [][2]string{{"image", "generic-doc-idempotent"}, {"image", "album-sequence-cap"}, {"typing", "types-in-source-chat"}, {"typing", "no-typing-non-telegram"}} {
 					if err := runOne(pair[0], pair[1]); err != nil {
 						return nil, fmt.Errorf("%s/%s: %w", pair[0], pair[1], err)
 					}

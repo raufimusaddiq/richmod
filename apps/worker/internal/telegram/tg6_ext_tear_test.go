@@ -291,7 +291,7 @@ func tg6DocCase(name string) error {
 			if _, err := p.tg6Press("review:reprocess", message, p.tgUser); err != nil {
 				return err
 			}
-			if got := p.tg6LastEdit(message); !containsSub(got, "Dokumen sedang dibaca ulang") {
+			if got := p.tg6LastEdit(message); !tg6ContainsSub(got, "Dokumen sedang dibaca ulang") {
 				return fmt.Errorf("the tapped card says %q", got)
 			}
 			if p.tg6N(`SELECT count(*) FROM job WHERE type='PROCESS_DOCUMENT' AND payload_json->>'document_id'=$1`, u.document) != 1 {
@@ -299,7 +299,7 @@ func tg6DocCase(name string) error {
 			}
 			p.gw.extraction = p.tg6ReadableExtraction("food-and-drink")
 			tg6ExtChk(p.docs.ProcessScreenshot(p.ctx, u.document))
-			if got := p.tg6LastEdit(message); !containsSub(got, "1 transaksi ditemukan") || !containsSub(got, "1 tersimpan") {
+			if got := p.tg6LastEdit(message); !tg6ContainsSub(got, "1 transaksi ditemukan") || !tg6ContainsSub(got, "1 tersimpan") {
 				return fmt.Errorf("the finished card says %q", got)
 			}
 			if after := p.tg6N(`SELECT count(*) FROM job WHERE type='SEND_TELEGRAM_MESSAGE' AND (payload_json->>'chat_id')::bigint=$1`, p.chat); after != sendsBefore {
@@ -324,7 +324,7 @@ func tg6DocCase(name string) error {
 			if next == "" {
 				return fmt.Errorf("the card did not move to the review of the reread row")
 			}
-			if got := p.tg6LastEdit(message); !containsSub(got, "Masuk kategori apa?") || !containsSub(got, "Rp7.500") {
+			if got := p.tg6LastEdit(message); !tg6ContainsSub(got, "Masuk kategori apa?") || !tg6ContainsSub(got, "Rp7.500") {
 				return fmt.Errorf("the continued card says %q", got)
 			}
 			if after := p.tg6N(`SELECT count(*) FROM job WHERE type='SEND_TELEGRAM_MESSAGE' AND (payload_json->>'chat_id')::bigint=$1`, p.chat); after != sendsBefore {
@@ -333,7 +333,7 @@ func tg6DocCase(name string) error {
 			if _, err := p.tg6Press("review:ignore", message, p.tgUser); err != nil {
 				return err
 			}
-			if got := p.tg6LastEdit(message); !containsSub(got, "Diabaikan") {
+			if got := p.tg6LastEdit(message); !tg6ContainsSub(got, "Diabaikan") {
 				return fmt.Errorf("the continued card does not answer its new step: %q", got)
 			}
 			return nil
@@ -347,7 +347,7 @@ func tg6DocCase(name string) error {
 			tg6ExtChk(err)
 			tg6ExtChk(p.docs.TerminalDownstreamFailureTx(p.ctx, tx, u.document))
 			tg6ExtChk(tx.Commit(p.ctx))
-			if got := p.tg6LastEdit(message); !containsSub(got, "Dokumen ini belum bisa dibaca") {
+			if got := p.tg6LastEdit(message); !tg6ContainsSub(got, "Dokumen ini belum bisa dibaca") {
 				return fmt.Errorf("the card says %q", got)
 			}
 			return nil
@@ -385,7 +385,7 @@ func tg6DocCase(name string) error {
 			return nil
 		case "reread-nonfinancial":
 			_, message := p.tg6RereadAfterTap("NON_FINANCIAL_OR_UNSUPPORTED", "")
-			if got := p.tg6LastEdit(message); !containsSub(got, "Ini bukan dokumen keuangan, jadi tidak ada yang dicatat.") {
+			if got := p.tg6LastEdit(message); !tg6ContainsSub(got, "Ini bukan dokumen keuangan, jadi tidak ada yang dicatat.") {
 				return fmt.Errorf("the card says %q", got)
 			}
 			return nil
@@ -393,7 +393,7 @@ func tg6DocCase(name string) error {
 			p.tg6Exec(`INSERT INTO wealth_account(household_id,name,side,wealth_type,usage_role) VALUES($1,'Emas Contoh','ASSET','GOLD','OTHER')`, p.household)
 			_, message := p.tg6RereadAfterTap("WEALTH_OBSERVATION", `{"institution":"Bank Contoh","account_hint":"Emas Contoh","observed_value_idr":"15000000","quantity":null,"unit":null,"unit_price_idr":null,"observed_date":null,"confidence":0.98}`)
 			got := p.tg6LastEdit(message)
-			if !containsSub(got, "✅ Saldo tersimpan: Emas Contoh · Rp15.000.000") || !containsSub(got, "bukan transaksi") {
+			if !tg6ContainsSub(got, "✅ Saldo tersimpan: Emas Contoh · Rp15.000.000") || !tg6ContainsSub(got, "bukan transaksi") {
 				return fmt.Errorf("the card says %q", got)
 			}
 			return nil
@@ -403,7 +403,7 @@ func tg6DocCase(name string) error {
 				return err
 			}
 			tg6ExtChk(p.docs.HandleTerminalFailure(p.ctx, u.document, fmt.Errorf("gateway unavailable")))
-			if got := p.tg6LastEdit(message); !containsSub(got, "Dokumen ini belum bisa dibaca") {
+			if got := p.tg6LastEdit(message); !tg6ContainsSub(got, "Dokumen ini belum bisa dibaca") {
 				return fmt.Errorf("the card says %q", got)
 			}
 			return nil
@@ -415,7 +415,7 @@ func tg6DocCase(name string) error {
 			p.tg6Exec(`UPDATE document SET document_type='BILL_OR_INVOICE' WHERE id=$1::uuid`, u.document)
 			p.gw.extraction = json.RawMessage(`{"account_hint":"","payment_status":"UNPAID","confidence":0.9,"transactions":[]}`)
 			tg6ExtChk(p.docs.ProcessScreenshot(p.ctx, u.document))
-			if got := p.tg6LastEdit(message); !containsSub(got, "Dokumen ini belum bisa dibaca") {
+			if got := p.tg6LastEdit(message); !tg6ContainsSub(got, "Dokumen ini belum bisa dibaca") {
 				return fmt.Errorf("the card says %q", got)
 			}
 			return nil
@@ -453,8 +453,8 @@ func tg6DocCase(name string) error {
 	})
 }
 
-func containsSub(s, sub string) bool { return containsAny(s, sub) }
-func containsAny(s, sub string) bool {
+func tg6ContainsSub(s, sub string) bool { return tg6ContainsAny(s, sub) }
+func tg6ContainsAny(s, sub string) bool {
 	for i := 0; i+len(sub) <= len(s); i++ {
 		if s[i:i+len(sub)] == sub {
 			return true
@@ -545,17 +545,17 @@ func tg6DisputeCase(name string) error {
 			defer s.p.pool.Close()
 			text := s.tg6CardText(s.p.chat)
 			for _, want := range []string{"Screenshot ini transaksi yang berbeda?", "Alasan: ", "Pilih Ya hanya kalau ini memang transaksi lain."} {
-				if !containsSub(text, want) {
+				if !tg6ContainsSub(text, want) {
 					return fmt.Errorf("card lacks %q: %s", want, text)
 				}
 			}
 			markup := s.tg6CardMarkup()
 			for _, want := range []string{"Ya, transaksi berbeda", "review:dispute:confirm", "Batalkan koreksi", "review:dispute:reject"} {
-				if !containsSub(markup, want) {
+				if !tg6ContainsSub(markup, want) {
 					return fmt.Errorf("markup lacks %q: %s", want, markup)
 				}
 			}
-			if containsSub(markup, "Abaikan") || containsSub(text, "Balas pesan ini") {
+			if tg6ContainsSub(markup, "Abaikan") || tg6ContainsSub(text, "Balas pesan ini") {
 				return fmt.Errorf("the dispute card offers ignoring or a reply instruction: %s %s", text, markup)
 			}
 			return nil
@@ -565,7 +565,7 @@ func tg6DisputeCase(name string) error {
 			if _, err := s.tg6PressIn(s.p.chat, "review:dispute:confirm", s.message); err != nil {
 				return err
 			}
-			if got := s.tg6Edit(s.p.chat, s.message); !containsSub(got, "✅ Tersimpan sebagai transaksi berbeda.") {
+			if got := s.tg6Edit(s.p.chat, s.message); !tg6ContainsSub(got, "✅ Tersimpan sebagai transaksi berbeda.") {
 				return fmt.Errorf("the card says %q", got)
 			}
 			if s.p.tg6Confirmed() != 2 || s.p.tg6Staged() != 0 || s.tg6Item() != "RESOLVED" {
@@ -579,7 +579,7 @@ func tg6DisputeCase(name string) error {
 			if _, err := s.tg6PressIn(s.p.chat, "review:dispute:reject", s.message); err != nil {
 				return err
 			}
-			if got := s.tg6Edit(s.p.chat, s.message); !containsSub(got, "✅ Koreksi dibatalkan.") {
+			if got := s.tg6Edit(s.p.chat, s.message); !tg6ContainsSub(got, "✅ Koreksi dibatalkan.") {
 				return fmt.Errorf("the card says %q", got)
 			}
 			if s.p.tg6Confirmed() != 1 || s.p.tg6Staged() != 0 || s.p.tg6Snapshot(s.original) != before {
@@ -592,7 +592,7 @@ func tg6DisputeCase(name string) error {
 			if _, err := s.p.tg6Text("Batalkan koreksi", s.message, s.p.tgUser); err != nil {
 				return err
 			}
-			if !containsSub(s.tg6Latest(), "Koreksi dibatalkan.") || s.p.tg6Staged() != 0 {
+			if !tg6ContainsSub(s.tg6Latest(), "Koreksi dibatalkan.") || s.p.tg6Staged() != 0 {
 				return fmt.Errorf("typed label did not cancel: %q", s.tg6Latest())
 			}
 			return nil
@@ -612,7 +612,7 @@ func tg6DisputeCase(name string) error {
 			if _, err := s.p.tg6Text("ya", 0, s.p.tgUser); err != nil {
 				return err
 			}
-			if got := s.tg6Latest(); !containsSub(got, "Maaf, aku belum menangkap itu. Screenshot ini transaksi yang berbeda?") {
+			if got := s.tg6Latest(); !tg6ContainsSub(got, "Maaf, aku belum menangkap itu. Screenshot ini transaksi yang berbeda?") {
 				return fmt.Errorf("the card says %q", got)
 			}
 			if s.p.tg6Confirmed() != 1 || s.p.tg6Staged() != 1 {
@@ -660,7 +660,7 @@ func tg6DisputeCase(name string) error {
 					return fmt.Errorf("%s: %v", data, err)
 				}
 			}
-			if got := s.tg6Edit(s.p.chat, s.message); !containsSub(got, "Screenshot ini transaksi yang berbeda?") || !containsSub(got, "tidak") {
+			if got := s.tg6Edit(s.p.chat, s.message); !tg6ContainsSub(got, "Screenshot ini transaksi yang berbeda?") || !tg6ContainsSub(got, "tidak") {
 				return fmt.Errorf("the card says %q", got)
 			}
 			if s.p.tg6Confirmed() != 1 || s.p.tg6Staged() != 1 || s.tg6Item() == "RESOLVED" {
@@ -717,9 +717,31 @@ func init() {
 	telegram.RegisterTear(tg6ExtDef())
 }
 
+var tg6DocCases = []string{"finishes-same-card", "continues-next-review", "cannot-read-again", "falls-back-notice", "later-notice-not-swallowed", "reread-nonfinancial", "reread-wealth", "reread-classify-fails", "reread-unpaid-invoice", "takes-live-slot"}
+
+var tg6DisputeCases = []string{"plain-card", "confirm-tap", "cancel-tap", "cancel-label-typed", "confirm-label-typed", "plain-yes-reshows", "question-to-assistant", "two-cards-plain-chat", "foreign-button-refused", "other-member-copy", "two-members-race"}
+
+func tg6ExtBatches() [][][2]string {
+	var all [][2]string
+	for _, n := range tg6DocCases {
+		all = append(all, [2]string{"doc", n})
+	}
+	for _, n := range tg6DisputeCases {
+		all = append(all, [2]string{"dispute", n})
+	}
+	var groups [][][2]string
+	for len(all) > 0 {
+		n := 4
+		if len(all) < n {
+			n = len(all)
+		}
+		groups = append(groups, all[:n])
+		all = all[n:]
+	}
+	return groups
+}
+
 func tg6ExtDef() tearhost.TestDef {
-	docCases := []string{"finishes-same-card", "continues-next-review", "cannot-read-again", "falls-back-notice", "later-notice-not-swallowed", "reread-nonfinancial", "reread-wealth", "reread-classify-fails", "reread-unpaid-invoice", "takes-live-slot"}
-	disputeCases := []string{"plain-card", "confirm-tap", "cancel-tap", "cancel-label-typed", "confirm-label-typed", "plain-yes-reshows", "question-to-assistant", "two-cards-plain-chat", "foreign-button-refused", "other-member-copy", "two-members-race"}
 	runOne := func(op, name string) error {
 		switch op {
 		case "doc":
@@ -733,15 +755,15 @@ func tg6ExtDef() tearhost.TestDef {
 		Info: tearhost.TestInfo{ID: "tg6-ext", MaxSteps: 4, Hosts: []string{"app"}},
 		Choices: func(*tearhost.World) ([]tearhost.Choice, error) {
 			var ch []tearhost.Choice
-			for _, n := range docCases {
+			for _, n := range tg6DocCases {
 				ch = append(ch, tearhost.Exact(map[string]any{"op": "doc", "case": n}, 1))
 			}
-			for _, n := range disputeCases {
+			for _, n := range tg6DisputeCases {
 				ch = append(ch, tearhost.Exact(map[string]any{"op": "dispute", "case": n}, 1))
 			}
-			ch = append(ch, tearhost.Exact(map[string]any{"op": "chunk1"}, 8))
-			ch = append(ch, tearhost.Exact(map[string]any{"op": "chunk2"}, 8))
-			ch = append(ch, tearhost.Exact(map[string]any{"op": "chunk3"}, 8))
+			for i := range tg6ExtBatches() {
+				ch = append(ch, tearhost.Exact(map[string]any{"op": "chunk", "case": fmt.Sprint(i)}, 8))
+			}
 			return ch, nil
 		},
 		Act: func(w *tearhost.World, raw tearhost.Raw) (tearhost.Raw, error) {
@@ -752,30 +774,27 @@ func tg6ExtDef() tearhost.TestDef {
 			if err := json.Unmarshal(raw, &op); err != nil {
 				return nil, err
 			}
-			type batch = struct{ op, name string }
-			var todo []batch
-			switch op.Op {
-			case "chunk1":
-				todo = []batch{{"doc", "finishes-same-card"}, {"dispute", "plain-card"}}
-			case "chunk2":
-				todo = []batch{{"doc", "continues-next-review"}, {"dispute", "confirm-tap"}}
-			case "chunk3":
-				todo = []batch{{"doc", "cannot-read-again"}}
-			case "doc", "dispute":
-				if err := runOne(op.Op, op.Case); err != nil {
-					return nil, err
+			if op.Op == "chunk" {
+				var idx int
+				if _, err := fmt.Sscanf(op.Case, "%d", &idx); err != nil {
+					return nil, fmt.Errorf("bad chunk %q", op.Case)
 				}
-				b, _ := json.Marshal(map[string]any{"op": op.Op, "case": op.Case})
+				groups := tg6ExtBatches()
+				if idx < 0 || idx >= len(groups) {
+					return nil, fmt.Errorf("bad chunk %d", idx)
+				}
+				for _, b := range groups[idx] {
+					if err := runOne(b[0], b[1]); err != nil {
+						return nil, fmt.Errorf("%s/%s: %w", b[0], b[1], err)
+					}
+				}
+				b, _ := json.Marshal(map[string]any{"op": "chunk", "case": op.Case})
 				return b, nil
-			default:
-				return nil, fmt.Errorf("unknown ext op %q", op.Op)
 			}
-			for _, b := range todo {
-				if err := runOne(b.op, b.name); err != nil {
-					return nil, fmt.Errorf("%s/%s: %w", b.op, b.name, err)
-				}
+			if err := runOne(op.Op, op.Case); err != nil {
+				return nil, err
 			}
-			b, _ := json.Marshal(map[string]any{"op": op.Op})
+			b, _ := json.Marshal(map[string]any{"op": op.Op, "case": op.Case})
 			return b, nil
 		},
 	}
