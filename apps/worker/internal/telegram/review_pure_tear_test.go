@@ -10,9 +10,10 @@ import (
 	"go/token"
 	"net/http"
 	"os"
+	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
-	"testing"
 	"time"
 
 	"github.com/raufimusaddiq/richmod/apps/reviewdomain"
@@ -20,17 +21,20 @@ import (
 )
 
 type tg1PureOp struct {
-	Op       string `json:"op"`
-	Text     string `json:"text"`
-	Amount   string `json:"amount"`
-	Merchant string `json:"merchant"`
-	Status   string `json:"status"`
-	Outcome  string `json:"outcome"`
-	Code     int    `json:"code"`
-	Desc     string `json:"desc"`
-	Msg      string `json:"msg"`
-	From     string `json:"from"`
-	To       string `json:"to"`
+	Want     *string `json:"want"`
+	WantFin  *bool   `json:"want_fin"`
+	WantRej  *bool   `json:"want_rej"`
+	Op       string  `json:"op"`
+	Text     string  `json:"text"`
+	Amount   string  `json:"amount"`
+	Merchant string  `json:"merchant"`
+	Status   string  `json:"status"`
+	Outcome  string  `json:"outcome"`
+	Code     int     `json:"code"`
+	Desc     string  `json:"desc"`
+	Msg      string  `json:"msg"`
+	From     string  `json:"from"`
+	To       string  `json:"to"`
 }
 
 func tg1PureAct(w *tearhost.World, raw tearhost.Raw) (tearhost.Raw, error) {
@@ -43,31 +47,56 @@ func tg1PureAct(w *tearhost.World, raw tearhost.Raw) (tearhost.Raw, error) {
 	var out any
 	switch op.Op {
 	case "income":
-		out = map[string]any{"result": tg1IncomeOracle(op.Text), "got": incomeReviewChoice(op.Text)}
+		got := incomeReviewChoice(op.Text)
+		want := tg1IncomeOracle(op.Text)
+		if op.Want != nil {
+			want = *op.Want
+		}
+		if got != want {
+			return nil, fmt.Errorf("incomeReviewChoice(%q)=%q, want %q", op.Text, got, want)
+		}
+		out = map[string]any{"result": want, "got": got, "want": want}
 	case "format":
-		out = map[string]any{"got": FormatIDR(op.Amount), "want": tg1FormatOracle(op.Amount)}
+		got := FormatIDR(op.Amount)
+		want := tg1FormatOracle(op.Amount)
+		if op.Want != nil {
+			want = *op.Want
+		}
+		if got != want {
+			return nil, fmt.Errorf("FormatIDR(%q)=%q, want %q", op.Amount, got, want)
+		}
+		out = map[string]any{"got": got, "want": want}
 	case "question":
-		out = map[string]any{"got": ReviewQuestion(op.Amount, op.Merchant), "amount": op.Amount, "merchant": op.Merchant}
+		got := ReviewQuestion(op.Amount, op.Merchant)
+		if !strings.Contains(got, "Rp55.199") || !strings.Contains(got, "Merchant: PAMELLA DUA") {
+			return nil, fmt.Errorf("ReviewQuestion(%q,%q)=%q, want Rp55.199 and Merchant: PAMELLA DUA", op.Amount, op.Merchant, got)
+		}
+		out = map[string]any{"got": got, "amount": op.Amount, "merchant": op.Merchant}
 	case "range":
 		from, _ := time.Parse(time.RFC3339, op.From)
 		to, _ := time.Parse(time.RFC3339, op.To)
 		r := assistantRange{From: from, To: to}
-		out = map[string]any{"got": r.label(), "want": tg1RangeOracle(from, to)}
+		if got := r.label(); got != "01 Agu 2026–31 Agu 2026" {
+			return nil, fmt.Errorf("range label=%q, want %q", got, "01 Agu 2026–31 Agu 2026")
+		}
+		out = map[string]any{"got": r.label(), "want": "01 Agu 2026–31 Agu 2026"}
 	case "replybind":
 		var update telegramUpdate
 		j := `{"message":{"message_id":22,"text":"belanja rumah tangga","reply_to_message":{"message_id":17},"from":{"id":719809965},"chat":{"id":719809965}}}`
 		if err := json.Unmarshal([]byte(j), &update); err != nil {
 			return nil, err
 		}
-		var id int64 = -1
-		if update.Message.ReplyToMessage != nil {
-			id = update.Message.ReplyToMessage.MessageID
+		if update.Message.ReplyToMessage == nil || update.Message.ReplyToMessage.MessageID != 17 {
+			return nil, fmt.Errorf("reply binding = %#v, want message 17", update.Message.ReplyToMessage)
 		}
-		out = map[string]any{"reply_to": id, "want": int64(17)}
+		out = map[string]any{"reply_to": update.Message.ReplyToMessage.MessageID, "want": int64(17)}
 	case "decode-send":
 		payload, err := DecodeSendPayload(json.RawMessage(`{"chat_id":719809965,"reply_to_message_id":22,"text":"review","review_request_id":"review-1"}`))
 		if err != nil {
 			return nil, err
+		}
+		if payload.ReviewRequestID != "review-1" {
+			return nil, fmt.Errorf("review request ID = %q, want %q", payload.ReviewRequestID, "review-1")
 		}
 		out = map[string]any{"review_request_id": payload.ReviewRequestID}
 	case "decode-inline":
@@ -75,11 +104,10 @@ func tg1PureAct(w *tearhost.World, raw tearhost.Raw) (tearhost.Raw, error) {
 		if err != nil {
 			return nil, err
 		}
-		var cb string
-		if payload.ReplyMarkup != nil && len(payload.ReplyMarkup.InlineKeyboard) > 0 && len(payload.ReplyMarkup.InlineKeyboard[0]) > 0 {
-			cb = payload.ReplyMarkup.InlineKeyboard[0][0].CallbackData
+		if payload.ReplyMarkup == nil || len(payload.ReplyMarkup.InlineKeyboard) == 0 || len(payload.ReplyMarkup.InlineKeyboard[0]) == 0 || payload.ReplyMarkup.InlineKeyboard[0][0].CallbackData != "review:household" {
+			return nil, fmt.Errorf("markup=%#v, want callback review:household", payload.ReplyMarkup)
 		}
-		out = map[string]any{"callback_data": cb}
+		out = map[string]any{"callback_data": payload.ReplyMarkup.InlineKeyboard[0][0].CallbackData}
 	case "editclass":
 		var e error
 		if op.Msg == "__transport__" {
@@ -88,8 +116,15 @@ func tg1PureAct(w *tearhost.World, raw tearhost.Raw) (tearhost.Raw, error) {
 			e = &APIError{StatusCode: op.Code, Description: op.Desc}
 		}
 		fin, rej := editFinished(e), editRejected(e)
-		if fin != tg1EditFinishedOracle(op.Code, op.Desc) || rej != tg1EditRejectedOracle(op.Code, op.Desc) {
-			return nil, fmt.Errorf("editclass finished=%v want=%v rejected=%v want=%v", fin, tg1EditFinishedOracle(op.Code, op.Desc), rej, tg1EditRejectedOracle(op.Code, op.Desc))
+		wantFin, wantRej := tg1EditFinishedOracle(op.Code, op.Desc), tg1EditRejectedOracle(op.Code, op.Desc)
+		if op.WantFin != nil {
+			wantFin = *op.WantFin
+		}
+		if op.WantRej != nil {
+			wantRej = *op.WantRej
+		}
+		if fin != wantFin || rej != wantRej {
+			return nil, fmt.Errorf("editclass finished=%v want=%v rejected=%v want=%v", fin, wantFin, rej, wantRej)
 		}
 		out = map[string]any{"finished": fin, "rejected": rej, "want_finished": tg1EditFinishedOracle(op.Code, op.Desc), "want_rejected": tg1EditRejectedOracle(op.Code, op.Desc)}
 	case "editmarkup":
@@ -99,11 +134,18 @@ func tg1PureAct(w *tearhost.World, raw tearhost.Raw) (tearhost.Raw, error) {
 			return nil, err
 		}
 		calls := fake.recorded()
-		var m map[string]any
-		if len(calls) == 1 {
-			m = calls[0].Body
+		if len(calls) != 1 || calls[0].Method != "editMessageReplyMarkup" {
+			return nil, fmt.Errorf("calls = %+v, want one editMessageReplyMarkup", calls)
 		}
-		out = map[string]any{"calls": calls, "body": m}
+		body := calls[0].Body
+		if body["chat_id"] != float64(7) || body["message_id"] != float64(31) || body["text"] != nil {
+			return nil, fmt.Errorf("body = %+v, want chat 7 message 31 and no text", body)
+		}
+		markup, _ := body["reply_markup"].(map[string]any)
+		if keyboard, ok := markup["inline_keyboard"].([]any); !ok || len(keyboard) != 0 {
+			return nil, fmt.Errorf("reply_markup = %+v, want an empty inline keyboard", body["reply_markup"])
+		}
+		out = map[string]any{"calls": calls, "body": body}
 	case "botedit":
 		bot, _, closeFn := tg1NewBot(func(string) (int, string) {
 			return http.StatusBadRequest, `{"ok":false,"error_code":400,"description":"Bad Request: message is not modified"}`
@@ -112,7 +154,19 @@ func tg1PureAct(w *tearhost.World, raw tearhost.Raw) (tearhost.Raw, error) {
 		bot.token = "secret-token"
 		err := bot.Edit(context.Background(), EditPayload{ChatID: 7, MessageID: 31, Text: "x"})
 		var apiErr *APIError
+		if err == nil {
+			return nil, fmt.Errorf("botedit: expected error, got nil")
+		}
 		ok := errors.As(err, &apiErr)
+		if !ok || apiErr.StatusCode != 400 || apiErr.Method != "editMessageText" {
+			return nil, fmt.Errorf("botedit err = %#v, want APIError 400 editMessageText", err)
+		}
+		if !editFinished(err) {
+			return nil, fmt.Errorf("botedit: not-modified edit must be finished: %v", err)
+		}
+		if strings.Contains(err.Error(), "secret-token") {
+			return nil, fmt.Errorf("botedit: error leaks the bot token: %v", err)
+		}
 		out = map[string]any{"is_api": ok, "code": func() int {
 			if apiErr != nil {
 				return apiErr.StatusCode
@@ -128,15 +182,29 @@ func tg1PureAct(w *tearhost.World, raw tearhost.Raw) (tearhost.Raw, error) {
 		good := `{"review_request_id":"r","recipient_id":"p","chat_id":7,"message_id":31,"status":"RESOLVED"}`
 		payload, err := DecodeRetireCardPayload([]byte(good))
 		bads := []string{`{"review_request_id":"r","recipient_id":"p","chat_id":7,"status":"RESOLVED"}`, `{"review_request_id":"r","chat_id":7,"message_id":31}`, `{"review_request_id":"r","recipient_id":"p","chat_id":7,"message_id":31,"text":"x"}`}
+		if err != nil || payload.MessageID != 31 || payload.Status != "RESOLVED" {
+			return nil, fmt.Errorf("retire payload=%+v err=%v, want message 31 RESOLVED", payload, err)
+		}
 		rejected := 0
 		for _, b := range bads {
 			if _, e := DecodeRetireCardPayload([]byte(b)); e != nil {
 				rejected++
 			}
 		}
+		if rejected != len(bads) {
+			return nil, fmt.Errorf("retire: rejected %d of %d bad payloads", rejected, len(bads))
+		}
 		out = map[string]any{"message_id": payload.MessageID, "status": payload.Status, "err_nil": err == nil, "rejected": rejected}
 	case "closure":
-		out = map[string]any{"note": reviewClosureNote(op.Status, op.Outcome), "want_note": tg1ClosureOracle(op.Status, op.Outcome)}
+		got := reviewClosureNote(op.Status, op.Outcome)
+		want := tg1ClosureOracle(op.Status, op.Outcome)
+		if op.Want != nil {
+			want = *op.Want
+		}
+		if got != want {
+			return nil, fmt.Errorf("reviewClosureNote(%q)=%q, want %q", op.Status, got, want)
+		}
+		out = map[string]any{"note": got, "want_note": want}
 	case "boundary":
 		found := false
 		for _, tool := range NativeFinanceTools(nil, false, false) {
@@ -144,11 +212,20 @@ func tg1PureAct(w *tearhost.World, raw tearhost.Raw) (tearhost.Raw, error) {
 				found = true
 			}
 		}
+		if found {
+			return nil, fmt.Errorf("boundary: assistant can still answer a review card (resolve_review present)")
+		}
 		out = map[string]any{"has_resolve_review": found}
 	case "grammar":
 		v, err := tg1GrammarCheck()
 		if err != nil {
 			return nil, err
+		}
+		if found, _ := v["found"].(int); found < 30 {
+			return nil, fmt.Errorf("grammar: scanned only %d callback literals, want >= 30", found)
+		}
+		if bad, _ := v["bad"].([]string); len(bad) > 0 {
+			return nil, fmt.Errorf("grammar: callbacks not admitted by ingress: %v", bad)
 		}
 		out = v
 	default:
@@ -215,13 +292,11 @@ func tg1GrammarCheck() (map[string]any, error) {
 }
 
 func tg1PackageDir() (string, error) {
-	for _, cand := range []string{"/home/ubuntu/richmod-tear-wt/tg1/apps/worker/internal/telegram", "apps/worker/internal/telegram", "../telegram", "."} {
-		if st, err := os.Stat(cand + "/bot.go"); err == nil && !st.IsDir() {
-			return cand, nil
-		}
+	_, file, _, ok := runtime.Caller(0)
+	if !ok {
+		return "", fmt.Errorf("runtime.Caller failed")
 	}
-	wd, _ := os.Getwd()
-	return "", fmt.Errorf("package dir not found from %s", wd)
+	return filepath.Dir(file), nil
 }
 
 func tg1IncomeOracle(text string) string {
@@ -250,16 +325,6 @@ func tg1FormatOracle(value string) string {
 		return "-" + s
 	}
 	return s
-}
-
-func tg1RangeOracle(from, to time.Time) string {
-	loc := jakartaLocation()
-	f := formatIDDate(from)
-	t := formatIDDate(to.In(loc).AddDate(0, 0, -1))
-	if f == t {
-		return f
-	}
-	return f + "–" + t
 }
 
 func tg1EditFinishedOracle(code int, desc string) bool {
@@ -345,11 +410,6 @@ func tg1PureDef() tearhost.TestDef {
 					}
 				}
 			}
-			if v, ok := got["result"]; ok {
-				if v == nil {
-					_ = v
-				}
-			}
 			return nil
 		},
 	}
@@ -357,42 +417,42 @@ func tg1PureDef() tearhost.TestDef {
 
 func tg1PureCases() []map[string]any {
 	return []map[string]any{
-		{"op": "income", "text": "penghasilan"},
-		{"op": "income", "text": " Penghasilan! "},
-		{"op": "income", "text": "pemasukan"},
-		{"op": "income", "text": "transfer sendiri"},
-		{"op": "income", "text": "Transfer."},
-		{"op": "income", "text": "ini tidak termasuk penghasilan"},
-		{"op": "income", "text": "ini bukan transfer, ini gaji"},
-		{"op": "income", "text": "penghasilan atau transfer sendiri?"},
-		{"op": "income", "text": "bukan penghasilan"},
-		{"op": "income", "text": "mungkin transfer sendiri deh"},
-		{"op": "income", "text": ""},
-		{"op": "format", "amount": "-125000"},
-		{"op": "format", "amount": "55199"},
-		{"op": "format", "amount": "1000"},
-		{"op": "format", "amount": "100"},
+		{"op": "income", "text": "penghasilan", "want": "CONFIRM"},
+		{"op": "income", "text": " Penghasilan! ", "want": "CONFIRM"},
+		{"op": "income", "text": "pemasukan", "want": "CONFIRM"},
+		{"op": "income", "text": "transfer sendiri", "want": "REJECT"},
+		{"op": "income", "text": "Transfer.", "want": "REJECT"},
+		{"op": "income", "text": "ini tidak termasuk penghasilan", "want": ""},
+		{"op": "income", "text": "ini bukan transfer, ini gaji", "want": ""},
+		{"op": "income", "text": "penghasilan atau transfer sendiri?", "want": ""},
+		{"op": "income", "text": "bukan penghasilan", "want": ""},
+		{"op": "income", "text": "mungkin transfer sendiri deh", "want": ""},
+		{"op": "income", "text": "", "want": ""},
+		{"op": "format", "amount": "-125000", "want": "-125.000"},
+		{"op": "format", "amount": "55199", "want": "55.199"},
+		{"op": "format", "amount": "1000", "want": "1.000"},
+		{"op": "format", "amount": "100", "want": "100"},
 		{"op": "question", "amount": "55199", "merchant": "PAMELLA DUA"},
 		{"op": "range", "from": "2026-08-01T00:00:00+07:00", "to": "2026-09-01T00:00:00+07:00"},
 		{"op": "replybind"},
 		{"op": "decode-send"},
 		{"op": "decode-inline"},
-		{"op": "editclass", "code": 400, "desc": "Bad Request: message is not modified: specified new message content and reply markup are exactly the same"},
-		{"op": "editclass", "code": 400, "desc": "Bad Request: message to edit not found"},
-		{"op": "editclass", "code": 400, "desc": "Bad Request: message can't be edited"},
-		{"op": "editclass", "code": 403, "desc": "Forbidden: bot was blocked by the user"},
-		{"op": "editclass", "code": 400, "desc": "Bad Request: can't parse entities"},
-		{"op": "editclass", "code": 429, "desc": "Too Many Requests: retry after 3"},
-		{"op": "editclass", "code": 502, "desc": ""},
-		{"op": "editclass", "msg": "__transport__", "code": 0, "desc": ""},
+		{"op": "editclass", "code": 400, "desc": "Bad Request: message is not modified: specified new message content and reply markup are exactly the same", "want_fin": true, "want_rej": true},
+		{"op": "editclass", "code": 400, "desc": "Bad Request: message to edit not found", "want_fin": true, "want_rej": true},
+		{"op": "editclass", "code": 400, "desc": "Bad Request: message can't be edited", "want_fin": true, "want_rej": true},
+		{"op": "editclass", "code": 403, "desc": "Forbidden: bot was blocked by the user", "want_fin": true, "want_rej": true},
+		{"op": "editclass", "code": 400, "desc": "Bad Request: can't parse entities", "want_fin": false, "want_rej": true},
+		{"op": "editclass", "code": 429, "desc": "Too Many Requests: retry after 3", "want_fin": false, "want_rej": false},
+		{"op": "editclass", "code": 502, "desc": "", "want_fin": false, "want_rej": false},
+		{"op": "editclass", "msg": "__transport__", "code": 0, "desc": "", "want_fin": false, "want_rej": false},
 		{"op": "editmarkup"},
 		{"op": "botedit"},
 		{"op": "retire"},
-		{"op": "closure", "status": "RESOLVED"},
-		{"op": "closure", "status": "CANCELLED"},
-		{"op": "closure", "status": "EXPIRED"},
-		{"op": "closure", "status": "OPEN"},
-		{"op": "closure", "status": "PENDING_SEND"},
+		{"op": "closure", "status": "RESOLVED", "want": "✅ Kartu ini sudah selesai."},
+		{"op": "closure", "status": "CANCELLED", "want": "Kartu ini sudah ditutup."},
+		{"op": "closure", "status": "EXPIRED", "want": "⏳ Kartu ini sudah kedaluwarsa. Kamu masih bisa menyelesaikannya di Kotak Tinjauan di aplikasi."},
+		{"op": "closure", "status": "OPEN", "want": ""},
+		{"op": "closure", "status": "PENDING_SEND", "want": ""},
 		{"op": "closure", "status": ""},
 		{"op": "boundary"},
 		{"op": "grammar"},
@@ -400,5 +460,3 @@ func tg1PureCases() []map[string]any {
 }
 
 func init() { RegisterTear(tg1PureDef()) }
-
-var _ = testing.T{}

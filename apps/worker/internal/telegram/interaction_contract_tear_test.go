@@ -15,7 +15,10 @@ type tg1Op struct {
 }
 
 type tg1State struct {
-	Done []string `json:"done"`
+	Done   []string `json:"done"`
+	Next   int      `json:"next"`
+	Seen   []bool   `json:"seen"`
+	HasSaw bool     `json:"has_saw"`
 }
 
 func tg1Cases() []tg1Row {
@@ -55,12 +58,23 @@ func tg1ContractDef(id string, rows func() []tg1Row) tearhost.TestDef {
 			for i, r := range rs {
 				choices = append(choices, tearhost.Exact(map[string]any{"op": "case", "case": fmt.Sprintf("%s/%d/%s", id, i, r.name)}, 1))
 			}
-			for start := 0; start < len(rs); start += 1 {
-				end := start + 1
-				if end > len(rs) {
-					end = len(rs)
+			st, _ := w.State.(*tg1State)
+			if st != nil {
+				unseen := 0
+				if st.HasSaw {
+					for _, seen := range st.Seen {
+						if !seen {
+							unseen++
+						}
+					}
+				} else {
+					unseen = len(rs)
 				}
-				choices = append(choices, tearhost.Exact(map[string]any{"op": "chunk", "from": start, "to": end}, 8))
+				if unseen > 0 {
+					choices = append(choices, tearhost.Exact(map[string]any{"op": "next"}, 8))
+				}
+			} else {
+				choices = append(choices, tearhost.Exact(map[string]any{"op": "next"}, 8))
 			}
 			return choices, nil
 		},
@@ -78,25 +92,54 @@ func tg1ContractDef(id string, rows func() []tg1Row) tearhost.TestDef {
 				st.Done = append(st.Done, r.name)
 				return nil
 			}
-			if op.Op == "chunk" {
-				if op.From < 0 || op.To > len(rs) || op.From >= op.To {
-					return nil, fmt.Errorf("bad chunk %d:%d of %d", op.From, op.To, len(rs))
-				}
-				for _, r := range rs[op.From:op.To] {
-					if err := runOne(r); err != nil {
-						return nil, err
+			if !st.HasSaw {
+				st.Seen = make([]bool, len(rs))
+				st.HasSaw = true
+			}
+			if op.Op == "next" {
+				idx := -1
+				for i := st.Next; i < len(rs); i++ {
+					if !st.Seen[i] {
+						idx = i
+						break
 					}
 				}
-				b, _ := json.Marshal(map[string]any{"op": "chunk", "from": op.From, "to": op.To})
+				if idx < 0 {
+					for i := 0; i < len(rs); i++ {
+						if !st.Seen[i] {
+							idx = i
+							break
+						}
+					}
+				}
+				if idx < 0 {
+					return nil, fmt.Errorf("next: all %d rows already seen", len(rs))
+				}
+				st.Next = idx + 1
+				r := rs[idx]
+				if err := runOne(r); err != nil {
+					return nil, err
+				}
+				st.Seen[idx] = true
+				b, _ := json.Marshal(map[string]any{"op": "next", "idx": idx, "case": r.name, "next": st.Next})
 				return b, nil
 			}
-			for _, r := range rs {
-				if op.Case == fmt.Sprintf("%s/%d/%s", id, indexOf(rs, r), r.name) {
+			matched := false
+			for i, r := range rs {
+				if op.Case == fmt.Sprintf("%s/%d/%s", id, i, r.name) {
 					if err := runOne(r); err != nil {
 						return nil, err
 					}
+					st.Seen[i] = true
+					if i+1 > st.Next {
+						st.Next = i + 1
+					}
+					matched = true
 					break
 				}
+			}
+			if !matched {
+				return nil, fmt.Errorf("no contract row matches case %q", op.Case)
 			}
 			b, _ := json.Marshal(map[string]any{"op": op.Op, "case": op.Case})
 			return b, nil
@@ -104,7 +147,7 @@ func tg1ContractDef(id string, rows func() []tg1Row) tearhost.TestDef {
 	}
 }
 
-func indexOf(rs []tg1Row, target tg1Row) int {
+func tg1IndexOf(rs []tg1Row, target tg1Row) int {
 	for i, r := range rs {
 		if r.name == target.name && r.kind == target.kind {
 			return i

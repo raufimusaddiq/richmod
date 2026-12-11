@@ -5,8 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"reflect"
 	"strings"
-	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -106,13 +106,11 @@ func tg1AnalyticsCase(index int) error {
 		tg1Must(err)
 		canonical, err := json.Marshal(facts.Cashflow)
 		tg1Must(err)
-		if string(raw) != string(canonical) {
-			var rawValue, canonicalValue any
-			tg1Must(json.Unmarshal(raw, &rawValue))
-			tg1Must(json.Unmarshal(canonical, &canonicalValue))
-			if fmt.Sprint(rawValue) != fmt.Sprint(canonicalValue) {
-				return fmt.Errorf("Telegram cashflow differs: %s vs %s", raw, canonical)
-			}
+		var rawValue, canonicalValue any
+		tg1Must(json.Unmarshal(raw, &rawValue))
+		tg1Must(json.Unmarshal(canonical, &canonicalValue))
+		if !reflect.DeepEqual(rawValue, canonicalValue) {
+			return fmt.Errorf("Telegram cashflow differs: %s vs %s", raw, canonical)
 		}
 		for i, req := range model.requests {
 			for _, tool := range req.Tools {
@@ -481,5 +479,3 @@ func tg1DBDef() tearhost.TestDef {
 }
 
 func init() { RegisterTear(tg1DBDef()) }
-
-var _ = testing.T{}
