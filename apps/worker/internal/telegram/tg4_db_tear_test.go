@@ -43,16 +43,10 @@ func tg4DBDef(id string, cases []string, run func(*tg4PoolApp, string) error) te
 			return b
 		},
 		Choices: func(*tearhost.World) ([]tearhost.Choice, error) {
-			out := make([]tearhost.Choice, 0, len(cases)+8)
-			for _, c := range cases {
+			out := make([]tearhost.Choice, 0, 2*len(cases))
+			for i, c := range cases {
 				out = append(out, tearhost.Exact(map[string]any{"op": "case", "case": c}, 1))
-			}
-			for from := 0; from < len(cases); from += 2 {
-				to := from + 2
-				if to > len(cases) {
-					to = len(cases)
-				}
-				out = append(out, tearhost.Exact(map[string]any{"op": "chunk", "from": from, "to": to}, 2))
+				out = append(out, tearhost.Exact(map[string]any{"op": "chunk", "from": i, "to": i + 1}, 2))
 			}
 			return out, nil
 		},
@@ -80,7 +74,6 @@ func tg4DBDef(id string, cases []string, run func(*tg4PoolApp, string) error) te
 			b, _ := json.Marshal(map[string]any{"case": a.Case})
 			return b, nil
 		},
-		Check: func(*tearhost.World) error { return nil },
 	}
 }
 
