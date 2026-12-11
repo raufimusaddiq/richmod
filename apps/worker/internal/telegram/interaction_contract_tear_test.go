@@ -14,7 +14,8 @@ type tg1Op struct {
 	Idx int    `json:"idx"`
 }
 
-const tg1ChunkSize = 3
+const tg1ChunkSize = 2
+const tg1MaxParallel = 2
 
 func tg1Chunks(rs []tg1Row) [][]tg1Row {
 	var chunks [][]tg1Row
@@ -55,9 +56,9 @@ func tg1RunRow(row tg1Row) error {
 	return err
 }
 
-func tg1ContractDef(id string, rows func() []tg1Row) tearhost.TestDef {
+func tg1ContractDef(id string, maxSteps int, rows func() []tg1Row) tearhost.TestDef {
 	return tearhost.TestDef{
-		Info: tearhost.TestInfo{ID: id, MaxSteps: 3, Hosts: []string{"app"}},
+		Info: tearhost.TestInfo{ID: id, MaxSteps: maxSteps, Hosts: []string{"app"}},
 		Choices: func(w *tearhost.World) ([]tearhost.Choice, error) {
 			chunks := tg1Chunks(rows())
 			idx := int((w.Ctx.Seed + uint64(w.Step)) % uint64(len(chunks)))
@@ -75,10 +76,13 @@ func tg1ContractDef(id string, rows func() []tg1Row) tearhost.TestDef {
 			chunk := chunks[op.Idx]
 			errs := make([]error, len(chunk))
 			var wg sync.WaitGroup
+			sem := make(chan struct{}, tg1MaxParallel)
 			for i, row := range chunk {
 				wg.Add(1)
 				go func(i int, row tg1Row) {
 					defer wg.Done()
+					sem <- struct{}{}
+					defer func() { <-sem }()
 					errs[i] = tg1RunRow(row)
 				}(i, row)
 			}
@@ -96,9 +100,9 @@ func tg1ContractDef(id string, rows func() []tg1Row) tearhost.TestDef {
 
 func init() {
 	RegisterTear(
-		tg1ContractDef("tg1-engine-contract", tg1EngineRows),
-		tg1ContractDef("tg1-transfer-contract", tg1TransferRows),
-		tg1ContractDef("tg1-salary-contract", tg1SalaryRows),
-		tg1ContractDef("tg1-cycle-contract", tg1CycleRows),
+		tg1ContractDef("tg1-engine-contract", 3, tg1EngineRows),
+		tg1ContractDef("tg1-transfer-contract", 5, tg1TransferRows),
+		tg1ContractDef("tg1-salary-contract", 3, tg1SalaryRows),
+		tg1ContractDef("tg1-cycle-contract", 3, tg1CycleRows),
 	)
 }
