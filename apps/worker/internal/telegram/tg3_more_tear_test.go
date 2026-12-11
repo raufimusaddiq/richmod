@@ -18,7 +18,10 @@ func tg3SeedEvidence(f *tg3Fixture, label string, amount, merchant string, messa
 		f.householdID, fmt.Sprintf("tg3-ev-%s-%d", label, f.stamp), []byte(fmt.Sprintf("tg3-ev-%s-%d", label, f.stamp)), messageID, f.chatA).Scan(&srcID); err != nil {
 		return "", "", "", err
 	}
-	payload, _ := json.Marshal(map[string]any{"caption": "", "telegram_user_id": f.chatA})
+	payload, merr := json.Marshal(map[string]any{"caption": "", "telegram_user_id": f.chatA})
+	if merr != nil {
+		return "", "", "", merr
+	}
 	if _, err := f.pool.Exec(ctx, `INSERT INTO source_event_payload(source_event_id,payload_json) VALUES($1,$2)`, srcID, string(payload)); err != nil {
 		return "", "", "", err
 	}
@@ -89,7 +92,10 @@ func tg3RunTurn(f *tg3Fixture, p *Processor, text string, replyTo int64, fromID 
 			MessageID int64 `json:"message_id"`
 		}{MessageID: replyTo}
 	}
-	raw, _ := json.Marshal(upd)
+	raw, err := json.Marshal(upd)
+	if err != nil {
+		return "", err
+	}
 	srcID, err := tg3Row(ctx, f.pool, `INSERT INTO source_event(household_id,source_type,external_id,received_at,payload_hash,processing_status) VALUES($1,'TELEGRAM_TEXT',$2,now(),$3,'RECEIVED') RETURNING id`,
 		f.householdID, fmt.Sprintf("tg3-turn-%d-%d", f.stamp, tg3TurnSeq), []byte(fmt.Sprintf("tg3-turn-%d-%d", f.stamp, tg3TurnSeq)))
 	if err != nil {
@@ -128,38 +134,58 @@ func tg3DisputeCase(f *tg3Fixture, name string) error {
 		}
 		model := tg3DisputeModel()
 		p := evidenceTurnProcessor(evF, model)
-		confirmedBefore, _ := tg3Count(ctx, f.pool, `SELECT count(*) FROM transaction WHERE household_id=$1 AND status='CONFIRMED'`, f.householdID)
+		confirmedBefore, err := tg3Count(ctx, f.pool, `SELECT count(*) FROM transaction WHERE household_id=$1 AND status='CONFIRMED'`, f.householdID)
+		if err != nil {
+			return err
+		}
 		if _, err := tg3RunTurn(f, p, "tapi ini transaksi baru", 101, f.chatA); err != nil {
 			return err
 		}
 		if !model.toolNames(0)["dispute_evidence_link"] {
 			return fmt.Errorf("evidence-bound catalog omitted dispute tool: %v", model.toolNames(0))
 		}
-		after, _ := tg3Count(ctx, f.pool, `SELECT count(*) FROM transaction WHERE household_id=$1 AND status='CONFIRMED'`, f.householdID)
+		after, err := tg3Count(ctx, f.pool, `SELECT count(*) FROM transaction WHERE household_id=$1 AND status='CONFIRMED'`, f.householdID)
+		if err != nil {
+			return err
+		}
 		if after != confirmedBefore {
 			return fmt.Errorf("dispute confirmed %d transaction(s) without human button", after-confirmedBefore)
 		}
-		n, _ := tg3Count(ctx, f.pool, `SELECT count(*) FROM transaction WHERE household_id=$1 AND status='NEEDS_REVIEW'`, f.householdID)
+		n, err := tg3Count(ctx, f.pool, `SELECT count(*) FROM transaction WHERE household_id=$1 AND status='NEEDS_REVIEW'`, f.householdID)
+		if err != nil {
+			return err
+		}
 		if n != 1 {
 			return fmt.Errorf("staged transactions = %d, want exactly one NEEDS_REVIEW", n)
 		}
-		proposal, _ := tg3Row(ctx, f.pool, `SELECT proposal_status FROM transaction_proposal WHERE source_event_id=$1`, srcID)
+		proposal, err := tg3Row(ctx, f.pool, `SELECT proposal_status FROM transaction_proposal WHERE source_event_id=$1`, srcID)
+		if err != nil {
+			return err
+		}
 		if proposal != "MERGED" {
 			return fmt.Errorf("original proposal mutated to %s", proposal)
 		}
-		n, _ = tg3Count(ctx, f.pool, `SELECT count(*) FROM review_item WHERE household_id=$1 AND review_type='POSSIBLE_DUPLICATE' AND decision->'decisionProvenance'->>'evidence_link_dispute'='true' AND status IN ('OPEN','PENDING_SEND')`, f.householdID)
+		n, err = tg3Count(ctx, f.pool, `SELECT count(*) FROM review_item WHERE household_id=$1 AND review_type='POSSIBLE_DUPLICATE' AND decision->'decisionProvenance'->>'evidence_link_dispute'='true' AND status IN ('OPEN','PENDING_SEND')`, f.householdID)
+		if err != nil {
+			return err
+		}
 		if n != 1 {
 			return fmt.Errorf("dispute review items = %d, want 1", n)
 		}
 		var markup string
-		_ = f.pool.QueryRow(ctx, `SELECT COALESCE(string_agg(payload_json->>'reply_markup',' '),'') FROM job WHERE type='SEND_TELEGRAM_MESSAGE' AND payload_json->>'review_request_id' IN (SELECT id::text FROM review_request WHERE household_id=$1)`, f.householdID).Scan(&markup)
+		if err := f.pool.QueryRow(ctx, `SELECT COALESCE(string_agg(payload_json->>'reply_markup',' '),'') FROM job WHERE type='SEND_TELEGRAM_MESSAGE' AND payload_json->>'review_request_id' IN (SELECT id::text FROM review_request WHERE household_id=$1)`, f.householdID).Scan(&markup); err != nil {
+			return err
+		}
 		if !strings.Contains(markup, "review:dispute:confirm") || strings.Contains(markup, "review:dup:") {
 			return fmt.Errorf("dispute card must offer only dispute buttons: %s", markup)
 		}
 		if _, err := tg3RunTurn(f, p, "tapi ini transaksi baru", 101, f.chatA); err != nil {
 			return err
 		}
-		n, _ = tg3Count(ctx, f.pool, `SELECT count(*) FROM transaction WHERE household_id=$1 AND status='NEEDS_REVIEW'`, f.householdID)
+		n, err = tg3Count(ctx, f.pool, `SELECT count(*) FROM transaction WHERE household_id=$1 AND status='NEEDS_REVIEW'`, f.householdID)
+		if err != nil {
+			return err
+		}
 		if n != 1 {
 			return fmt.Errorf("retried dispute staged %d transactions", n)
 		}
@@ -177,20 +203,27 @@ func tg3DisputeCase(f *tg3Fixture, name string) error {
 		if err != nil {
 			return err
 		}
-		n, _ := tg3Count(ctx, f.pool, `SELECT count(*) FROM source_event WHERE id=$1 AND telegram_chat_id IS NULL AND source_type='TELEGRAM_TEXT'`, srcUsed)
+		n, err := tg3Count(ctx, f.pool, `SELECT count(*) FROM source_event WHERE id=$1 AND telegram_chat_id IS NULL AND source_type='TELEGRAM_TEXT'`, srcUsed)
+		if err != nil {
+			return err
+		}
 		if n != 1 {
 			return fmt.Errorf("fixture no longer mirrors production text intake (chat id must be NULL)")
 		}
 		var status string
-		_ = f.pool.QueryRow(ctx, `SELECT COALESCE(public_context_json->>'status','') FROM telegram_conversation_turn WHERE source_event_id=$1 AND tool_name='dispute_evidence_link'`, srcUsed).Scan(&status)
+		if err := f.pool.QueryRow(ctx, `SELECT COALESCE(public_context_json->>'status','') FROM telegram_conversation_turn WHERE source_event_id=$1 AND tool_name='dispute_evidence_link'`, srcUsed).Scan(&status); err != nil {
+			return err
+		}
 		if status != "EVIDENCE_DISPUTE_STAGED" {
 			return fmt.Errorf("dispute tool status = %q, want EVIDENCE_DISPUTE_STAGED", status)
 		}
-		n, _ = tg3Count(ctx, f.pool, `SELECT count(*) FROM transaction WHERE household_id=$1 AND status='NEEDS_REVIEW'`, f.householdID)
+		n, err = tg3Count(ctx, f.pool, `SELECT count(*) FROM transaction WHERE household_id=$1 AND status='NEEDS_REVIEW'`, f.householdID)
+		if err != nil {
+			return err
+		}
 		if n != 1 {
 			return fmt.Errorf("staged transactions = %d, want 1", n)
 		}
-		_ = srcID
 		return nil
 	case "refuses-unlinked-other":
 		docID, srcID, txID, err := tg3SeedEvidence(f, "a", "7500", "Test Merchant", 101, true)
@@ -205,7 +238,10 @@ func tg3DisputeCase(f *tg3Fixture, name string) error {
 		if err != nil {
 			return err
 		}
-		n, _ := tg3Count(ctx, f.pool, `SELECT count(*) FROM source_event WHERE id=$1 AND processing_status='IGNORED'`, strangerSrc)
+		n, err := tg3Count(ctx, f.pool, `SELECT count(*) FROM source_event WHERE id=$1 AND processing_status='IGNORED'`, strangerSrc)
+		if err != nil {
+			return err
+		}
 		if n != 1 {
 			return fmt.Errorf("stranger turn was not ignored (source %s)", strangerSrc)
 		}
@@ -218,15 +254,24 @@ func tg3DisputeCase(f *tg3Fixture, name string) error {
 		if err != nil {
 			return err
 		}
-		n, _ = tg3Count(ctx, other.pool, `SELECT count(*) FROM transaction WHERE household_id=$1`, other.hh)
+		n, err = tg3Count(ctx, other.pool, `SELECT count(*) FROM transaction WHERE household_id=$1`, other.hh)
+		if err != nil {
+			return err
+		}
 		if n != 0 {
 			return fmt.Errorf("other household staged %d transactions from foreign evidence (source %s)", n, otherSrc)
 		}
-		n, _ = tg3Count(ctx, f.pool, `SELECT count(*) FROM transaction WHERE household_id=$1 AND status='NEEDS_REVIEW'`, f.householdID)
+		n, err = tg3Count(ctx, f.pool, `SELECT count(*) FROM transaction WHERE household_id=$1 AND status='NEEDS_REVIEW'`, f.householdID)
+		if err != nil {
+			return err
+		}
 		if n != 0 {
 			return fmt.Errorf("refused disputes staged %d transactions", n)
 		}
-		proposal, _ := tg3Row(ctx, f.pool, `SELECT proposal_status FROM transaction_proposal WHERE source_event_id=$1`, srcID)
+		proposal, err := tg3Row(ctx, f.pool, `SELECT proposal_status FROM transaction_proposal WHERE source_event_id=$1`, srcID)
+		if err != nil {
+			return err
+		}
 		if proposal != "MERGED" {
 			return fmt.Errorf("original proposal mutated to %s", proposal)
 		}
@@ -354,7 +399,10 @@ func tg3RefCase(f *tg3Fixture, name string) error {
 		if r1 != firstTx || r2 != secondTx {
 			return fmt.Errorf("scoped ref resolution first=%s/%s second=%s/%s", r1, firstTx, r2, secondTx)
 		}
-		legacy, _ := tg3Count(ctx, f.pool, `SELECT count(*) FROM telegram_turn_reference r JOIN telegram_conversation_turn t ON t.id=r.turn_id WHERE t.source_event_id IN ($1,$2) AND r.ref_key='tx_1'`, src1, src2)
+		legacy, err := tg3Count(ctx, f.pool, `SELECT count(*) FROM telegram_turn_reference r JOIN telegram_conversation_turn t ON t.id=r.turn_id WHERE t.source_event_id IN ($1,$2) AND r.ref_key='tx_1'`, src1, src2)
+		if err != nil {
+			return err
+		}
 		if legacy != 0 {
 			return fmt.Errorf("recorded transaction created %d legacy tx_1 refs", legacy)
 		}
@@ -385,8 +433,14 @@ func tg3RefCase(f *tg3Fixture, name string) error {
 		if err := tx.Rollback(ctx); err != nil {
 			return err
 		}
-		txCount, _ := tg3Count(ctx, f.pool, `SELECT count(*) FROM transaction WHERE id=$1`, txID)
-		refCount, _ := tg3Count(ctx, f.pool, `SELECT count(*) FROM telegram_turn_reference WHERE ref_key=$1`, refs[0].Ref)
+		txCount, err := tg3Count(ctx, f.pool, `SELECT count(*) FROM transaction WHERE id=$1`, txID)
+		if err != nil {
+			return err
+		}
+		refCount, err := tg3Count(ctx, f.pool, `SELECT count(*) FROM telegram_turn_reference WHERE ref_key=$1`, refs[0].Ref)
+		if err != nil {
+			return err
+		}
 		if txCount != 0 || refCount != 0 {
 			return fmt.Errorf("rollback left transaction=%d ref=%d", txCount, refCount)
 		}
@@ -445,7 +499,10 @@ func tg3AnalyticsCase(f *tg3Fixture, name string) error {
 		if err != nil {
 			return err
 		}
-		period, _ := result.Facts["period"].(map[string]any)
+		period, ok := result.Facts["period"].(map[string]any)
+		if !ok {
+			return fmt.Errorf("%s: period facts missing: %+v", tc.period, result.Facts)
+		}
 		if period["from"] != tc.from || period["to_exclusive"] != tc.to || result.Facts["income_idr"] != "10000000" || result.Facts["expense_idr"] != tc.expense {
 			return fmt.Errorf("%s: %+v", tc.period, result.Facts)
 		}
@@ -454,7 +511,10 @@ func tg3AnalyticsCase(f *tg3Fixture, name string) error {
 	if err != nil {
 		return err
 	}
-	items, _ := result.Facts["categories"].([]map[string]any)
+	items, ok := result.Facts["categories"].([]map[string]any)
+	if !ok {
+		return fmt.Errorf("breakdown categories missing: %+v", result.Facts)
+	}
 	if len(items) != 20 || items[0]["amount_idr"] != "-200" || result.Facts["total_categories"] != 21 || result.Facts["net_expense_idr"] != "1800" || result.Facts["truncated"] != true {
 		return fmt.Errorf("breakdown=%+v", result.Facts)
 	}
@@ -466,16 +526,18 @@ func tg3ObservationCase(f *tg3Fixture, name string) error {
 		return fmt.Errorf("unknown observation case %q", name)
 	}
 	ctx := f.ctx
-	srcID, upd, _, err := tg3AgentSetup(f, "observation-transfer")
+	srcID, _, _, err := tg3AgentSetup(f, "observation-transfer")
 	if err != nil {
 		return err
 	}
-	_ = upd
 	var observation, item string
 	if err := f.pool.QueryRow(ctx, `INSERT INTO financial_email_observation(household_id,source_event_id,ordinal,kind,facts_json,status) VALUES($1,$2,0,'CASH_MOVEMENT','{}','REVIEW') RETURNING id`, f.householdID, srcID).Scan(&observation); err != nil {
 		return err
 	}
-	decision, _ := reviewdec.Preset("TRANSFER_CLASSIFICATION", "financial_email_observation", observation)
+	decision, ok := reviewdec.Preset("TRANSFER_CLASSIFICATION", "financial_email_observation", observation)
+	if !ok {
+		return fmt.Errorf("preset TRANSFER_CLASSIFICATION not found")
+	}
 	encoded, err := json.Marshal(decision)
 	if err != nil {
 		return err
@@ -494,12 +556,17 @@ func tg3ObservationCase(f *tg3Fixture, name string) error {
 	if err := tx.Commit(ctx); err != nil {
 		return err
 	}
-	requests, _ := tg3Count(ctx, f.pool, `SELECT count(*) FROM review_request WHERE review_item_id=$1`, item)
+	requests, err := tg3Count(ctx, f.pool, `SELECT count(*) FROM review_request WHERE review_item_id=$1`, item)
+	if err != nil {
+		return err
+	}
 	if requests != 0 {
 		return fmt.Errorf("observation-backed transfer produced %d transaction-only Telegram projections", requests)
 	}
 	var open, transactions int
-	_ = f.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM review_item WHERE id=$1 AND status='OPEN'),(SELECT count(*) FROM transaction WHERE household_id=$2)`, item, f.householdID).Scan(&open, &transactions)
+	if err := f.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM review_item WHERE id=$1 AND status='OPEN'),(SELECT count(*) FROM transaction WHERE household_id=$2)`, item, f.householdID).Scan(&open, &transactions); err != nil {
+		return err
+	}
 	if open != 1 || transactions != 0 {
 		return fmt.Errorf("canonical review=%d transactions=%d; Web review must survive without manufactured transaction", open, transactions)
 	}

@@ -10,7 +10,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/raufimusaddiq/richmod/apps/reviewdomain/tearhost"
 )
 
 func tg3DeliveryTx(f *tg3Fixture, seq int, sourceType string) (string, error) {
@@ -72,121 +71,43 @@ func tg3Status(f *tg3Fixture, reqID string, chat int64) (string, error) {
 	return tg3Row(f.ctx, f.pool, `SELECT delivery_status FROM review_request_recipient WHERE review_request_id=$1 AND telegram_chat_id=$2`, reqID, chat)
 }
 
-func tg3SweepScoped(f *tg3Fixture, limit int) error {
-	ctx := f.ctx
-	rows, err := f.pool.Query(ctx, `SELECT rr.id::text FROM review_request_recipient rr JOIN review_request r ON r.id=rr.review_request_id
-		WHERE r.household_id=$2 AND rr.delivery_status='SENT' AND r.status IN ('PENDING_SEND','OPEN') AND COALESCE(rr.card_expires_at,r.expires_at)<=now()
-		ORDER BY COALESCE(rr.card_expires_at,r.expires_at),rr.id LIMIT $1`, limit, f.householdID)
+func tg3SweepReal(f *tg3Fixture, p *Processor, limit int) error {
+	sp, err := tg3SweepPool(f)
 	if err != nil {
 		return err
 	}
-	var due []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return err
-		}
-		due = append(due, id)
+	_, _, err = (&Processor{pool: sp}).SweepReviewProjections(f.ctx, limit)
+	return err
+}
+
+func tg3SweepPool(f *tg3Fixture) (*pgxpool.Pool, error) {
+	if f.sweepPool != nil {
+		return f.sweepPool, nil
 	}
-	rows.Close()
-	for _, id := range due {
-		var done bool
-		if err := f.pool.QueryRow(ctx, `SELECT expire_review_card_recipient($1::uuid)`, id).Scan(&done); err != nil {
-			return err
-		}
+	schema := fmt.Sprintf("tg3_sweep_%d", f.stamp)
+	stmts := []string{
+		"CREATE SCHEMA " + schema,
+		fmt.Sprintf(`CREATE VIEW %s.review_request AS SELECT * FROM public.review_request WHERE household_id='%s'`, schema, f.householdID),
+		fmt.Sprintf(`CREATE VIEW %s.review_item AS SELECT * FROM public.review_item WHERE household_id='%s'`, schema, f.householdID),
+		fmt.Sprintf(`CREATE VIEW %s.review_request_recipient AS SELECT * FROM public.review_request_recipient WHERE review_request_id IN (SELECT id FROM public.review_request WHERE household_id='%s')`, schema, f.householdID),
+		fmt.Sprintf(`CREATE VIEW %s.job AS SELECT * FROM public.job WHERE payload_json->>'review_request_id' IN (SELECT id::text FROM public.review_request WHERE household_id='%s')`, schema, f.householdID),
 	}
-	{
-		rows, err := f.pool.Query(ctx, `SELECT rr.id::text,rr.telegram_chat_id FROM review_request_recipient rr JOIN review_request r ON r.id=rr.review_request_id
-			WHERE r.household_id=$2 AND rr.delivery_status='PENDING' AND rr.telegram_message_id IS NULL
-			  AND NOT EXISTS(SELECT 1 FROM job j WHERE j.type='SEND_TELEGRAM_MESSAGE' AND j.status IN ('PENDING','RUNNING')
-			                 AND j.payload_json->>'review_request_id'=rr.review_request_id::text AND j.payload_json->>'chat_id'=rr.telegram_chat_id::text)
-			LIMIT $1`, limit, f.householdID)
-		if err != nil {
-			return err
-		}
-		type orphan struct {
-			id   string
-			chat int64
-		}
-		var orphans []orphan
-		for rows.Next() {
-			var o orphan
-			if err := rows.Scan(&o.id, &o.chat); err != nil {
-				rows.Close()
-				return err
-			}
-			orphans = append(orphans, o)
-		}
-		rows.Close()
-		for _, o := range orphans {
-			tx, err := f.pool.Begin(ctx)
-			if err != nil {
-				return err
-			}
-			if _, err := tx.Exec(ctx, `SELECT lock_review_card_chat($1)`, o.chat); err != nil {
-				tx.Rollback(ctx)
-				return err
-			}
-			tag, err := tx.Exec(ctx, `UPDATE review_request_recipient rr SET delivery_status='FAILED',delivery_error='send job missing',delivery_failed_at=now()
-				WHERE rr.id=$1 AND rr.delivery_status='PENDING' AND rr.telegram_message_id IS NULL
-				  AND NOT EXISTS(SELECT 1 FROM job j WHERE j.type='SEND_TELEGRAM_MESSAGE' AND j.status IN ('PENDING','RUNNING')
-				                 AND j.payload_json->>'review_request_id'=rr.review_request_id::text AND j.payload_json->>'chat_id'=rr.telegram_chat_id::text)`, o.id)
-			if err != nil {
-				tx.Rollback(ctx)
-				return err
-			}
-			if tag.RowsAffected() == 1 {
-				if _, err := tx.Exec(ctx, `SELECT release_review_cards($1::bigint)`, o.chat); err != nil {
-					tx.Rollback(ctx)
-					return err
-				}
-			}
-			if err := tx.Commit(ctx); err != nil {
-				return err
-			}
-		}
-	}
-	if _, err := f.pool.Exec(ctx, `UPDATE review_request r SET status='EXPIRED'
-		WHERE r.household_id=$2 AND r.id IN (
-			SELECT x.id FROM review_request x
-			WHERE x.household_id=$2 AND x.status IN ('PENDING_SEND','OPEN') AND x.expires_at<=now()
-			  AND NOT EXISTS(SELECT 1 FROM review_request_recipient q WHERE q.review_request_id=x.id AND q.delivery_status IN ('QUEUED','PENDING','SENT'))
-			ORDER BY x.expires_at
-			LIMIT $1
-			FOR UPDATE SKIP LOCKED)
-		AND r.status IN ('PENDING_SEND','OPEN')`, limit, f.householdID); err != nil {
-		return err
-	}
-	chats, err := func() ([]string, error) {
-		rows, err := f.pool.Query(ctx, `SELECT DISTINCT rr.telegram_chat_id::text FROM review_request_recipient rr
-			JOIN review_request r ON r.id=rr.review_request_id JOIN review_item ri ON ri.id=r.review_item_id
-			WHERE r.household_id=$2 AND rr.delivery_status='QUEUED' AND rr.queued_payload IS NOT NULL
-			  AND r.status IN ('PENDING_SEND','OPEN','EXPIRED') AND ri.status IN ('PENDING_SEND','OPEN') LIMIT $1`, limit, f.householdID)
-		if err != nil {
+	for _, stmt := range stmts {
+		if _, err := f.pool.Exec(f.ctx, stmt); err != nil {
 			return nil, err
 		}
-		defer rows.Close()
-		var out []string
-		for rows.Next() {
-			var id string
-			if err := rows.Scan(&id); err != nil {
-				return nil, err
-			}
-			out = append(out, id)
-		}
-		return out, rows.Err()
-	}()
+	}
+	cfg, err := pgxpool.ParseConfig(f.url)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	for _, chat := range chats {
-		var count int
-		if err := f.pool.QueryRow(ctx, `SELECT release_review_cards($1::bigint)`, chat).Scan(&count); err != nil {
-			return err
-		}
+	cfg.ConnConfig.RuntimeParams["search_path"] = schema + ",public"
+	sp, err := pgxpool.NewWithConfig(f.ctx, cfg)
+	if err != nil {
+		return nil, err
 	}
-	return nil
+	f.sweepPool, f.sweepSchema = sp, schema
+	return sp, nil
 }
 
 func tg3Resolve(f *tg3Fixture, reqID string) error {
@@ -252,7 +173,10 @@ func tg3DeliveryCase(f *tg3Fixture, name string) error {
 			return err
 		}
 		for _, chat := range []int64{f.chatA, f.chatB} {
-			s := mustSends(f, req2, chat)
+			s, err := tg3MustSends(f, req2, chat)
+			if err != nil {
+				return err
+			}
 			if len(s) != 1 || s[0].Payload.ReplyToMessageID != 0 || strings.Contains(s[0].Payload.Text, "Dari ") {
 				return fmt.Errorf("household-level card for chat %d = %+v", chat, s)
 			}
@@ -274,8 +198,19 @@ func tg3DeliveryCase(f *tg3Fixture, name string) error {
 		if err := tg3Expect("reuse-id", again, reqID); err != nil {
 			return err
 		}
-		n, _ := tg3Count(ctx, f.pool, `SELECT count(*) FROM review_request WHERE transaction_id=$1`, txID)
-		if err := tg3True("reuse-count", n == 1 && len(mustSends(f, reqID, f.chatA)) == 1 && len(mustSends(f, reqID, f.chatB)) == 1, fmt.Sprintf("requests=%d", n)); err != nil {
+		n, err := tg3Count(ctx, f.pool, `SELECT count(*) FROM review_request WHERE transaction_id=$1`, txID)
+		if err != nil {
+			return err
+		}
+		sendsA, err := tg3MustSends(f, reqID, f.chatA)
+		if err != nil {
+			return err
+		}
+		sendsB, err := tg3MustSends(f, reqID, f.chatB)
+		if err != nil {
+			return err
+		}
+		if err := tg3True("reuse-count", n == 1 && len(sendsA) == 1 && len(sendsB) == 1, fmt.Sprintf("requests=%d", n)); err != nil {
 			return err
 		}
 		return nil
@@ -295,30 +230,77 @@ func tg3DeliveryCase(f *tg3Fixture, name string) error {
 			}
 			reqs = append(reqs, r)
 		}
-		st0, _ := tg3Status(f, reqs[0], f.chatA)
-		if err := tg3True("first-sent", st0 == "PENDING" && len(mustSends(f, reqs[0], f.chatA)) == 1, fmt.Sprintf("%s", st0)); err != nil {
+		st0, err := tg3Status(f, reqs[0], f.chatA)
+		if err != nil {
+			return err
+		}
+		sends0, err := tg3MustSends(f, reqs[0], f.chatA)
+		if err != nil {
+			return err
+		}
+		if err := tg3True("first-sent", st0 == "PENDING" && len(sends0) == 1, fmt.Sprintf("%s", st0)); err != nil {
 			return err
 		}
 		for i, r := range reqs[1:] {
-			st, _ := tg3Status(f, r, f.chatA)
-			if st != "QUEUED" || len(mustSends(f, r, f.chatA)) != 0 {
-				return fmt.Errorf("card %d must wait: %s sends=%d", i+1, st, len(mustSends(f, r, f.chatA)))
+			st, err := tg3Status(f, r, f.chatA)
+			if err != nil {
+				return err
+			}
+			rs, err := tg3MustSends(f, r, f.chatA)
+			if err != nil {
+				return err
+			}
+			if st != "QUEUED" || len(rs) != 0 {
+				return fmt.Errorf("card %d must wait: %s sends=%d", i+1, st, len(rs))
 			}
 		}
-		if err := tg3SweepScoped(f, 100); err != nil {
+		if err := tg3SweepReal(f, p, 100); err != nil {
 			return err
 		}
-		st1, _ := tg3Status(f, reqs[1], f.chatA)
+		st1, err := tg3Status(f, reqs[1], f.chatA)
+		if err != nil {
+			return err
+		}
 		if st1 != "QUEUED" {
 			return fmt.Errorf("sweep released a card while one is live: %s", st1)
 		}
 		if err := tg3Resolve(f, reqs[0]); err != nil {
 			return err
 		}
-		st1, _ = tg3Status(f, reqs[1], f.chatA)
-		st2, _ := tg3Status(f, reqs[2], f.chatA)
-		if st1 != "PENDING" || len(mustSends(f, reqs[1], f.chatA)) != 1 || st2 != "QUEUED" {
+		st1, err = tg3Status(f, reqs[1], f.chatA)
+		if err != nil {
+			return err
+		}
+		st2, err := tg3Status(f, reqs[2], f.chatA)
+		if err != nil {
+			return err
+		}
+		sends1, err := tg3MustSends(f, reqs[1], f.chatA)
+		if err != nil {
+			return err
+		}
+		if st1 != "PENDING" || len(sends1) != 1 || st2 != "QUEUED" {
 			return fmt.Errorf("closing live must release oldest queued: %s/%s", st1, st2)
+		}
+		return nil
+	case "pacing-per-copy-expiry":
+		if _, err := tg3Category(f); err != nil {
+			return err
+		}
+		var reqs []string
+		for i := 0; i < 2; i++ {
+			txID, err := nextTx("TELEGRAM_TEXT")
+			if err != nil {
+				return err
+			}
+			r, err := tg3Enqueue(f, txID, f.chatA, int64(100+i))
+			if err != nil {
+				return err
+			}
+			reqs = append(reqs, r)
+		}
+		if err := tg3Resolve(f, reqs[0]); err != nil {
+			return err
 		}
 		if err := p.BindReviewMessage(ctx, reqs[1], f.chatA, 501, "🟡 Perlu ditinjau"); err != nil {
 			return err
@@ -326,24 +308,42 @@ func tg3DeliveryCase(f *tg3Fixture, name string) error {
 		if err := p.BindReviewMessage(ctx, reqs[1], f.chatB, 502, "🟡 Perlu ditinjau"); err != nil {
 			return err
 		}
-		if _, err := f.pool.Exec(ctx, `UPDATE review_request_recipient SET card_expires_at=now()-interval '1 minute' WHERE review_request_id=$1 AND telegram_chat_id=$2`, reqs[1], f.chatA); err != nil {
+		if _, err := f.pool.Exec(ctx, `UPDATE review_request_recipient SET card_expires_at=now()-interval '100 years' WHERE review_request_id=$1 AND telegram_chat_id=$2`, reqs[1], f.chatA); err != nil {
 			return err
 		}
-		if err := tg3SweepScoped(f, 1000); err != nil {
+		if err := tg3SweepReal(f, p, 100); err != nil {
 			return err
 		}
-		retire := func(msg int64) int {
-			n, _ := tg3Count(ctx, f.pool, `SELECT count(*) FROM job WHERE type='RETIRE_TELEGRAM_REVIEW_CARD' AND payload_json->>'review_request_id'=$1 AND payload_json->>'message_id'=$2::bigint::text`, reqs[1], msg)
-			return n
+		retire := func(msg int64) (int, error) {
+			return tg3Count(ctx, f.pool, `SELECT count(*) FROM job WHERE type='RETIRE_TELEGRAM_REVIEW_CARD' AND payload_json->>'review_request_id'=$1 AND payload_json->>'message_id'=$2::bigint::text`, reqs[1], msg)
 		}
 		var reqSt, itemSt string
-		_ = f.pool.QueryRow(ctx, `SELECT r.status,ri.status FROM review_request r JOIN review_item ri ON ri.id=r.review_item_id WHERE r.id=$1`, reqs[1]).Scan(&reqSt, &itemSt)
-		stA, _ := tg3Status(f, reqs[1], f.chatA)
-		stB, _ := tg3Status(f, reqs[1], f.chatB)
-		if reqSt != "OPEN" || stA != "EXPIRED" || stB != "SENT" || retire(501) != 1 || retire(502) != 0 {
+		if err := f.pool.QueryRow(ctx, `SELECT r.status,ri.status FROM review_request r JOIN review_item ri ON ri.id=r.review_item_id WHERE r.id=$1`, reqs[1]).Scan(&reqSt, &itemSt); err != nil {
+			return err
+		}
+		stA, err := tg3Status(f, reqs[1], f.chatA)
+		if err != nil {
+			return err
+		}
+		stB, err := tg3Status(f, reqs[1], f.chatB)
+		if err != nil {
+			return err
+		}
+		ret501, err := retire(501)
+		if err != nil {
+			return err
+		}
+		ret502, err := retire(502)
+		if err != nil {
+			return err
+		}
+		if reqSt != "OPEN" || stA != "EXPIRED" || stB != "SENT" || ret501 != 1 || ret502 != 0 {
 			return fmt.Errorf("per-copy expiry: request=%s A=%s B=%s", reqSt, stA, stB)
 		}
-		recA, _ := tg3Row(ctx, f.pool, `SELECT id FROM review_request_recipient WHERE review_request_id=$1 AND telegram_chat_id=$2`, reqs[1], f.chatA)
+		recA, err := tg3Row(ctx, f.pool, `SELECT id FROM review_request_recipient WHERE review_request_id=$1 AND telegram_chat_id=$2`, reqs[1], f.chatA)
+		if err != nil {
+			return err
+		}
 		bot, fake := tg3NewFake(nil)
 		if err := p.RetireReviewCard(ctx, bot, RetireCardPayload{ReviewRequestID: reqs[1], RecipientID: recA, ChatID: f.chatA, MessageID: 501, Status: "EXPIRED"}); err != nil {
 			return err
@@ -351,20 +351,71 @@ func tg3DeliveryCase(f *tg3Fixture, name string) error {
 		if calls := fake.recorded(); len(calls) != 1 || !strings.Contains(fmt.Sprint(calls[0].Body["text"]), "Kotak Tinjauan") {
 			return fmt.Errorf("expired copy retirement = %+v", calls)
 		}
-		if _, err := f.pool.Exec(ctx, `UPDATE review_request_recipient SET card_expires_at=now()-interval '1 minute' WHERE review_request_id=$1 AND telegram_chat_id=$2`, reqs[1], f.chatB); err != nil {
+		return nil
+	case "pacing-expiry-sweep2":
+		if _, err := tg3Category(f); err != nil {
 			return err
 		}
-		if err := tg3SweepScoped(f, 1000); err != nil {
+		var reqs []string
+		for i := 0; i < 2; i++ {
+			txID, err := nextTx("TELEGRAM_TEXT")
+			if err != nil {
+				return err
+			}
+			r, err := tg3Enqueue(f, txID, f.chatA, int64(100+i))
+			if err != nil {
+				return err
+			}
+			reqs = append(reqs, r)
+		}
+		if err := tg3Resolve(f, reqs[0]); err != nil {
 			return err
 		}
-		_ = f.pool.QueryRow(ctx, `SELECT r.status,ri.status FROM review_request r JOIN review_item ri ON ri.id=r.review_item_id WHERE r.id=$1`, reqs[1]).Scan(&reqSt, &itemSt)
-		if reqSt != "EXPIRED" || (itemSt != "OPEN" && itemSt != "PENDING_SEND") || retire(502) != 1 || retire(501) != 1 {
+		if err := p.BindReviewMessage(ctx, reqs[1], f.chatA, 501, "x"); err != nil {
+			return err
+		}
+		if err := p.BindReviewMessage(ctx, reqs[1], f.chatB, 502, "x"); err != nil {
+			return err
+		}
+		retire := func(msg int64) (int, error) {
+			return tg3Count(ctx, f.pool, `SELECT count(*) FROM job WHERE type='RETIRE_TELEGRAM_REVIEW_CARD' AND payload_json->>'review_request_id'=$1 AND payload_json->>'message_id'=$2::bigint::text`, reqs[1], msg)
+		}
+		var reqSt, itemSt string
+		if _, err := f.pool.Exec(ctx, `UPDATE review_request_recipient SET card_expires_at=now()-interval '100 years' WHERE review_request_id=$1 AND telegram_chat_id=$2`, reqs[1], f.chatA); err != nil {
+			return err
+		}
+		if _, err := f.pool.Exec(ctx, `UPDATE review_request_recipient SET card_expires_at=now()-interval '100 years' WHERE review_request_id=$1 AND telegram_chat_id=$2`, reqs[1], f.chatB); err != nil {
+			return err
+		}
+		if err := tg3SweepReal(f, p, 100); err != nil {
+			return err
+		}
+		if err := f.pool.QueryRow(ctx, `SELECT r.status,ri.status FROM review_request r JOIN review_item ri ON ri.id=r.review_item_id WHERE r.id=$1`, reqs[1]).Scan(&reqSt, &itemSt); err != nil {
+			return err
+		}
+		ret502, err := retire(502)
+		if err != nil {
+			return err
+		}
+		ret501, err := retire(501)
+		if err != nil {
+			return err
+		}
+		if reqSt != "EXPIRED" || (itemSt != "OPEN" && itemSt != "PENDING_SEND") || ret502 != 1 || ret501 != 1 {
 			return fmt.Errorf("expired projection: request=%s item=%s", reqSt, itemSt)
 		}
-		if err := tg3SweepScoped(f, 1000); err != nil {
+		if err := tg3SweepReal(f, p, 100); err != nil {
 			return err
 		}
-		if retire(501) != 1 || retire(502) != 1 {
+		ret501, err = retire(501)
+		if err != nil {
+			return err
+		}
+		ret502, err = retire(502)
+		if err != nil {
+			return err
+		}
+		if ret501 != 1 || ret502 != 1 {
 			return fmt.Errorf("second sweep retired cards again")
 		}
 		upd := telegramUpdate{}
@@ -375,9 +426,17 @@ func tg3DeliveryCase(f *tg3Fixture, name string) error {
 		if err := p.renewExpiredReviewProjection(ctx, f.householdID, upd); err != nil {
 			return err
 		}
-		_ = f.pool.QueryRow(ctx, `SELECT status FROM review_request WHERE id=$1`, reqs[1]).Scan(&reqSt)
-		stA, _ = tg3Status(f, reqs[1], f.chatA)
-		stB, _ = tg3Status(f, reqs[1], f.chatB)
+		if err := f.pool.QueryRow(ctx, `SELECT status FROM review_request WHERE id=$1`, reqs[1]).Scan(&reqSt); err != nil {
+			return err
+		}
+		stA, err := tg3Status(f, reqs[1], f.chatA)
+		if err != nil {
+			return err
+		}
+		stB, err := tg3Status(f, reqs[1], f.chatB)
+		if err != nil {
+			return err
+		}
 		if reqSt != "OPEN" || stA != "SENT" || stB != "EXPIRED" {
 			return fmt.Errorf("typed renewal: request=%s A=%s B=%s", reqSt, stA, stB)
 		}
@@ -391,7 +450,14 @@ func tg3DeliveryCase(f *tg3Fixture, name string) error {
 		if err != nil {
 			return err
 		}
-		send := mustSends(f, reqID, f.chatA)[0]
+		sends, err := tg3MustSends(f, reqID, f.chatA)
+		if err != nil {
+			return err
+		}
+		if len(sends) != 1 {
+			return fmt.Errorf("want 1 send, got %d", len(sends))
+		}
+		send := sends[0]
 		bot, fake := tg3NewFake(func(method string) (int, string) { return 200, `{"ok":true,"result":{"message_id":901}}` })
 		if _, err := f.pool.Exec(ctx, `UPDATE review_request_recipient SET telegram_chat_id=-telegram_chat_id WHERE review_request_id=$1 AND telegram_chat_id=$2`, reqID, f.chatA); err != nil {
 			return err
@@ -412,8 +478,13 @@ func tg3DeliveryCase(f *tg3Fixture, name string) error {
 			}
 		}
 		var bound int64
-		_ = f.pool.QueryRow(ctx, `SELECT COALESCE(telegram_message_id,0) FROM review_request_recipient WHERE review_request_id=$1 AND telegram_chat_id=$2`, reqID, f.chatA).Scan(&bound)
-		st, _ := tg3Status(f, reqID, f.chatA)
+		if err := f.pool.QueryRow(ctx, `SELECT COALESCE(telegram_message_id,0) FROM review_request_recipient WHERE review_request_id=$1 AND telegram_chat_id=$2`, reqID, f.chatA).Scan(&bound); err != nil {
+			return err
+		}
+		st, err := tg3Status(f, reqID, f.chatA)
+		if err != nil {
+			return err
+		}
 		if sent != 1 || bound != 901 || st != "SENT" {
 			return fmt.Errorf("sendMessage calls=%d bound=%d status=%s", sent, bound, st)
 		}
@@ -431,7 +502,14 @@ func tg3DeliveryCase(f *tg3Fixture, name string) error {
 			}
 			reqs = append(reqs, r)
 		}
-		send := mustSends(f, reqs[0], f.chatA)[0]
+		sends, err := tg3MustSends(f, reqs[0], f.chatA)
+		if err != nil {
+			return err
+		}
+		if len(sends) != 1 {
+			return fmt.Errorf("want 1 send, got %d", len(sends))
+		}
+		send := sends[0]
 		cause := &APIError{Method: "sendMessage", StatusCode: 403, Description: "Forbidden: bot was blocked by the user"}
 		tx, err := f.pool.Begin(ctx)
 		if err != nil {
@@ -445,10 +523,21 @@ func tg3DeliveryCase(f *tg3Fixture, name string) error {
 			return err
 		}
 		var derr, itemSt string
-		_ = f.pool.QueryRow(ctx, `SELECT COALESCE(rr.delivery_error,''),ri.status FROM review_request_recipient rr JOIN review_request r ON r.id=rr.review_request_id JOIN review_item ri ON ri.id=r.review_item_id WHERE r.id=$1 AND rr.telegram_chat_id=$2`, reqs[0], f.chatA).Scan(&derr, &itemSt)
-		st0, _ := tg3Status(f, reqs[0], f.chatA)
-		st1, _ := tg3Status(f, reqs[1], f.chatA)
-		st2, _ := tg3Status(f, reqs[2], f.chatA)
+		if err := f.pool.QueryRow(ctx, `SELECT COALESCE(rr.delivery_error,''),ri.status FROM review_request_recipient rr JOIN review_request r ON r.id=rr.review_request_id JOIN review_item ri ON ri.id=r.review_item_id WHERE r.id=$1 AND rr.telegram_chat_id=$2`, reqs[0], f.chatA).Scan(&derr, &itemSt); err != nil {
+			return err
+		}
+		st0, err := tg3Status(f, reqs[0], f.chatA)
+		if err != nil {
+			return err
+		}
+		st1, err := tg3Status(f, reqs[1], f.chatA)
+		if err != nil {
+			return err
+		}
+		st2, err := tg3Status(f, reqs[2], f.chatA)
+		if err != nil {
+			return err
+		}
 		if st0 != "FAILED" || !strings.Contains(derr, "bot was blocked") || (itemSt != "OPEN" && itemSt != "PENDING_SEND") {
 			return fmt.Errorf("failed delivery: status=%s error=%q item=%s", st0, derr, itemSt)
 		}
@@ -511,14 +600,23 @@ func tg3DeliveryCase(f *tg3Fixture, name string) error {
 		}
 		for rows.Next() {
 			var id int64
-			_ = rows.Scan(&id)
+			if err := rows.Scan(&id); err != nil {
+				rows.Close()
+				return err
+			}
 			msgs = append(msgs, id)
 		}
 		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
 		if len(msgs) != 1 || msgs[0] != 611 {
 			return fmt.Errorf("close retirements = %v", msgs)
 		}
-		total, _ := tg3Count(ctx, f.pool, `SELECT count(DISTINCT payload_json->>'message_id') FROM job WHERE type='RETIRE_TELEGRAM_REVIEW_CARD' AND payload_json->>'review_request_id'=$1`, reqID)
+		total, err := tg3Count(ctx, f.pool, `SELECT count(DISTINCT payload_json->>'message_id') FROM job WHERE type='RETIRE_TELEGRAM_REVIEW_CARD' AND payload_json->>'review_request_id'=$1`, reqID)
+		if err != nil {
+			return err
+		}
 		if total != 2 {
 			return fmt.Errorf("every message must be retired, got %d", total)
 		}
@@ -572,7 +670,9 @@ func tg3DeliveryCase(f *tg3Fixture, name string) error {
 			return fmt.Errorf("uneditable card must be re-sent with buttons: %+v", calls)
 		}
 		var bound int64
-		_ = f.pool.QueryRow(ctx, `SELECT telegram_message_id FROM review_request_recipient WHERE review_request_id=$1 AND telegram_chat_id=$2`, reqID, f.chatA).Scan(&bound)
+		if err := f.pool.QueryRow(ctx, `SELECT telegram_message_id FROM review_request_recipient WHERE review_request_id=$1 AND telegram_chat_id=$2`, reqID, f.chatA).Scan(&bound); err != nil {
+			return err
+		}
 		if bound != 701 {
 			return fmt.Errorf("re-sent card not bound: %d", bound)
 		}
@@ -619,7 +719,10 @@ func tg3DeliveryCase(f *tg3Fixture, name string) error {
 		if err := tg3Resolve(f, reqID); err != nil {
 			return err
 		}
-		catID, _ := tg3Row(ctx, f.pool, `SELECT id::text FROM category WHERE household_id=$1 ORDER BY slug LIMIT 1`, f.householdID)
+		catID, err := tg3Row(ctx, f.pool, `SELECT id::text FROM category WHERE household_id=$1 ORDER BY slug LIMIT 1`, f.householdID)
+		if err != nil {
+			return err
+		}
 		tap := func(chat, message int64, data string) (string, error) {
 			upd := telegramUpdate{}
 			upd.Message.Chat.ID = chat
@@ -629,7 +732,10 @@ func tg3DeliveryCase(f *tg3Fixture, name string) error {
 			upd.CallbackQuery.From.ID = chat
 			upd.CallbackQuery.Message.Chat.ID = chat
 			upd.CallbackQuery.Message.MessageID = message
-			raw, _ := json.Marshal(upd)
+			raw, err := json.Marshal(upd)
+			if err != nil {
+				return "", err
+			}
 			srcID, err := tg3Row(ctx, f.pool, `INSERT INTO source_event(household_id,source_type,external_id,received_at,payload_hash,processing_status) VALUES($1,'TELEGRAM_CALLBACK',$2,now(),$3,'RECEIVED') RETURNING id`, f.householdID, fmt.Sprintf("tg3-late-tap-%d-%d", f.stamp, message), raw)
 			if err != nil {
 				return "", err
@@ -663,8 +769,13 @@ func tg3DeliveryCase(f *tg3Fixture, name string) error {
 		if _, err := f.pool.Exec(ctx, `UPDATE review_request SET status='EXPIRED',expires_at=now()-interval '1 day' WHERE id=$1`, expReq); err != nil {
 			return err
 		}
-		_, _ = tap(f.chatA, 802, "review:edit")
-		st, _ := tg3Row(ctx, f.pool, `SELECT status FROM review_request WHERE id=$1`, expReq)
+		if _, err := tap(f.chatA, 802, "review:edit"); err != nil {
+			return err
+		}
+		st, err := tg3Row(ctx, f.pool, `SELECT status FROM review_request WHERE id=$1`, expReq)
+		if err != nil {
+			return err
+		}
 		if st != "EXPIRED" {
 			return fmt.Errorf("tap renewed expired projection: %s", st)
 		}
@@ -742,48 +853,84 @@ func tg3DeliveryCase(f *tg3Fixture, name string) error {
 		if err != nil {
 			return err
 		}
-		stA, _ := tg3Status(f, reqID, f.chatA)
-		stB, _ := tg3Status(f, reqID, f.chatB)
+		stA, err := tg3Status(f, reqID, f.chatA)
+		if err != nil {
+			return err
+		}
+		stB, err := tg3Status(f, reqID, f.chatB)
+		if err != nil {
+			return err
+		}
 		if stA != "PENDING" || stB != "QUEUED" {
 			return fmt.Errorf("setup A=%s B=%s", stA, stB)
 		}
 		if err := p.BindReviewMessage(ctx, reqID, f.chatA, 650, "🟡 Perlu ditinjau"); err != nil {
 			return err
 		}
-		if _, err := f.pool.Exec(ctx, `UPDATE review_request_recipient SET card_expires_at=now()-interval '1 minute' WHERE review_request_id=$1 AND telegram_chat_id=$2`, reqID, f.chatA); err != nil {
+		if _, err := f.pool.Exec(ctx, `UPDATE review_request_recipient SET card_expires_at=now()-interval '100 years' WHERE review_request_id=$1 AND telegram_chat_id=$2`, reqID, f.chatA); err != nil {
 			return err
 		}
-		if err := tg3SweepScoped(f, 1000); err != nil {
+		if err := tg3SweepReal(f, p, 100); err != nil {
 			return err
 		}
-		st, _ := tg3Row(ctx, f.pool, `SELECT status FROM review_request WHERE id=$1`, reqID)
-		stA, _ = tg3Status(f, reqID, f.chatA)
-		stB, _ = tg3Status(f, reqID, f.chatB)
+		st, err := tg3Row(ctx, f.pool, `SELECT status FROM review_request WHERE id=$1`, reqID)
+		if err != nil {
+			return err
+		}
+		stA, err = tg3Status(f, reqID, f.chatA)
+		if err != nil {
+			return err
+		}
+		stB, err = tg3Status(f, reqID, f.chatB)
+		if err != nil {
+			return err
+		}
 		if st != "OPEN" || stA != "EXPIRED" || stB != "QUEUED" {
 			return fmt.Errorf("expiry dropped waiting copy: request=%s A=%s B=%s", st, stA, stB)
 		}
 		if _, err := f.pool.Exec(ctx, `UPDATE review_request SET status='EXPIRED' WHERE id=$1`, reqID); err != nil {
 			return err
 		}
-		stB, _ = tg3Status(f, reqID, f.chatB)
+		stB, err = tg3Status(f, reqID, f.chatB)
+		if err != nil {
+			return err
+		}
 		if stB != "QUEUED" {
 			return fmt.Errorf("projection expiry dropped waiting copy")
 		}
 		if err := tg3Resolve(f, filler); err != nil {
 			return err
 		}
-		st, _ = tg3Row(ctx, f.pool, `SELECT status FROM review_request WHERE id=$1`, reqID)
-		stB, _ = tg3Status(f, reqID, f.chatB)
-		if st != "OPEN" || stB != "PENDING" || len(mustSends(f, reqID, f.chatB)) != 1 {
+		st, err = tg3Row(ctx, f.pool, `SELECT status FROM review_request WHERE id=$1`, reqID)
+		if err != nil {
+			return err
+		}
+		stB, err = tg3Status(f, reqID, f.chatB)
+		if err != nil {
+			return err
+		}
+		sendsB, err := tg3MustSends(f, reqID, f.chatB)
+		if err != nil {
+			return err
+		}
+		if st != "OPEN" || stB != "PENDING" || len(sendsB) != 1 {
 			return fmt.Errorf("released copy: request=%s B=%s", st, stB)
 		}
 		var live int
-		_ = f.pool.QueryRow(ctx, `SELECT review_card_live_count($1::bigint)`, f.chatA).Scan(&live)
-		stA, _ = tg3Status(f, reqID, f.chatA)
+		if err := f.pool.QueryRow(ctx, `SELECT review_card_live_count($1::bigint)`, f.chatA).Scan(&live); err != nil {
+			return err
+		}
+		stA, err = tg3Status(f, reqID, f.chatA)
+		if err != nil {
+			return err
+		}
 		if stA != "EXPIRED" || live != 0 {
 			return fmt.Errorf("reopening revived expired copy: A=%s live=%d", stA, live)
 		}
-		recA, _ := tg3Row(ctx, f.pool, `SELECT id FROM review_request_recipient WHERE review_request_id=$1 AND telegram_chat_id=$2`, reqID, f.chatA)
+		recA, err := tg3Row(ctx, f.pool, `SELECT id FROM review_request_recipient WHERE review_request_id=$1 AND telegram_chat_id=$2`, reqID, f.chatA)
+		if err != nil {
+			return err
+		}
 		bot, fake := tg3NewFake(nil)
 		if err := p.RetireReviewCard(ctx, bot, RetireCardPayload{ReviewRequestID: reqID, RecipientID: recA, ChatID: f.chatA, MessageID: 650, Status: "EXPIRED"}); err != nil {
 			return err
@@ -811,7 +958,10 @@ func tg3DeliveryCase(f *tg3Fixture, name string) error {
 		if err != nil {
 			return err
 		}
-		st, _ := tg3Status(f, waiting, f.chatA)
+		st, err := tg3Status(f, waiting, f.chatA)
+		if err != nil {
+			return err
+		}
 		if st != "QUEUED" {
 			return fmt.Errorf("setup: fourth card must wait: %s", st)
 		}
@@ -833,7 +983,10 @@ func tg3DeliveryCase(f *tg3Fixture, name string) error {
 		if err := <-done; err != nil {
 			return fmt.Errorf("closing live card waited on request being closed: %v", err)
 		}
-		st, _ = tg3Status(f, waiting, f.chatA)
+		st, err = tg3Status(f, waiting, f.chatA)
+		if err != nil {
+			return err
+		}
 		if st != "QUEUED" {
 			return fmt.Errorf("request locked by its own close must not be released: %s", st)
 		}
@@ -843,7 +996,10 @@ func tg3DeliveryCase(f *tg3Fixture, name string) error {
 		if err := closing.Commit(ctx); err != nil {
 			return err
 		}
-		st, _ = tg3Status(f, waiting, f.chatA)
+		st, err = tg3Status(f, waiting, f.chatA)
+		if err != nil {
+			return err
+		}
 		if st != "SKIPPED" {
 			return fmt.Errorf("cancelled queued copy = %s", st)
 		}
@@ -858,7 +1014,9 @@ func tg3DeliveryCase(f *tg3Fixture, name string) error {
 			return err
 		}
 		var unset bool
-		_ = f.pool.QueryRow(ctx, `SELECT card_expires_at IS NULL FROM review_request_recipient WHERE review_request_id=$1 AND telegram_chat_id=$2`, reqID, f.chatA).Scan(&unset)
+		if err := f.pool.QueryRow(ctx, `SELECT card_expires_at IS NULL FROM review_request_recipient WHERE review_request_id=$1 AND telegram_chat_id=$2`, reqID, f.chatA).Scan(&unset); err != nil {
+			return err
+		}
 		if !unset {
 			return fmt.Errorf("queued send must not start copy's window")
 		}
@@ -869,7 +1027,9 @@ func tg3DeliveryCase(f *tg3Fixture, name string) error {
 			return err
 		}
 		var copyDays, reqDays float64
-		_ = f.pool.QueryRow(ctx, `SELECT extract(epoch FROM rr.card_expires_at-now())/86400,extract(epoch FROM r.expires_at-now())/86400 FROM review_request_recipient rr JOIN review_request r ON r.id=rr.review_request_id WHERE r.id=$1 AND rr.telegram_chat_id=$2`, reqID, f.chatA).Scan(&copyDays, &reqDays)
+		if err := f.pool.QueryRow(ctx, `SELECT extract(epoch FROM rr.card_expires_at-now())/86400,extract(epoch FROM r.expires_at-now())/86400 FROM review_request_recipient rr JOIN review_request r ON r.id=rr.review_request_id WHERE r.id=$1 AND rr.telegram_chat_id=$2`, reqID, f.chatA).Scan(&copyDays, &reqDays); err != nil {
+			return err
+		}
 		if copyDays < 6.9 || reqDays < 6.9 {
 			return fmt.Errorf("first delivery window: copy=%.2fd request=%.2fd", copyDays, reqDays)
 		}
@@ -879,7 +1039,9 @@ func tg3DeliveryCase(f *tg3Fixture, name string) error {
 		if err := p.BindReviewMessage(ctx, reqID, f.chatA, 1201, "Pilih kategori pengeluaran:"); err != nil {
 			return err
 		}
-		_ = f.pool.QueryRow(ctx, `SELECT extract(epoch FROM card_expires_at-now())/86400 FROM review_request_recipient WHERE review_request_id=$1 AND telegram_chat_id=$2`, reqID, f.chatA).Scan(&copyDays)
+		if err := f.pool.QueryRow(ctx, `SELECT extract(epoch FROM card_expires_at-now())/86400 FROM review_request_recipient WHERE review_request_id=$1 AND telegram_chat_id=$2`, reqID, f.chatA).Scan(&copyDays); err != nil {
+			return err
+		}
 		if copyDays > 1.01 {
 			return fmt.Errorf("follow-up extended window to %.2fd", copyDays)
 		}
@@ -932,7 +1094,10 @@ func tg3DeliveryCase(f *tg3Fixture, name string) error {
 		if err := <-expired; err != nil {
 			return fmt.Errorf("expiry failed: %v", err)
 		}
-		st, _ := tg3Status(f, reqID, f.chatA)
+		st, err := tg3Status(f, reqID, f.chatA)
+		if err != nil {
+			return err
+		}
 		if st != "EXPIRED" {
 			return fmt.Errorf("copy = %s", st)
 		}
@@ -999,8 +1164,13 @@ func tg3DeliveryCase(f *tg3Fixture, name string) error {
 			return err
 		}
 		var done bool
-		_ = f.pool.QueryRow(ctx, `SELECT expire_review_card_recipient($1::uuid)`, recA).Scan(&done)
-		st, _ := tg3Status(f, reqID, f.chatA)
+		if err := f.pool.QueryRow(ctx, `SELECT expire_review_card_recipient($1::uuid)`, recA).Scan(&done); err != nil {
+			return err
+		}
+		st, err := tg3Status(f, reqID, f.chatA)
+		if err != nil {
+			return err
+		}
 		if !done || st != "EXPIRED" {
 			return fmt.Errorf("setup: Rina's copy must be expired done=%v st=%s", done, st)
 		}
@@ -1008,9 +1178,16 @@ func tg3DeliveryCase(f *tg3Fixture, name string) error {
 			return err
 		}
 		var live, retire int
-		_ = f.pool.QueryRow(ctx, `SELECT review_card_live_count($1::bigint)`, f.chatA).Scan(&live)
-		_ = f.pool.QueryRow(ctx, `SELECT count(*) FROM job WHERE type='RETIRE_TELEGRAM_REVIEW_CARD' AND payload_json->>'recipient_id'=$1 AND payload_json->>'message_id'='1402'`, recA).Scan(&retire)
-		st, _ = tg3Status(f, reqID, f.chatA)
+		if err := f.pool.QueryRow(ctx, `SELECT review_card_live_count($1::bigint)`, f.chatA).Scan(&live); err != nil {
+			return err
+		}
+		if err := f.pool.QueryRow(ctx, `SELECT count(*) FROM job WHERE type='RETIRE_TELEGRAM_REVIEW_CARD' AND payload_json->>'recipient_id'=$1 AND payload_json->>'message_id'='1402'`, recA).Scan(&retire); err != nil {
+			return err
+		}
+		st, err = tg3Status(f, reqID, f.chatA)
+		if err != nil {
+			return err
+		}
 		if st != "EXPIRED" || live != 0 || retire != 1 {
 			return fmt.Errorf("late follow-up revived copy: status=%s live=%d retire=%d", st, live, retire)
 		}
@@ -1050,7 +1227,9 @@ func tg3DeliveryCase(f *tg3Fixture, name string) error {
 			return err
 		}
 		var done bool
-		_ = f.pool.QueryRow(ctx, `SELECT expire_review_card_recipient($1::uuid)`, recA).Scan(&done)
+		if err := f.pool.QueryRow(ctx, `SELECT expire_review_card_recipient($1::uuid)`, recA).Scan(&done); err != nil {
+			return err
+		}
 		if err := p.DeliverEdit(ctx, bot, "", f.householdID, EditPayload{ChatID: f.chatA, MessageID: 1500, Text: "x", ReplyMarkup: markup, ReviewRequestID: reqID}); err != nil {
 			return err
 		}
@@ -1073,7 +1252,14 @@ func tg3DeliveryCase(f *tg3Fixture, name string) error {
 		if err != nil {
 			return err
 		}
-		send := mustSends(f, reqID, f.chatA)[0]
+		sends, err := tg3MustSends(f, reqID, f.chatA)
+		if err != nil {
+			return err
+		}
+		if len(sends) != 1 {
+			return fmt.Errorf("want 1 send, got %d", len(sends))
+		}
+		send := sends[0]
 		if _, err := f.pool.Exec(ctx, `INSERT INTO telegram_outbound_delivery(job_id,household_id,telegram_chat_id,telegram_message_id) VALUES($1,$2,$3,1600)`, send.JobID, f.householdID, f.chatA); err != nil {
 			return err
 		}
@@ -1090,9 +1276,16 @@ func tg3DeliveryCase(f *tg3Fixture, name string) error {
 		}
 		var bound int64
 		var live int
-		_ = f.pool.QueryRow(ctx, `SELECT COALESCE(telegram_message_id,0) FROM review_request_recipient WHERE review_request_id=$1 AND telegram_chat_id=$2`, reqID, f.chatA).Scan(&bound)
-		_ = f.pool.QueryRow(ctx, `SELECT review_card_live_count($1::bigint)`, f.chatA).Scan(&live)
-		st, _ := tg3Status(f, reqID, f.chatA)
+		if err := f.pool.QueryRow(ctx, `SELECT COALESCE(telegram_message_id,0) FROM review_request_recipient WHERE review_request_id=$1 AND telegram_chat_id=$2`, reqID, f.chatA).Scan(&bound); err != nil {
+			return err
+		}
+		if err := f.pool.QueryRow(ctx, `SELECT review_card_live_count($1::bigint)`, f.chatA).Scan(&live); err != nil {
+			return err
+		}
+		st, err := tg3Status(f, reqID, f.chatA)
+		if err != nil {
+			return err
+		}
 		if st != "SENT" || bound != 1600 || live != 1 {
 			return fmt.Errorf("delivered card: status=%s bound=%d live=%d", st, bound, live)
 		}
@@ -1110,16 +1303,32 @@ func tg3DeliveryCase(f *tg3Fixture, name string) error {
 			}
 			reqs = append(reqs, r)
 		}
-		send := mustSends(f, reqs[0], f.chatA)[0]
+		sends, err := tg3MustSends(f, reqs[0], f.chatA)
+		if err != nil {
+			return err
+		}
+		if len(sends) != 1 {
+			return fmt.Errorf("want 1 send, got %d", len(sends))
+		}
+		send := sends[0]
 		if _, err := f.pool.Exec(ctx, `DELETE FROM job WHERE id=$1`, send.JobID); err != nil {
 			return err
 		}
-		if err := tg3SweepScoped(f, 1000); err != nil {
+		if err := tg3SweepReal(f, p, 100); err != nil {
 			return err
 		}
-		s0, _ := tg3Status(f, reqs[0], f.chatA)
-		s1, _ := tg3Status(f, reqs[1], f.chatA)
-		s2, _ := tg3Status(f, reqs[2], f.chatA)
+		s0, err := tg3Status(f, reqs[0], f.chatA)
+		if err != nil {
+			return err
+		}
+		s1, err := tg3Status(f, reqs[1], f.chatA)
+		if err != nil {
+			return err
+		}
+		s2, err := tg3Status(f, reqs[2], f.chatA)
+		if err != nil {
+			return err
+		}
 		if s0 != "FAILED" || s1 != "PENDING" || s2 != "QUEUED" {
 			return fmt.Errorf("orphan repair: first=%s second=%s third=%s", s0, s1, s2)
 		}
@@ -1133,7 +1342,14 @@ func tg3DeliveryCase(f *tg3Fixture, name string) error {
 		if err != nil {
 			return err
 		}
-		send := mustSends(f, reqID, f.chatA)[0]
+		sends, err := tg3MustSends(f, reqID, f.chatA)
+		if err != nil {
+			return err
+		}
+		if len(sends) != 1 {
+			return fmt.Errorf("want 1 send, got %d", len(sends))
+		}
+		send := sends[0]
 		bot, fake := tg3NewFake(func(method string) (int, string) {
 			if method == "sendMessage" {
 				return 200, `{"ok":true,"result":{"message_id":1700}}`
@@ -1176,7 +1392,9 @@ func tg3DeliveryCase(f *tg3Fixture, name string) error {
 			return err
 		}
 		var done bool
-		_ = f.pool.QueryRow(ctx, `SELECT expire_review_card_recipient($1::uuid)`, recipientA).Scan(&done)
+		if err := f.pool.QueryRow(ctx, `SELECT expire_review_card_recipient($1::uuid)`, recipientA).Scan(&done); err != nil {
+			return err
+		}
 		bot, fake := tg3NewFake(nil)
 		markup := &InlineKeyboardMarkup{InlineKeyboard: [][]InlineKeyboardButton{{{Text: "Abaikan", CallbackData: "review:ignore"}}}}
 		if err := p.DeliverEdit(ctx, bot, jobID, f.householdID, EditPayload{ChatID: f.chatA, MessageID: 1800, Text: "Pilih kategori pengeluaran:", ReplyMarkup: markup, ReviewRequestID: reqID}); err != nil {
@@ -1186,9 +1404,16 @@ func tg3DeliveryCase(f *tg3Fixture, name string) error {
 			return fmt.Errorf("retry must bind, not send/edit: %+v", calls)
 		}
 		var recorded, retire int
-		_ = f.pool.QueryRow(ctx, `SELECT count(*) FROM review_request_message WHERE telegram_chat_id=$1 AND telegram_message_id=1802`, f.chatA).Scan(&recorded)
-		_ = f.pool.QueryRow(ctx, `SELECT count(*) FROM job WHERE type='RETIRE_TELEGRAM_REVIEW_CARD' AND payload_json->>'message_id'='1802' AND payload_json->>'recipient_id'=$1`, recipientA).Scan(&retire)
-		st, _ := tg3Status(f, reqID, f.chatA)
+		if err := f.pool.QueryRow(ctx, `SELECT count(*) FROM review_request_message WHERE telegram_chat_id=$1 AND telegram_message_id=1802`, f.chatA).Scan(&recorded); err != nil {
+			return err
+		}
+		if err := f.pool.QueryRow(ctx, `SELECT count(*) FROM job WHERE type='RETIRE_TELEGRAM_REVIEW_CARD' AND payload_json->>'message_id'='1802' AND payload_json->>'recipient_id'=$1`, recipientA).Scan(&retire); err != nil {
+			return err
+		}
+		st, err := tg3Status(f, reqID, f.chatA)
+		if err != nil {
+			return err
+		}
 		if recorded != 1 || retire != 1 || st != "EXPIRED" {
 			return fmt.Errorf("re-sent message: recorded=%d retire=%d status=%s", recorded, retire, st)
 		}
@@ -1197,9 +1422,8 @@ func tg3DeliveryCase(f *tg3Fixture, name string) error {
 	return fmt.Errorf("unknown delivery case %q", name)
 }
 
-func mustSends(f *tg3Fixture, reqID string, chat int64) []tg3Queued {
-	s, _ := tg3Sends(f, reqID, chat)
-	return s
+func tg3MustSends(f *tg3Fixture, reqID string, chat int64) ([]tg3Queued, error) {
+	return tg3Sends(f, reqID, chat)
 }
 
 func tg3WaitBlocked(pool *pgxpool.Pool, blocker pgx.Tx) error {
@@ -1282,8 +1506,12 @@ func tg3RetireCase(f *tg3Fixture, name string) error {
 	processor := NewProcessor(f.pool, nil)
 	switch name {
 	case "closing-queues-one-per-card":
-		if jobs, _ := tg3RetireJobs(f, reqID); len(jobs) != 0 {
-			return fmt.Errorf("open request queued %d retirements", len(jobs))
+		preJobs, err := tg3RetireJobs(f, reqID)
+		if err != nil {
+			return err
+		}
+		if len(preJobs) != 0 {
+			return fmt.Errorf("open request queued %d retirements", len(preJobs))
 		}
 		if _, err := f.pool.Exec(ctx, `UPDATE review_request SET status='RESOLVED',resolved_at=now() WHERE id=$1`, reqID); err != nil {
 			return err
@@ -1307,7 +1535,11 @@ func tg3RetireCase(f *tg3Fixture, name string) error {
 		if _, err := f.pool.Exec(ctx, `SELECT enqueue_review_card_retirement($1::uuid,NULL)`, reqID); err != nil {
 			return err
 		}
-		if jobs, _ := tg3RetireJobs(f, reqID); len(jobs) != 2 {
+		jobs, err = tg3RetireJobs(f, reqID)
+		if err != nil {
+			return err
+		}
+		if len(jobs) != 2 {
 			return fmt.Errorf("retirement not idempotent: %d jobs", len(jobs))
 		}
 		bot, fake := tg3NewFake(nil)
@@ -1374,7 +1606,10 @@ func tg3RetireCase(f *tg3Fixture, name string) error {
 		if _, err := f.pool.Exec(ctx, `UPDATE review_request SET status='RESOLVED',resolved_at=now() WHERE id=$1`, reqID); err != nil {
 			return err
 		}
-		jobs, _ = tg3RetireJobs(f, reqID)
+		jobs, err = tg3RetireJobs(f, reqID)
+		if err != nil {
+			return err
+		}
 		var resolved []RetireCardPayload
 		for _, j := range jobs {
 			if j.Status == "RESOLVED" {
@@ -1400,11 +1635,16 @@ func tg3RetireCase(f *tg3Fixture, name string) error {
 		}
 		var msgID int64
 		var text, status string
-		_ = f.pool.QueryRow(ctx, `SELECT rr.telegram_message_id,rr.delivered_text,r.status FROM review_request_recipient rr JOIN review_request r ON r.id=rr.review_request_id WHERE rr.review_request_id=$1 AND rr.telegram_chat_id=$2`, reqID, chatC).Scan(&msgID, &text, &status)
+		if err := f.pool.QueryRow(ctx, `SELECT rr.telegram_message_id,rr.delivered_text,r.status FROM review_request_recipient rr JOIN review_request r ON r.id=rr.review_request_id WHERE rr.review_request_id=$1 AND rr.telegram_chat_id=$2`, reqID, chatC).Scan(&msgID, &text, &status); err != nil {
+			return err
+		}
 		if msgID != 33 || text != "Kartu terlambat" || status != "RESOLVED" {
 			return fmt.Errorf("late card message=%d text=%q request=%s", msgID, text, status)
 		}
-		jobs, _ := tg3RetireJobs(f, reqID)
+		jobs, err := tg3RetireJobs(f, reqID)
+		if err != nil {
+			return err
+		}
 		var late []RetireCardPayload
 		for _, j := range jobs {
 			if j.MessageID == 33 {
@@ -1417,8 +1657,12 @@ func tg3RetireCase(f *tg3Fixture, name string) error {
 		if err := processor.BindReviewMessage(ctx, reqID, chatC, 33, "Kartu terlambat"); err != nil {
 			return err
 		}
-		if jobs, _ := tg3RetireJobs(f, reqID); len(jobs) != 3 {
-			return fmt.Errorf("rebinding late card queued duplicate: %d", len(jobs))
+		jobs2, err := tg3RetireJobs(f, reqID)
+		if err != nil {
+			return err
+		}
+		if len(jobs2) != 3 {
+			return fmt.Errorf("rebinding late card queued duplicate: %d", len(jobs2))
 		}
 		bot, fake := tg3NewFake(nil)
 		if err := processor.RetireReviewCard(ctx, bot, late[0]); err != nil {
@@ -1436,12 +1680,19 @@ func tg3RetireCase(f *tg3Fixture, name string) error {
 		if err := NewProcessor(f.pool, nil).BindReviewMessage(ctx, reqID, chatC, 34, "Kartu"); err != nil {
 			return err
 		}
-		st, _ := tg3Row(ctx, f.pool, `SELECT status FROM review_request WHERE id=$1`, reqID)
+		st, err := tg3Row(ctx, f.pool, `SELECT status FROM review_request WHERE id=$1`, reqID)
+		if err != nil {
+			return err
+		}
 		if st != "OPEN" {
 			return fmt.Errorf("bound pending request status=%s want OPEN", st)
 		}
-		if jobs, _ := tg3RetireJobs(f, reqID); len(jobs) != 0 {
-			return fmt.Errorf("binding live card queued %d retirements", len(jobs))
+		liveJobs, err := tg3RetireJobs(f, reqID)
+		if err != nil {
+			return err
+		}
+		if len(liveJobs) != 0 {
+			return fmt.Errorf("binding live card queued %d retirements", len(liveJobs))
 		}
 		return nil
 	case "queued-edit-dropped":
@@ -1491,7 +1742,10 @@ func tg3RetireCase(f *tg3Fixture, name string) error {
 		if err := processor.RecordReviewCardText(ctx, f.chatB, 32, "Pilih kategori pengeluaran:"); err != nil {
 			return err
 		}
-		text, _ := tg3Row(ctx, f.pool, `SELECT delivered_text FROM review_request_recipient WHERE id=$1`, recB)
+		text, err := tg3Row(ctx, f.pool, `SELECT delivered_text FROM review_request_recipient WHERE id=$1`, recB)
+		if err != nil {
+			return err
+		}
 		if text != "Pilih kategori pengeluaran:" {
 			return fmt.Errorf("edited card text=%q", text)
 		}
@@ -1564,7 +1818,10 @@ func tg3ChooserCase(f *tg3Fixture, name string) error {
 		upd.CallbackQuery.From.ID = chatID
 		upd.CallbackQuery.Message.Chat.ID = chatID
 		upd.CallbackQuery.Message.MessageID = msgID
-		raw, _ := json.Marshal(upd)
+		raw, err := json.Marshal(upd)
+		if err != nil {
+			return "", err
+		}
 		srcID, err := tg3Row(ctx, f.pool, `INSERT INTO source_event(household_id,source_type,external_id,received_at,payload_hash,processing_status) VALUES($1,'TELEGRAM_CALLBACK',$2,now(),$3,'RECEIVED') RETURNING id`, hh, fmt.Sprintf("tg3-cat-%s-%d", name, f.stamp), raw)
 		if err != nil {
 			return "", err
@@ -1604,7 +1861,10 @@ func tg3ChooserCase(f *tg3Fixture, name string) error {
 		if err != nil {
 			return err
 		}
-		st, _ := tg3Row(ctx, f.pool, `SELECT processing_status FROM source_event WHERE id=$1`, srcID)
+		st, err := tg3Row(ctx, f.pool, `SELECT processing_status FROM source_event WHERE id=$1`, srcID)
+		if err != nil {
+			return err
+		}
 		return tg3Expect("inactive-source-status", st, "PROCESSED")
 	case "expired-no-resolve":
 		if err := setup(83, "now()-interval '1 hour'", false, 0); err != nil {
@@ -1614,8 +1874,12 @@ func tg3ChooserCase(f *tg3Fixture, name string) error {
 			return err
 		}
 		var txSt, catSet, itemSt string
-		_ = f.pool.QueryRow(ctx, `SELECT status,COALESCE(category_id::text,'') FROM transaction WHERE id=$1`, txID).Scan(&txSt, &catSet)
-		_ = f.pool.QueryRow(ctx, `SELECT status FROM review_item WHERE id=$1`, itemID).Scan(&itemSt)
+		if err := f.pool.QueryRow(ctx, `SELECT status,COALESCE(category_id::text,'') FROM transaction WHERE id=$1`, txID).Scan(&txSt, &catSet); err != nil {
+			return err
+		}
+		if err := f.pool.QueryRow(ctx, `SELECT status FROM review_item WHERE id=$1`, itemID).Scan(&itemSt); err != nil {
+			return err
+		}
 		if txSt != "NEEDS_REVIEW" || catSet != "" || itemSt != "OPEN" {
 			return fmt.Errorf("expired category tap resolved review: transaction=%s category=%s item=%s", txSt, catSet, itemSt)
 		}
@@ -1628,7 +1892,9 @@ func tg3ChooserCase(f *tg3Fixture, name string) error {
 			return err
 		}
 		var txSt, catSet string
-		_ = f.pool.QueryRow(ctx, `SELECT status,COALESCE(category_id::text,'') FROM transaction WHERE id=$1`, txID).Scan(&txSt, &catSet)
+		if err := f.pool.QueryRow(ctx, `SELECT status,COALESCE(category_id::text,'') FROM transaction WHERE id=$1`, txID).Scan(&txSt, &catSet); err != nil {
+			return err
+		}
 		if txSt != "CONFIRMED" || catSet != catID {
 			return fmt.Errorf("selection did not resolve review: status=%s category=%s", txSt, catSet)
 		}
@@ -1639,7 +1905,7 @@ func tg3ChooserCase(f *tg3Fixture, name string) error {
 
 func init() {
 	tearTests = append(tearTests, tg3DBDef("tg3-delivery", []string{
-		"threads-only-originator", "enqueue-reuses-projection", "pacing-expiry-sweep", "deliver-retry-bind",
+		"threads-only-originator", "enqueue-reuses-projection", "pacing-expiry-sweep", "pacing-per-copy-expiry", "pacing-expiry-sweep2", "deliver-retry-bind",
 		"terminal-failure-releases",
 	}, tg3DeliveryCase))
 	tearTests = append(tearTests, tg3DBDef("tg3-delivery2", []string{
@@ -1660,5 +1926,4 @@ func init() {
 	tearTests = append(tearTests, tg3DBDef("tg3-category-chooser", []string{
 		"pager-rerenders", "inactive-finishes", "expired-no-resolve", "selection-completes",
 	}, tg3ChooserCase))
-	_ = tearhost.Exact
 }

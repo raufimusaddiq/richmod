@@ -204,8 +204,14 @@ func tg3ReadHistoryCheck() error {
 	stopErr := errors.New("stop after capturing third phase")
 	argsThisMonth := map[string]any{"period": "THIS_MONTH", "from_date": nil, "to_date": nil}
 	argsLastMonth := map[string]any{"period": "LAST_MONTH", "from_date": nil, "to_date": nil}
-	rawThisMonth, _ := json.Marshal(argsThisMonth)
-	rawLastMonth, _ := json.Marshal(argsLastMonth)
+	rawThisMonth, err := json.Marshal(argsThisMonth)
+	if err != nil {
+		return err
+	}
+	rawLastMonth, err := json.Marshal(argsLastMonth)
+	if err != nil {
+		return err
+	}
 	model := &tg3MultiPhaseGateway{
 		stopErr: stopErr,
 		responses: []gateway.AgentResponse{
@@ -270,14 +276,20 @@ func tg3PureDef(id string, cases []string, run func(caseName string) error) tear
 					}
 				}
 				w.Send("app", raw)
-				b, _ := json.Marshal(map[string]any{"op": "all", "count": len(cases)})
+				b, err := json.Marshal(map[string]any{"op": "all", "count": len(cases)})
+				if err != nil {
+					return nil, err
+				}
 				return b, nil
 			}
 			if err := run(in.Case); err != nil {
 				return nil, err
 			}
 			w.Send("app", raw)
-			b, _ := json.Marshal(map[string]any{"op": "case", "case": in.Case})
+			b, err := json.Marshal(map[string]any{"op": "case", "case": in.Case})
+			if err != nil {
+				return nil, err
+			}
 			return b, nil
 		},
 		Reply: func(_ *tearhost.World, _ tearhost.Sent, _ tearhost.Raw) error { return nil },
@@ -335,7 +347,10 @@ func init() {
 					if err == nil {
 						return nil, fmt.Errorf("invalid accepted")
 					}
-					b, _ := json.Marshal(map[string]any{"ok": false})
+					b, err := json.Marshal(map[string]any{"ok": false})
+					if err != nil {
+						return nil, err
+					}
 					return b, nil
 				}
 				if err != nil {
@@ -344,7 +359,10 @@ func init() {
 				if err := tearhost.ExpectEqual("prop-basic", got.Format("2006-01-02 15:04"), want); err != nil {
 					return nil, err
 				}
-				b, _ := json.Marshal(map[string]any{"ok": true})
+				b, err := json.Marshal(map[string]any{"ok": true})
+				if err != nil {
+					return nil, err
+				}
 				return b, nil
 			}
 			now := time.Date(2026, 9, 6, 18, 30, 0, 0, jakartaLocation())
@@ -361,7 +379,10 @@ func init() {
 				if err == nil {
 					return nil, fmt.Errorf("oracle rejects ref=%q local=%q explicit=%v but prod accepted %s", ref, local, explicit, got)
 				}
-				b, _ := json.Marshal(map[string]any{"ok": false})
+				b, err := json.Marshal(map[string]any{"ok": false})
+				if err != nil {
+					return nil, err
+				}
 				return b, nil
 			}
 			if err != nil {
@@ -370,7 +391,10 @@ func init() {
 			if err := tearhost.ExpectEqual("transfer-time-prop", got.Format("2006-01-02 15:04"), want); err != nil {
 				return nil, err
 			}
-			b, _ := json.Marshal(map[string]any{"ok": true})
+			b, err := json.Marshal(map[string]any{"ok": true})
+			if err != nil {
+				return nil, err
+			}
 			return b, nil
 		},
 		Reply: func(_ *tearhost.World, _ tearhost.Sent, _ tearhost.Raw) error { return nil },
@@ -426,7 +450,10 @@ func init() {
 			}
 			return nil
 		case "markup-ignore-only":
-			decision, _ := reviewdec.Preset("MISSING_TRANSACTION_DATE", "transaction", "t")
+			decision, ok := reviewdec.Preset("MISSING_TRANSACTION_DATE", "transaction", "t")
+			if !ok {
+				return fmt.Errorf("preset MISSING_TRANSACTION_DATE not found")
+			}
 			markup := stepOrFallback(decision, "MISSING_TRANSACTION_DATE", "", reviewSubject{}).executable(cardActions(decision, "MISSING_TRANSACTION_DATE")).Markup()
 			if markup == nil || len(markup.InlineKeyboard) != 1 || len(markup.InlineKeyboard[0]) != 1 || markup.InlineKeyboard[0][0].CallbackData != "review:ignore" {
 				return fmt.Errorf("markup=%#v", markup)

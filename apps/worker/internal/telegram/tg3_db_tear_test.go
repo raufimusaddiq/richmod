@@ -10,15 +10,17 @@ import (
 	"os"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/raufimusaddiq/richmod/apps/reviewdomain/tearhost"
-	"github.com/raufimusaddiq/richmod/apps/worker/internal/gateway"
+	"github.com/raufimusaddiq/richmod/apps/reviewdomain/testsupport"
 )
 
 type tg3Fixture struct {
 	pool        *pgxpool.Pool
+	sweepPool   *pgxpool.Pool
+	sweepSchema string
+	url         string
 	householdID string
 	userA       string
 	userB       string
@@ -37,17 +39,18 @@ func tg3Open(ctx tearhost.Ctx, label string) (*tg3Fixture, error) {
 	if err != nil {
 		return nil, err
 	}
-	stamp := time.Now().UnixNano()
-	f := &tg3Fixture{pool: pool, ctx: context.Background(), stamp: stamp, chatA: stamp, chatB: stamp + 1}
-	if err := pool.QueryRow(f.ctx, `INSERT INTO household(name) VALUES($1) RETURNING id`, fmt.Sprintf("%s %d", label, stamp)).Scan(&f.householdID); err != nil {
+	tr := testsupport.NewTrial(ctx, label)
+	stamp := testsupport.UniqueStamp()
+	f := &tg3Fixture{pool: pool, url: url, ctx: context.Background(), stamp: stamp, chatA: stamp, chatB: stamp + 1}
+	if err := pool.QueryRow(f.ctx, `INSERT INTO household(name) VALUES($1) RETURNING id`, tr.Household).Scan(&f.householdID); err != nil {
 		pool.Close()
 		return nil, err
 	}
-	if err := pool.QueryRow(f.ctx, `INSERT INTO "user"(email,display_name,password_hash) VALUES($1,'Rina','unused') RETURNING id`, fmt.Sprintf("tg3-%s-%d-a@example.test", label, stamp)).Scan(&f.userA); err != nil {
+	if err := pool.QueryRow(f.ctx, `INSERT INTO "user"(email,display_name,password_hash) VALUES($1,'Rina','unused') RETURNING id`, fmt.Sprintf("%s-a@example.test", tr.Prefix)).Scan(&f.userA); err != nil {
 		pool.Close()
 		return nil, err
 	}
-	if err := pool.QueryRow(f.ctx, `INSERT INTO "user"(email,display_name,password_hash) VALUES($1,'Budi','unused') RETURNING id`, fmt.Sprintf("tg3-%s-%d-b@example.test", label, stamp)).Scan(&f.userB); err != nil {
+	if err := pool.QueryRow(f.ctx, `INSERT INTO "user"(email,display_name,password_hash) VALUES($1,'Budi','unused') RETURNING id`, fmt.Sprintf("%s-b@example.test", tr.Prefix)).Scan(&f.userB); err != nil {
 		pool.Close()
 		return nil, err
 	}
@@ -105,7 +108,10 @@ func tg3NewFake(respond func(method string) (int, string)) (*Bot, *tg3Fake) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		method := strings.TrimPrefix(r.URL.Path, "/bottoken/")
 		var body map[string]any
-		_ = json.NewDecoder(r.Body).Decode(&body)
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
 		fake.mu.Lock()
 		fake.calls = append(fake.calls, tg3FakeCall{Method: method, Body: body})
 		fake.mu.Unlock()
@@ -129,25 +135,38 @@ func (f *tg3Fake) recorded() []tg3FakeCall {
 }
 
 func tg3CloseApp(app any) error {
-	if f, ok := app.(*tg3Fixture); ok && f.pool != nil {
+	f, ok := app.(*tg3Fixture)
+	if !ok {
+		return nil
+	}
+	if f.sweepPool != nil {
+		f.sweepPool.Close()
+	}
+	if f.sweepSchema != "" && f.pool != nil {
+		_, _ = f.pool.Exec(f.ctx, "DROP SCHEMA "+f.sweepSchema+" CASCADE")
+	}
+	if f.pool != nil {
 		f.pool.Close()
 	}
 	return nil
 }
 
+type tg3DBState struct {
+	NextAll int `json:"next_all"`
+}
+
 func tg3DBDef(id string, cases []string, run func(f *tg3Fixture, caseName string) error) tearhost.TestDef {
 	return tearhost.TestDef{
-		Info:  tearhost.TestInfo{ID: id, MaxSteps: 1, Hosts: []string{"app"}},
-		Open:  func(ctx tearhost.Ctx) (any, error) { return tg3Open(ctx, id) },
-		Close: tg3CloseApp,
+		Info:     tearhost.TestInfo{ID: id, MaxSteps: len(cases), Hosts: []string{"app"}},
+		NewState: func() any { return &tg3DBState{} },
+		Open:     func(ctx tearhost.Ctx) (any, error) { return tg3Open(ctx, id) },
+		Close:    tg3CloseApp,
 		Choices: func(*tearhost.World) ([]tearhost.Choice, error) {
 			out := make([]tearhost.Choice, 0, len(cases)+1)
 			for _, c := range cases {
 				out = append(out, tearhost.Exact(map[string]any{"op": "case", "case": c}, 1))
 			}
-			if len(cases) <= 3 {
-				out = append(out, tearhost.Exact(map[string]any{"op": "all"}, 8))
-			}
+			out = append(out, tearhost.Exact(map[string]any{"op": "all"}, 8))
 			return out, nil
 		},
 		Act: func(w *tearhost.World, raw tearhost.Raw) (tearhost.Raw, error) {
@@ -158,28 +177,48 @@ func tg3DBDef(id string, cases []string, run func(f *tg3Fixture, caseName string
 			if err := json.Unmarshal(raw, &in); err != nil {
 				return nil, err
 			}
-			f := w.App.(*tg3Fixture)
+			st, _ := w.State.(*tg3DBState)
 			if in.Op == "all" {
-				for _, c := range cases {
-					fresh, err := tg3Open(w.Ctx, id+"-all-"+c)
+				if st == nil || st.NextAll >= len(cases) {
+					b, err := json.Marshal(map[string]any{"op": "all", "count": len(cases)})
 					if err != nil {
 						return nil, err
 					}
-					err = run(fresh, c)
-					fresh.pool.Close()
-					if err != nil {
-						return nil, err
-					}
+					w.Send("app", raw)
+					return b, nil
+				}
+				c := cases[st.NextAll]
+				st.NextAll++
+				fresh, err := tg3Open(w.Ctx, id+"-all-"+c)
+				if err != nil {
+					return nil, err
+				}
+				err = run(fresh, c)
+				tg3CloseApp(fresh)
+				if err != nil {
+					return nil, err
 				}
 				w.Send("app", raw)
-				b, _ := json.Marshal(map[string]any{"op": "all", "count": len(cases)})
+				b, err := json.Marshal(map[string]any{"op": "all", "case": c, "next": st.NextAll})
+				if err != nil {
+					return nil, err
+				}
 				return b, nil
 			}
-			if err := run(f, in.Case); err != nil {
+			fresh, err := tg3Open(w.Ctx, id+"-case-"+in.Case)
+			if err != nil {
+				return nil, err
+			}
+			err = run(fresh, in.Case)
+			tg3CloseApp(fresh)
+			if err != nil {
 				return nil, err
 			}
 			w.Send("app", raw)
-			b, _ := json.Marshal(map[string]any{"op": "case", "case": in.Case})
+			b, err := json.Marshal(map[string]any{"op": "case", "case": in.Case})
+			if err != nil {
+				return nil, err
+			}
 			return b, nil
 		},
 		Reply: func(_ *tearhost.World, _ tearhost.Sent, _ tearhost.Raw) error { return nil },
@@ -214,5 +253,3 @@ func tg3ErrIsPermanent(err error) bool {
 	var perm interface{ Permanent() bool }
 	return errors.As(err, &perm) && perm.Permanent()
 }
-
-var _ = gateway.ToolCall{}

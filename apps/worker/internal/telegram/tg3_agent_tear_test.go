@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/raufimusaddiq/richmod/apps/reviewdomain/reviewdec"
 	"github.com/raufimusaddiq/richmod/apps/worker/internal/gateway"
 )
 
@@ -53,7 +52,10 @@ func (g *tg3IR04Gateway) AgentTurn(_ context.Context, _ string, request gateway.
 			"date_reference": g.dateRef, "date_provenance": "USER_STATED", "explicit_date": nil, "local_time": g.localTime,
 			"ambiguous": false, "confidence": 0.91, "category_confidence": 0.91,
 		}
-		encoded, _ := json.Marshal(args)
+		encoded, merr := json.Marshal(args)
+		if merr != nil {
+			return gateway.AgentResponse{}, merr
+		}
 		return gateway.AgentResponse{ToolCalls: []gateway.ToolCall{{CallID: "ir04-record", Name: "record_transaction", Arguments: encoded}}}, nil
 	}
 	return gateway.AgentResponse{}, errors.New("record_transaction was not exposed")
@@ -141,7 +143,6 @@ func tg3AcceptanceCase(f *tg3Fixture, name string) error {
 		if err := f.pool.QueryRow(ctx, `INSERT INTO category(household_id,name,slug) VALUES($1,'Makanan & Minuman','food-drink') RETURNING id`, f.householdID).Scan(&catID); err != nil {
 			return err
 		}
-		_ = catID
 		srcID, upd, _, err := tg3AgentSetup(f, "t2")
 		if err != nil {
 			return err
@@ -151,7 +152,10 @@ func tg3AcceptanceCase(f *tg3Fixture, name string) error {
 			return err
 		}
 		upd.Message.Text = "jajan gorengan 5k"
-		payload, _ := json.Marshal(upd)
+		payload, err := json.Marshal(upd)
+		if err != nil {
+			return err
+		}
 		if _, err := f.pool.Exec(ctx, `INSERT INTO source_event_payload(source_event_id,payload_json) VALUES($1,$2)`, srcID, payload); err != nil {
 			return err
 		}
@@ -170,8 +174,12 @@ func tg3AcceptanceCase(f *tg3Fixture, name string) error {
 		if err := f.pool.QueryRow(ctx, `SELECT count(*) FILTER(WHERE type='EXPENSE' AND status='CONFIRMED' AND amount=5000),count(*) FILTER(WHERE type='EXPENSE' AND status='NEEDS_REVIEW' AND amount=5000),count(*) FILTER(WHERE id=$2 AND status='NEEDS_REVIEW') FROM transaction WHERE household_id=$1`, f.householdID, oldTx).Scan(&confirmed, &newNeeds, &oldNeeds); err != nil {
 			return err
 		}
-		_ = f.pool.QueryRow(ctx, `SELECT count(*) FROM review_item i JOIN review_request r ON r.review_item_id=i.id WHERE r.id=$1 AND i.status='OPEN'`, reviewID).Scan(&itemOpen)
-		_ = f.pool.QueryRow(ctx, `SELECT count(*) FROM review_request WHERE id=$1 AND status='OPEN'`, reviewID).Scan(&reqOpen)
+		if err := f.pool.QueryRow(ctx, `SELECT count(*) FROM review_item i JOIN review_request r ON r.review_item_id=i.id WHERE r.id=$1 AND i.status='OPEN'`, reviewID).Scan(&itemOpen); err != nil {
+			return err
+		}
+		if err := f.pool.QueryRow(ctx, `SELECT count(*) FROM review_request WHERE id=$1 AND status='OPEN'`, reviewID).Scan(&reqOpen); err != nil {
+			return err
+		}
 		if confirmed != 1 || newNeeds != 0 || oldNeeds != 1 || itemOpen != 1 || reqOpen != 1 {
 			return fmt.Errorf("confirmed_new=%d new_needs=%d existing_needs=%d review_item_open=%d request_open=%d", confirmed, newNeeds, oldNeeds, itemOpen, reqOpen)
 		}
@@ -200,7 +208,10 @@ func tg3AcceptanceCase(f *tg3Fixture, name string) error {
 		upd.Message.ReplyToMessage = &struct {
 			MessageID int64 `json:"message_id"`
 		}{MessageID: 101}
-		payload, _ := json.Marshal(upd)
+		payload, err := json.Marshal(upd)
+		if err != nil {
+			return err
+		}
 		if _, err := f.pool.Exec(ctx, `INSERT INTO source_event_payload(source_event_id,payload_json) VALUES($1,$2)`, srcID, payload); err != nil {
 			return err
 		}
@@ -213,9 +224,15 @@ func tg3AcceptanceCase(f *tg3Fixture, name string) error {
 			return fmt.Errorf("assistant ran for typed answer to a card: %d model calls", model.agentCalls)
 		}
 		var firstSt, secondSt, gotCat, reviewSt string
-		_ = f.pool.QueryRow(ctx, `SELECT status,category_id::text FROM transaction WHERE id=$1`, firstTx).Scan(&firstSt, &gotCat)
-		_ = f.pool.QueryRow(ctx, `SELECT status FROM transaction WHERE id=$1`, secondTx).Scan(&secondSt)
-		_ = f.pool.QueryRow(ctx, `SELECT i.status FROM review_item i JOIN review_request r ON r.review_item_id=i.id WHERE r.id=$1`, firstReview).Scan(&reviewSt)
+		if err := f.pool.QueryRow(ctx, `SELECT status,category_id::text FROM transaction WHERE id=$1`, firstTx).Scan(&firstSt, &gotCat); err != nil {
+			return err
+		}
+		if err := f.pool.QueryRow(ctx, `SELECT status FROM transaction WHERE id=$1`, secondTx).Scan(&secondSt); err != nil {
+			return err
+		}
+		if err := f.pool.QueryRow(ctx, `SELECT i.status FROM review_item i JOIN review_request r ON r.review_item_id=i.id WHERE r.id=$1`, firstReview).Scan(&reviewSt); err != nil {
+			return err
+		}
 		if firstSt != "CONFIRMED" || gotCat != catID || secondSt != "NEEDS_REVIEW" || reviewSt != "RESOLVED" {
 			return fmt.Errorf("first=%s/%s second=%s review=%s", firstSt, gotCat, secondSt, reviewSt)
 		}
@@ -256,7 +273,10 @@ func tg3ChooseInteraction(f *tg3Fixture, p *Processor, upd telegramUpdate, quest
 		return err
 	}
 	cb := callbackUpdate(f.chatA, questionID, data)
-	raw, _ := json.Marshal(cb)
+	raw, err := json.Marshal(cb)
+	if err != nil {
+		return err
+	}
 	cid, err := tg3Row(ctx, f.pool, `INSERT INTO source_event(household_id,source_type,external_id,received_at,payload_hash,processing_status) VALUES($1,'TELEGRAM_CALLBACK',$2,now(),$3,'RECEIVED') RETURNING id`, f.householdID, fmt.Sprintf("tg3-choice-%d", time.Now().UnixNano()), raw)
 	if err != nil {
 		return err
@@ -278,7 +298,10 @@ func tg3IR04Run(f *tg3Fixture, categorySlug, wantStatus string, wantResidual []s
 	}
 	upd.Message.MessageID = 77
 	upd.Message.Text = "I paid 25k for lunch today"
-	payload, _ := json.Marshal(upd)
+	payload, err := json.Marshal(upd)
+	if err != nil {
+		return err
+	}
 	if _, err := f.pool.Exec(ctx, `INSERT INTO source_event_payload(source_event_id,payload_json) VALUES($1,$2)`, srcID, payload); err != nil {
 		return err
 	}
@@ -296,7 +319,9 @@ func tg3IR04Run(f *tg3Fixture, categorySlug, wantStatus string, wantResidual []s
 	if err := f.pool.QueryRow(ctx, `SELECT t.status,COALESCE(c.slug,''),s.processing_status,COALESCE((SELECT r.review_type FROM review_request r WHERE r.transaction_id=t.id),'') FROM transaction t LEFT JOIN category c ON c.id=t.category_id JOIN transaction_evidence e ON e.transaction_id=t.id JOIN source_event s ON s.id=e.source_event_id WHERE e.source_event_id=$1`, srcID).Scan(&status, &gotCat, &srcSt, &reviewType); err != nil {
 		return err
 	}
-	_ = f.pool.QueryRow(ctx, `SELECT COALESCE(ARRAY(SELECT jsonb_array_elements_text(CASE WHEN jsonb_typeof(metadata_json->'residual_dimensions')='array' THEN metadata_json->'residual_dimensions' ELSE '[]'::jsonb END)),'{}') FROM transaction_proposal WHERE source_event_id=$1`, srcID).Scan(&residual)
+	if err := f.pool.QueryRow(ctx, `SELECT COALESCE(ARRAY(SELECT jsonb_array_elements_text(CASE WHEN jsonb_typeof(metadata_json->'residual_dimensions')='array' THEN metadata_json->'residual_dimensions' ELSE '[]'::jsonb END)),'{}') FROM transaction_proposal WHERE source_event_id=$1`, srcID).Scan(&residual); err != nil {
+		return err
+	}
 	wantCat, wantSrc, wantRev := "food-drink", "PROCESSED", ""
 	if wantStatus == "NEEDS_REVIEW" {
 		wantCat, wantSrc, wantRev = "", "NEEDS_REVIEW", "AMBIGUOUS_CATEGORY"
@@ -442,7 +467,6 @@ func tg3PendingCase(f *tg3Fixture, name string) error {
 	if err != nil {
 		return err
 	}
-	_ = state
 	stage := func(label string) (agentToolResult, error) {
 		var result agentToolResult
 		var err error
@@ -500,7 +524,10 @@ func tg3PendingCase(f *tg3Fixture, name string) error {
 	if err != nil {
 		return err
 	}
-	changed, _ := tg3Count(ctx, f.pool, `SELECT count(*) FROM audit_log WHERE household_id=$1`, f.householdID)
+	changed, err := tg3Count(ctx, f.pool, `SELECT count(*) FROM audit_log WHERE household_id=$1`, f.householdID)
+	if err != nil {
+		return err
+	}
 	if status != "PENDING" || changed != 0 {
 		return fmt.Errorf("stale callback changed current work: status=%s audits=%d", status, changed)
 	}
@@ -540,7 +567,10 @@ func tg3PendingCase(f *tg3Fixture, name string) error {
 			return err
 		}
 	}
-	status, _ = tg3Row(ctx, f.pool, `SELECT status FROM `+table+` WHERE id=$1`, rowB)
+	status, err = tg3Row(ctx, f.pool, `SELECT status FROM `+table+` WHERE id=$1`, rowB)
+	if err != nil {
+		return err
+	}
 	want := "CANCELLED"
 	if choice == "yes" {
 		want = "CONFIRMED"
@@ -552,7 +582,9 @@ func tg3PendingCase(f *tg3Fixture, name string) error {
 	if err := f.pool.QueryRow(ctx, `SELECT count(*),count(*) FILTER(WHERE description='corrected-synthetic-a'),count(*) FILTER(WHERE description IN ('corrected-synthetic-b','synthetic-b')) FROM transaction WHERE household_id=$1`, f.householdID).Scan(&total, &correctedA, &postedB); err != nil {
 		return err
 	}
-	_ = f.pool.QueryRow(ctx, `SELECT count(*) FROM audit_log WHERE household_id=$1`, f.householdID).Scan(&audits)
+	if err := f.pool.QueryRow(ctx, `SELECT count(*) FROM audit_log WHERE household_id=$1`, f.householdID).Scan(&audits); err != nil {
+		return err
+	}
 	wantTotal, wantAudits := 0, 0
 	if kind == "action" {
 		wantTotal = 2
@@ -591,7 +623,6 @@ func tg3PendingBatchEdit(f *tg3Fixture) error {
 	if edited.Status != "UPDATED" || edited.confirmationToken == "" || edited.confirmationToken == staged.confirmationToken || agentPendingMarkup([]agentToolResult{edited}) == nil {
 		return fmt.Errorf("batch edit must rotate and render new revision")
 	}
-	_ = upd
 	for _, confirm := range []bool{true, false} {
 		handled, err := p.processPendingBatch(ctx, f.householdID, upd, state.SourceEventID, confirm, staged.confirmationToken)
 		if err != nil {
@@ -610,7 +641,9 @@ func tg3PendingBatchEdit(f *tg3Fixture) error {
 	}
 	var total int
 	var got string
-	_ = f.pool.QueryRow(ctx, `SELECT count(*),min(description) FROM transaction WHERE household_id=$1`, f.householdID).Scan(&total, &got)
+	if err := f.pool.QueryRow(ctx, `SELECT count(*),min(description) FROM transaction WHERE household_id=$1`, f.householdID).Scan(&total, &got); err != nil {
+		return err
+	}
 	if total != 1 || got != description {
 		return fmt.Errorf("posted batch total=%d description=%s", total, got)
 	}
@@ -627,5 +660,4 @@ func init() {
 	tearTests = append(tearTests, tg3DBDef("tg3-pending-revision", []string{
 		"action/yes", "action/no", "batch/yes", "batch/no", "batch-edit-rotates",
 	}, tg3PendingCase))
-	_ = reviewdec.Preset
 }
