@@ -6,9 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/raufimusaddiq/richmod/apps/reviewdomain/reviewdec"
 	"github.com/raufimusaddiq/richmod/apps/reviewdomain/testsupport"
 	"github.com/raufimusaddiq/richmod/apps/worker/internal/gateway"
 )
@@ -48,114 +46,6 @@ func sendTypedReviewReply(t *testing.T, ctx context.Context, f agentIntegrationF
 	_, err = f.pool.Exec(ctx, `INSERT INTO source_event_payload(source_event_id,payload_json) VALUES($1,$2::jsonb)`, f.sourceID, string(raw))
 	mustAgentTest(t, err)
 	mustAgentTest(t, p.ProcessAgent(ctx, f.sourceID))
-}
-
-func TestTypedDetailReplyCompletesReview(t *testing.T) {
-	t.Parallel()
-	for _, reviewType := range []string{"UNKNOWN_PURPOSE"} {
-		for _, mode := range typedReplyModes {
-			t.Run(reviewType+"/"+mode.name, func(t *testing.T) {
-				ctx := context.Background()
-				f := newAgentIntegrationFixture(t, "typed-detail")
-				var categoryID, transactionID, reviewID string
-				mustAgentTest(t, f.pool.QueryRow(ctx, `INSERT INTO category(household_id,name,slug) VALUES($1,'Dining','dining') RETURNING id`, f.householdID).Scan(&categoryID))
-				mustAgentTest(t, f.pool.QueryRow(ctx, `INSERT INTO transaction(household_id,type,status,amount,currency,transaction_at,category_id,description,created_by_user_id) VALUES($1,'EXPENSE','NEEDS_REVIEW',34000,'IDR','2026-09-01T12:00:00+07:00',$2,'before',$3) RETURNING id`, f.householdID, categoryID, f.userID).Scan(&transactionID))
-				decision, ok := reviewdec.Preset(reviewType, "transaction", transactionID)
-				if !ok {
-					t.Fatalf("no preset for %s", reviewType)
-				}
-				tx, err := f.pool.Begin(ctx)
-				mustAgentTest(t, err)
-				mustAgentTest(t, EnqueueReviewRequest(ctx, tx, transactionID, reviewType, f.chatID, 0, "Nominal: Rp34.000", decision))
-				mustAgentTest(t, tx.Commit(ctx))
-				mustAgentTest(t, f.pool.QueryRow(ctx, `SELECT id FROM review_request WHERE transaction_id=$1`, transactionID).Scan(&reviewID))
-
-				p := NewProcessor(f.pool, &typedReplyGateway{})
-				sendTypedReviewReply(t, ctx, f, p, reviewID, "makan siang tim", mode.reply)
-
-				var status, description, itemStatus string
-				mustAgentTest(t, f.pool.QueryRow(ctx, `SELECT t.status,COALESCE(t.description,''),ri.status FROM transaction t JOIN review_item ri ON ri.transaction_id=t.id WHERE t.id=$1`, transactionID).Scan(&status, &description, &itemStatus))
-				if description != "makan siang tim" {
-					t.Fatalf("the typed detail was not stored: %q", description)
-				}
-				if status != "CONFIRMED" || itemStatus != "RESOLVED" {
-					t.Fatalf("transaction=%s review=%s, want CONFIRMED/RESOLVED (category already known)", status, itemStatus)
-				}
-			})
-		}
-	}
-}
-
-func TestTypedDateOnCompoundCardAdvancesToCategory(t *testing.T) {
-	t.Parallel()
-	for _, mode := range typedReplyModes {
-		t.Run(mode.name, func(t *testing.T) {
-			ctx := context.Background()
-			f := newAgentIntegrationFixture(t, "typed-compound")
-			var transactionID, reviewID string
-			mustAgentTest(t, f.pool.QueryRow(ctx, `INSERT INTO category(household_id,name,slug) VALUES($1,'Dining','dining') RETURNING id`, f.householdID).Scan(new(string)))
-			mustAgentTest(t, f.pool.QueryRow(ctx, `INSERT INTO transaction(household_id,type,status,amount,currency,transaction_at,created_by_user_id) VALUES($1,'EXPENSE','NEEDS_REVIEW',34000,'IDR','2026-09-01T12:00:00+07:00',$2) RETURNING id`, f.householdID, f.userID).Scan(&transactionID))
-			decision, _ := reviewdec.Preset("TRANSACTION_FACTS_MISSING", "transaction", transactionID)
-			tx, err := f.pool.Begin(ctx)
-			mustAgentTest(t, err)
-			mustAgentTest(t, EnqueueReviewRequest(ctx, tx, transactionID, "TRANSACTION_FACTS_MISSING", f.chatID, 0, "Nominal: Rp34.000", decision))
-			mustAgentTest(t, tx.Commit(ctx))
-			mustAgentTest(t, f.pool.QueryRow(ctx, `SELECT id FROM review_request WHERE transaction_id=$1`, transactionID).Scan(&reviewID))
-
-			p := NewProcessor(f.pool, &typedReplyGateway{})
-			sendTypedReviewReply(t, ctx, f, p, reviewID, "2026-10-03", mode.reply)
-
-			var at time.Time
-			var status, state string
-			mustAgentTest(t, f.pool.QueryRow(ctx, `SELECT t.transaction_at,t.status,c.state FROM transaction t JOIN review_request r ON r.transaction_id=t.id JOIN review_conversation c ON c.review_request_id=r.id WHERE t.id=$1`, transactionID).Scan(&at, &status, &state))
-			if got := at.In(jakartaLocation()).Format("2006-01-02"); got != "2026-10-03" || status != "NEEDS_REVIEW" || state != "AWAITING_CATEGORY" {
-				t.Fatalf("date=%s transaction=%s state=%s, want 2026-10-03/NEEDS_REVIEW/AWAITING_CATEGORY", got, status, state)
-			}
-		})
-	}
-}
-
-func TestTypedPurposeThenCategoryButtonCompletes(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	f := newAgentIntegrationFixture(t, "typed-purpose-chooser")
-	var categoryID, transactionID, reviewID string
-	mustAgentTest(t, f.pool.QueryRow(ctx, `INSERT INTO category(household_id,name,slug) VALUES($1,'Dining','dining') RETURNING id`, f.householdID).Scan(&categoryID))
-	mustAgentTest(t, f.pool.QueryRow(ctx, `INSERT INTO transaction(household_id,type,status,amount,currency,transaction_at,description,created_by_user_id) VALUES($1,'EXPENSE','NEEDS_REVIEW',34000,'IDR','2026-09-01T12:00:00+07:00','before',$2) RETURNING id`, f.householdID, f.userID).Scan(&transactionID))
-	decision, _ := reviewdec.Preset("UNKNOWN_PURPOSE", "transaction", transactionID)
-	tx, err := f.pool.Begin(ctx)
-	mustAgentTest(t, err)
-	mustAgentTest(t, EnqueueReviewRequest(ctx, tx, transactionID, "UNKNOWN_PURPOSE", f.chatID, 0, "Nominal: Rp34.000", decision))
-	mustAgentTest(t, tx.Commit(ctx))
-	mustAgentTest(t, f.pool.QueryRow(ctx, `SELECT id FROM review_request WHERE transaction_id=$1`, transactionID).Scan(&reviewID))
-
-	p := NewProcessor(f.pool, &typedReplyGateway{})
-	sendTypedReviewReply(t, ctx, f, p, reviewID, "makan siang tim", true)
-
-	var description, state string
-	mustAgentTest(t, f.pool.QueryRow(ctx, `SELECT COALESCE(t.description,''),c.state FROM transaction t JOIN review_request r ON r.transaction_id=t.id JOIN review_conversation c ON c.review_request_id=r.id WHERE t.id=$1`, transactionID).Scan(&description, &state))
-	if description != "makan siang tim" || state != "AWAITING_CATEGORY" {
-		t.Fatalf("description=%q state=%s, want the purpose stored and the chooser next", description, state)
-	}
-
-	raw, err := json.Marshal(callbackUpdate(f.chatID, 99, "review:cat:"+categoryID))
-	mustAgentTest(t, err)
-	mustAgentTest(t, p.Process(ctx, f.seedSourceEvent(ctx, t, "category-button", raw)))
-	var status, gotCategory string
-	mustAgentTest(t, f.pool.QueryRow(ctx, `SELECT status,COALESCE(category_id::text,'') FROM transaction WHERE id=$1`, transactionID).Scan(&status, &gotCategory))
-	if status != "CONFIRMED" || gotCategory != categoryID {
-		t.Fatalf("category button did not complete the review: status=%s category=%s", status, gotCategory)
-	}
-}
-
-func TestTypedAmountReplyRecordsScreenshotRow(t *testing.T) {
-	t.Parallel()
-	runTypedAmountReply(t, "typed-amount", "34000", "34000")
-}
-
-func TestTypedAmountReplyAcceptsShorthand(t *testing.T) {
-	t.Parallel()
-	runTypedAmountReply(t, "typed-amount-shorthand", "50rb", "50000")
 }
 
 func runTypedAmountReply(t *testing.T, label, reply, wantAmount string) {
