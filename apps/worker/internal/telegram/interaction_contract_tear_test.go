@@ -60,16 +60,33 @@ func tg1ContractDef(id string, maxSteps int, rows func() []tg1Row) tearhost.Test
 	return tearhost.TestDef{
 		Info: tearhost.TestInfo{ID: id, MaxSteps: maxSteps, Hosts: []string{"app"}},
 		Choices: func(w *tearhost.World) ([]tearhost.Choice, error) {
-			chunks := tg1Chunks(rows())
+			rs := rows()
+			chunks := tg1Chunks(rs)
+			choices := make([]tearhost.Choice, 0, len(rs)+1)
+			for i := range rs {
+				choices = append(choices, tearhost.Exact(map[string]any{"op": "row", "idx": i}, 1))
+			}
 			idx := int((w.Ctx.Seed + uint64(w.Step)) % uint64(len(chunks)))
-			return []tearhost.Choice{tearhost.Exact(map[string]any{"op": "chunk", "idx": idx}, 8)}, nil
+			choices = append(choices, tearhost.Exact(map[string]any{"op": "chunk", "idx": idx}, 8))
+			return choices, nil
 		},
 		Act: func(w *tearhost.World, raw tearhost.Raw) (tearhost.Raw, error) {
 			var op tg1Op
 			if err := json.Unmarshal(raw, &op); err != nil {
 				return nil, err
 			}
-			chunks := tg1Chunks(rows())
+			rs := rows()
+			if op.Op == "row" {
+				if op.Idx < 0 || op.Idx >= len(rs) {
+					return nil, fmt.Errorf("bad contract row %d of %d", op.Idx, len(rs))
+				}
+				if err := tg1RunRow(rs[op.Idx]); err != nil {
+					return nil, err
+				}
+				b, _ := json.Marshal(map[string]any{"op": "row", "idx": op.Idx})
+				return b, nil
+			}
+			chunks := tg1Chunks(rs)
 			if op.Op != "chunk" || op.Idx < 0 || op.Idx >= len(chunks) {
 				return nil, fmt.Errorf("bad contract chunk %q/%d of %d", op.Op, op.Idx, len(chunks))
 			}
