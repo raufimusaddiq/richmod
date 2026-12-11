@@ -10,6 +10,9 @@ export const PIXEL_PNG_BASE64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAA
 
 export const IMAGE_PATH = /\/api\/v1\/documents\/[^/]+\/(thumbnail|content|pages\/\d+\/content)$/;
 
+export const IMAGE_ROUTE_PATTERN = "**/api/v1/documents/*/thumbnail";
+export const IMAGE_ROUTE_PATTERNS = [IMAGE_ROUTE_PATTERN, "**/api/v1/documents/*/content", "**/api/v1/documents/*/pages/*/content"];
+
 export function parsePath(rawPath) {
   const [pathname, search = ""] = String(rawPath).split("?", 2);
   const query = new Map();
@@ -470,12 +473,28 @@ export function createFakeApiResolver(options = {}) {
   };
 }
 
+export function imageBytesPart(spec) {
+  const status = spec.status ?? 200;
+  const isBase64 = typeof spec.text === "string" && /^[A-Za-z0-9+/=\s]+$/.test(spec.text) && spec.text.length > 0 && !spec.text.includes(" ");
+  let bytes;
+  if (spec.bytes) bytes = Uint8Array.from(spec.bytes);
+  else if (isBase64) bytes = Uint8Array.from(Buffer.from(spec.text, "base64"));
+  else bytes = new TextEncoder().encode(spec.text ?? "");
+  const headers = { ...(spec.headers ?? {}), "content-type": "image/png" };
+  const head = Object.entries(headers).map(([k, v]) => `${k}: ${v}\r\n`).join("") + `Content-Length: ${bytes.length}\r\nConnection: close\r\n\r\n`;
+  const headBytes = new TextEncoder().encode(head);
+  const all = new Uint8Array(headBytes.length + bytes.length);
+  all.set(headBytes, 0);
+  all.set(bytes, headBytes.length);
+  return { kind: "respond", bytes: Array.from(all) };
+}
+
 export function resolveToPart(result) {
   if (result === undefined || result === null) return reply.json(200, result ?? null);
   if (typeof result === "object" && "kind" in result && (result.kind === "respond" || result.kind === "cut" || result.kind === "end" || result.kind === "send")) return result;
   if (typeof result === "object" && "status" in result && ("json" in result || "text" in result || "headers" in result)) {
     if ("json" in result) return reply.json(result.status, result.json);
-    if ("text" in result && result.headers?.["content-type"]?.includes("image/png")) return reply.json(result.status, {});
+    if ("text" in result && result.headers?.["content-type"]?.includes("image/png")) return imageBytesPart(result);
     return { kind: "respond", text: `HTTP/1.1 ${result.status} Status\r\n${Object.entries(result.headers ?? {}).map(([k, v]) => `${k}: ${v}\r\n`).join("")}Content-Length: ${new TextEncoder().encode(result.text ?? "").length}\r\nConnection: close\r\n\r\n${result.text ?? ""}` };
   }
   return reply.json(200, result);

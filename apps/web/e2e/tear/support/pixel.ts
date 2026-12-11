@@ -6,7 +6,7 @@ let cachedComparator = null;
 
 export function pixelComparator() {
   if (cachedComparator !== null) return cachedComparator;
-  const core = require("playwright-core/lib/coreBundle.js");
+  const core = require("playwright-core/lib/coreBundle");
   const utils = core.utils ?? core.default?.utils;
   if (typeof utils?.getComparator !== "function") {
     throw new Error("playwright-core utils.getComparator not found; check playwright-core version");

@@ -54,6 +54,13 @@ type State = {
   submittedMismatch: boolean;
   inviteCut: boolean;
   editedAfterCut: boolean;
+  googleClickedStep: number;
+  inviteSubmittedStep: number;
+  inviteCutStep: number;
+  editedAfterCutStep: number;
+  cutErrorSeen: boolean;
+  pwFirstTracked: string;
+  pwSecondTracked: string;
 };
 
 const resolveApi = createFakeApiResolver({
@@ -168,6 +175,13 @@ export default test<Act, State>({
     submittedMismatch: false,
     inviteCut: false,
     editedAfterCut: false,
+    googleClickedStep: -1,
+    inviteSubmittedStep: -1,
+    inviteCutStep: -1,
+    editedAfterCutStep: -1,
+    cutErrorSeen: false,
+    pwFirstTracked: "",
+    pwSecondTracked: "",
   }),
   choices(w): Choice<Act>[] {
     const snap = w.snapshots["web"] as WebSnapshot;
@@ -189,11 +203,25 @@ export default test<Act, State>({
       out.push(choice({ web: { kind: "goto", url: "/login?error=something_new" } } as Act, 1));
     }
     if (!w.state.inviteVisited && (snap.loginReady || snap.inviteReady)) {
-      out.push(choice({ web: { kind: "goto", url: "/invite#token-abc" } } as Act, 1));
+      const inviteWeight = w.state.sentLogin ? 12 : 2;
+      out.push(choice({ web: { kind: "goto", url: "/invite#token-abc" } } as Act, inviteWeight));
       out.push(choice({ web: { kind: "goto", url: "/invite" } } as Act, 1));
     }
+    if (snap.inviteReady && w.state.inviteCut && !w.state.editedAfterCut && w.step >= w.state.inviteCutStep + 1) {
+      out.push(choice({ web: { kind: "inviteEditFirst", value: "kata-sandi-panjang-2" } } as Act, 20));
+      return out;
+    }
+    if (snap.inviteReady && w.state.googleMissingToken && w.state.googleClicked && w.step <= w.state.googleClickedStep + 1) {
+      out.push(choice({ env: { kind: "advance", by: { ms: 1 } } } as Act, 20));
+      return out;
+    }
+    if (snap.inviteReady && w.state.editedAfterCut && w.state.inviteCut && w.step < w.state.editedAfterCutStep + 2) {
+      out.push(choice({ env: { kind: "advance", by: { ms: 1 } } } as Act, 20));
+      return out;
+    }
     if (snap.inviteReady) {
-      if (!w.state.googleClicked) {
+      const mismatchPending = w.state.inviteSubmitted && w.state.submittedMismatch && w.step <= w.state.inviteSubmittedStep + 2;
+      if (!w.state.googleClicked && !w.state.inviteCut && !mismatchPending) {
         out.push(choice({ web: { kind: "googleInvite" } } as Act, 2));
       }
       if (!w.state.filledMismatch && !w.state.inviteCut) {
@@ -202,11 +230,8 @@ export default test<Act, State>({
       if (!w.state.filledMatching && !w.state.inviteCut) {
         out.push(choice({ web: { kind: "inviteFill", first: "kata-sandi-panjang-1", second: "kata-sandi-panjang-1" } } as Act, 2));
       }
-      if (snap.pwFirst && snap.pwSecond && !w.state.inviteCut) {
+      if (w.state.pwFirstTracked && w.state.pwSecondTracked && !w.state.inviteCut) {
         out.push(choice({ web: { kind: "inviteSubmit" } } as Act, 2));
-      }
-      if (w.state.inviteCut && !w.state.editedAfterCut && snap.inviteError) {
-        out.push(choice({ web: { kind: "inviteEditFirst", value: "kata-sandi-panjang-2" } } as Act, 3));
       }
     }
     return out;
@@ -218,6 +243,10 @@ export default test<Act, State>({
         w.state.apiCalls.push({ method: call.method, path, body: call.body });
       }
     });
+    {
+      const s0 = w.snapshots["web"] as WebSnapshot;
+      if (s0 && s0.inviteError === "Koneksi terputus. Periksa jaringan lalu coba lagi.") w.state.cutErrorSeen = true;
+    }
     if ("web" in action) {
       const a = action.web;
       const snap = w.snapshots["web"] as WebSnapshot;
@@ -231,29 +260,40 @@ export default test<Act, State>({
         w.state.submittedMismatch = false;
         w.state.inviteCut = false;
         w.state.editedAfterCut = false;
+        w.state.googleClickedStep = -1;
+        w.state.inviteSubmittedStep = -1;
+        w.state.inviteCutStep = -1;
+        w.state.editedAfterCutStep = -1;
+        w.state.cutErrorSeen = false;
+        w.state.pwFirstTracked = "";
+        w.state.pwSecondTracked = "";
       }
       if (a.kind === "login") w.state.sentLogin = true;
       if (a.kind === "googleInvite") {
         w.state.googleClicked = true;
+        w.state.googleClickedStep = w.step;
         w.state.googleMissingToken = !snap.hash;
       }
       if (a.kind === "inviteFill") {
         w.state.filledMismatch = a.first !== a.second;
         w.state.filledMatching = a.first === a.second;
+        w.state.pwFirstTracked = a.first;
+        w.state.pwSecondTracked = a.second;
         w.state.inviteSubmitted = false;
       }
       if (a.kind === "inviteSubmit") {
         w.state.inviteSubmitted = true;
-        w.state.submittedMismatch = snap.pwFirst !== snap.pwSecond;
+        w.state.inviteSubmittedStep = w.step;
+        w.state.submittedMismatch = w.state.pwFirstTracked !== w.state.pwSecondTracked;
       }
-      if (a.kind === "inviteEditFirst") w.state.editedAfterCut = true;
+      if (a.kind === "inviteEditFirst") { w.state.editedAfterCut = true; w.state.editedAfterCutStep = w.step; w.state.pwFirstTracked = a.value; }
       w.hosts.web.send(a);
     } else if ("api" in action) {
       const call = w.calls.find((c) => c.id === action.api.call);
       if (call) {
         const path = pathOf(call);
         if (path === "/api/v1/auth/login" && action.api.part.kind === "cut") w.state.loginCut = true;
-        if (path === "/api/v1/auth/dashboard-invites/accept" && action.api.part.kind === "cut") w.state.inviteCut = true;
+        if (path === "/api/v1/auth/dashboard-invites/accept" && action.api.part.kind === "cut") { w.state.inviteCut = true; w.state.inviteCutStep = w.step; }
       }
       w.services.api.reply(action.api.call, action.api.part as never);
     } else if ("env" in action) {
@@ -329,18 +369,18 @@ function checkInvite(w: any, snap: WebSnapshot) {
   });
   const googlePending = pendingPath(w, "/api/v1/auth/google/invite");
   const acceptPending = pendingPath(w, "/api/v1/auth/dashboard-invites/accept");
-  if (w.state.googleMissingToken && !googlePending && w.state.googleClicked && !w.state.filledMismatch && !w.state.filledMatching && !w.state.inviteSubmitted && !w.state.inviteCut && !w.state.editedAfterCut && snap.inviteError !== null) {
+  if (w.state.googleMissingToken && w.step > w.state.googleClickedStep && !googlePending && w.state.googleClicked && !w.state.filledMismatch && !w.state.filledMatching && !w.state.inviteSubmitted && !w.state.inviteCut && !w.state.editedAfterCut) {
     expect(snap.inviteError, "invite-missing-token-error").toEqual("Tautan atau kata sandi tidak valid.");
     expect(w.state.apiCalls.filter((c: any) => c.path === "/api/v1/auth/google/invite").length, "invite-missing-token-no-call").toEqual(0);
   }
-  if (w.state.inviteSubmitted && w.state.submittedMismatch && !acceptPending && snap.inviteError !== null) {
+  if (w.state.inviteSubmitted && w.state.submittedMismatch && w.step >= w.state.inviteSubmittedStep + 2 && !acceptPending && !googlePending && snap.hash) {
     expect(snap.inviteError, "invite-mismatch-error").toEqual("Tautan atau kata sandi tidak valid.");
     expect(w.state.apiCalls.filter((c: any) => c.path === "/api/v1/auth/dashboard-invites/accept").length, "invite-mismatch-no-call").toEqual(0);
   }
-  if (w.state.inviteCut && !w.state.editedAfterCut && !acceptPending && snap.inviteError !== null) {
+  if (w.state.inviteCut && !w.state.editedAfterCut && w.step >= w.state.inviteCutStep + 2 && !acceptPending) {
     expect(snap.inviteError, "invite-cut-error").toEqual("Koneksi terputus. Periksa jaringan lalu coba lagi.");
   }
-  if (w.state.editedAfterCut && snap.inviteError === null && !w.state.inviteSubmitted) {
+  if (w.state.editedAfterCut && w.state.inviteCut && w.step >= w.state.editedAfterCutStep + 2 && !acceptPending) {
     expect(snap.inviteError, "invite-cut-cleared").toEqual(null);
   }
 }

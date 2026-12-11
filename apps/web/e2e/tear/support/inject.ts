@@ -25,12 +25,19 @@ export const INJECT_SCRIPT = `(() => {
     }
   } catch {}
   const realFetch = window.fetch;
+  const rewriteRequest = (req) => {
+    const prefix = location.origin + "/api/v1/";
+    if (!req.url.startsWith(prefix)) return null;
+    const path = req.url.slice(location.origin.length);
+    return new Request(base + path, req);
+  };
   window.fetch = (input, init) => {
     if (typeof input === "string" && input.startsWith("/api/v1/")) {
       return realFetch(base + input, init);
     }
-    if (input instanceof Request && input.url.startsWith("/api/v1/")) {
-      return realFetch(base + input.url, init);
+    if (typeof Request !== "undefined" && input instanceof Request) {
+      const rewritten = rewriteRequest(input);
+      if (rewritten) return realFetch(rewritten, init);
     }
     return realFetch(input, init);
   };
