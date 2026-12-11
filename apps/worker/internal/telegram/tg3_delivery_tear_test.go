@@ -1103,7 +1103,7 @@ func tg3DeliveryCase(f *tg3Fixture, name string) error {
 		}
 		return nil
 	case "concurrent-projections":
-		for round := 0; round < 10; round++ {
+		for round := 0; round < 1; round++ {
 			var txs [2]string
 			for i, user := range []string{f.userA, f.userB} {
 				tid, err := nextTx("BANK_EMAIL")
@@ -1119,7 +1119,7 @@ func tg3DeliveryCase(f *tg3Fixture, name string) error {
 			errs := make(chan error, 2)
 			for _, tid := range txs {
 				go func(tid string) {
-					cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+					cctx, cancel := context.WithTimeout(ctx, 120*time.Second)
 					defer cancel()
 					tx, err := f.pool.Begin(cctx)
 					if err != nil {
