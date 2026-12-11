@@ -62,12 +62,13 @@ func tg1ContractDef(id string, maxSteps int, rows func() []tg1Row) tearhost.Test
 		Choices: func(w *tearhost.World) ([]tearhost.Choice, error) {
 			rs := rows()
 			chunks := tg1Chunks(rs)
-			choices := make([]tearhost.Choice, 0, len(rs)+1)
+			choices := make([]tearhost.Choice, 0, len(rs)+len(chunks))
 			for i := range rs {
 				choices = append(choices, tearhost.Exact(map[string]any{"op": "row", "idx": i}, 1))
 			}
-			idx := int((w.Ctx.Seed + uint64(w.Step)) % uint64(len(chunks)))
-			choices = append(choices, tearhost.Exact(map[string]any{"op": "chunk", "idx": idx}, 8))
+			for i := range chunks {
+				choices = append(choices, tearhost.Exact(map[string]any{"op": "chunk", "idx": i}, 16))
+			}
 			return choices, nil
 		},
 		Act: func(w *tearhost.World, raw tearhost.Raw) (tearhost.Raw, error) {
@@ -117,9 +118,9 @@ func tg1ContractDef(id string, maxSteps int, rows func() []tg1Row) tearhost.Test
 
 func init() {
 	RegisterTear(
-		tg1ContractDef("tg1-engine-contract", 3, tg1EngineRows),
-		tg1ContractDef("tg1-transfer-contract", 5, tg1TransferRows),
-		tg1ContractDef("tg1-salary-contract", 3, tg1SalaryRows),
-		tg1ContractDef("tg1-cycle-contract", 3, tg1CycleRows),
+		tg1ContractDef("tg1-engine-contract", 4, tg1EngineRows),
+		tg1ContractDef("tg1-transfer-contract", 6, tg1TransferRows),
+		tg1ContractDef("tg1-salary-contract", 4, tg1SalaryRows),
+		tg1ContractDef("tg1-cycle-contract", 4, tg1CycleRows),
 	)
 }
