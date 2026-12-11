@@ -31,7 +31,7 @@ propTest("compactMillions and signedMillions mirror the display oracle, never in
     const expectedSigned = compact === "—" || compact.startsWith("−") || compact === "0,0" ? compact : `+${compact}`;
     expect(signedMillions(value)).toBe(expectedSigned);
     if (Number(value) === 0) expect(compact).toBe("0,0");
-    if (Number(value) > 0 && Math.abs(Number(value)) >= 50000) expect(compact.startsWith("+")).toBe(false);
+    if (Number(value) > 0 && Math.abs(Number(value)) >= 50000) expect(signedMillions(value).startsWith("+")).toBe(true);
   }
 }));
 
@@ -96,7 +96,7 @@ propTest("buildLedger passes expenses through, scales lengths to the peak, marks
     expect(column.start).toBe(row.start);
     expect(column.selected).toBe(row.start === selected);
     expect(column.running).toBe(row.state === "ACTIVE");
-    expect(column.until).toBe(row.state === "ACTIVE" ? "berjalan" : column.until);
+    if (row.state === "ACTIVE") expect(column.until).toBe("berjalan");
     const expectedLength = peak > 0 ? Math.min(1, Math.max(0, Number(row.expense)) / peak) : 0;
     expect(Math.abs(column.expenseLength - expectedLength) < 1e-9).toBe(true);
   });

@@ -7,6 +7,7 @@ import { routeMeta } from "../../app/lib/siteMeta.js";
 import { splashDevices } from "../../scripts/splash-devices.mjs";
 
 export const ROUTES = Object.keys(routeMeta);
+export const PINNED_REDIRECT_ROUTES = ["/actions", "/reviews"];
 export const REDIRECT_ROUTES = ROUTES.filter(path => routeMeta[path].redirect);
 export const CONTENT_ROUTES = ROUTES.filter(path => !routeMeta[path].redirect);
 export const ROOT_TITLE = "Richmod · Keuangan keluarga, tanpa menebak";

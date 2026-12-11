@@ -1,6 +1,6 @@
 import { assert, choice, expect, host, test } from "@anomaly/tear/mbt";
-import { notFoundMeta, routeMeta } from "../app/lib/siteMeta.js";
-import { REDIRECT_ROUTES, ROUTES, ROOT_TITLE, splashDevices, buildWeb3SiteCached } from "./support/web3-site-build.mjs";
+import { routeMeta } from "../app/lib/siteMeta.js";
+import { PINNED_REDIRECT_ROUTES, ROUTES, ROOT_TITLE, splashDevices, buildWeb3SiteCached } from "./support/web3-site-build.mjs";
 
 interface Built {
   outDir: string;
@@ -74,7 +74,7 @@ const siteHost = host<Built, Act, string, { scriptOk: boolean; stylesheetOk: boo
         const html = app.page("404.html");
         const ok =
           app.head(html).includes('<meta name="robots" content="noindex"/>') &&
-          app.tag(html, /<title>([^<]*)<\/title>/) === notFoundMeta.title &&
+          app.tag(html, /<title>([^<]*)<\/title>/) === "Halaman tidak ditemukan · Richmod" &&
           /<h1>Halaman tidak ditemukan<\/h1>/.test(html);
         return ok ? "ok" : "bad";
       }
@@ -129,7 +129,7 @@ export default test<Act, Ref, { site: typeof siteHost }>({
     choice<Act>({ op: "visit404" }),
     ...Object.keys(PRERENDERED).map(path => choice<Act>({ op: "prerender", path })),
     ...[...SHELL_STATUS, ...SHELL_LOADING].map(path => choice<Act>({ op: "shell", path })),
-    ...REDIRECT_ROUTES.map(path => choice<Act>({ op: "redirect", path })),
+    ...PINNED_REDIRECT_ROUTES.map(path => choice<Act>({ op: "redirect", path })),
     ...[...STATIC_FILES, "opengraph-image", "build-id"].map(file => choice<Act>({ op: "static", file })),
     choice<Act>({ op: "assets" }),
     choice<Act>({ op: "framework" }),
@@ -147,7 +147,7 @@ export default test<Act, Ref, { site: typeof siteHost }>({
     assert(snap.stylesheetOk, "stylesheet-name-ok");
     assert(snap.assetCount === 2, "two-assets", `assets=${snap.assetCount}`);
     assert(snap.frameworkFree, "no-framework-dirs");
-    assert(w.state.visits >= 0, "visits-tracked");
     assert(routeMeta["/404"] === undefined, "404-not-a-route");
+    assert("/actions" in routeMeta && "/reviews" in routeMeta, "redirect-routes-present");
   },
 });

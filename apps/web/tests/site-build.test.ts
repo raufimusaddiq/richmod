@@ -2,8 +2,8 @@ import { expect } from "bun:test";
 import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
 import { afterAll } from "bun:test";
-import { notFoundMeta, routeMeta } from "../app/lib/siteMeta.js";
-import { CONTENT_ROUTES, REDIRECT_ROUTES, ROUTES, ROOT_TITLE, splashDevices, buildWeb3Site } from "./support/web3-site-build.mjs";
+import { routeMeta } from "../app/lib/siteMeta.js";
+import { PINNED_REDIRECT_ROUTES, REDIRECT_ROUTES, ROUTES, ROOT_TITLE, splashDevices, buildWeb3Site } from "./support/web3-site-build.mjs";
 
 const built = buildWeb3Site("bun");
 afterAll(() => built.cleanup());
@@ -43,7 +43,7 @@ propTest("the 404 page is noindex, titled, and rendered without a route", proper
   const { page, head, tag } = requireBuilt();
   const html = page("404.html");
   expect(head(html).includes('<meta name="robots" content="noindex"/>')).toBe(true);
-  expect(tag(html, /<title>([^<]*)<\/title>/)).toBe(notFoundMeta.title);
+  expect(tag(html, /<title>([^<]*)<\/title>/)).toBe("Halaman tidak ditemukan · Richmod");
   expect(html).toMatch(/<h1>Halaman tidak ditemukan<\/h1>/);
 }));
 
@@ -72,8 +72,9 @@ propTest("public pages prerender content, app shells prerender a loading state",
   }
 }));
 
-propTest("the legacy redirect pages prerender an empty root", property(gen.constantFrom(...REDIRECT_ROUTES), (path) => {
+propTest("the legacy redirect pages are exactly the pinned paths and prerender an empty root", property(gen.constantFrom(...PINNED_REDIRECT_ROUTES), (path) => {
   const { pageFor } = requireBuilt();
+  expect(REDIRECT_ROUTES).toEqual(["/actions", "/reviews"]);
   expect(pageFor(path)).toMatch(/<div id="root"><\/div>/);
 }));
 
