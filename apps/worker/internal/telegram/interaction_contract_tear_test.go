@@ -3,35 +3,33 @@ package telegram
 import (
 	"encoding/json"
 	"fmt"
+	"os"
+	"sync"
 
 	"github.com/raufimusaddiq/richmod/apps/reviewdomain/tearhost"
 )
 
 type tg1Op struct {
-	Op   string `json:"op"`
-	Case string `json:"case"`
-	From int    `json:"from"`
-	To   int    `json:"to"`
+	Op  string `json:"op"`
+	Idx int    `json:"idx"`
 }
 
-type tg1State struct {
-	Done   []string `json:"done"`
-	Next   int      `json:"next"`
-	Seen   []bool   `json:"seen"`
-	HasSaw bool     `json:"has_saw"`
-}
+const tg1ChunkSize = 3
 
-func tg1Cases() []tg1Row {
-	var all []tg1Row
-	all = append(all, tg1EngineRows()...)
-	all = append(all, tg1TransferRows()...)
-	all = append(all, tg1SalaryRows()...)
-	all = append(all, tg1CycleRows()...)
-	return all
+func tg1Chunks(rs []tg1Row) [][]tg1Row {
+	var chunks [][]tg1Row
+	for start := 0; start < len(rs); start += tg1ChunkSize {
+		end := start + tg1ChunkSize
+		if end > len(rs) {
+			end = len(rs)
+		}
+		chunks = append(chunks, rs[start:end])
+	}
+	return chunks
 }
 
 func tg1RunRow(row tg1Row) error {
-	return tg1Recover(func() error {
+	err := tg1Recover(func() error {
 		h, err := tg1NewHarness(row.kind, row.options...)
 		if err != nil {
 			return err
@@ -46,114 +44,54 @@ func tg1RunRow(row tg1Row) error {
 		h.wantNoBoundPrompt()
 		return nil
 	})
+	if err == nil {
+		if path := os.Getenv("TG1_ROW_LOG"); path != "" {
+			if f, openErr := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); openErr == nil {
+				fmt.Fprintln(f, row.kind+"|"+row.name)
+				f.Close()
+			}
+		}
+	}
+	return err
 }
 
 func tg1ContractDef(id string, rows func() []tg1Row) tearhost.TestDef {
 	return tearhost.TestDef{
-		Info:     tearhost.TestInfo{ID: id, MaxSteps: 2, Hosts: []string{"app"}},
-		NewState: func() any { return &tg1State{} },
+		Info: tearhost.TestInfo{ID: id, MaxSteps: 3, Hosts: []string{"app"}},
 		Choices: func(w *tearhost.World) ([]tearhost.Choice, error) {
-			rs := rows()
-			choices := make([]tearhost.Choice, 0, len(rs)+1)
-			for i, r := range rs {
-				choices = append(choices, tearhost.Exact(map[string]any{"op": "case", "case": fmt.Sprintf("%s/%d/%s", id, i, r.name)}, 1))
-			}
-			st, _ := w.State.(*tg1State)
-			if st != nil {
-				unseen := 0
-				if st.HasSaw {
-					for _, seen := range st.Seen {
-						if !seen {
-							unseen++
-						}
-					}
-				} else {
-					unseen = len(rs)
-				}
-				if unseen > 0 {
-					choices = append(choices, tearhost.Exact(map[string]any{"op": "next"}, 8))
-				}
-			} else {
-				choices = append(choices, tearhost.Exact(map[string]any{"op": "next"}, 8))
-			}
-			return choices, nil
+			chunks := tg1Chunks(rows())
+			idx := int((w.Ctx.Seed + uint64(w.Step)) % uint64(len(chunks)))
+			return []tearhost.Choice{tearhost.Exact(map[string]any{"op": "chunk", "idx": idx}, 8)}, nil
 		},
 		Act: func(w *tearhost.World, raw tearhost.Raw) (tearhost.Raw, error) {
 			var op tg1Op
 			if err := json.Unmarshal(raw, &op); err != nil {
 				return nil, err
 			}
-			st := w.State.(*tg1State)
-			rs := rows()
-			runOne := func(r tg1Row) error {
-				if err := tg1RunRow(r); err != nil {
-					return err
-				}
-				st.Done = append(st.Done, r.name)
-				return nil
+			chunks := tg1Chunks(rows())
+			if op.Op != "chunk" || op.Idx < 0 || op.Idx >= len(chunks) {
+				return nil, fmt.Errorf("bad contract chunk %q/%d of %d", op.Op, op.Idx, len(chunks))
 			}
-			if !st.HasSaw {
-				st.Seen = make([]bool, len(rs))
-				st.HasSaw = true
+			chunk := chunks[op.Idx]
+			errs := make([]error, len(chunk))
+			var wg sync.WaitGroup
+			for i, row := range chunk {
+				wg.Add(1)
+				go func(i int, row tg1Row) {
+					defer wg.Done()
+					errs[i] = tg1RunRow(row)
+				}(i, row)
 			}
-			if op.Op == "next" {
-				idx := -1
-				for i := st.Next; i < len(rs); i++ {
-					if !st.Seen[i] {
-						idx = i
-						break
-					}
-				}
-				if idx < 0 {
-					for i := 0; i < len(rs); i++ {
-						if !st.Seen[i] {
-							idx = i
-							break
-						}
-					}
-				}
-				if idx < 0 {
-					return nil, fmt.Errorf("next: all %d rows already seen", len(rs))
-				}
-				st.Next = idx + 1
-				r := rs[idx]
-				if err := runOne(r); err != nil {
+			wg.Wait()
+			for _, err := range errs {
+				if err != nil {
 					return nil, err
 				}
-				st.Seen[idx] = true
-				b, _ := json.Marshal(map[string]any{"op": "next", "idx": idx, "case": r.name, "next": st.Next})
-				return b, nil
 			}
-			matched := false
-			for i, r := range rs {
-				if op.Case == fmt.Sprintf("%s/%d/%s", id, i, r.name) {
-					if err := runOne(r); err != nil {
-						return nil, err
-					}
-					st.Seen[i] = true
-					if i+1 > st.Next {
-						st.Next = i + 1
-					}
-					matched = true
-					break
-				}
-			}
-			if !matched {
-				return nil, fmt.Errorf("no contract row matches case %q", op.Case)
-			}
-			b, _ := json.Marshal(map[string]any{"op": op.Op, "case": op.Case})
+			b, _ := json.Marshal(map[string]any{"op": "chunk", "idx": op.Idx})
 			return b, nil
 		},
 	}
-}
-
-func tg1IndexOf(rs []tg1Row, target tg1Row) int {
-	for i, r := range rs {
-		if r.name == target.name && r.kind == target.kind {
-			return i
-		}
-	}
-	return -1
 }
 
 func init() {

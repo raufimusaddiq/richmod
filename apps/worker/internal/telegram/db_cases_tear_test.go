@@ -388,10 +388,26 @@ func tg1SeedAttributionE(kind, reason string, dateKnown bool) (tg1Fixture, strin
 	return f, transaction, proposal, request
 }
 
+type tg1DBChunkOp struct {
+	Op   string `json:"op"`
+	Idx  int    `json:"idx"`
+	Case string `json:"case"`
+}
+
+func tg1DBChunks() [][]tg1DBChunkOp {
+	return [][]tg1DBChunkOp{
+		{{Op: "analytics", Idx: 0}, {Op: "analytics", Idx: 1}, {Op: "analytics", Idx: 2}},
+		{{Op: "analytics", Idx: 3}, {Op: "analytics", Idx: 4}},
+		{{Op: "ignore", Case: "bank"}, {Op: "ignore", Case: "bank_foreign_tap"}, {Op: "ignore", Case: "transaction"}},
+		{{Op: "ignore", Case: "wrong_message"}, {Op: "ignore", Case: "unauthorized_actor"}},
+		{{Op: "ignore", Case: "inactive_member"}, {Op: "ignore", Case: "cross_household"}, {Op: "ignore", Case: "disallowed_action"}},
+		{{Op: "candidate"}},
+	}
+}
+
 func tg1DBDef() tearhost.TestDef {
 	return tearhost.TestDef{
 		Info:     tearhost.TestInfo{ID: "tg1-db-cases", MaxSteps: 10, Hosts: []string{"app"}},
-		NewState: func() any { return &tg1State{} },
 		Choices: func(w *tearhost.World) ([]tearhost.Choice, error) {
 			var ch []tearhost.Choice
 			for i := 0; i < 5; i++ {
@@ -401,25 +417,17 @@ func tg1DBDef() tearhost.TestDef {
 				ch = append(ch, tearhost.Exact(map[string]any{"op": "ignore", "idx": 100 + i, "case": n}, 1))
 			}
 			ch = append(ch, tearhost.Exact(map[string]any{"op": "candidate"}, 1))
-			ch = append(ch, tearhost.Exact(map[string]any{"op": "chunk", "idx": 0}, 8))
-			ch = append(ch, tearhost.Exact(map[string]any{"op": "chunk", "idx": 1}, 8))
-			ch = append(ch, tearhost.Exact(map[string]any{"op": "chunk", "idx": 2}, 8))
+			for i := range tg1DBChunks() {
+				ch = append(ch, tearhost.Exact(map[string]any{"op": "chunk", "idx": i}, 8))
+			}
 			return ch, nil
 		},
 		Act: func(w *tearhost.World, raw tearhost.Raw) (tearhost.Raw, error) {
-			var op struct {
-				Op   string `json:"op"`
-				Idx  int    `json:"idx"`
-				Case string `json:"case"`
-			}
+			var op tg1DBChunkOp
 			if err := json.Unmarshal(raw, &op); err != nil {
 				return nil, err
 			}
-			runOne := func(o struct {
-				Op   string `json:"op"`
-				Idx  int    `json:"idx"`
-				Case string `json:"case"`
-			}) error {
+			runOne := func(o tg1DBChunkOp) error {
 				switch o.Op {
 				case "analytics":
 					return tg1AnalyticsCase(o.Idx)
@@ -436,32 +444,11 @@ func tg1DBDef() tearhost.TestDef {
 				return fmt.Errorf("unknown db op %q", o.Op)
 			}
 			if op.Op == "chunk" {
-				type dbOp = struct {
-					Op   string `json:"op"`
-					Idx  int    `json:"idx"`
-					Case string `json:"case"`
+				chunks := tg1DBChunks()
+				if op.Idx < 0 || op.Idx >= len(chunks) {
+					return nil, fmt.Errorf("bad chunk %d of %d", op.Idx, len(chunks))
 				}
-				var batch []dbOp
-				switch op.Idx {
-				case 0:
-					batch = []dbOp{{Op: "analytics", Idx: 0}, {Op: "analytics", Idx: 1}}
-				case 1:
-					batch = []dbOp{{Op: "analytics", Idx: 3}, {Op: "candidate"}}
-				default:
-					pool, err := tg1MustPool()
-					if err != nil {
-						return nil, err
-					}
-					defer pool.Close()
-					for _, n := range []string{"bank", "transaction"} {
-						if err := tg1IgnoreCase(n, pool); err != nil {
-							return nil, err
-						}
-					}
-					b, _ := json.Marshal(map[string]any{"op": "chunk", "idx": 2})
-					return b, nil
-				}
-				for _, o := range batch {
+				for _, o := range chunks[op.Idx] {
 					if err := runOne(o); err != nil {
 						return nil, err
 					}
