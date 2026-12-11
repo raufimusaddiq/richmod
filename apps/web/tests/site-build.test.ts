@@ -3,16 +3,16 @@ import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
 import { afterAll } from "bun:test";
 import { notFoundMeta, routeMeta } from "../app/lib/siteMeta.js";
-import { CONTENT_ROUTES, REDIRECT_ROUTES, ROOT_TITLE, splashDevices, buildWeb3Site } from "./support/web3-site-build.mjs";
+import { CONTENT_ROUTES, REDIRECT_ROUTES, ROUTES, ROOT_TITLE, splashDevices, buildWeb3Site } from "./support/web3-site-build.mjs";
 
-const built = await buildWeb3Site("bun");
+const built = buildWeb3Site("bun");
 afterAll(() => built.cleanup());
 
 function requireBuilt() {
   return built;
 }
 
-propTest("hashed assets are the only files under /assets and every page references them", property(gen.constantFrom(...CONTENT_ROUTES, "/404"), (path) => {
+propTest("hashed assets are the only files under /assets and every page references them", property(gen.constantFrom(...ROUTES, "/404"), (path) => {
   const { site, page, pageFor, assets } = requireBuilt();
   expect(site.script).toMatch(/^\/assets\/main-[a-z0-9]+\.js$/);
   expect(site.stylesheet).toMatch(/^\/assets\/main-[a-z0-9]+\.css$/);
@@ -22,7 +22,7 @@ propTest("hashed assets are the only files under /assets and every page referenc
   expect(html.includes(`<script type="module" src="${site.script}"></script>`)).toBe(true);
 }));
 
-propTest("every route bakes its title, description and the shared social head", property(gen.constantFrom(...CONTENT_ROUTES), (path) => {
+propTest("every route bakes its title, description and the shared social head", property(gen.constantFrom(...ROUTES), (path) => {
   const { pageFor, head, tag } = requireBuilt();
   const meta = routeMeta[path];
   const html = pageFor(path);

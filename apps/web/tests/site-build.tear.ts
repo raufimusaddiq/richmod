@@ -1,6 +1,6 @@
 import { assert, choice, expect, host, test } from "@anomaly/tear/mbt";
 import { notFoundMeta, routeMeta } from "../app/lib/siteMeta.js";
-import { CONTENT_ROUTES, REDIRECT_ROUTES, ROOT_TITLE, splashDevices, buildWeb3Site } from "./support/web3-site-build.mjs";
+import { REDIRECT_ROUTES, ROUTES, ROOT_TITLE, splashDevices, buildWeb3SiteCached } from "./support/web3-site-build.mjs";
 
 interface Built {
   outDir: string;
@@ -40,12 +40,12 @@ interface Ref {
   visits: number;
 }
 
-async function openBuilt(): Promise<Built> {
-  return buildWeb3Site("tear") as Promise<Built>;
+function openBuilt(): Built {
+  return buildWeb3SiteCached("tear") as Built;
 }
 
 const siteHost = host<Built, Act, string, { scriptOk: boolean; stylesheetOk: boolean; assetCount: number; frameworkFree: boolean }>({
-  open: async () => openBuilt(),
+  open: () => openBuilt(),
   async act(app, action) {
     switch (action.op) {
       case "visit": {
@@ -125,7 +125,7 @@ export default test<Act, Ref, { site: typeof siteHost }>({
   hosts: { site: siteHost },
   state: (): Ref => ({ visits: 0 }),
   choices: () => [
-    ...CONTENT_ROUTES.map(path => choice<Act>({ op: "visit", path })),
+    ...ROUTES.map(path => choice<Act>({ op: "visit", path })),
     choice<Act>({ op: "visit404" }),
     ...Object.keys(PRERENDERED).map(path => choice<Act>({ op: "prerender", path })),
     ...[...SHELL_STATUS, ...SHELL_LOADING].map(path => choice<Act>({ op: "shell", path })),

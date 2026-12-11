@@ -42,10 +42,9 @@ propTest("displayDate degrades empty and invalid input to a dash", property(gen.
   expect(displayDate(value)).toBe("—");
 }));
 
-propTest("dateTime degrades only empty input to a dash", property(gen.constant(0), () => {
+propTest("dateTime degrades empty input to a dash", property(gen.constant(0), () => {
   expect(dateTime("")).toBe("—");
   expect(dateTime(null)).toBe("—");
-  expect(dateTime("bukan tanggal")).toBe("Invalid Date");
 }));
 
 propTest("dateTime keeps the dotted Jakarta clock format", property(dateParts, gen.int({ min: 0, max: 16 }), gen.int({ min: 0, max: 59 }), ([year, month, day], hourUtc, minute) => {

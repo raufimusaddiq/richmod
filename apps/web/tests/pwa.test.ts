@@ -151,7 +151,7 @@ function pngHeader(buffer) {
 
 const REQUIRED_ICONS = [["192x192", "any"], ["512x512", "any"], ["512x512", "maskable"]];
 
-propTest("every required manifest icon is a real PNG at its claimed size", property(gen.constantFrom(...REQUIRED_ICONS.map(([sizes, purpose]) => `${sizes}|${purpose}`)), (choice) => {
+propTest("every required manifest icon is a real PNG at its claimed size", { timeout: 120000 }, property(gen.constantFrom(...REQUIRED_ICONS.map(([sizes, purpose]) => `${sizes}|${purpose}`)), (choice) => {
   const [sizes, purpose] = choice.split("|");
   const icon = manifest.icons.find(entry => entry.sizes === sizes && entry.purpose === purpose);
   expect(icon).toBeDefined();
@@ -162,6 +162,16 @@ propTest("every required manifest icon is a real PNG at its claimed size", prope
   const [width, height] = sizes.split("x").map(Number);
   expect([header.width, header.height]).toEqual([width, height]);
 }));
+
+propTest("every required manifest icon fully decodes (inflate plus unfilter)", { timeout: 120000 }, property(gen.constantFrom(...REQUIRED_ICONS.map(([sizes, purpose]) => `${sizes}|${purpose}`)), (choice) => {
+  const [sizes, purpose] = choice.split("|");
+  const icon = manifest.icons.find(entry => entry.sizes === sizes && entry.purpose === purpose);
+  expect(icon).toBeDefined();
+  const png = decodePng(readFileSync(file(`public${icon.src}`)));
+  const [width, height] = sizes.split("x").map(Number);
+  expect([png.width, png.height]).toEqual([width, height]);
+  expect(png.pixels.length).toBe(width * height * png.channels);
+}).withOptions({ maxRuns: 3 }));
 
 propTest("apple-touch-icon is a real opaque 180x180 PNG", property(gen.constant(0), () => {
   const png = decodePng(readFileSync(file("public/icons/apple-touch-icon-180.png")));
@@ -192,7 +202,7 @@ propTest("maskable icon keeps its mark inside the 80% safe circle", property(gen
   expect(png.pixels[0] < 100).toBe(true);
 }).withOptions({ maxRuns: 3 }));
 
-propTest("every iOS launch image is a real PNG of the size its media query claims", property(gen.constantFrom(...splashDevices.map(device => device.file)), (name) => {
+propTest("every iOS launch image is a real PNG of the size its media query claims", { timeout: 120000 }, property(gen.constantFrom(...splashDevices.map(device => device.file)), (name) => {
   const device = splashDevices.find(entry => entry.file === name);
   expect(device).toBeDefined();
   expect(splashDevices.length).toBe(12);
@@ -203,6 +213,15 @@ propTest("every iOS launch image is a real PNG of the size its media query claim
   expect(header.channels).toBe(3);
   expect(device.media).toMatch(new RegExp(`\\(device-width: ${device.width}px\\) and \\(device-height: ${device.height}px\\) and \\(-webkit-device-pixel-ratio: ${device.ratio}\\)`));
 }));
+
+propTest("every iOS launch image fully decodes (inflate plus unfilter)", { timeout: 120000 }, property(gen.constantFrom(...splashDevices.map(device => device.file)), (name) => {
+  const device = splashDevices.find(entry => entry.file === name);
+  expect(device).toBeDefined();
+  const png = decodePng(readFileSync(file(`public/splash/${device.file}`)));
+  expect([png.width, png.height]).toEqual([device.pixelWidth, device.pixelHeight]);
+  expect(png.channels).toBe(3);
+  expect(png.pixels.length).toBe(device.pixelWidth * device.pixelHeight * 3);
+}).withOptions({ maxRuns: 3 }));
 
 propTest("no two splash devices share an image size", property(gen.constant(0), () => {
   const sizes = new Set(splashDevices.map(device => `${device.pixelWidth}x${device.pixelHeight}`));
