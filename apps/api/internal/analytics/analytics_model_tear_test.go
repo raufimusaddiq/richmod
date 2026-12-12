@@ -443,11 +443,7 @@ func amDo(a *amApp, act amAction) amReply {
 			}
 		} else if counterName != "" {
 			merchKey = strings.ToLower(strings.Join(strings.Fields(counterName), " "))
-			norm := merchKey
-			if norm == "orang tua payee" {
-				merchKey = "orang tua payee"
-			}
-			if act.Link == "direct" && strings.Contains(norm, "orang") {
+			if act.Link == "direct" && strings.Contains(merchKey, "orang") {
 				merchKey = "orang tua payee"
 				if _, err := a.pool.Exec(ctx, `UPDATE transaction SET merchant_id=$2 WHERE id=$1`, id, a.aliasMerchant); err != nil {
 					return amReply{Op: act.Op, Status: 500, Body: err.Error()}
@@ -827,15 +823,6 @@ func amJudgeRankings(a *amApp, wantExpense *big.Int) error {
 			continue
 		}
 		key := tx.MerchKey
-		if key == "" {
-			key = "tanpa merchant"
-			if tx.Counter != "" {
-				key = strings.ToLower(strings.Join(strings.Fields(tx.Counter), " "))
-				if key == "orang tua payee" {
-					key = "orang tua payee"
-				}
-			}
-		}
 		if netByKey[key] == nil {
 			netByKey[key] = big.NewInt(0)
 		}
