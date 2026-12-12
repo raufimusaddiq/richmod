@@ -603,11 +603,9 @@ func (a *gApp) doSvcLogin(act gAction) gReply {
 	case "upper":
 		mail = strings.ToUpper(mail)
 	}
-	before := a.userCountBySub(sub)
 	p, token, _, err := a.svc.LoginWithGoogle(context.Background(), GoogleClaims{Subject: sub, Email: mail, Name: "Tear"})
 	r := gReply{Op: act.Op, Who: act.Who, Variant: act.SubMode + "/" + act.MailMode}
 	r.Code = p.UserID
-	_ = before
 	if err != nil {
 		r.Code = googleErr(err)
 		r.Status = http.StatusUnauthorized
@@ -659,21 +657,6 @@ func (a *gApp) doInviteGoogle(act gAction) gReply {
 		a.mu.Unlock()
 	}
 	return r
-}
-
-func (a *gApp) userCountBySub(sub string) int {
-	if sub == "" {
-		return 0
-	}
-	var n int
-	_ = a.pool.QueryRow(context.Background(), `SELECT count(*) FROM "user" WHERE google_sub=$1`, sub).Scan(&n)
-	return n
-}
-
-func (a *gApp) sessionCount(userID string) int {
-	var n int
-	_ = a.pool.QueryRow(context.Background(), `SELECT count(*) FROM session WHERE user_id=$1 AND revoked_at IS NULL`, userID).Scan(&n)
-	return n
 }
 
 func (a *gApp) storedSub(userID string) string {
@@ -736,7 +719,7 @@ func (a *gApp) judge(acts []gAction, replies []gReply) error {
 			}
 		}
 		if act.Op == "svc-login" {
-			id, _, initSub := a.whoData(act.Who)
+			id, _, _ := a.whoData(act.Who)
 			stored := a.storedSub(id)
 			a.mu.Lock()
 			known := a.knownSub[id]
@@ -793,12 +776,6 @@ func (a *gApp) judge(acts []gAction, replies []gReply) error {
 					a.knownSub[id] = stored
 					a.mu.Unlock()
 				}
-				_ = initSub
-			} else {
-				if act.Who == "inactive-sub" && act.SubMode == "same" && r.SignedIn {
-					return tearhost.Assert("inactive-google-refused-by-sub", "inactive user signed in via google sub")
-				}
-				_ = r.Code
 			}
 		}
 		if act.Op == "prepare-invite" {

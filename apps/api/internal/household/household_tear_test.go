@@ -43,7 +43,6 @@ type hhApp struct {
 	deactAudits   map[string]int
 	actAudits     map[string]int
 	movedAway     bool
-	teleInvited   map[string]bool
 }
 
 type hhState struct {
@@ -133,7 +132,6 @@ func hhOpen(ctx tearhost.Ctx) (any, error) {
 		added:        map[string]string{},
 		deactAudits:  map[string]int{},
 		actAudits:    map[string]int{},
-		teleInvited:  map[string]bool{},
 	}
 	if err := a.seed(); err != nil {
 		pool.Close()
@@ -179,6 +177,11 @@ func (a *hhApp) seed() error {
 		return err
 	}
 	a.foreignMember = fm
+	ftok := fmt.Sprintf("foreign-invite-%d", a.trial.Stamp)
+	fdigest := sha256.Sum256([]byte(ftok))
+	if _, err := a.pool.Exec(bg, `INSERT INTO dashboard_account_invite(household_id,user_id,token_hash,status,expires_at,created_by_user_id) VALUES($1,$2,$3,'PENDING',now()+interval '1 hour',$2)`, a.foreignHH, fm, fdigest[:]); err != nil {
+		return err
+	}
 	a.adoptMail = fmt.Sprintf("hh-adopt-%d@example.test", a.trial.Stamp)
 	if _, err := a.pool.Exec(bg, `INSERT INTO "user"(email,display_name,password_hash,google_sub,google_linked_at) VALUES($1,'Google Waiting','unused-g',$2,now())`, a.adoptMail, fmt.Sprintf("sub-adopt-%d", a.trial.Stamp)); err != nil {
 		return err
@@ -256,12 +259,21 @@ func hhChoices(w *tearhost.World) ([]tearhost.Choice, error) {
 			tearhost.GenField{Name: "actor", Gen: tearhost.GConst("owner")},
 			tearhost.GenField{Name: "target", Gen: tearhost.GConst(-1)},
 		), 1),
+		tearhost.Generated("foreign-dash-revoke", tearhost.GObject(
+			tearhost.GenField{Name: "op", Gen: tearhost.GConst("dash-revoke")},
+			tearhost.GenField{Name: "actor", Gen: tearhost.GConst("owner")},
+			tearhost.GenField{Name: "target", Gen: tearhost.GConst(-1)},
+		), 1),
 		tearhost.Generated("add-dup-smallpool", tearhost.GObject(
 			tearhost.GenField{Name: "op", Gen: tearhost.GConst("add-dup-smallpool")},
 			tearhost.GenField{Name: "actor", Gen: tearhost.GConst("owner")},
 		), 1),
 		tearhost.Generated("init-password", tearhost.GObject(
 			tearhost.GenField{Name: "op", Gen: tearhost.GConst("init-password")},
+			tearhost.GenField{Name: "target", Gen: tearhost.GConst(0)},
+		), 1),
+		tearhost.Generated("fixture-expire-invite", tearhost.GObject(
+			tearhost.GenField{Name: "op", Gen: tearhost.GConst("fixture-expire-invite")},
 			tearhost.GenField{Name: "target", Gen: tearhost.GConst(0)},
 		), 1),
 		tearhost.Generated("move-member-elsewhere", tearhost.GObject(
@@ -403,11 +415,16 @@ func (a *hhApp) do(act hhAction) hhReply {
 	case "dash-invite":
 		target := a.targetID(act.Target)
 		var preInit bool
+		var preExpired int
 		_ = a.pool.QueryRow(context.Background(), `SELECT password_initialized_at IS NOT NULL FROM "user" WHERE id=$1`, target).Scan(&preInit)
+		_ = a.pool.QueryRow(context.Background(), `SELECT count(*) FROM dashboard_account_invite WHERE household_id=$1 AND user_id=$2 AND status='PENDING' AND expires_at<=now()`, a.household, target).Scan(&preExpired)
 		rec := a.serve(p, http.MethodPost, "/api/v1/household/members/"+target+"/dashboard-invite", nil, a.handler.CreateDashboardInvite, target)
 		r := hhReply{Op: act.Op, Status: rec.Code, Actor: act.Actor, ID: target, Body: rec.Body.String()}
 		if preInit {
 			r.Tag = "init"
+		}
+		if preExpired > 0 {
+			r.Tag += "+expired"
 		}
 		return r
 	case "telegram-invite":
@@ -426,6 +443,10 @@ func (a *hhApp) do(act hhAction) hhReply {
 	case "init-password":
 		target := a.targetID(act.Target)
 		_, _ = a.pool.Exec(context.Background(), `UPDATE "user" SET password_initialized_at=now() WHERE id=$1`, target)
+		return hhReply{Op: act.Op, Status: http.StatusNoContent, ID: target}
+	case "fixture-expire-invite":
+		target := a.targetID(act.Target)
+		_, _ = a.pool.Exec(context.Background(), `UPDATE dashboard_account_invite SET expires_at=now()-interval '1 minute' WHERE household_id=$1 AND user_id=$2 AND status='PENDING'`, a.household, target)
 		return hhReply{Op: act.Op, Status: http.StatusNoContent, ID: target}
 	case "move-member-elsewhere":
 		target := a.targetID(act.Target)
@@ -459,9 +480,16 @@ func (a *hhApp) judge(acts []hhAction, replies []hhReply) error {
 				return tearhost.Assert("owner-only-writes", fmt.Sprintf("%s by %s succeeded with %d", act.Op, act.Actor, r.Status))
 			}
 		}
-		if act.Target == -1 && act.Actor == "owner" {
+		if act.Target == -1 && act.Actor == "owner" && act.Op != "dash-revoke" {
 			if r.Status == http.StatusCreated || r.Status == http.StatusNoContent {
 				return tearhost.Assert("cross-household-untouched", fmt.Sprintf("%s on foreign member got %d", act.Op, r.Status))
+			}
+		}
+		if act.Target == -1 && act.Op == "dash-revoke" {
+			var pending int
+			_ = a.pool.QueryRow(ctx, `SELECT count(*) FROM dashboard_account_invite WHERE household_id=$1 AND user_id=$2 AND status='PENDING'`, a.foreignHH, a.foreignMember).Scan(&pending)
+			if pending != 1 {
+				return tearhost.Assert("cross-household-untouched", "foreign revoke changed the foreign invite")
 			}
 		}
 		if act.Op == "list-members" || act.Op == "get-household" {
@@ -576,13 +604,22 @@ func (a *hhApp) judge(acts []hhAction, replies []hhReply) error {
 				Purpose string `json:"purpose"`
 			}
 			_ = json.Unmarshal([]byte(r.Body), &body)
-			initialized := r.Tag == "init"
+			initialized := strings.Contains(r.Tag, "init")
 			want := "SETUP"
 			if initialized {
 				want = "RESET"
 			}
 			if body.Purpose != want {
 				return tearhost.Assert("dashboard-invite-purpose", fmt.Sprintf("purpose=%q want %q (initialized=%v)", body.Purpose, want, initialized))
+			}
+			if strings.Contains(r.Tag, "expired") {
+				var swept int
+				if err := a.pool.QueryRow(ctx, `SELECT count(*) FROM dashboard_account_invite WHERE household_id=$1 AND user_id=$2 AND status='EXPIRED'`, a.household, r.ID).Scan(&swept); err != nil {
+					return err
+				}
+				if swept < 1 {
+					return tearhost.Assert("invite-expired-swept", "expired pending invite was not swept to EXPIRED")
+				}
 			}
 		}
 		if act.Op == "dash-invite" && act.Actor == "owner" && act.Target >= 0 && r.Status == http.StatusConflict {
@@ -618,24 +655,21 @@ func (a *hhApp) judge(acts []hhAction, replies []hhReply) error {
 func hhCheck(w *tearhost.World) error {
 	a := w.App.(*hhApp)
 	ctx := context.Background()
-	rows, err := a.pool.Query(ctx, `SELECT hm.user_id,hm.role,hm.active,u.email FROM household_member hm JOIN "user" u ON u.id=hm.user_id WHERE hm.household_id=$1 ORDER BY hm.created_at`, a.household)
+	rows, err := a.pool.Query(ctx, `SELECT hm.role FROM household_member hm WHERE hm.household_id=$1 ORDER BY hm.created_at`, a.household)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	seen := 0
 	for rows.Next() {
-		var uid, role, email string
-		var active bool
-		if err := rows.Scan(&uid, &role, &active, &email); err != nil {
+		var role string
+		if err := rows.Scan(&role); err != nil {
 			return err
 		}
 		seen++
 		if role != "OWNER" && role != "MEMBER" {
 			return tearhost.Assert("valid-member-role", "unexpected role "+role)
 		}
-		_ = uid
-		_ = email
 	}
 	if err := rows.Err(); err != nil {
 		return err
@@ -661,12 +695,12 @@ func hhCheck(w *tearhost.World) error {
 	if !foreignActive {
 		return tearhost.Assert("cross-household-untouched", "foreign membership changed")
 	}
-	var foreignInvites int
-	if err := a.pool.QueryRow(ctx, `SELECT count(*) FROM dashboard_account_invite WHERE household_id=$1 AND user_id=$2`, a.foreignHH, a.foreignMember).Scan(&foreignInvites); err != nil {
+	var foreignPending int
+	if err := a.pool.QueryRow(ctx, `SELECT count(*) FROM dashboard_account_invite WHERE household_id=$1 AND user_id=$2 AND status='PENDING'`, a.foreignHH, a.foreignMember).Scan(&foreignPending); err != nil {
 		return err
 	}
-	if foreignInvites != 0 {
-		return tearhost.Assert("cross-household-untouched", "an invite was created for a foreign member")
+	if foreignPending != 1 {
+		return tearhost.Assert("cross-household-untouched", "foreign invite rows changed")
 	}
 	return nil
 }
