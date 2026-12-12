@@ -69,8 +69,8 @@ test("an active cycle opens calm: money-grid leads, the category table follows, 
   const tablists = page.getByRole("tablist", { name: "Jenis laporan" });
   await expect(tablists, "exactly one Jenis laporan tablist").toHaveCount(1);
   const tabs = tablists.getByRole("tab");
-  expect(await tabs.allTextContents(), "report tabs are Siklus gaji, Kalender, Tinjau bersama").toEqual(["Siklus gaji", "Kalender", "Tinjau bersama"]);
-  await expect(tabs.nth(0), "Siklus gaji tab selected by default").toHaveAttribute("aria-selected", "true");
+  expect(await tabs.allTextContents()).toEqual(["Periode gaji", "Kalender", "Tinjau bersama"]);
+  await expect(tabs.nth(0)).toHaveAttribute("aria-selected", "true");
   await expect(tabs.nth(0)).toHaveAttribute("id", "laporan-tab-cycle");
   await expect(page.locator(".report-switch"), "one live report switch").toHaveCount(1);
   await expect(page.locator(".review-picker"), "review picker not visible on default active report").toBeHidden();
@@ -85,23 +85,19 @@ test("an active cycle opens calm: money-grid leads, the category table follows, 
     const more = el("details.report-more");
     return {
       gridChildren: grid ? [...grid.children].map(child => child.id) : [],
-      gridBeforeWhere: following(grid, el("#where")),
-      whereBeforeTalk: following(el("#where"), el("#family-talk")),
+      gridBeforeWhere: following(grid, el("#category-comparison")),
+      whereBeforeTalk: following(el("#category-comparison"), el("#family-talk")),
       talkBeforeMore: following(el("#family-talk"), more),
-      qualityAfterTalk: following(el("#family-talk"), el("#quality")),
-      qualityBeforeMore: following(el("#quality"), more),
-      moreHolds: ["#position", "#spending-shape", "#history", "#merchants", "#daily"].every(selector => more?.contains(el(selector))),
-      qualityOutside: Boolean(more && !more.contains(el("#quality"))),
+      moreHolds: ["#where", "#quality", "#position", "#spending-shape", "#history", "#merchants", "#daily"].every(selector => more?.contains(el(selector))),
     };
   });
   expect(structure.gridChildren, "money-grid holds Sisa uang then Ke mana uangnya as its two children").toEqual(["money", "money-breakdown"]);
   expect(structure.gridBeforeWhere, "the category table follows the money-grid").toBe(true);
   expect(structure.whereBeforeTalk, "Keputusan keluarga follows the category table").toBe(true);
   expect(structure.talkBeforeMore, "Rincian siklus follows Keputusan keluarga").toBe(true);
-  expect(structure.qualityAfterTalk, "quality follows Keputusan keluarga").toBe(true);
-  expect(structure.qualityBeforeMore, "quality stays before Rincian siklus").toBe(true);
   expect(structure.moreHolds, "Rincian siklus houses the KPI, pace, history, merchants and daily sections").toBe(true);
-  expect(structure.qualityOutside, "quality is not folded into Rincian siklus").toBe(true);
+  await expect(page.locator("#category-comparison")).toBeVisible();
+  await expect(page.locator("#where")).toBeHidden();
 
   await expect(page.locator("details.report-more > summary"), "the detail report is named Rincian siklus").toContainText("Rincian siklus");
   expect(await page.locator("details.report-more").evaluate(element => element.open), "Rincian siklus is folded on first load").toBe(false);
@@ -118,7 +114,8 @@ test("an active cycle opens calm: money-grid leads, the category table follows, 
   await expect(page.locator("#money .calc-rows"), "Cara menghitung opens calc rows").toBeVisible();
   await expect(page.locator("#money .calc-rows")).toContainText("Sisa belum dialokasikan");
   await page.locator("#money .calc-disclosure summary").click();
-  await expect(page.locator("#money .money-cell-note"), "money-cell note carries inclusive measured-until range").toContainText("1 Sep 2026 – 6 Sep 2026");
+  await expect(page.locator(".period-display")).toHaveText("1 September sampai 6 September 2026");
+  await openReportMore(page);
   await expect(page.locator(".cycle-status strong"), "cycle status uses inclusive end date").toContainText("data s.d. 6 Sep 2026");
   for (const id of ["family-talk", "quality"]) expect(await page.locator(`#${id} > details`).evaluate(element => element.open), `${id} is folded by default`).toBe(false);
   await expect(page.locator(".cycle-status")).toContainText("dari ±30");
@@ -127,7 +124,6 @@ test("an active cycle opens calm: money-grid leads, the category table follows, 
   await expect(page.locator("#where .cat-total strong"), "the list total is the served net expense").toHaveText(idr(4200000));
   await expect(page.locator("#where").getByRole("button", { name: "Terbesar", exact: true }), "Terbesar is the default ranking").toHaveAttribute("aria-pressed", "true");
 
-  await openReportMore(page);
   const paceFold = page.locator("#spending-shape .review-daily");
   await expect(paceFold.locator("table"), "values are secondary to the chart").toBeHidden();
   await paceFold.locator("summary").focus();
@@ -160,6 +156,9 @@ test("an active cycle opens calm: money-grid leads, the category table follows, 
 
 test("days 1-7 early cycle renders the LastCycleCard, wealth chip, and disables Paling berubah", async ({ page }) => {
   await visit(page, EARLY);
+  await waitForCycle(page);
+  await expect(page.locator("#last-cycle")).toBeHidden();
+  await openReportMore(page);
   await page.locator("#last-cycle").waitFor();
   await expect(page.locator("#last-cycle"), "the early report keeps the last-cycle card visible").toBeVisible();
   await expect(page.locator("#last-cycle")).toContainText("Siklus lalu sudah ditutup");
@@ -171,9 +170,6 @@ test("days 1-7 early cycle renders the LastCycleCard, wealth chip, and disables 
   const chip = page.locator(".quality-chip");
   await expect(chip).toHaveText("1 perlu dilengkapi");
   await expect(page.locator("#where").getByRole("button", { name: "Paling berubah", exact: true })).toBeDisabled();
-  await waitForCycle(page);
-  expect(await page.locator("details.report-more").evaluate(element => element.open), "Rincian siklus stays folded until opened").toBe(false);
-  await openReportMore(page);
   await expect(page.locator("#history").getByRole("button", { name: "Siklus penuh", exact: true })).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator("#merchants .merchant-row-delta"), "merchant card hides deltas during days 1-3").toHaveCount(0);
   const dailyTicks = page.locator("#daily .cycle-spending-chart [data-day-tick]");
@@ -191,7 +187,9 @@ test("days 1-7 early cycle renders the LastCycleCard, wealth chip, and disables 
     return Boolean(first && second && first.right > second.left - 1);
   });
   expect(firstTwoOverlap, "day 1 and day 2 tick labels never overlap").toBe(false);
+  await page.locator(".report-more > summary").click();
   await chip.click();
+  await expect(page.locator("#quality")).toBeVisible();
   expect(await page.locator("#quality > details").evaluate(el => el.open), "clicking wealth chip opens the quality fold").toBe(true);
   await expect(page.locator("#quality")).toContainText("Belum ada pengamatan kekayaan di siklus ini");
   await page.locator("#last-cycle").getByRole("button", { name: "Tinjau siklus lalu · 7 langkah", exact: true }).click();
@@ -204,6 +202,7 @@ test("days 1-7 early cycle renders the LastCycleCard, wealth chip, and disables 
 test("the full category comparison is keyboard reachable and keeps exact figures", async ({ page }) => {
   await visit(page, CYCLE);
   await waitForCycle(page);
+  await openReportMore(page);
   const full = page.locator("details#changes");
   expect(await full.evaluate(element => element.open), "the full comparison is folded by default").toBe(false);
   await full.locator(":scope > summary").focus();
@@ -223,6 +222,7 @@ test("the full category comparison is keyboard reachable and keeps exact figures
 test("the category drawer is a modal that traps focus, returns it, and follows Back", async ({ page }) => {
   await visit(page, CYCLE);
   await waitForCycle(page);
+  await openReportMore(page);
   const groceries = page.locator("#where").getByRole("button", { name: /^Belanja rumah/ });
   const drawer = page.getByRole("dialog", { name: "Belanja rumah", exact: true });
   await page.keyboard.press("Tab");
@@ -251,6 +251,7 @@ test("the category drawer is a modal that traps focus, returns it, and follows B
 test("the category drawer links to its merchant, its transactions and the scoped ledger and comes back", async ({ page }) => {
   await visit(page, CYCLE);
   await waitForCycle(page);
+  await openReportMore(page);
   const groceries = page.locator("#where").getByRole("button", { name: /^Belanja rumah/ });
   const drawer = page.getByRole("dialog", { name: "Belanja rumah", exact: true });
   await groceries.click();
@@ -400,7 +401,7 @@ test("money-grid leads with Sisa uang and the breakdown, Rincian siklus draws th
     const grid = document.querySelector(".money-grid");
     const money = box("#money");
     const breakdown = box("#money-breakdown");
-    const where = box("#where");
+    const where = box("#category-comparison");
     const talk = box("#family-talk");
     const history = box("#history");
     const merchants = box("#merchants");
@@ -419,7 +420,7 @@ test("money-grid leads with Sisa uang and the breakdown, Rincian siklus draws th
   });
   expect(layout.gridChildren, `money-grid order is Sisa uang then the breakdown: ${JSON.stringify(layout)}`).toEqual(["money", "money-breakdown"]);
   const viewportWidth = await page.evaluate(() => document.documentElement.clientWidth);
-  if (viewportWidth <= 1100) {
+  if (viewportWidth <= 760) {
     expect(layout.breakdownBelowMoney, `mobile/tablet stacks the breakdown below Sisa uang: ${JSON.stringify(layout)}`).toBe(true);
   } else {
     expect(layout.moneyLeftOfBreakdown, `Sisa uang sits left of the breakdown on the wide grid: ${JSON.stringify(layout)}`).toBe(true);
@@ -469,7 +470,7 @@ test("Pola keuangan keeps the reviewed cycle across the single tablist, keyboard
   await waitForCycle(page);
   await expect(page.getByRole("heading", { name: "Pola keuangan", level: 1, exact: true })).toBeVisible();
   const tabs = page.getByRole("tablist", { name: "Jenis laporan" }).getByRole("tab");
-  expect(await tabs.allTextContents()).toEqual(["Siklus gaji", "Kalender", "Tinjau bersama"]);
+  expect(await tabs.allTextContents()).toEqual(["Periode gaji", "Kalender", "Tinjau bersama"]);
   await tabs.nth(1).click();
   await page.getByRole("heading", { name: "Per bulan kalender", exact: true }).waitFor();
   expect(searchOf(page).get("view")).toBe("calendar");
@@ -498,7 +499,7 @@ test("Pola keuangan keeps the reviewed cycle across the single tablist, keyboard
   await visit(page, CLOSED);
   await page.getByRole("tab", { name: "Kalender" }).click();
   await page.getByRole("heading", { name: "Per bulan kalender", exact: true }).waitFor();
-  await page.getByRole("tab", { name: "Siklus gaji" }).click();
+  await page.getByRole("tab", { name: "Periode gaji" }).click();
   await waitForCycle(page);
   expect(searchOf(page).get("cycle"), "returning from Calendar keeps the reviewed cycle").toBe("2026-08-26");
 });
@@ -523,6 +524,7 @@ test("without AI every section is still there and nothing is posted", async ({ p
   for (const id of ["position", "spending-shape", "where", "changes", "daily", "history", "merchants", "family-talk", "household", "quality"]) await expect(page.locator(`#${id}`)).toHaveCount(1);
   expect(api.requests.filter(request => request.method === "POST")).toHaveLength(0);
   await expect(page.locator(".notice-strip").getByRole("link", { name: "Buka Kotak Tinjauan" })).toHaveCount(1);
+  await openReportMore(page);
   await openDisclosure(page, "#quality > details", "#quality .review-quality");
   await expect(page.locator("#quality").getByRole("link", { name: "Buka Kotak Tinjauan" })).toHaveCount(1);
 });

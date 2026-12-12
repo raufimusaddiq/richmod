@@ -102,7 +102,7 @@ for (const [name, width, height] of viewports) {
       await page.locator(".calendar-bar[data-month-bar]").first().click();
       await page.locator(".calendar-detail-cell").waitFor();
       expect(await overflows(page), "analytics calendar has horizontal overflow").toBe(false);
-      await page.getByRole("tablist", { name: "Jenis laporan" }).getByRole("tab", { name: "Siklus gaji" }).click();
+      await page.getByRole("tablist", { name: "Jenis laporan" }).getByRole("tab", { name: "Periode gaji" }).click();
       await page.locator(".report-more > summary").click();
       await page.getByRole("heading", { name: "Ritme harian" }).waitFor();
       await page.locator(".cycle-spending-chart .recharts-bar-rectangle").first().hover();
@@ -408,6 +408,7 @@ test.describe("approved dark theme", () => {
       test("hovering a spending category keeps its name and amount readable", async ({ page }) => {
         await page.addInitScript(theme => localStorage.setItem("richmod:theme", theme), stored);
         await page.goto("/analytics", { waitUntil: "networkidle" });
+        await page.locator(".report-more > summary").click();
         const row = page.locator("#where button.cat-row").first();
         await row.hover();
         await expect(row).toHaveCSS("background-color", stored === "dark" ? "rgb(23, 23, 25)" : "rgb(223, 236, 229)");

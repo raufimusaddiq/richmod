@@ -78,7 +78,6 @@
   .top-nav a { gap: 4px; }
   .top-nav svg, .profile-name { display: none; }
   .top-actions { gap: 6px; }
-  .top-actions .top-cta { padding-inline: 10px; }
   .app-main-inner { padding: 32px 32px 64px; }
   .loading-body { padding-inline: 32px; }
 }
@@ -95,7 +94,7 @@
   .profile-name { display: none; }
   .profile-button { padding: 4px; }
   .profile-menu { top: calc(62px + 8px); right: max(12px, 4vw); max-height: calc(100dvh - 62px - 24px); }
-  .app-main-inner { padding: 28px 22px calc(98px + env(safe-area-inset-bottom)); }
+  .app-main-inner { padding: 28px 5vw calc(98px + env(safe-area-inset-bottom)); }
   .loading-topbar { height: 62px; padding-inline: max(12px, 4vw); }
   .loading-body { padding: 28px 22px calc(98px + env(safe-area-inset-bottom)); }
   .mobile-nav { position: fixed; inset: auto 0 0; z-index: 50; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); align-items: stretch; padding: 4px max(8px, env(safe-area-inset-right)) calc(7px + env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left)); border-top: 1px solid var(--line); background: var(--canvas); view-transition-name: mobile-nav; }

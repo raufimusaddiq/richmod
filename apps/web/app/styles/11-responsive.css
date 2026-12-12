@@ -87,13 +87,10 @@
   .email-checklist li { grid-template-columns: 28px minmax(0, 1fr); }
   .email-checklist li .integration-actions { grid-column: 2; }
   .row-actions { justify-content: flex-start; }
-  .settings-tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; overflow: visible; }
-  .settings-tabs button { min-width: 0; min-height: 44px; padding: 6px 8px; white-space: normal; line-height: 1.25; }
   .settings-section { scroll-margin-top: 112px; }
   .inline-form > label, .member-form > label { flex: 1 1 100%; min-width: 0; }
   .settings-list .row-actions select { width: 100%; min-width: 0; }
   .inline-form > button, .member-form > button { flex: 1 1 100%; margin-top: 0; }
-  .filter-search { flex: 1 1 100%; }
   .filter-more { grid-template-columns: minmax(0, 1fr); }
   .filter-more > button { width: 100%; margin-top: 0; }
   .filter-chip { flex: 1 1 160px; max-width: 100%; }
@@ -170,9 +167,9 @@
   .wealth-drawer-summary > div:first-child { border-top: 0; }
 }
 
-.settings-tabs button, .section-title a, .review-table-wrap a, .review-table-wrap td button { display: inline-flex; align-items: center; min-height: 32px; }
+.section-title a, .review-table-wrap a, .review-table-wrap td button { display: inline-flex; align-items: center; min-height: 32px; }
 @media (pointer: coarse) {
-  .settings-tabs button, .section-title a, .review-table-wrap a, .review-table-wrap td button { min-height: 44px; }
+  .section-title a, .review-table-wrap a, .review-table-wrap td button { min-height: 44px; }
 }
 
 @media (min-width: 681px) and (max-width: 1100px) {
@@ -184,7 +181,6 @@
 }
 
 .cycle-review details > a, .public-legal-links a { display: inline-flex; align-items: center; min-height: 32px; }
-.settings-tabs button { justify-content: center; }
 @media (pointer: coarse) {
   .cycle-review details > a, .public-legal-links a { min-height: 44px; }
   .filter-chips .chip, .document-more button { min-height: 44px; }
@@ -199,4 +195,8 @@
   .member-form:focus-within > button:not([type="button"]),
   .inline-form:focus-within > button:not([type="button"]) { position: sticky; bottom: var(--kb-inset); z-index: 10; }
   html:has(:is(.wealth-snapshot-form, .decision-form, .member-form, .inline-form):focus-within) .mobile-nav { display: none; }
+}
+@media (max-width: 680px) {
+  .app-main :is(.report-switch, .settings-tabs, .admin-tabs, .inbox-tabs, .ledger-tabs) :is(button, a) { padding: 7px 9px; font-size: var(--text-md); }
+  .app-main .report-switch { margin-bottom: 12px; }
 }

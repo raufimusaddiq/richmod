@@ -1,11 +1,19 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { PublicFooter, PublicNav } from "./PublicShell";
-import LandingDemo, { LandingTour } from "./LandingDemo.js";
+import LandingDemo, { LandingTour, SampleDashboard } from "./LandingDemo.js";
 import LandingBook from "./LandingBook.js";
 import { usePrefersReducedMotion } from "../lib/useMotion.js";
 
 export default function LandingPage() {
   const sceneRef = useRef(null);
+  const sample = useRef(null);
+  const [entries, setEntries] = useState([]);
+  const [selected, setSelected] = useState("home");
+  const openSample = id => {
+    setSelected(id);
+    sample.current.showModal();
+    sample.current.scrollTop = 0;
+  };
   const reduced = usePrefersReducedMotion();
 
   useEffect(() => {
@@ -29,10 +37,13 @@ export default function LandingPage() {
     <div className="public-content landing-content" ref={sceneRef}>
       <div className="landing-scene" data-scene="ledger">
         <LandingBook sceneRef={sceneRef} />
-        <LandingDemo sceneRef={sceneRef} />
+        <LandingDemo sceneRef={sceneRef} openSample={() => openSample("home")} />
       </div>
 
-      <LandingTour />
+      <LandingTour openSample={openSample} entries={entries} setEntries={setEntries}/>
+      <dialog className="sample-dialog" ref={sample} aria-label="Dasbor contoh keluarga Putra">
+        <SampleDashboard close={() => sample.current.close()} active={selected} setActive={setSelected} entries={entries} setEntries={setEntries}/>
+      </dialog>
 
       <PublicFooter />
     </div>

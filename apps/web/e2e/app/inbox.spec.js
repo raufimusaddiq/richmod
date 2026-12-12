@@ -78,7 +78,7 @@ test("an empty list says everything is recorded and links on, and history lists 
   await expect(page.getByRole("link", { name: "Ke Beranda" })).toHaveAttribute("href", "/");
   await expect(page.getByRole("link", { name: "Lihat Transaksi" })).toHaveAttribute("href", "/transactions");
   await expect(page.getByRole("link", { name: "Lihat Bukti" })).toHaveAttribute("href", "/documents");
-  await expect(page.getByRole("tab", { name: /^Menunggu \(0\)/ })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "Menunggu · 0" })).toBeVisible();
   await page.getByRole("link", { name: "Lihat Bukti" }).click();
   await expect(page.getByRole("navigation", { name: "Bagian Catatan" }).getByRole("link", { name: "Bukti" })).toHaveAttribute("aria-current", "page");
   await page.goBack();
@@ -121,7 +121,7 @@ test("Periksa opens on Menunggu and the linked transaction opens its Catatan dra
   });
   await page.goto("/inbox", { waitUntil: "networkidle" });
   await expect(page.getByRole("heading", { name: "Periksa transaksi" })).toBeVisible();
-  await expect(page.getByRole("tab", { name: /^Menunggu \(1\)/ })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("tab", { name: "Menunggu · 1" })).toHaveAttribute("aria-selected", "true");
   const card = page.locator("#inbox-panel article, #inbox-panel section").filter({ hasText: "Warung Bu Tini" }).first();
   await card.getByRole("link", { name: "Lihat transaksi" }).click();
   const drawer = page.getByRole("dialog", { name: "Detail transaksi" });

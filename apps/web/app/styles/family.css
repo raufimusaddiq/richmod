@@ -1,12 +1,7 @@
 .app-main .settings-tabs-wrap { top: 76px; z-index: 6; padding: 8px 0 12px; border-bottom: 1px solid var(--line); background: var(--canvas); }
-.app-main .settings-tabs { --slide-bg: var(--accent); --slide-border: 1px solid var(--accent); --slide-shadow: none; }
-.app-main .settings-tabs button.active { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
 .family-admin-nav { position: sticky; top: 76px; z-index: 6; padding: 8px 0 12px; border-bottom: 1px solid var(--line); background: var(--canvas); }
 .family-plane .settings-section { scroll-margin-top: calc(76px + 64px); }
 .family-plane .family-section { scroll-margin-top: calc(76px + 64px); }
-.app-main .admin-tabs { --slide-bg: var(--accent); --slide-border: 1px solid var(--accent); --slide-shadow: none; width: auto; max-width: 100%; padding: 0; overflow-x: auto; border: 0; border-radius: 0; background: transparent; background-image: none; scrollbar-width: none; }
-.app-main .admin-tabs::-webkit-scrollbar { display: none; }
-.app-main .admin-tabs button.active { border-color: var(--accent); color: var(--on-accent); }
 .family-plane { min-width: 0; }
 .family-plane .settings-sections, .family-plane .admin-stack { gap: 0; }
 .family-plane .settings-sections { max-width: 920px; }
@@ -91,11 +86,6 @@
 }
 @media (max-width: 680px) {
   .app-main .settings-tabs-wrap { top: auto; position: static; }
-  .app-main .settings-tabs { display: flex; flex-wrap: wrap; overflow: visible; gap: 4px; }
-  .app-main .settings-tabs button { flex: 1 1 auto; min-height: 44px; padding: 4px; font-size: var(--text-xs); }
-  .app-main .settings-tabs:has(.nav-badge) button { flex-basis: 30%; }
-  .app-main .admin-tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
-  .app-main .admin-tabs button { min-width: 0; min-height: 44px; padding: 2px; white-space: normal; font-size: var(--text-xs); }
   .family-admin-nav { top: 62px; }
   .family-plane .settings-section { scroll-margin-top: calc(62px + 16px); }
   .family-plane .family-section { scroll-margin-top: calc(62px + 16px); }
@@ -115,7 +105,7 @@
   .family-plane .admin-grid { grid-template-columns: minmax(0, 1fr); gap: 0; }
 }
 @media (max-width: 365px) {
-  .app-main .settings-tabs button { flex-basis: 30%; }
+  .app-main :is(.settings-tabs, .admin-tabs) :is(button, a) { padding-inline: 6px; }
 }
 @media (max-width: 430px) {
   .family-plane .admin-metrics { grid-template-columns: minmax(0, 1fr); }

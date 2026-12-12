@@ -35,7 +35,7 @@ test("filters are backed by the URL: applying writes the query, a reload keeps i
   await page.reload({ waitUntil: "networkidle" });
   await expect(page.getByLabel("Cari transaksi", { exact: true }), "a reload keeps the filter").toHaveValue("kopi");
   await page.locator(".transaction-row").first().waitFor();
-  await page.getByLabel("Jenis", { exact: true }).selectOption("INCOME");
+  await page.getByRole("combobox", { name: "Jenis transaksi", exact: true }).selectOption("INCOME");
   await expect.poll(() => new URL(page.url()).searchParams.get("type"), "the type filter applies immediately").toBe("INCOME");
   expect(api.calls("/api/v1/transactions").at(-1).query.get("type")).toBe("INCOME");
   await page.getByRole("button", { name: "Berikutnya" }).click();
@@ -306,12 +306,12 @@ test("the Catat sheet refreshes the open ledger after a save", { tag: "@desktop-
   expect(api.calls("/api/v1/transactions", "POST")).toHaveLength(1);
 });
 
-test("the header states the page size and the filter toggle counts what is applied", { tag: "@desktop-only" }, async ({ page, api }) => {
+test("the filter toggle counts applied filters and reveals the page size", { tag: "@desktop-only" }, async ({ page, api }) => {
   ledgerApi(api);
   await page.goto("/transactions?type=EXPENSE&status=CONFIRMED", { waitUntil: "networkidle" });
-  await expect(page.getByText(/50 per halaman/)).toBeVisible();
   await expect(page.locator(".filter-toggle")).toHaveText("Filter (1)");
   await page.locator(".filter-toggle").click();
+  await expect(page.getByText(/50 per halaman/)).toBeVisible();
   await expect(page.locator(".filter-toggle")).toHaveAttribute("aria-expanded", "true");
   await page.getByRole("button", { name: "Terapkan filter", exact: true }).click();
   await expect(page.locator(".filter-toggle"), "applying collapses the panel").toHaveAttribute("aria-expanded", "false");
