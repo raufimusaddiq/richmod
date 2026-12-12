@@ -187,7 +187,7 @@ func paChoices(w *tearhost.World) ([]tearhost.Choice, error) {
 			tearhost.GenField{Name: "op", Gen: tearhost.GConst("heartbeat")},
 			tearhost.GenField{Name: "who", Gen: tearhost.GElement(int64(0), int64(1), int64(3))},
 			tearhost.GenField{Name: "epIdx", Gen: tearhost.GInt(0, 3)},
-			tearhost.GenField{Name: "bad", Gen: tearhost.GElement(int64(0), int64(0), int64(9))},
+			tearhost.GenField{Name: "bad", Gen: tearhost.GElement(int64(0), int64(0), int64(8), int64(9))},
 		), 1),
 		tearhost.Generated("list", tearhost.GObject(
 			tearhost.GenField{Name: "op", Gen: tearhost.GConst("list")},
@@ -323,7 +323,9 @@ func (a *paApp) do(act paAction) paReply {
 		return paReply{Op: act.Op, Status: rec.Code}
 	case "heartbeat":
 		bodyStr := ""
-		if act.Bad == 8 || act.Bad == 9 {
+		if act.Bad == 8 {
+			bodyStr = "{not json"
+		} else if act.Bad == 9 {
 			b, _ := json.Marshal(map[string]string{"endpoint": ""})
 			bodyStr = string(b)
 		} else {
@@ -552,9 +554,9 @@ func (a *paApp) judge(act paAction, r paReply, pre map[string]*paRow, touched ma
 			}
 			return nil
 		}
-		if act.Bad == 9 {
+		if act.Bad == 8 || act.Bad == 9 {
 			if r.Status != http.StatusBadRequest {
-				return tearhost.Assert("heartbeat-malformed", fmt.Sprintf("status=%d", r.Status))
+				return tearhost.Assert("heartbeat-malformed", fmt.Sprintf("bad=%d status=%d", act.Bad, r.Status))
 			}
 			return nil
 		}
@@ -642,9 +644,6 @@ func (a *paApp) judge(act paAction, r paReply, pre map[string]*paRow, touched ma
 func paCheck(w *tearhost.World) error {
 	a := w.App.(*paApp)
 	bg := context.Background()
-	limit, offset := 100, 0
-	_ = limit
-	_ = offset
 	var callerRows int
 	if err := a.pool.QueryRow(bg, `SELECT count(*) FROM push_subscriptions WHERE user_id=$1`, a.userA).Scan(&callerRows); err != nil {
 		return err
@@ -676,16 +675,9 @@ func paCheck(w *tearhost.World) error {
 				if len(payload2.Subscriptions) != 1 {
 					return tearhost.Assert("check-list-page-size", fmt.Sprintf("offset page=%d rows=%d", len(payload2.Subscriptions), callerRows))
 				}
-				if callerRows > 2 {
-					f, ok := payload2.NextOffset.(float64)
-					if !ok || int(f) != 2 {
-						return tearhost.Assert("list-next-offset", fmt.Sprintf("next=%v want 2", payload2.NextOffset))
-					}
-				} else {
-					f, ok := payload2.NextOffset.(float64)
-					if !ok || int(f) != 2 {
-						return tearhost.Assert("list-next-offset", fmt.Sprintf("next=%v want 2 on full page rows=%d", payload2.NextOffset, callerRows))
-					}
+				f, ok := payload2.NextOffset.(float64)
+				if !ok || int(f) != 2 {
+					return tearhost.Assert("list-next-offset", fmt.Sprintf("next=%v want 2 rows=%d", payload2.NextOffset, callerRows))
 				}
 			}
 		}
