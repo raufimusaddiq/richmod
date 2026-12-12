@@ -93,6 +93,19 @@ test.describe("tabs", () => {
 });
 
 test.describe("members", () => {
+  test("member reset and deactivation buttons share a row and the same touch height", async ({ page, api }) => {
+    api.on("/api/v1/household/members", () => [
+      { id: "member-2", displayName: "Dina", email: "dina@example.test", role: "MEMBER", active: true, telegramConnected: true, passwordInitialized: true },
+    ]);
+    await page.goto("/household");
+    const reset = await page.getByRole("button", { name: "Atur ulang kata sandi Dina" }).boundingBox();
+    const disable = await page.getByRole("button", { name: "Nonaktifkan Dina" }).boundingBox();
+    expect(reset.height).toBeGreaterThanOrEqual(44);
+    expect(reset.height).toBe(disable.height);
+    expect(reset.y).toBe(disable.y);
+    expect(disable.x - reset.x - reset.width).toBeCloseTo(8);
+  });
+
   test("a member row names its Telegram and account state, and the add form marks its required fields", { tag: "@desktop-only" }, async ({ page, api }) => {
     api.on("/api/v1/household/members", () => [
       { id: "member-1", displayName: "Rafi", email: "rafi@example.test", role: "OWNER", active: true, telegramConnected: true, passwordInitialized: true },
@@ -239,12 +252,20 @@ test.describe("more member and settings details", () => {
   });
 
   test("a pending financial source offers Ubah, Uji and Aktifkan with the provider in each name", { tag: "@desktop-only" }, async ({ page, api }) => {
-    api.on("/api/v1/financial-email-sources", () => [{ id: "fs-1", providerName: "Bibit", status: "PENDING", senderAddress: "no-reply@bibit.id", cashMovement: "NONE", active: true }]);
+    api.on("/api/v1/financial-email-sources", () => [{ id: "fs-1", providerName: "Bibit", status: "PENDING", senderAddress: "no-reply@bibit.id", capabilities: ["WEALTH_VALUE"], active: true }]);
     await page.goto("/household?tab=sumber", { waitUntil: "networkidle" });
     await openSection(page, "Email keuangan");
     await expect(page.getByRole("button", { name: "Uji Bibit" })).toHaveText("Uji");
     await expect(page.getByRole("button", { name: "Ubah Bibit" })).toHaveText("Ubah");
     await expect(page.getByRole("button", { name: "Aktifkan Bibit" })).toBeVisible();
+    const source = page.locator("#provider-finansial");
+    await source.getByLabel("Nama penyedia").fill("Draf");
+    await page.getByRole("button", { name: "Ubah Bibit" }).click();
+    await expect(source.getByRole("textbox", { name: "Nama penyedia" })).toHaveValue("Bibit");
+    await expect(source.getByRole("checkbox", { name: "Pergerakan dana" })).not.toBeChecked();
+    await expect(source.getByRole("checkbox", { name: "Nilai aset atau portofolio" })).toBeChecked();
+    await source.getByRole("button", { name: "Batal", exact: true }).click();
+    await expect(source.getByLabel("Nama penyedia")).toHaveValue("Draf");
     await expect(page.locator("#main-content")).not.toContainText(/>Test</);
   });
 });

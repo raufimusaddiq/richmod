@@ -23,7 +23,7 @@ dialog::backdrop, .drawer-backdrop { background: rgb(0 0 0 / .56); }
 .toast, .toast .toast-undo { color: var(--canvas); }
 .toast .toast-undo:hover:not(:disabled) { background: var(--canvas); color: var(--ink); }
 .app-main .eyebrow { text-transform: none; letter-spacing: normal; }
-.build-update, .empty-state > span, .chart-tooltip, .filter-chip select, .document-card,
+.build-update, .empty-state > span, .chart-tooltip, .document-card,
 .file-picker-button, .transaction-icon, .answer, .category-bars-name i,
 .calendar-range-popover, .cat-stack, .kpi-strip dl, .cat-swatch, .history-bar {
   border-color: var(--line);

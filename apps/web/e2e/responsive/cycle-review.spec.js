@@ -1,7 +1,7 @@
 import { test, expect, FIXED_NOW, reply } from "../support/fixtures.js";
 import { idr } from "../support/data.js";
 import { cycleReviewApi, cycleUser } from "../support/cycleApi.js";
-import { fullCycleFacts } from "../../tests/fixtures/cycle-review.mjs";
+import { cycleFacts, fullCycleFacts } from "../../tests/fixtures/cycle-review.mjs";
 import { defaultRange } from "../../app/lib/calendarReview.js";
 
 test.use({ user: cycleUser });
@@ -152,6 +152,22 @@ test("an active cycle opens calm: money-grid leads, the category table follows, 
   expect(flags.salaryCalls, "explicit cycle uses one facts request").toBe(1);
   await expect(page.getByText("Historical advice should never display.")).toHaveCount(0);
   await expect(page.getByText("Stale cutoff must never display.")).toHaveCount(0);
+});
+
+test("the comparison skips unused categories but keeps spending that dropped to zero and net-zero activity", async ({ page, api }) => {
+  const facts = cycleFacts();
+  const base = { amount: "0", previous: "0", deltaVsPrevious: "0", count: 0 };
+  facts.categoryChanges.push(
+    { ...base, id: "unused", name: "Kosong" },
+    { ...base, id: "previous", name: "Pernah dipakai", previous: "50000", deltaVsPrevious: "-50000" },
+    { ...base, id: "refund", name: "Dikembalikan", count: 2 }
+  );
+  api.on("/api/v1/analytics/cycle-review", () => facts);
+  await visit(page, CYCLE);
+  const rows = page.locator("#category-comparison");
+  await expect(rows).toContainText("Pernah dipakai");
+  await expect(rows).toContainText("Dikembalikan");
+  await expect(rows).not.toContainText("Kosong");
 });
 
 test("days 1-7 early cycle renders the LastCycleCard, wealth chip, and disables Paling berubah", async ({ page }) => {

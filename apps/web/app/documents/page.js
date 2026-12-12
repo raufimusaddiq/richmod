@@ -163,7 +163,9 @@ export default function DocumentsPage() {
     <ErrorNotice message={error || loader.error} retry={error ? undefined : reloadList}/>{pollStopped && <p className="notice" role="status">Status dokumen berhenti diperbarui otomatis. <button type="button" className="secondary" onClick={reloadList}>Muat ulang</button></p>}
     {statusCounts && <p className="proof-counts" role="status">{statusCounts}</p>}
     <div className="filter-chips" data-slide data-slide-panel=".document-grid" role="group" aria-label="Filter status dokumen">{FILTERS.map(([key, text]) => <button key={key} type="button" className={filter === key ? "chip active" : "chip secondary"} aria-pressed={filter === key} onClick={() => { setFilter(key); setVisibleCount(12); }}>{text}</button>)}</div>
-    <section className="document-grid" data-stagger=".document-card">{visibleItems.slice(0, visibleCount).map(item => { const proof = proofStatus(item); return <button key={item.id} className="document-card" onClick={() => open(item)}><img src={`/api/v1/documents/${item.id}/thumbnail`} alt="Pratinjau dokumen keuangan" loading="lazy" decoding="async"/><div><h2 title={documentTitle(item)}>{documentTitle(item)}</h2><p>{documentTypeText(item)} · {dateTime(item.createdAt)}</p>{item.status === "FAILED" ? <p className="document-note">{item.reprocessing ? "Sedang diproses ulang…" : "Dokumen belum berhasil dibaca. Coba foto lagi di tempat yang lebih terang."}</p> : summaryText(item.summary) && <p className="document-note">{summaryText(item.summary)}</p>}<small>{item.linkedTransactionIds?.length || 0} transaksi terhubung</small></div><span className={`status status-${proof.key}`}>{proof.text}</span></button>; })}{!visibleItems.length && <div className="empty-state"><span aria-hidden="true">▤</span><h2>{items.length ? (canLoadOlder ? "Belum ada pada dokumen yang termuat" : "Tidak ada dokumen pada filter ini") : "Belum ada dokumen"}</h2><p>{items.length ? (canLoadOlder ? `Belum ada dokumen "${filterText}" di antara ${items.length} dokumen termuat. Muat lebih banyak untuk memeriksa dokumen yang lebih lama.` : "Pilih filter lain untuk melihat dokumen.") : "Unggah gambar keuangan pertama dari web atau Telegram."}</p></div>}</section>
+    <section className="document-grid" data-stagger=".document-card">
+      {visibleItems.slice(0, visibleCount).map(item => <DocumentRow key={item.id} item={item} open={open}/>)}
+      {!visibleItems.length && <div className="empty-state"><span aria-hidden="true">▤</span><h2>{items.length ? (canLoadOlder ? "Belum ada pada dokumen yang termuat" : "Tidak ada dokumen pada filter ini") : "Belum ada dokumen"}</h2><p>{items.length ? (canLoadOlder ? `Belum ada dokumen "${filterText}" di antara ${items.length} dokumen termuat. Muat lebih banyak untuk memeriksa dokumen yang lebih lama.` : "Pilih filter lain untuk melihat dokumen.") : "Unggah gambar keuangan pertama dari web atau Telegram."}</p></div>}</section>
     {(moreLocal > 0 || canLoadOlder) && <div className="list-pagination document-more"><p className="muted" role="status">{moreNote}</p><button type="button" className="secondary" disabled={loadingMore} onClick={showMore}>{loadingMore ? "Memuat…" : "Tampilkan lebih banyak"}</button></div>}
     <Presence show={Boolean(selected)}>{() => <div className="drawer-backdrop" onClick={closeDetail}><aside ref={drawerRef} tabIndex={-1} className="detail-drawer document-detail" role="dialog" aria-modal="true" aria-label="Detail dokumen" onClick={event => event.stopPropagation()}><button className="drawer-close" aria-label="Tutup detail" onClick={closeDetail}>×</button><img src={`/api/v1/documents/${selected.id}/pages/${page}/content`} alt={`Dokumen keuangan halaman ${page+1}`}/>{pages.length>1&&<div className="page-thumbnails" aria-label="Halaman dokumen">{pages.map(item=><button key={item.index} aria-current={page===item.index} onClick={()=>setPage(item.index)}><img src={`/api/v1/documents/${selected.id}/pages/${item.index}/content`} alt={`Halaman ${item.index+1}`}/><span>{item.index+1}</span></button>)}</div>}<span className="eyebrow">{documentTypeLabel(selected.documentType) || "Dokumen"}</span><h2>Ringkasan ekstraksi</h2>{selected.status === "FAILED" && <div className="notice proof-recovery" data-tone="failed" role="status"><p>Tulisan pada bukti ini belum terbaca. Coba foto lagi di tempat yang lebih terang, atau proses ulang jika foto sudah jelas.</p><button type="button" className="secondary" disabled={Boolean(retrying) || selected.reprocessing} onClick={() => retry(selected)}>{selected.reprocessing || retrying === selected.id ? "Sedang diproses ulang…" : "Proses ulang"}</button><label className="secondary file-picker proof-reupload"><span>Unggah foto baru</span><input name="file" type="file" accept="image/jpeg,image/png,.jpg,.jpeg,.png" onChange={onReuploadPick} /></label></div>}{selected.documentType === "BILL_OR_INVOICE" && <p className="notice">Status pembayaran ditentukan hanya dari bukti yang menyatakan lunas, berhasil, atau selesai. Tagihan yang belum jelas tidak dicatat sebagai pengeluaran.</p>}{drawer.status === "loading" && <p role="status">Memuat ekstraksi…</p>}{drawer.status === "error" && <div role="alert"><p>{drawer.error}</p><button type="button" onClick={drawer.retry}>Coba lagi</button></div>}{extractions.map(item => <article className="extraction" key={`${item.stage}-${item.schemaVersion}`}><div><b>{stageLabel(item.stage)}</b><span>{item.validated ? (selected.status === "FAILED" ? "Jenis dokumen dikenali" : "Diterima") : "Ditolak / perlu ditinjau"}</span></div><p>{summaryText(item.output, selected.status === "FAILED") || summaryText(selected.summary, selected.status === "FAILED") || "Tidak ada ringkasan yang dapat ditampilkan."}</p><details><summary>Detail terbaca</summary><dl tabIndex={0} role="region" aria-label="Hasil ekstraksi terbaca, geser untuk semua isi" className="extraction-detail">{extractionRows(item.output, { hidePayment: selected.status === "FAILED" }).map(([label$, value], index) => <div key={`${label$}-${index}`}><dt>{label$}</dt><dd>{value}</dd></div>)}{!extractionRows(item.output, { hidePayment: selected.status === "FAILED" }).length && <p className="muted">Tidak ada rincian tambahan yang dapat ditampilkan.</p>}</dl></details></article>)}{drawer.status === "ready" && !extractions.length && <p className="empty compact">Ekstraksi masih diproses atau belum tersedia.</p>}<h3>Transaksi terhubung</h3><div className="document-linked">{(selected.linkedTransactionIds || []).map(id => { const href = transactionHref(id); return href ? <Link key={id} href={href}>Lihat transaksi di Catatan →</Link> : <span key={id} className="muted">Transaksi terhubung tidak tersedia</span>; })}</div></aside></div>}</Presence>
     <Toast message={toast} onClose={closeToast}/>
@@ -175,19 +177,30 @@ function matchesFilter(item, filter) {
   if (filter === "ALL") return true;
   return proofStatus(item).key === filter.toLowerCase();
 }
-function documentTitle(item) {
+function DocumentRow({ item, open }) {
+  const proof = proofStatus(item);
   const summary = item.status !== "FAILED" && item.summary && typeof item.summary === "object" ? item.summary : null;
   const rows = Array.isArray(summary?.transactions) ? summary.transactions : [];
   const row = rows[0] || summary;
-  const who = row?.merchant || summary?.employer;
+  const who = row?.merchant || summary?.merchant || summary?.employer;
   const value = row?.total ?? row?.net_pay ?? row?.amount ?? summary?.net_pay;
   const amount = value !== undefined && value !== null && /^\d+(\.\d+)?$/.test(String(value)) ? money(value) : "";
-  const parts = [];
-  if (who) parts.push(who);
-  if (amount) parts.push(amount);
-  if (rows.length > 1) parts.push(`${rows.length} transaksi`);
-  if (!parts.length) parts.push(`${sourceLabel(item.sourceType)} ${dateTime(item.createdAt)}`);
-  return parts.join(" · ");
+  const title = who || sourceLabel(item.sourceType);
+  const payment = paymentLabel(summary?.payment_status);
+  const count = item.linkedTransactionIds?.length || 0;
+  const metadata = [documentTypeText(item), dateTime(item.createdAt), summary?.period, payment, summary?.due_date && `Jatuh tempo ${summary.due_date}`, rows.length > 1 && `${rows.length} transaksi`, count > 0 && `${count} transaksi terhubung`].filter(Boolean);
+  return <button type="button" className="document-card" onClick={() => open(item)}>
+    <img src={`/api/v1/documents/${item.id}/thumbnail`} alt="Pratinjau dokumen keuangan" loading="lazy" decoding="async"/>
+    <div className="document-info">
+      <h2 title={title}>{title}</h2>
+      <p>{metadata.join(" · ")}</p>
+      {item.status === "FAILED" && <p className="document-note">{item.reprocessing ? "Sedang diproses ulang…" : "Dokumen belum berhasil dibaca. Coba foto lagi di tempat yang lebih terang."}</p>}
+    </div>
+    <div className="document-result">
+      {amount && <strong>{rows.length > 1 && <small>Transaksi pertama </small>}{amount}</strong>}
+      <span className={`status status-${proof.key}`}>{proof.text}</span>
+    </div>
+  </button>;
 }
 function documentTypeText(item) {
   return documentTypeLabel(item.documentType) || (item.status === "FAILED" ? "Gagal dikenali" : "Sedang diklasifikasikan");
@@ -300,11 +313,15 @@ function extractionRows(output, { hidePayment = false } = {}) {
   return rows.slice(0, 40);
 }
 
+function paymentLabel(status) {
+  return status === "PAID" ? "Lunas" : status === "UNPAID" ? "Belum lunas" : status === "UNKNOWN" ? "Status pembayaran belum jelas" : "";
+}
+
 function summaryText(summary, hidePayment = false) {
   if (!summary || typeof summary !== "object") return "";
   const rows = Array.isArray(summary.transactions) ? summary.transactions : [];
   const row = rows[0] || summary;
-  const status = hidePayment ? "" : summary.payment_status === "PAID" ? "Lunas" : summary.payment_status === "UNPAID" ? "Belum Lunas" : summary.payment_status === "UNKNOWN" ? "Status pembayaran belum jelas" : "";
+  const status = hidePayment ? "" : paymentLabel(summary.payment_status);
   const rupiah = value => value !== undefined && value !== null && /^\d+(\.\d+)?$/.test(String(value)) ? money(value) : value;
   return [row.merchant || summary.merchant, summary.employer, summary.period, rupiah(row.total ?? summary.total), rupiah(summary.net_pay), rupiah(row.amount ?? summary.amount), rows.length > 1 && `${rows.length} transaksi`, status, summary.due_date && `Jatuh tempo ${summary.due_date}`].filter(Boolean).slice(0, 3).join(" · ");
 }

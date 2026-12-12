@@ -38,7 +38,7 @@
 .pola-flow .cat-stack, .pola-flow .cat-swatch, .pola-flow .heat-swatch { border-color: var(--line); }
 .pola-flow .heat-table [data-selected], .pola-flow .history-cols > li[data-selected] { background: var(--surface-muted); }
 .pola-flow .category-drawer { background: var(--canvas); }
-.pola-flow .notice-strip, .pola-flow .quality-chip { border-radius: 2px; }
+.pola-flow .notice-strip { border-radius: 2px; }
 .pola-flow .takeaway { font-size: var(--text-lg); }
 .pola-flow .review-picker { padding: 4px 0 var(--space-4); border-bottom: 1px solid var(--line); }
 .pola-flow .review-picker-list { display: grid; gap: 0; margin: var(--space-3) 0 0; padding: 0; list-style: none; }

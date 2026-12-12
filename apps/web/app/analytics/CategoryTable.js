@@ -72,7 +72,7 @@ export function CategoryComparison({ facts, selected = "", select, palette = nul
       delta: current == null || baseline == null ? null : asBigInt(item[basis.delta]),
       color: colors.get(key) || OTHER_CATEGORY_COLOR,
     };
-  }).sort((left, right) => {
+  }).filter(row => row.current !== 0n || (row.baseline != null && row.baseline !== 0n) || row.count > 0).sort((left, right) => {
     const rank = deltaRank(left.delta) - deltaRank(right.delta);
     if (rank) return rank;
     if (left.delta != null && right.delta != null) {
@@ -106,10 +106,10 @@ export function CategoryComparison({ facts, selected = "", select, palette = nul
           const content = <>
             <span className="report-comparison-name">
               <span>{row.name}</span>
-              <span className="report-comparison-tracks" aria-hidden="true">
+              {(row.current > 0n || row.baseline > 0n) && <span className="report-comparison-tracks" aria-hidden="true">
                 <i style={{ width: trackWidth(row.baseline, peak) }}/>
                 <i style={{ width: trackWidth(row.current, peak), background: row.color }}/>
-              </span>
+              </span>}
             </span>
             <span className="report-comparison-value" title={row.baseline == null ? undefined : money(row.baseline)}>{row.baseline == null ? "—" : reportMoney(row.baseline)}</span>
             <span className="report-comparison-value" title={row.current == null ? undefined : money(row.current)}>{row.current == null ? "—" : reportMoney(row.current)}</span>
