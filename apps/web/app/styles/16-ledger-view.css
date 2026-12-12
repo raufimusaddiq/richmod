@@ -1,5 +1,8 @@
 .ledger-view {
   --canvas: #f6f8f7;
+  background: var(--canvas);
+}
+.ledger-view .app-main, .ledger-view .sidebar {
   --surface: #fff;
   --surface-strong: #fff;
   --surface-muted: #eef2f0;
@@ -10,15 +13,12 @@
   --radius-sm: 8px;
   --shadow: none;
   --card-title-size: 16px;
-  background: var(--canvas);
   font-variant-numeric: tabular-nums;
 }
 .ledger-view .sidebar { background: var(--surface); border-right: 1px solid var(--line); }
 .ledger-view .sidebar nav a.active { background: var(--surface-muted); border-color: transparent; box-shadow: none; }
 .ledger-view .sidebar .quick-cta { background: var(--ink); box-shadow: none; }
 .ledger-view .sidebar .quick-cta:hover { background: var(--accent); }
-.ledger-view .mobile-nav { background: var(--surface); border-top: 1px solid var(--line); --slide-bg: var(--surface-muted); }
-.ledger-view .mobile-nav .mobile-add { margin-top: 0; background: var(--ink); box-shadow: none; }
 .ledger-view .review-alert { border: 1px solid #d9c27a; box-shadow: none; gap: 8px; }
 .ledger-view .notice-strip li { display: flex; justify-content: space-between; }
 .ledger-view .notice-strip, .ledger-view .review-alert { background: #fff9e7; }
