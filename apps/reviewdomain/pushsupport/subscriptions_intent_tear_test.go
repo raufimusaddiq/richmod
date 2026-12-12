@@ -209,6 +209,7 @@ func subRound(w *tearhost.World, raws []tearhost.Raw) ([]tearhost.Raw, error) {
 	type res struct {
 		id  string
 		err string
+		key string
 	}
 	results := make([]res, len(ops))
 	var wg sync.WaitGroup
@@ -240,7 +241,7 @@ func subRound(w *tearhost.World, raws []tearhost.Raw) ([]tearhost.Raw, error) {
 			default:
 				user, hh := a.who(op.Who)
 				n := a.seq.Add(1)
-				key := fmt.Sprintf("key-%d-%d", op.Who, n/2)
+				key := fmt.Sprintf("key-%d-%d", op.Who, n)
 				id, err := UpsertSubscription(bg, a.pool, user, hh, ep, key, "auth-"+key, "ua-test")
 				if err == nil && id != "" && op.Who == 0 {
 					a.mu.Lock()
@@ -259,7 +260,7 @@ func subRound(w *tearhost.World, raws []tearhost.Raw) ([]tearhost.Raw, error) {
 				if err != nil {
 					e = err.Error()
 				}
-				results[i] = res{id: id, err: e}
+				results[i] = res{id: id, err: e, key: key}
 			}
 		}(i)
 	}
@@ -305,6 +306,9 @@ func subRound(w *tearhost.World, raws []tearhost.Raw) ([]tearhost.Raw, error) {
 			if post.ID != before.ID {
 				return nil, tearhost.Assert("sub-same-id-on-reupsert", ep)
 			}
+			if post.P256dh != results[i].key || post.Auth != "auth-"+results[i].key {
+				return nil, tearhost.Assert("sub-keys-updated-on-reupsert", fmt.Sprintf("%s want key=%s got p256dh=%s auth=%s", ep, results[i].key, post.P256dh, post.Auth))
+			}
 			if before.Disabled {
 				if post.Disabled || post.Failures != 0 {
 					return nil, tearhost.Assert("sub-reenable-clears-disabled", fmt.Sprintf("%s disabled=%v failures=%d", ep, post.Disabled, post.Failures))
@@ -314,9 +318,6 @@ func subRound(w *tearhost.World, raws []tearhost.Raw) ([]tearhost.Raw, error) {
 				}
 				if post.Pending != 0 || post.Dead != before.Dead+before.Pending {
 					return nil, tearhost.Assert("sub-pending-becomes-dead", fmt.Sprintf("%s pending=%d dead=%d beforePending=%d beforeDead=%d", ep, post.Pending, post.Dead, before.Pending, before.Dead))
-				}
-				if post.P256dh == "" || post.Auth == "" {
-					return nil, tearhost.Assert("sub-keys-updated-on-reupsert", ep+" keys empty")
 				}
 			} else {
 				if post.Pending != before.Pending || post.Dead != before.Dead {
