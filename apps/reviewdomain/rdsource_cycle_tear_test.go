@@ -579,6 +579,8 @@ type rscCycleState struct {
 	SharedWealthID  string   `json:"sharedWealthID"`
 	SharedItemID    string   `json:"sharedItemID"`
 	SharedWinnerObs string   `json:"sharedWinnerObs"`
+	WinAction       string   `json:"winAction"`
+	WinRecorded     bool     `json:"winRecorded"`
 }
 
 type rscRoundFlags struct {
@@ -920,6 +922,7 @@ func rscAllocateStep(a *rscApp, st *rscCycleState, act rscCycleAction, solo bool
 	}
 	beforeRows := a.count(`SELECT count(*) FROM cycle_residual_allocation WHERE cycle_residual_case_id=$1`, caseID)
 	beforeItem := a.query(`SELECT status FROM review_item WHERE id=$1`, itemID)
+	beforeItemFull := a.query(`SELECT status||'|'||COALESCE(resolution_action,'') FROM review_item WHERE id=$1`, itemID)
 	tx, err := a.pool.Begin(a.ctx)
 	if err != nil {
 		panic(err)
@@ -943,10 +946,22 @@ func rscAllocateStep(a *rscApp, st *rscCycleState, act rscCycleAction, solo bool
 		if solo && isValidation && afterItem != beforeItem {
 			panic(tearhost.Assert("refused-allocate-keeps-item-status", fmt.Sprintf("item %s->%s err=%v", beforeItem, afterItem, err)))
 		}
+		if solo && beforeItem != "OPEN" && beforeItem != "PENDING_SEND" {
+			if !errors.Is(err, ErrCycleCaseNotFound) && res.Outcome != CycleStaleRefreshed && res.Outcome != CycleStaleNotApplicable && !isValidation && !errors.Is(err, ErrCycleAllocationsRequired) {
+				panic(tearhost.Assert("allocate-on-resolved-refused", fmt.Sprintf("before=%s err=%v outcome=%s", beforeItemFull, err, res.Outcome)))
+			}
+			afterFull := a.query(`SELECT status||'|'||COALESCE(resolution_action,'') FROM review_item WHERE id=$1`, itemID)
+			if afterFull != beforeItemFull {
+				panic(tearhost.Assert("allocate-on-resolved-refused", fmt.Sprintf("item %s->%s err=%v", beforeItemFull, afterFull, err)))
+			}
+		}
 		return rscCycleReply{Op: act.Op, Err: err.Error(), Outcome: string(res.Outcome)}
 	}
 	if err := tx.Commit(a.ctx); err != nil {
 		panic(err)
+	}
+	if solo && beforeItem != "OPEN" && beforeItem != "PENDING_SEND" && res.Outcome == CycleResolved {
+		panic(tearhost.Assert("allocate-on-resolved-refused", fmt.Sprintf("before=%s outcome=%s action=%s", beforeItemFull, res.Outcome, action)))
 	}
 	if res.Outcome == CycleStaleRefreshed && solo {
 		rows := a.count(`SELECT count(*) FROM cycle_residual_allocation WHERE cycle_residual_case_id=$1`, caseID)
@@ -976,6 +991,14 @@ func rscAllocateStep(a *rscApp, st *rscCycleState, act rscCycleAction, solo bool
 		}
 	}
 	if res.Outcome == CycleStaleRefreshed || res.Outcome == CycleStaleNotApplicable {
+		if res.Outcome == CycleStaleNotApplicable {
+			a.mu.Lock()
+			if !st.WinRecorded {
+				st.WinAction = "NO_LONGER_APPLICABLE"
+				st.WinRecorded = true
+			}
+			a.mu.Unlock()
+		}
 		return rscCycleReply{Op: act.Op, Outcome: string(res.Outcome), Residual: res.Residual}
 	}
 	if res.Outcome == CycleResolved && action == "ALLOCATE_RETAINED_BALANCE" {
@@ -990,6 +1013,17 @@ func rscAllocateStep(a *rscApp, st *rscCycleState, act rscCycleAction, solo bool
 		}
 		st.AllocDone = true
 		st.AllocResidual = res.Residual
+		a.mu.Unlock()
+	}
+	if res.Outcome == CycleResolved {
+		a.mu.Lock()
+		if !st.WinRecorded {
+			st.WinAction = action
+			st.WinRecorded = true
+		} else if st.WinAction != action {
+			a.mu.Unlock()
+			panic(tearhost.Assert("resolution-action-stable", fmt.Sprintf("winner %s then %s", st.WinAction, action)))
+		}
 		a.mu.Unlock()
 	}
 	_ = beforeRows
@@ -1148,6 +1182,10 @@ func rscVoidCloseStep(a *rscApp, st *rscCycleState, bound bool, solo bool) {
 		panic(err)
 	}
 	after := a.query(`SELECT status||'|'||COALESCE(resolution_action,'') FROM review_item WHERE id=$1`, st.ItemID)
+	if after == "RESOLVED|NO_LONGER_APPLICABLE" && !st.WinRecorded {
+		st.WinAction = "NO_LONGER_APPLICABLE"
+		st.WinRecorded = true
+	}
 	if !solo {
 		return
 	}
@@ -1187,6 +1225,10 @@ func rscCycleMissingStep(a *rscApp, st *rscCycleState, solo bool) {
 	if err := tx.Commit(a.ctx); err != nil {
 		panic(err)
 	}
+	if res.Outcome == CycleResolved && !st.WinRecorded {
+		st.WinAction = "TRANSACTION_MISSING"
+		st.WinRecorded = true
+	}
 	if !solo {
 		return
 	}
@@ -1221,6 +1263,10 @@ func rscRefreshOpenStep(a *rscApp, st *rscCycleState, inside bool, _ bool) {
 		panic(err)
 	}
 	afterOpen := a.count(`SELECT count(*) FROM review_item WHERE cycle_residual_case_id=$1 AND status IN ('OPEN','PENDING_SEND')`, st.CaseID)
+	if cur := a.query(`SELECT status||'|'||COALESCE(resolution_action,'') FROM review_item WHERE id=$1`, st.ItemID); cur == "RESOLVED|NO_LONGER_APPLICABLE" && !st.WinRecorded {
+		st.WinAction = "NO_LONGER_APPLICABLE"
+		st.WinRecorded = true
+	}
 	if afterOpen > 1 {
 		panic(tearhost.Assert("refresh-reopen-at-most-one-open", fmt.Sprintf("before=%d after=%d", beforeOpen, afterOpen)))
 	}
@@ -1604,6 +1650,15 @@ func rscCycleCheck(w *tearhost.World) error {
 		allocSum := a.query(`SELECT COALESCE(sum(amount_idr),0)::text FROM cycle_residual_allocation WHERE cycle_residual_case_id=$1`, snap.CaseID)
 		if allocSum != snap.AllocResidual {
 			return tearhost.Assert("allocate-sum-equals-residual", fmt.Sprintf("sum=%s want=%s", allocSum, snap.AllocResidual))
+		}
+	}
+	if snap.WinRecorded {
+		storedAction := a.query(`SELECT COALESCE(resolution_action,'') FROM review_item WHERE id=$1`, snap.ItemID)
+		if storedAction != snap.WinAction {
+			return tearhost.Assert("resolution-action-stable", fmt.Sprintf("winner=%s stored=%s", snap.WinAction, storedAction))
+		}
+		if allocCount > 0 && snap.WinAction != "ALLOCATE_RETAINED_BALANCE" {
+			return tearhost.Assert("allocation-only-when-allocate-wins", fmt.Sprintf("winner=%s allocRows=%d", snap.WinAction, allocCount))
 		}
 	}
 	if n := a.count(`SELECT count(*) FROM (SELECT 1 FROM salary_event se JOIN salary_source ss ON ss.id=se.salary_source_id WHERE se.household_id=$1 GROUP BY se.salary_source_id,se.payroll_period HAVING count(*)>1) g`, a.household); n > 0 {
