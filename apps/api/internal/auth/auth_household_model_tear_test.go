@@ -20,21 +20,24 @@ func init() {
 }
 
 type authApp struct {
-	pool       *pgxpool.Pool
-	svc        *Service
-	handler    *Handler
-	trial      testsupport.Trial
-	household  string
-	ownerEmail string
-	ownerPass  string
-	memberID   string
-	memberMail string
-	otherMail  string
-	otherPass  string
-	mu         sync.Mutex
-	tokens     []string
-	memberHash string
-	seeded     bool
+	pool         *pgxpool.Pool
+	svc          *Service
+	handler      *Handler
+	trial        testsupport.Trial
+	household    string
+	ownerEmail   string
+	ownerPass    string
+	memberID     string
+	memberMail   string
+	otherMail    string
+	otherPass    string
+	inactiveMail string
+	inactivePass string
+	mu           sync.Mutex
+	tokens       []string
+	memberHash   string
+	seeded       bool
+	resetCount   int
 }
 
 type authState struct {
@@ -54,17 +57,31 @@ type authAction struct {
 }
 
 type authReply struct {
-	Op      string `json:"op"`
-	Status  int    `json:"status"`
-	Valid   bool   `json:"valid"`
-	Switch  string `json:"switch"`
-	Tag     string `json:"tag"`
-	Cookie  bool   `json:"cookie"`
-	HasHH   bool   `json:"hasHH"`
-	Role    string `json:"role"`
-	Code    string `json:"code"`
-	Unknown bool   `json:"unknown"`
-	OldOK   bool   `json:"oldOK"`
+	Op             string `json:"op"`
+	Status         int    `json:"status"`
+	Valid          bool   `json:"valid"`
+	Switch         string `json:"switch"`
+	Tag            string `json:"tag"`
+	Cookie         bool   `json:"cookie"`
+	HasHH          bool   `json:"hasHH"`
+	Role           string `json:"role"`
+	Code           string `json:"code"`
+	Unknown        bool   `json:"unknown"`
+	OldOK          bool   `json:"oldOK"`
+	CookieHTTPOnly bool   `json:"cookieHTTPOnly"`
+	CookieSecure   bool   `json:"cookieSecure"`
+	CookieSameSite string `json:"cookieSameSite"`
+	CookiePath     string `json:"cookiePath"`
+	CookieMaxAge   int    `json:"cookieMaxAge"`
+	CookieCleared  bool   `json:"cookieCleared"`
+	Slid           bool   `json:"slid"`
+	PreStatus      string `json:"preStatus"`
+	PreExpired     bool   `json:"preExpired"`
+	PreActive      bool   `json:"preActive"`
+	PreSessions    int    `json:"preSessions"`
+	PostSessions   int    `json:"postSessions"`
+	Token          string `json:"token"`
+	ResetDone      bool   `json:"resetDone"`
 }
 
 func authSessionDef() tearhost.TestDef {
@@ -76,14 +93,20 @@ func authSessionDef() tearhost.TestDef {
 			Hosts:       []string{"app"},
 			Concurrency: 2,
 		},
-		NewState:    func() any { return &authState{} },
-		Open:        authOpen,
-		Close:       func(app any) error { app.(*authApp).pool.Close(); return nil },
-		Observe:     func(app any, _ tearhost.Ctx) tearhost.Raw { return tearhost.Raw(`{"ok":true}`) },
-		Choices:     authChoices,
-		Act:         func(w *tearhost.World, raw tearhost.Raw) (tearhost.Raw, error) { out, err := authRound(w, []tearhost.Raw{raw}); if err != nil { return nil, err }; return out[0], nil },
-		Round:       authRound,
-		Check:       authCheck,
+		NewState: func() any { return &authState{} },
+		Open:     authOpen,
+		Close:    func(app any) error { app.(*authApp).pool.Close(); return nil },
+		Observe:  func(app any, _ tearhost.Ctx) tearhost.Raw { return tearhost.Raw(`{"ok":true}`) },
+		Choices:  authChoices,
+		Act: func(w *tearhost.World, raw tearhost.Raw) (tearhost.Raw, error) {
+			out, err := authRound(w, []tearhost.Raw{raw})
+			if err != nil {
+				return nil, err
+			}
+			return out[0], nil
+		},
+		Round: authRound,
+		Check: authCheck,
 	}
 }
 
@@ -99,14 +122,16 @@ func authOpen(ctx tearhost.Ctx) (any, error) {
 	trial := testsupport.NewTrial(ctx, "auth-model")
 	suffix := fmt.Sprintf("%d", trial.Stamp)
 	a := &authApp{
-		pool:       pool,
-		svc:        NewService(pool),
-		trial:      trial,
-		ownerEmail: fmt.Sprintf("owner-%s@example.test", suffix),
-		ownerPass:  "owner-password-1234",
-		memberMail: fmt.Sprintf("member-%s@example.test", suffix),
-		otherMail:  fmt.Sprintf("other-%s@example.test", suffix),
-		otherPass:  "other-password-1234",
+		pool:         pool,
+		svc:          NewService(pool),
+		trial:        trial,
+		ownerEmail:   fmt.Sprintf("owner-%s@example.test", suffix),
+		ownerPass:    "owner-password-1234",
+		memberMail:   fmt.Sprintf("member-%s@example.test", suffix),
+		otherMail:    fmt.Sprintf("other-%s@example.test", suffix),
+		otherPass:    "other-password-1234",
+		inactiveMail: fmt.Sprintf("inactive-%s@example.test", suffix),
+		inactivePass: "inactive-password-1234",
 	}
 	a.handler = NewHandler(a.svc, true)
 	if err := a.seedAll(); err != nil {
@@ -138,6 +163,13 @@ func (a *authApp) seedAll() error {
 		return err
 	}
 	if _, err := a.ownHash(a.otherMail, a.otherPass); err != nil {
+		return err
+	}
+	ih, err := HashPassword(a.inactivePass)
+	if err != nil {
+		return err
+	}
+	if _, err := a.pool.Exec(ctx, `INSERT INTO "user"(email,display_name,password_hash,password_initialized_at,active) VALUES($1,'Inactive',$2,now(),FALSE)`, a.inactiveMail, ih); err != nil {
 		return err
 	}
 	a.seeded = true
@@ -189,9 +221,12 @@ func authChoices(w *tearhost.World) ([]tearhost.Choice, error) {
 	choices := []tearhost.Choice{
 		tearhost.Generated("login", tearhost.GObject(
 			tearhost.GenField{Name: "op", Gen: tearhost.GConst("login")},
-			tearhost.GenField{Name: "switch", Gen: tearhost.GElement("owner", "member", "other", "unknown")},
-			tearhost.GenField{Name: "guess", Gen: tearhost.GElement("owner-password-1234", "other-password-1234", "wrong-password-123", "")},
+			tearhost.GenField{Name: "switch", Gen: tearhost.GElement("owner", "member", "other", "unknown", "inactive")},
+			tearhost.GenField{Name: "guess", Gen: tearhost.GElement("owner-password-1234", "other-password-1234", "wrong-password-123", "", "inactive-password-1234")},
 		), 3),
+		tearhost.Generated("reset-password", tearhost.GObject(
+			tearhost.GenField{Name: "op", Gen: tearhost.GConst("reset-password")},
+		), 1),
 		tearhost.Generated("login-case", tearhost.GObject(
 			tearhost.GenField{Name: "op", Gen: tearhost.GConst("login-case")},
 			tearhost.GenField{Name: "guess", Gen: tearhost.GConst("owner-password-1234")},
@@ -250,14 +285,40 @@ func authRound(w *tearhost.World, raws []tearhost.Raw) ([]tearhost.Raw, error) {
 }
 
 func (a *authApp) judge(acts []authAction, replies []authReply) error {
+	resetInRound := false
+	for _, act := range acts {
+		if act.Op == "reset-password" {
+			resetInRound = true
+		}
+	}
 	for i, r := range replies {
 		act := acts[i]
 		switch act.Op {
 		case "login":
-			if act.Guess != "" {
+			if act.Switch == "member" {
+				if r.Status == http.StatusOK {
+					return tearhost.Assert("uninitialized-login-refused", "uninitialized member signed in")
+				}
+			}
+			if act.Switch == "inactive" {
+				if r.Status == http.StatusOK {
+					return tearhost.Assert("inactive-login-refused", "inactive user signed in")
+				}
+			}
+			if r.Cookie && r.Status == http.StatusOK {
+				if !r.CookieHTTPOnly || !r.CookieSecure || r.CookieSameSite != fmt.Sprint(int(http.SameSiteLaxMode)) || r.CookiePath != "/" || r.CookieMaxAge != int(SessionIdleTimeout.Seconds()) {
+					return tearhost.Assert("session-cookie-attributes", fmt.Sprintf("httpOnly=%v secure=%v sameSite=%q path=%q maxAge=%d", r.CookieHTTPOnly, r.CookieSecure, r.CookieSameSite, r.CookiePath, r.CookieMaxAge))
+				}
+			}
+			if resetInRound && act.Switch == "owner" && r.Status == http.StatusOK && r.Token != "" {
+				if _, _, err := a.svc.Authenticate(context.Background(), r.Token); err == nil {
+					return tearhost.Assert("no-stale-hash-session", "a session minted around a password reset survived it")
+				}
+			}
+			if act.Guess != "" && !resetInRound {
 				_, want := a.mailFor(act.Switch)
 				wantOK := act.Guess == want
-				if wantOK && r.Status != http.StatusOK {
+				if wantOK && act.Switch != "member" && act.Switch != "inactive" && r.Status != http.StatusOK {
 					return tearhost.Assert("login-accepts-correct-password", fmt.Sprintf("%s correct password got %d", act.Switch, r.Status))
 				}
 				if !wantOK && r.Status == http.StatusOK {
@@ -268,7 +329,7 @@ func (a *authApp) judge(acts []authAction, replies []authReply) error {
 				}
 			}
 		case "login-case":
-			if r.Status != http.StatusOK {
+			if !resetInRound && r.Status != http.StatusOK {
 				return tearhost.Assert("login-email-case-insensitive", fmt.Sprintf("padded/upper email got %d", r.Status))
 			}
 		case "login-badjson":
@@ -288,10 +349,21 @@ func (a *authApp) judge(acts []authAction, replies []authReply) error {
 				if r.Valid {
 					return tearhost.Assert("expired-token-refused", "expired token authenticated")
 				}
+			case "live":
+				if r.Valid && !r.Slid {
+					return tearhost.Assert("session-slides-expiry", "Authenticate did not extend session expiry")
+				}
+			}
+		case "authenticate-live":
+			if r.Valid && !r.Slid {
+				return tearhost.Assert("session-slides-expiry", "Authenticate did not extend session expiry")
 			}
 		case "logout":
 			if r.OldOK {
 				return tearhost.Assert("logout-revokes-session", "session still authenticates after logout")
+			}
+			if r.Status == http.StatusNoContent && !r.CookieCleared {
+				return tearhost.Assert("logout-clears-cookie", "logout did not clear the session cookie")
 			}
 		}
 	}
@@ -306,6 +378,8 @@ func (a *authApp) mailFor(switchName string) (string, string) {
 		return a.otherMail, a.otherPass
 	case "member":
 		return a.memberMail, ""
+	case "inactive":
+		return a.inactiveMail, a.inactivePass
 	}
 	return "nobody-" + fmt.Sprint(a.trial.Stamp) + "@example.test", ""
 }
@@ -326,7 +400,9 @@ func (a *authApp) do(act authAction) authReply {
 		mail, pass := a.mailFor(act.Switch)
 		if act.Op == "login-case" {
 			mail = "  " + strings.ToUpper(a.ownerEmail[:1]) + a.ownerEmail[1:] + " "
-			pass = "owner-password-1234"
+			a.mu.Lock()
+			pass = a.ownerPass
+			a.mu.Unlock()
 		} else if act.Guess != "" {
 			pass = act.Guess
 		}
@@ -340,15 +416,16 @@ func (a *authApp) do(act authAction) authReply {
 			if c.Name == SessionCookieName && c.Value != "" {
 				r.Cookie = true
 				r.Valid = true
+				r.CookieHTTPOnly = c.HttpOnly
+				r.CookieSecure = c.Secure
+				r.CookieSameSite = fmt.Sprint(int(c.SameSite))
+				r.CookiePath = c.Path
+				r.CookieMaxAge = c.MaxAge
+				r.Token = c.Value
 			}
 		}
 		if w.Code == http.StatusOK && r.Cookie {
-			token := ""
-			for _, c := range w.Result().Cookies() {
-				if c.Name == SessionCookieName {
-					token = c.Value
-				}
-			}
+			token := r.Token
 			a.mu.Lock()
 			a.tokens = append(a.tokens, token)
 			a.mu.Unlock()
@@ -380,26 +457,81 @@ func (a *authApp) do(act authAction) authReply {
 		default:
 			tok = ""
 		}
-		_, _, err := a.svc.Authenticate(ctx, tok)
+		before := a.sessionExpiry(tok)
+		_, exp, err := a.svc.Authenticate(ctx, tok)
 		valid := err == nil
-		return authReply{Op: act.Op, Status: httpStatusForAuth(err), Valid: valid, HasHH: valid}
+		slid := valid && !before.IsZero() && exp.After(before)
+		return authReply{Op: act.Op, Status: httpStatusForAuth(err), Valid: valid, HasHH: valid, Slid: slid}
 	case "authenticate-live":
 		tok := a.tokenAt(act.TokIdx)
-		_, _, err := a.svc.Authenticate(ctx, tok)
-		return authReply{Op: act.Op, Status: httpStatusForAuth(err), Valid: err == nil}
+		before := a.sessionExpiry(tok)
+		_, exp, err := a.svc.Authenticate(ctx, tok)
+		slid := err == nil && !before.IsZero() && exp.After(before)
+		return authReply{Op: act.Op, Status: httpStatusForAuth(err), Valid: err == nil, Slid: slid}
 	case "logout":
 		tok := a.tokenAt(act.TokIdx)
-		body := ""
 		w := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/logout", strings.NewReader(body))
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/logout", strings.NewReader(""))
 		if tok != "" {
 			req.AddCookie(&http.Cookie{Name: SessionCookieName, Value: tok})
 		}
 		a.handler.Logout(w, req)
 		_, _, authErr := a.svc.Authenticate(ctx, tok)
-		return authReply{Op: act.Op, Status: w.Code, OldOK: authErr == nil}
+		cleared := false
+		for _, c := range w.Result().Cookies() {
+			if c.Name == SessionCookieName && c.Value == "" && c.MaxAge < 0 {
+				cleared = true
+			}
+		}
+		return authReply{Op: act.Op, Status: w.Code, OldOK: authErr == nil, CookieCleared: cleared}
+	case "reset-password":
+		return a.doReset()
 	}
 	return authReply{Op: act.Op, Status: -1}
+}
+
+func (a *authApp) sessionExpiry(token string) time.Time {
+	if token == "" {
+		return time.Time{}
+	}
+	var exp time.Time
+	_ = a.pool.QueryRow(context.Background(), `SELECT expires_at FROM session WHERE token_hash=$1`, hashToken(token)).Scan(&exp)
+	return exp
+}
+
+func (a *authApp) doReset() authReply {
+	ctx := context.Background()
+	a.mu.Lock()
+	a.resetCount++
+	n := a.resetCount
+	a.mu.Unlock()
+	newPass := fmt.Sprintf("owner-password-reset-%d", n)
+	hash, err := HashPassword(newPass)
+	if err != nil {
+		return authReply{Op: "reset-password", Status: -1}
+	}
+	tx, err := a.pool.Begin(ctx)
+	if err != nil {
+		return authReply{Op: "reset-password", Status: -1}
+	}
+	defer tx.Rollback(ctx)
+	var userID string
+	if err := tx.QueryRow(ctx, `SELECT id FROM "user" WHERE email=$1 FOR UPDATE`, a.ownerEmail).Scan(&userID); err != nil {
+		return authReply{Op: "reset-password", Status: -1}
+	}
+	if _, err := tx.Exec(ctx, `UPDATE session SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL`, userID); err != nil {
+		return authReply{Op: "reset-password", Status: -1}
+	}
+	if _, err := tx.Exec(ctx, `UPDATE "user" SET password_hash=$1, password_initialized_at=now() WHERE id=$2`, hash, userID); err != nil {
+		return authReply{Op: "reset-password", Status: -1}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return authReply{Op: "reset-password", Status: -1}
+	}
+	a.mu.Lock()
+	a.ownerPass = newPass
+	a.mu.Unlock()
+	return authReply{Op: "reset-password", Status: http.StatusNoContent, ResetDone: true}
 }
 
 func hasSessionCookie(w *httptest.ResponseRecorder) bool {
@@ -420,7 +552,10 @@ func httpStatusForAuth(err error) int {
 
 func (a *authApp) expiredToken() string {
 	ctx := context.Background()
-	_, token, _, err := a.svc.Login(ctx, a.ownerEmail, "owner-password-1234")
+	a.mu.Lock()
+	pw := a.ownerPass
+	a.mu.Unlock()
+	_, token, _, err := a.svc.Login(ctx, a.ownerEmail, pw)
 	if err != nil {
 		return ""
 	}
@@ -431,17 +566,22 @@ func (a *authApp) expiredToken() string {
 func authCheck(w *tearhost.World) error {
 	a := w.App.(*authApp)
 	ctx := context.Background()
-	rows, err := a.pool.Query(ctx, `SELECT count(*) FROM session s JOIN "user" u ON u.id=s.user_id WHERE s.revoked_at IS NULL AND s.expires_at>now() AND (u.email=$1 OR u.email=$2 OR u.email=$3)`, a.ownerEmail, a.memberMail, a.otherMail)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	if !rows.Next() {
-		return tearhost.Assert("sessions-queryable", "session count query returned no row")
-	}
 	var live int
-	if err := rows.Scan(&live); err != nil {
+	if err := a.pool.QueryRow(ctx, `SELECT count(*) FROM session s JOIN "user" u ON u.id=s.user_id WHERE s.revoked_at IS NULL AND s.expires_at>now() AND (u.email=$1 OR u.email=$2 OR u.email=$3)`, a.ownerEmail, a.memberMail, a.otherMail).Scan(&live); err != nil {
 		return err
+	}
+	a.mu.Lock()
+	nTok := len(a.tokens)
+	a.mu.Unlock()
+	if live > nTok {
+		return tearhost.Assert("no-phantom-sessions", fmt.Sprintf("live sessions %d exceed issued tokens %d", live, nTok))
+	}
+	var bad int
+	if err := a.pool.QueryRow(ctx, `SELECT count(*) FROM session s JOIN "user" u ON u.id=s.user_id WHERE s.revoked_at IS NULL AND u.email=$1`, a.inactiveMail).Scan(&bad); err != nil {
+		return err
+	}
+	if bad > 0 {
+		return tearhost.Assert("inactive-no-session", "inactive user holds a live session")
 	}
 	return nil
 }
@@ -455,28 +595,35 @@ func inviteAcceptDef() tearhost.TestDef {
 			Hosts:       []string{"app"},
 			Concurrency: 2,
 		},
-		NewState:    func() any { return &authState{} },
-		Open:        inviteOpen,
-		Close:       func(app any) error { app.(*inviteApp).pool.Close(); return nil },
-		Observe:     func(any, tearhost.Ctx) tearhost.Raw { return tearhost.Raw(`{"ok":true}`) },
-		Choices:     inviteChoices,
-		Act:         func(w *tearhost.World, raw tearhost.Raw) (tearhost.Raw, error) { out, err := inviteRound(w, []tearhost.Raw{raw}); if err != nil { return nil, err }; return out[0], nil },
-		Round:       inviteRound,
-		Check:       inviteCheck,
+		NewState: func() any { return &authState{} },
+		Open:     inviteOpen,
+		Close:    func(app any) error { app.(*inviteApp).pool.Close(); return nil },
+		Observe:  func(any, tearhost.Ctx) tearhost.Raw { return tearhost.Raw(`{"ok":true}`) },
+		Choices:  inviteChoices,
+		Act: func(w *tearhost.World, raw tearhost.Raw) (tearhost.Raw, error) {
+			out, err := inviteRound(w, []tearhost.Raw{raw})
+			if err != nil {
+				return nil, err
+			}
+			return out[0], nil
+		},
+		Round: inviteRound,
+		Check: inviteCheck,
 	}
 }
 
 type inviteApp struct {
-	pool      *pgxpool.Pool
-	svc       *Service
-	handler   *Handler
-	household string
-	ownerID   string
-	members   []string
-	tokens    []string
-	statuses  map[int]string
-	mu        sync.Mutex
-	stamp     int64
+	pool        *pgxpool.Pool
+	svc         *Service
+	handler     *Handler
+	household   string
+	ownerID     string
+	members     []string
+	tokens      []string
+	statuses    map[int]string
+	priorTokens map[int]string
+	mu          sync.Mutex
+	stamp       int64
 }
 
 type inviteAction struct {
@@ -497,7 +644,7 @@ func inviteOpen(ctx tearhost.Ctx) (any, error) {
 	}
 	trial := testsupport.NewTrial(ctx, "invite-model")
 	bg := context.Background()
-	ia := &inviteApp{pool: pool, svc: NewService(pool), statuses: map[int]string{}, stamp: trial.Stamp}
+	ia := &inviteApp{pool: pool, svc: NewService(pool), statuses: map[int]string{}, priorTokens: map[int]string{}, stamp: trial.Stamp}
 	ia.handler = NewHandler(ia.svc, true)
 	if err := pool.QueryRow(bg, `INSERT INTO household(name) VALUES($1) RETURNING id`, trial.Household).Scan(&ia.household); err != nil {
 		pool.Close()
@@ -566,6 +713,14 @@ func inviteChoices(w *tearhost.World) ([]tearhost.Choice, error) {
 			tearhost.GenField{Name: "op", Gen: tearhost.GConst("reactivate-member")},
 			tearhost.GenField{Name: "member", Gen: tearhost.GInt(0, 1)},
 		), 1),
+		tearhost.Generated("seed-prior-session", tearhost.GObject(
+			tearhost.GenField{Name: "op", Gen: tearhost.GConst("seed-prior-session")},
+			tearhost.GenField{Name: "member", Gen: tearhost.GInt(0, 1)},
+		), 1),
+		tearhost.Generated("set-password", tearhost.GObject(
+			tearhost.GenField{Name: "op", Gen: tearhost.GConst("set-password")},
+			tearhost.GenField{Name: "member", Gen: tearhost.GInt(0, 1)},
+		), 1),
 	}, nil
 }
 
@@ -622,17 +777,32 @@ func (ia *inviteApp) mailForMember(idx int) string {
 	return mail
 }
 
+func (ia *inviteApp) preState(member string) authReply {
+	r := authReply{}
+	_ = ia.pool.QueryRow(context.Background(), `SELECT status, expires_at<=now() FROM dashboard_account_invite WHERE user_id=$1 ORDER BY created_at DESC LIMIT 1`, member).Scan(&r.PreStatus, &r.PreExpired)
+	_ = ia.pool.QueryRow(context.Background(), `SELECT active FROM household_member WHERE household_id=$1 AND user_id=$2`, ia.household, member).Scan(&r.PreActive)
+	_ = ia.pool.QueryRow(context.Background(), `SELECT count(*) FROM session WHERE user_id=$1 AND revoked_at IS NULL`, member).Scan(&r.PreSessions)
+	return r
+}
+
 func (ia *inviteApp) do(act inviteAction) authReply {
 	ctx := context.Background()
 	member := ia.memberByIdx(act.Member)
 	token := ia.tokenByIdx(act.Member)
 	switch act.Op {
 	case "accept":
-		pre := ia.inviteStatus(member)
-		_, _, _, err := ia.svc.AcceptDashboardInvite(ctx, token, act.Pass)
-		return authReply{Op: act.Op, Status: statusForInviteErr(err), Valid: err == nil, Switch: fmt.Sprint(act.Member), Tag: pre}
+		pre := ia.preState(member)
+		_, tok, _, err := ia.svc.AcceptDashboardInvite(ctx, token, act.Pass)
+		pre.Op = act.Op
+		pre.Status = statusForInviteErr(err)
+		pre.Valid = err == nil
+		pre.Switch = fmt.Sprint(act.Member)
+		pre.Tag = pre.PreStatus
+		pre.Token = tok
+		_ = ia.pool.QueryRow(context.Background(), `SELECT count(*) FROM session WHERE user_id=$1 AND revoked_at IS NULL`, member).Scan(&pre.PostSessions)
+		return pre
 	case "accept-google":
-		pre := ia.inviteStatus(member)
+		pre := ia.preState(member)
 		mail := ia.mailForMember(act.Member)
 		switch act.State {
 		case "mismatch":
@@ -644,11 +814,18 @@ func (ia *inviteApp) do(act inviteAction) authReply {
 		if act.State == "match-diff-sub" {
 			sub = fmt.Sprintf("gsub-other-%d-%d", ia.stamp, act.Member)
 		}
-		_, _, _, err := ia.svc.AcceptDashboardInviteWithGoogle(ctx, token, GoogleClaims{Subject: sub, Email: mail})
-		return authReply{Op: act.Op, Status: statusForInviteErr(err), Valid: err == nil, Switch: fmt.Sprint(act.Member), Tag: pre}
+		_, tok, _, err := ia.svc.AcceptDashboardInviteWithGoogle(ctx, token, GoogleClaims{Subject: sub, Email: mail})
+		pre.Op = act.Op
+		pre.Status = statusForInviteErr(err)
+		pre.Valid = err == nil
+		pre.Switch = fmt.Sprint(act.Member)
+		pre.Tag = pre.PreStatus
+		pre.Token = tok
+		_ = ia.pool.QueryRow(context.Background(), `SELECT count(*) FROM session WHERE user_id=$1 AND revoked_at IS NULL`, member).Scan(&pre.PostSessions)
+		return pre
 	case "accept-unknown":
 		_, _, _, err := ia.svc.AcceptDashboardInvite(ctx, "no-such-token", "a-long-enough-password")
-		return authReply{Op: act.Op, Status: statusForInviteErr(err), Valid: err == nil}
+		return authReply{Op: act.Op, Status: statusForInviteErr(err), Valid: err == nil, PreStatus: "UNKNOWN"}
 	case "expire-invite":
 		_, _ = ia.pool.Exec(ctx, `UPDATE dashboard_account_invite SET expires_at=now()-interval '1 minute' WHERE user_id=$1 AND status='PENDING'`, member)
 		return authReply{Op: act.Op, Status: http.StatusNoContent}
@@ -657,11 +834,25 @@ func (ia *inviteApp) do(act inviteAction) authReply {
 		return authReply{Op: act.Op, Status: http.StatusNoContent}
 	case "deactivate-member":
 		_, _ = ia.pool.Exec(ctx, `UPDATE household_member SET active=false,deactivated_at=now() WHERE household_id=$1 AND user_id=$2`, ia.household, member)
-		_, _ = ia.pool.Exec(ctx, `UPDATE dashboard_account_invite SET status='REVOKED',revoked_at=now() WHERE household_id=$1 AND user_id=$2 AND status='PENDING'`, ia.household, member)
 		return authReply{Op: act.Op, Status: http.StatusNoContent}
 	case "reactivate-member":
 		_, _ = ia.pool.Exec(ctx, `UPDATE household_member SET active=true,deactivated_at=NULL WHERE household_id=$1 AND user_id=$2`, ia.household, member)
 		return authReply{Op: act.Op, Status: http.StatusNoContent}
+	case "seed-prior-session":
+		_, tok, _, err := ia.svc.Login(ctx, ia.mailForMember(act.Member), "existing-member-password")
+		if err == nil && tok != "" {
+			ia.mu.Lock()
+			ia.priorTokens[act.Member] = tok
+			ia.mu.Unlock()
+		}
+		return authReply{Op: act.Op, Status: statusForInviteErr(err), Valid: err == nil, Switch: fmt.Sprint(act.Member), Token: tok}
+	case "set-password":
+		hash, herr := HashPassword("existing-member-password")
+		if herr != nil {
+			return authReply{Op: act.Op, Status: -1, Switch: fmt.Sprint(act.Member)}
+		}
+		_, _ = ia.pool.Exec(ctx, `UPDATE "user" SET password_hash=$1, password_initialized_at=now() WHERE id=$2`, hash, member)
+		return authReply{Op: act.Op, Status: http.StatusNoContent, Switch: fmt.Sprint(act.Member)}
 	}
 	return authReply{Op: act.Op, Status: -1}
 }
@@ -686,60 +877,131 @@ func (ia *inviteApp) judge(acts []inviteAction, replies []authReply) error {
 			winners[acts[i].Member]++
 		}
 	}
-	for m, n := range winners {
+	for _, n := range winners {
 		if n > 1 {
-			_ = m
 			return tearhost.Assert("invite-consumed-at-most-once", "two concurrent accepts both consumed one invite")
+		}
+	}
+	deactivatedInRound := map[int]bool{}
+	perturbedInRound := map[int]bool{}
+	for _, act := range acts {
+		if act.Op == "deactivate-member" {
+			deactivatedInRound[act.Member] = true
+		}
+		if act.Op == "deactivate-member" || act.Op == "expire-invite" || act.Op == "revoke-invite" || act.Op == "reactivate-member" {
+			perturbedInRound[act.Member] = true
 		}
 	}
 	for i, r := range replies {
 		act := acts[i]
+		if act.Op == "accept-unknown" {
+			if r.Valid {
+				return tearhost.Assert("invite-unknown-refused", "an unknown invite token was accepted")
+			}
+			continue
+		}
+		if act.Op != "accept" && act.Op != "accept-google" {
+			continue
+		}
+		member := ia.memberByIdx(act.Member)
+		st := ia.inviteStatus(member)
+		eligible := r.PreStatus == "PENDING" && !r.PreExpired && r.PreActive
+		if act.Op == "accept" {
+			eligible = eligible && len(act.Pass) >= 12
+		} else {
+			eligible = eligible && act.State != "mismatch"
+		}
+		if deactivatedInRound[act.Member] {
+			eligible = false
+		}
+		if perturbedInRound[act.Member] {
+			eligible = false
+		}
+		if r.PreExpired && r.Valid {
+			return tearhost.Assert("invite-expired-refused", "an expired invite was consumed")
+		}
+		if r.PreStatus == "REVOKED" && r.Valid {
+			return tearhost.Assert("invite-revoked-refused", "a revoked invite was consumed")
+		}
+		if !r.PreActive && r.Valid {
+			return tearhost.Assert("invite-deactivated-member-refused", "a deactivated member consumed an invite")
+		}
 		if act.Op == "accept" && r.Valid && len(act.Pass) < 12 {
 			return tearhost.Assert("invite-short-password-refused", "a short password was accepted through an invite")
 		}
-		if act.Op == "accept" || act.Op == "accept-google" {
-			member := ia.memberByIdx(act.Member)
-			st := ia.inviteStatus(member)
-			if r.Valid && r.Tag == "CONSUMED" && winners[act.Member] <= 1 {
-				return tearhost.Assert("invite-consumed-at-most-once", "an already-consumed invite was accepted again")
+		if eligible && !r.Valid && winners[act.Member] == 0 {
+			return tearhost.Assert("invite-eligible-accepted", fmt.Sprintf("post=%s exp=%v act=%v passLen=%d state=%s", r.PreStatus, r.PreExpired, r.PreActive, len(act.Pass), act.State))
+		}
+		if !eligible && r.Valid && winners[act.Member] >= 1 && r.PreStatus == "PENDING" && !r.PreExpired && r.PreActive {
+			if winners[act.Member] == 1 && !(act.Op == "accept" && len(act.Pass) >= 12) && !(act.Op == "accept-google" && act.State != "mismatch") {
+				return tearhost.Assert("invite-ineligible-refused", fmt.Sprintf("ineligible accept succeeded: passLen=%d state=%s", len(act.Pass), act.State))
 			}
-			if r.Valid {
-				if st != "CONSUMED" {
-					return tearhost.Assert("invite-consumed-on-accept", fmt.Sprintf("accept succeeded but invite status=%s", st))
+		}
+		if r.Valid {
+			if st != "CONSUMED" {
+				return tearhost.Assert("invite-consumed-on-accept", fmt.Sprintf("accept succeeded but invite status=%s", st))
+			}
+			ia.mu.Lock()
+			ia.statuses[act.Member] = "CONSUMED"
+			ia.mu.Unlock()
+			if r.PostSessions < 1 {
+				return tearhost.Assert("invite-accept-issues-session", "a successful accept issued no session")
+			}
+			ia.mu.Lock()
+			priorTok := ia.priorTokens[act.Member]
+			ia.mu.Unlock()
+			if priorTok != "" {
+				if _, _, authErr := ia.svc.Authenticate(context.Background(), priorTok); authErr == nil {
+					return tearhost.Assert("invite-accept-revokes-prior-sessions", "a session predating the accept survived it")
 				}
-				ia.mu.Lock()
-				ia.statuses[act.Member] = "CONSUMED"
-				ia.mu.Unlock()
-				var live int
-				_ = ia.pool.QueryRow(context.Background(), `SELECT count(*) FROM session WHERE user_id=$1 AND revoked_at IS NULL`, member).Scan(&live)
-				if live < 1 {
-					return tearhost.Assert("invite-accept-issues-session", "a successful accept issued no session")
-				}
-			} else if winners[act.Member] == 0 && st == "CONSUMED" && ia.statuses[act.Member] != "CONSUMED" {
-				return tearhost.Assert("invite-not-consumed-on-refusal", "a refused accept still consumed the invite")
+			}
+		} else if winners[act.Member] == 0 && st == "CONSUMED" && ia.statuses[act.Member] != "CONSUMED" {
+			return tearhost.Assert("invite-not-consumed-on-refusal", "a refused accept still consumed the invite")
+		}
+		if deactivatedInRound[act.Member] && !r.Valid && st == "PENDING" {
+			var live int
+			_ = ia.pool.QueryRow(context.Background(), `SELECT count(*) FROM session WHERE user_id=$1 AND revoked_at IS NULL`, member).Scan(&live)
+			if r.Token != "" && live > r.PostSessions {
+				return tearhost.Assert("deactivation-wins-over-accept", "accept minted a session despite concurrent deactivation")
 			}
 		}
 	}
+	ia.mu.Lock()
+	for idx, member := range ia.members {
+		if st := ia.inviteStatus(member); st == "REVOKED" || st == "EXPIRED" {
+			ia.statuses[idx] = st
+		}
+	}
+	ia.mu.Unlock()
 	return nil
 }
 
 func inviteCheck(w *tearhost.World) error {
 	ia := w.App.(*inviteApp)
 	ctx := context.Background()
+	ia.mu.Lock()
+	defer ia.mu.Unlock()
 	for idx, member := range ia.members {
 		var status string
 		if err := ia.pool.QueryRow(ctx, `SELECT status FROM dashboard_account_invite WHERE user_id=$1 ORDER BY created_at DESC LIMIT 1`, member).Scan(&status); err != nil {
 			return err
 		}
 		want := ia.statuses[idx]
-		if status != want && want == "CONSUMED" {
+		if want != "PENDING" && status != want {
 			return tearhost.Mismatch("invite-status-sticky", want, status)
 		}
-		var active bool
-		if err := ia.pool.QueryRow(ctx, `SELECT active FROM household_member WHERE household_id=$1 AND user_id=$2`, ia.household, member).Scan(&active); err != nil {
-			return err
+		if status == "CONSUMED" && want != "CONSUMED" {
+			return tearhost.Assert("invite-status-sticky", "invite consumed without a recorded winning accept")
 		}
-		_ = active
+		if want == "PENDING" && status != "PENDING" && status != "CONSUMED" && status != "REVOKED" && status != "EXPIRED" {
+			return tearhost.Assert("invite-status-sticky", "invite has unexpected status "+status)
+		}
+		if want == "REVOKED" && status == "PENDING" {
+			return tearhost.Assert("invite-revoked-never-revives", "a revoked invite returned to PENDING")
+		}
+		if want == "EXPIRED" && status == "PENDING" {
+			return tearhost.Assert("invite-expired-never-revives", "an expired invite returned to PENDING")
+		}
 	}
 	return nil
 }

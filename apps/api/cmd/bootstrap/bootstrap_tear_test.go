@@ -18,28 +18,36 @@ func init() {
 }
 
 type bootApp struct {
-	pool     *pgxpool.Pool
-	trial    testsupport.Trial
-	mu         sync.Mutex
-	seq        int
-	firstOK    bool
-	firstCount int
-	added    []string
-	promoted []string
+	pool        *pgxpool.Pool
+	trial       testsupport.Trial
+	mu          sync.Mutex
+	seq         int
+	firstOK     bool
+	firstCount  int
+	added       []string
+	promoted    []string
+	createdMail map[string]int64
+	telegramID  int64
 }
 
 type bootAction struct {
-	Op   string `json:"op"`
-	Mode string `json:"mode"`
+	Op       string `json:"op"`
+	Mode     string `json:"mode"`
+	Reuse    string `json:"reuse"`
+	Telegram int    `json:"telegram"`
 }
 
 type bootReply struct {
-	Op     string `json:"op"`
-	Mode   string `json:"mode"`
-	Error  string `json:"error,omitempty"`
-	HHID   string `json:"hhid,omitempty"`
-	Email  string `json:"email,omitempty"`
-	Status string `json:"status,omitempty"`
+	Op       string `json:"op"`
+	Mode     string `json:"mode"`
+	Error    string `json:"error,omitempty"`
+	HHID     string `json:"hhid,omitempty"`
+	Email    string `json:"email,omitempty"`
+	Status   string `json:"status,omitempty"`
+	Reuse    string `json:"reuse,omitempty"`
+	Telegram int    `json:"telegram,omitempty"`
+	Promoted bool   `json:"promoted,omitempty"`
+	Missing  bool   `json:"missing,omitempty"`
 }
 
 func bootstrapModelDef() tearhost.TestDef {
@@ -80,7 +88,10 @@ func bootOpen(ctx tearhost.Ctx) (any, error) {
 		return nil, err
 	}
 	trial := testsupport.NewTrial(ctx, "bootstrap-model")
-	return &bootApp{pool: pool, trial: trial}, nil
+	if os.Getenv("DATABASE_URL") == "" {
+		_ = os.Setenv("DATABASE_URL", url)
+	}
+	return &bootApp{pool: pool, trial: trial, createdMail: map[string]int64{}, telegramID: trial.Stamp%9_000_000_000 + 42}, nil
 }
 
 func (a *bootApp) nextEmail(label string) string {
@@ -92,15 +103,49 @@ func (a *bootApp) nextEmail(label string) string {
 }
 
 func bootChoices(w *tearhost.World) ([]tearhost.Choice, error) {
-	return []tearhost.Choice{
+	a := w.App.(*bootApp)
+	a.mu.Lock()
+	nCreated := len(a.createdMail)
+	tgBound := false
+	for _, tg := range a.createdMail {
+		if tg != 0 {
+			tgBound = true
+		}
+	}
+	a.mu.Unlock()
+	choices := []tearhost.Choice{
 		tearhost.Generated("create", tearhost.GObject(
 			tearhost.GenField{Name: "op", Gen: tearhost.GConst("create")},
 			tearhost.GenField{Name: "mode", Gen: tearhost.GElement("first", "additional")},
+			tearhost.GenField{Name: "telegram", Gen: tearhost.GInt(0, 1)},
 		), 3),
 		tearhost.Generated("promote", tearhost.GObject(
 			tearhost.GenField{Name: "op", Gen: tearhost.GConst("promote")},
 		), 1),
-	}, nil
+		tearhost.Generated("promote-missing", tearhost.GObject(
+			tearhost.GenField{Name: "op", Gen: tearhost.GConst("promote-missing")},
+		), 1),
+	}
+	if nCreated > 0 {
+		choices = append(choices,
+			tearhost.Generated("reuse-email", tearhost.GObject(
+				tearhost.GenField{Name: "op", Gen: tearhost.GConst("create")},
+				tearhost.GenField{Name: "mode", Gen: tearhost.GConst("additional")},
+				tearhost.GenField{Name: "reuse", Gen: tearhost.GConst("email")},
+			), 2),
+		)
+	}
+	if tgBound {
+		choices = append(choices,
+			tearhost.Generated("reuse-telegram", tearhost.GObject(
+				tearhost.GenField{Name: "op", Gen: tearhost.GConst("create")},
+				tearhost.GenField{Name: "mode", Gen: tearhost.GConst("additional")},
+				tearhost.GenField{Name: "reuse", Gen: tearhost.GConst("telegram")},
+				tearhost.GenField{Name: "telegram", Gen: tearhost.GConst(1)},
+			), 1),
+		)
+	}
+	return choices, nil
 }
 
 func bootRound(w *tearhost.World, raws []tearhost.Raw) ([]tearhost.Raw, error) {
@@ -141,15 +186,32 @@ func (a *bootApp) do(act bootAction) bootReply {
 			mode = modeAdditionalHousehold
 		}
 		email := a.nextEmail("boot")
+		var telegramID int64
+		if act.Telegram == 1 {
+			telegramID = a.telegramID
+		}
+		reuse := act.Reuse
+		if reuse == "email" {
+			a.mu.Lock()
+			for mail := range a.createdMail {
+				email = mail
+				break
+			}
+			a.mu.Unlock()
+			telegramID = 0
+		}
+		if reuse == "telegram" {
+			telegramID = a.telegramID
+		}
 		in := householdInput{
-			Email:         email,
-			Name:          "Boot Owner",
-			HouseholdName: fmt.Sprintf("Boot %d %s", a.trial.Stamp, email),
-			TelegramUserID: 0,
-			PasswordHash:  "hash",
+			Email:          email,
+			Name:           "Boot Owner",
+			HouseholdName:  fmt.Sprintf("Boot %d %s", a.trial.Stamp, email),
+			TelegramUserID: telegramID,
+			PasswordHash:   "hash",
 		}
 		id, err := createHousehold(bg, a.pool, mode, in)
-		r := bootReply{Op: act.Op, Mode: act.Mode, Email: email}
+		r := bootReply{Op: act.Op, Mode: act.Mode, Email: email, Reuse: reuse, Telegram: act.Telegram}
 		if err != nil {
 			r.Error = errClassBoot(err)
 			return r
@@ -161,6 +223,9 @@ func (a *bootApp) do(act bootAction) bootReply {
 		} else {
 			a.added = append(a.added, id)
 		}
+		if _, ok := a.createdMail[email]; !ok {
+			a.createdMail[email] = telegramID
+		}
 		a.mu.Unlock()
 		return r
 	case "promote":
@@ -169,15 +234,30 @@ func (a *bootApp) do(act bootAction) bootReply {
 		if err := a.pool.QueryRow(bg, `INSERT INTO "user"(email,display_name,password_hash) VALUES($1,'P','h') RETURNING id`, email).Scan(&id); err != nil {
 			return bootReply{Op: act.Op, Error: "seed:" + err.Error()}
 		}
-		if _, err := a.pool.Exec(bg, `UPDATE "user" SET is_super_admin=TRUE,updated_at=now() WHERE email=$1`, strings.ToLower(strings.TrimSpace(email))); err != nil {
-			return bootReply{Op: act.Op, Error: err.Error()}
+		if err := promoteSuperAdmin(bg, "  "+strings.ToUpper(email[:1])+email[1:]+" "); err != nil {
+			return bootReply{Op: act.Op, Error: err.Error(), Email: email}
 		}
+		var isAdmin bool
+		_ = a.pool.QueryRow(bg, `SELECT is_super_admin FROM "user" WHERE id=$1`, id).Scan(&isAdmin)
 		a.mu.Lock()
-		a.promoted = append(a.promoted, id)
+		if isAdmin {
+			a.promoted = append(a.promoted, id)
+		}
 		a.mu.Unlock()
-		return bootReply{Op: act.Op, Status: "promoted"}
+		return bootReply{Op: act.Op, Status: "promoted", Email: email, Promoted: isAdmin}
+	case "promote-missing":
+		email := a.nextEmail("ghost")
+		err := promoteSuperAdmin(bg, email)
+		return bootReply{Op: act.Op, Email: email, Missing: err != nil, Error: errText(err)}
 	}
 	return bootReply{Op: act.Op, Error: "unknown"}
+}
+
+func errText(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
 }
 
 func errClassBoot(err error) string {
@@ -207,8 +287,28 @@ func (a *bootApp) judge(acts []bootAction, replies []bootReply) error {
 	for i, r := range replies {
 		act := acts[i]
 		if act.Op != "create" {
-			if act.Op == "promote" && r.Status != "promoted" && r.Error != "" {
-				return tearhost.Assert("promote-existing-user", "promote failed: "+r.Error)
+			if act.Op == "promote" {
+				if r.Error != "" {
+					return tearhost.Assert("promote-existing-user", "promote failed: "+r.Error)
+				}
+				if !r.Promoted {
+					return tearhost.Assert("promote-sets-super-admin", "is_super_admin not set after promoteSuperAdmin")
+				}
+			}
+			if act.Op == "promote-missing" && !r.Missing {
+				return tearhost.Assert("promote-missing-user-errors", "promoting a nonexistent user did not error")
+			}
+			continue
+		}
+		if act.Reuse == "email" {
+			if r.Error != "user-exists" {
+				return tearhost.Assert("bootstrap-reused-email-refused", fmt.Sprintf("err=%q hhid=%s", r.Error, r.HHID))
+			}
+			continue
+		}
+		if act.Reuse == "telegram" {
+			if r.Error != "telegram-linked" {
+				return tearhost.Assert("bootstrap-reused-telegram-refused", fmt.Sprintf("err=%q hhid=%s", r.Error, r.HHID))
 			}
 			continue
 		}
@@ -265,11 +365,25 @@ func (a *bootApp) judge(acts []bootAction, replies []bootReply) error {
 func bootCheck(w *tearhost.World) error {
 	a := w.App.(*bootApp)
 	bg := context.Background()
+	a.mu.Lock()
+	wantOwners := len(a.createdMail)
+	a.mu.Unlock()
 	var owners int
 	if err := a.pool.QueryRow(bg, `SELECT count(*) FROM household_member WHERE role='OWNER' AND active AND user_id IN (SELECT id FROM "user" WHERE email LIKE $1)`, fmt.Sprintf("%%-%d-%%@example.test", a.trial.Stamp)).Scan(&owners); err != nil {
 		return err
 	}
-	_ = owners
+	if owners != wantOwners {
+		return tearhost.Mismatch("bootstrap-owner-count", wantOwners, owners)
+	}
+	for _, id := range a.promoted {
+		var isAdmin bool
+		if err := a.pool.QueryRow(bg, `SELECT is_super_admin FROM "user" WHERE id=$1`, id).Scan(&isAdmin); err != nil {
+			return err
+		}
+		if !isAdmin {
+			return tearhost.Assert("promote-sets-super-admin", "promoted user lost super-admin flag")
+		}
+	}
 	return nil
 }
 

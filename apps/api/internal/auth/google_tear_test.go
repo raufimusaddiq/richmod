@@ -162,32 +162,35 @@ type flowRec struct {
 }
 
 type gApp struct {
-	pool       *pgxpool.Pool
-	svc        *Service
-	handler    *Handler
-	idp        *fakeIdP
-	trial      testsupport.Trial
-	mu         sync.Mutex
-	flows      []flowRec
-	tokens     []string
-	mailSeq    int
-	linkedID   string
-	linkedMail string
-	linkedSub  string
-	plainID    string
-	plainMail  string
-	pendingID  string
-	pendingMail string
-	conflictID string
-	conflictMail string
-	conflictSub string
-	inactiveID string
-	inactiveMail string
-	household  string
-	inviteTok  string
-	inviteMember string
-	inviteHH   string
-	knownSub   map[string]string
+	pool                  *pgxpool.Pool
+	svc                   *Service
+	handler               *Handler
+	idp                   *fakeIdP
+	trial                 testsupport.Trial
+	mu                    sync.Mutex
+	flows                 []flowRec
+	tokens                []string
+	mailSeq               int
+	linkedID              string
+	linkedMail            string
+	linkedSub             string
+	plainID               string
+	plainMail             string
+	pendingID             string
+	pendingMail           string
+	conflictID            string
+	conflictMail          string
+	conflictSub           string
+	inactiveID            string
+	inactiveMail          string
+	inactiveSubID         string
+	inactiveSubMail       string
+	inactiveSub           string
+	household             string
+	inviteTok             string
+	inviteMember          string
+	inviteHH              string
+	knownSub              map[string]string
 	inviteConsumedByMatch bool
 }
 
@@ -332,6 +335,13 @@ func (a *gApp) seed() error {
 		return err
 	}
 	a.inactiveID = id
+	a.inactiveSubMail = fmt.Sprintf("inactive-sub-%d@example.test", stamp)
+	a.inactiveSub = fmt.Sprintf("sub-inactive-%d", stamp)
+	id, err = a.seedUser(a.inactiveSubMail, true, false, a.inactiveSub, "", "")
+	if err != nil {
+		return err
+	}
+	a.inactiveSubID = id
 	a.inviteTok = fmt.Sprintf("google-invite-%d", stamp)
 	if _, err := a.pool.Exec(bg, `INSERT INTO dashboard_account_invite(household_id,user_id,token_hash,status,expires_at,created_by_user_id) VALUES($1,$2,$3,'PENDING',now()+interval '1 hour',$4)`, a.household, a.pendingID, hashToken(a.inviteTok), a.linkedID); err != nil {
 		return err
@@ -360,11 +370,11 @@ func gChoices(w *tearhost.World) ([]tearhost.Choice, error) {
 		), 2),
 		tearhost.Generated("callback", tearhost.GObject(
 			tearhost.GenField{Name: "op", Gen: tearhost.GConst("callback")},
-			tearhost.GenField{Name: "variant", Gen: tearhost.GElement("valid", "bad-state", "bad-browser", "bad-token", "error-param")},
+			tearhost.GenField{Name: "variant", Gen: tearhost.GElement("valid", "bad-state", "bad-browser", "bad-token", "error-param", "valid-prev-session")},
 		), 3),
 		tearhost.Generated("svc-login", tearhost.GObject(
 			tearhost.GenField{Name: "op", Gen: tearhost.GConst("svc-login")},
-			tearhost.GenField{Name: "who", Gen: tearhost.GElement("linked", "plain", "pending", "conflict", "inactive")},
+			tearhost.GenField{Name: "who", Gen: tearhost.GElement("linked", "plain", "pending", "conflict", "inactive", "inactive-sub", "fresh")},
 			tearhost.GenField{Name: "subMode", Gen: tearhost.GElement("same", "other", "empty")},
 			tearhost.GenField{Name: "mailMode", Gen: tearhost.GElement("same", "changed", "upper")},
 		), 3),
@@ -525,6 +535,13 @@ func (a *gApp) doCallback(act gAction) gReply {
 	if cookie != "" {
 		req.AddCookie(&http.Cookie{Name: OIDCFlowCookieName, Value: cookie})
 	}
+	if act.Variant == "valid-prev-session" {
+		_, prevTok, _, lerr := a.svc.LoginWithGoogle(context.Background(), GoogleClaims{Subject: a.linkedSub, Email: a.linkedMail})
+		if lerr == nil && prevTok != "" {
+			req.AddCookie(&http.Cookie{Name: SessionCookieName, Value: prevTok})
+			r.Code = "prev:" + prevTok
+		}
+	}
 	rec := httptest.NewRecorder()
 	a.handler.GoogleCallback(rec, req)
 	r.Status = rec.Code
@@ -559,6 +576,10 @@ func (a *gApp) whoData(who string) (id, mail, initSub string) {
 		return a.conflictID, a.conflictMail, a.conflictSub
 	case "inactive":
 		return a.inactiveID, a.inactiveMail, ""
+	case "inactive-sub":
+		return a.inactiveSubID, a.inactiveSubMail, a.inactiveSub
+	case "fresh":
+		return "", a.nextMail("fresh"), ""
 	}
 	return "", "", ""
 }
@@ -582,8 +603,11 @@ func (a *gApp) doSvcLogin(act gAction) gReply {
 	case "upper":
 		mail = strings.ToUpper(mail)
 	}
-	_, token, _, err := a.svc.LoginWithGoogle(context.Background(), GoogleClaims{Subject: sub, Email: mail, Name: "Tear"})
+	before := a.userCountBySub(sub)
+	p, token, _, err := a.svc.LoginWithGoogle(context.Background(), GoogleClaims{Subject: sub, Email: mail, Name: "Tear"})
 	r := gReply{Op: act.Op, Who: act.Who, Variant: act.SubMode + "/" + act.MailMode}
+	r.Code = p.UserID
+	_ = before
 	if err != nil {
 		r.Code = googleErr(err)
 		r.Status = http.StatusUnauthorized
@@ -637,6 +661,15 @@ func (a *gApp) doInviteGoogle(act gAction) gReply {
 	return r
 }
 
+func (a *gApp) userCountBySub(sub string) int {
+	if sub == "" {
+		return 0
+	}
+	var n int
+	_ = a.pool.QueryRow(context.Background(), `SELECT count(*) FROM "user" WHERE google_sub=$1`, sub).Scan(&n)
+	return n
+}
+
 func (a *gApp) sessionCount(userID string) int {
 	var n int
 	_ = a.pool.QueryRow(context.Background(), `SELECT count(*) FROM session WHERE user_id=$1 AND revoked_at IS NULL`, userID).Scan(&n)
@@ -681,9 +714,17 @@ func (a *gApp) judge(acts []gAction, replies []gReply) error {
 				return tearhost.Assert("session-only-on-success-redirect", "session issued without success redirect")
 			}
 			switch act.Variant {
-			case "valid":
-				if r.Code != "flow-reused" && !r.SignedIn && flowWinners[act.Flow] == 0 && flowConsumed[act.Flow] <= 1 {
+			case "valid", "valid-prev-session":
+				if r.Code != "flow-reused" && !strings.HasPrefix(r.Code, "prev:") && !r.SignedIn && flowWinners[act.Flow] == 0 && flowConsumed[act.Flow] <= 1 {
 					return tearhost.Assert("valid-callback-signs-in", fmt.Sprintf("valid callback location=%s session=%v", r.Location, r.Session))
+				}
+				if act.Variant == "valid-prev-session" && strings.HasPrefix(r.Code, "prev:") {
+					prevTok := strings.TrimPrefix(r.Code, "prev:")
+					if r.SignedIn {
+						if _, _, authErr := a.svc.Authenticate(context.Background(), prevTok); authErr == nil {
+							return tearhost.Assert("google-callback-revokes-previous-session", "previous session survived a Google sign-in")
+						}
+					}
 				}
 			case "bad-state", "bad-browser", "bad-token", "error-param":
 				if r.Session {
@@ -707,19 +748,56 @@ func (a *gApp) judge(acts []gAction, replies []gReply) error {
 				if act.Who == "inactive" && act.MailMode == "same" {
 					return tearhost.Assert("inactive-google-refused", "inactive user signed in via google")
 				}
+				if act.Who == "inactive-sub" && (act.SubMode == "same" || act.MailMode == "same") {
+					return tearhost.Assert("inactive-google-refused-by-sub", "inactive user signed in via google sub")
+				}
 				if act.Who == "pending" && act.MailMode != "changed" {
 					return tearhost.Assert("unenrolled-needs-invite", "unenrolled member linked without invite")
 				}
 				if act.SubMode == "empty" {
 					return tearhost.Assert("empty-sub-refused", "empty google sub signed in")
 				}
-				if known == "" && stored != "" {
+				if act.Who == "conflict" && act.SubMode == "other" && act.MailMode == "same" {
+					var other int
+					_ = a.pool.QueryRow(context.Background(), `SELECT count(*) FROM "user" WHERE google_sub=$1 AND id<>$2`, fmt.Sprintf("sub-other-%d-%s", a.trial.Stamp, act.Who), a.conflictID).Scan(&other)
+					if other == 0 {
+						return tearhost.Assert("google-sub-conflict-refused", "conflicting google sub signed in")
+					}
+				}
+				if act.Who == "linked" && act.MailMode == "changed" && act.SubMode == "same" {
+					if r.Code != "" && r.Code != id {
+						return tearhost.Assert("google-sub-reuses-account-on-email-change", fmt.Sprintf("principal %s want linked %s", r.Code, id))
+					}
+					var n int
+					_ = a.pool.QueryRow(context.Background(), `SELECT count(*) FROM "user" WHERE google_sub=$1`, a.linkedSub).Scan(&n)
+					if n != 1 {
+						return tearhost.Assert("google-sub-reuses-account-on-email-change", "duplicate user for linked sub")
+					}
+				}
+				if act.Who == "fresh" && act.SubMode != "empty" {
+					uid := r.Code
+					if uid == "" {
+						return tearhost.Assert("google-fresh-creates-householdless-user", "no principal for fresh google login")
+					}
+					var hasHH, isAdmin, initialized bool
+					var sub2 *string
+					if err := a.pool.QueryRow(context.Background(), `SELECT EXISTS(SELECT 1 FROM household_member WHERE user_id=$1 AND active),is_super_admin,password_initialized_at IS NOT NULL,google_sub FROM "user" WHERE id=$1`, uid).Scan(&hasHH, &isAdmin, &initialized, &sub2); err != nil {
+						return tearhost.Assert("google-fresh-creates-householdless-user", "fresh user row missing: "+err.Error())
+					}
+					if hasHH || isAdmin || initialized || sub2 == nil {
+						return tearhost.Assert("google-fresh-creates-householdless-user", fmt.Sprintf("hasHH=%v admin=%v init=%v sub=%v", hasHH, isAdmin, initialized, sub2))
+					}
+				}
+				if known == "" && stored != "" && id != "" {
 					a.mu.Lock()
 					a.knownSub[id] = stored
 					a.mu.Unlock()
 				}
 				_ = initSub
 			} else {
+				if act.Who == "inactive-sub" && act.SubMode == "same" && r.SignedIn {
+					return tearhost.Assert("inactive-google-refused-by-sub", "inactive user signed in via google sub")
+				}
 				_ = r.Code
 			}
 		}
@@ -738,8 +816,13 @@ func (a *gApp) judge(acts []gAction, replies []gReply) error {
 			if r.SignedIn && status != "CONSUMED" {
 				return tearhost.Assert("google-invite-consumed", "signed in but invite status="+status)
 			}
-			if act.Variant == "mismatch" && r.SignedIn && !a.inviteConsumedByMatch {
-				return tearhost.Assert("google-invite-email-match", "mismatched google email accepted an invite")
+			if act.Variant == "mismatch" && !a.inviteConsumedByMatch {
+				if status == "CONSUMED" {
+					return tearhost.Assert("google-invite-not-consumed-on-mismatch", "mismatch consumed the invite")
+				}
+				if r.SignedIn {
+					return tearhost.Assert("google-invite-email-match", "mismatched google email accepted an invite")
+				}
 			}
 			if act.Variant == "match" && r.SignedIn {
 				a.inviteConsumedByMatch = true
@@ -780,7 +863,13 @@ func oidcPropsDef() tearhost.TestDef {
 			return []tearhost.Choice{
 				tearhost.Generated("verify", tearhost.GObject(
 					tearhost.GenField{Name: "op", Gen: tearhost.GConst("verify")},
-					tearhost.GenField{Name: "tweak", Gen: tearhost.GElement("none", "unverified", "string-true", "string-false", "wrong-nonce", "wrong-aud", "aud-list-noazp", "aud-list-azp", "wrong-iss", "expired", "future-iat", "no-sub", "long-sub", "no-email", "no-exp", "skew-exp-ok", "skew-iat-bad")},
+					tearhost.GenField{Name: "expOff", Gen: tearhost.GInt(-180, 3600)},
+					tearhost.GenField{Name: "iatOff", Gen: tearhost.GInt(-3600, 300)},
+					tearhost.GenField{Name: "audMode", Gen: tearhost.GElement("single-good", "single-bad", "list-azp-good", "list-azp-missing", "list-azp-foreign", "list-only-good-noazp")},
+					tearhost.GenField{Name: "evMode", Gen: tearhost.GElement("true-bool", "true-string", "false-bool", "false-string", "missing")},
+					tearhost.GenField{Name: "subLen", Gen: tearhost.GInt(0, 260)},
+					tearhost.GenField{Name: "nonceEq", Gen: tearhost.GBool()},
+					tearhost.GenField{Name: "issGood", Gen: tearhost.GElement(true, false)},
 				), 2),
 				tearhost.Generated("forged", tearhost.GObject(
 					tearhost.GenField{Name: "op", Gen: tearhost.GConst("forged")},
@@ -788,47 +877,69 @@ func oidcPropsDef() tearhost.TestDef {
 				), 1),
 				tearhost.Generated("pkce", tearhost.GObject(
 					tearhost.GenField{Name: "op", Gen: tearhost.GConst("pkce")},
-					tearhost.GenField{Name: "verifier", Gen: tearhost.GElement("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk", "another-verifier-value")},
+					tearhost.GenField{Name: "verifier", Gen: tearhost.GElement("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk", "another-verifier-value", "x")},
 				), 1),
 				tearhost.Generated("flowstore", tearhost.GObject(
 					tearhost.GenField{Name: "op", Gen: tearhost.GConst("flowstore")},
-					tearhost.GenField{Name: "expired", Gen: tearhost.GElement(true, false)},
+					tearhost.GenField{Name: "expired", Gen: tearhost.GBool()},
 				), 1),
 			}, nil
 		},
 		Act: oidcAct,
 		Reply: func(_ *tearhost.World, _ tearhost.Sent, reply tearhost.Raw) error {
 			var r struct {
-				Op     string `json:"op"`
-				Tweak  string `json:"tweak"`
-				Kind   string `json:"kind"`
-				OK     bool   `json:"ok"`
-				Got    string `json:"got"`
-				Want   string `json:"want"`
-				PutOK  bool   `json:"putOK"`
-				Within bool   `json:"within"`
+				Op      string `json:"op"`
+				Kind    string `json:"kind"`
+				OK      bool   `json:"ok"`
+				Got     string `json:"got"`
+				Want    string `json:"want"`
+				PutOK   bool   `json:"putOK"`
+				Within  bool   `json:"within"`
+				Fixed   string `json:"fixed"`
+				ExpOff  int64  `json:"expOff"`
+				IatOff  int64  `json:"iatOff"`
+				AudMode string `json:"audMode"`
+				EvMode  string `json:"evMode"`
+				SubLen  int64  `json:"subLen"`
+				NonceEq bool   `json:"nonceEq"`
+				IssGood bool   `json:"issGood"`
 			}
 			if err := json.Unmarshal(reply, &r); err != nil {
 				return err
 			}
 			switch r.Op {
 			case "verify":
-				if r.OK != (r.Want == "accept") {
-					return tearhost.Assert("oidc-verify-rules", fmt.Sprintf("tweak %s ok=%v want %s", r.Tweak, r.OK, r.Want))
+				expOK := r.ExpOff > -60
+				iatOK := r.IatOff <= 60
+				audOK := r.AudMode == "single-good" || r.AudMode == "list-azp-good" || r.AudMode == "list-only-good-noazp"
+				evOK := r.EvMode == "true-bool" || r.EvMode == "true-string"
+				subOK := r.SubLen >= 1 && r.SubLen <= 255
+				want := expOK && iatOK && audOK && evOK && subOK && r.NonceEq && r.IssGood
+				if r.OK != want {
+					return tearhost.Assert("oidc-verify-rules", fmt.Sprintf("ok=%v want=%v expOff=%d iatOff=%d aud=%s ev=%s subLen=%d nonceEq=%v issGood=%v", r.OK, want, r.ExpOff, r.IatOff, r.AudMode, r.EvMode, r.SubLen, r.NonceEq, r.IssGood))
 				}
 			case "forged":
 				if r.OK {
 					return tearhost.Assert("oidc-forged-refused", r.Kind+" token accepted")
 				}
 			case "pkce":
-				if r.Got != r.Want {
-					return tearhost.Assert("pkce-challenge", "pkce challenge mismatch")
+				if len(r.Got) != 43 {
+					return tearhost.Assert("pkce-challenge", fmt.Sprintf("challenge length %d want 43", len(r.Got)))
+				}
+				for _, ch := range r.Got {
+					if !(ch >= 'A' && ch <= 'Z' || ch >= 'a' && ch <= 'z' || ch >= '0' && ch <= '9' || ch == '-' || ch == '_') {
+						return tearhost.Assert("pkce-challenge", "challenge not base64url")
+					}
+				}
+				if r.Fixed != "" && r.Got != r.Fixed {
+					return tearhost.Assert("pkce-challenge", "RFC7636 vector mismatch")
 				}
 			case "flowstore":
-				if !r.PutOK {
-					if r.Within {
-						return tearhost.Assert("flowstore-evicts-expired", "expired flows not evicted when full")
-					}
+				if r.Within && !r.PutOK {
+					return tearhost.Assert("flowstore-evicts-expired", "expired flows not evicted when full")
+				}
+				if !r.Within && r.PutOK {
+					return tearhost.Assert("flowstore-refuses-when-full", "put accepted beyond capacity with only live flows")
 				}
 			}
 			return nil
@@ -839,76 +950,75 @@ func oidcPropsDef() tearhost.TestDef {
 
 func oidcAct(w *tearhost.World, raw tearhost.Raw) (tearhost.Raw, error) {
 	var in struct {
-		Op      string `json:"op"`
-		Tweak   string `json:"tweak"`
-		Kind    string `json:"kind"`
+		Op       string `json:"op"`
+		ExpOff   int64  `json:"expOff"`
+		IatOff   int64  `json:"iatOff"`
+		AudMode  string `json:"audMode"`
+		EvMode   string `json:"evMode"`
+		SubLen   int64  `json:"subLen"`
+		NonceEq  bool   `json:"nonceEq"`
+		IssGood  bool   `json:"issGood"`
+		Kind     string `json:"kind"`
 		Verifier string `json:"verifier"`
-		Expired bool   `json:"expired"`
+		Expired  bool   `json:"expired"`
 	}
 	if err := json.Unmarshal(raw, &in); err != nil {
 		return nil, err
 	}
-	out := map[string]any{"op": in.Op, "tweak": in.Tweak, "kind": in.Kind}
+	out := map[string]any{"op": in.Op, "kind": in.Kind}
 	switch in.Op {
 	case "verify":
 		idp := newFakeIdP()
 		defer idp.close()
 		ks := newKeySet(http.DefaultClient, idp.endpoints().JWKS, time.Now)
 		now := time.Now()
-		claims := tearBaseClaims("sub-1", "someone@example.test", "nonce-1", now)
-		want := "accept"
-		switch in.Tweak {
-		case "unverified":
-			claims["email_verified"] = false
-			want = "reject"
-		case "string-true":
-			claims["email_verified"] = "true"
-		case "string-false":
-			claims["email_verified"] = "false"
-			want = "reject"
-		case "wrong-nonce":
-			claims["nonce"] = "other"
-			want = "reject"
-		case "wrong-aud":
+		nonce := "nonce-1"
+		claims := tearBaseClaims(strings.Repeat("s", int(in.SubLen)), "someone@example.test", nonce, now)
+		claims["exp"] = now.Add(time.Duration(in.ExpOff) * time.Second).Unix()
+		claims["iat"] = now.Add(time.Duration(in.IatOff) * time.Second).Unix()
+		if !in.IssGood {
+			claims["iss"] = "https://evil.example"
+		}
+		if !in.NonceEq {
+			claims["nonce"] = "someone-elses"
+		}
+		switch in.AudMode {
+		case "single-bad":
 			claims["aud"] = "another-client"
-			want = "reject"
-		case "aud-list-noazp":
+		case "list-azp-good":
+			claims["aud"] = []string{tcClientID, "another-client"}
+		case "list-azp-missing":
 			claims["aud"] = []string{tcClientID, "another-client"}
 			delete(claims, "azp")
-			want = "reject"
-		case "aud-list-azp":
+		case "list-azp-foreign":
 			claims["aud"] = []string{tcClientID, "another-client"}
-			claims["azp"] = tcClientID
-		case "wrong-iss":
-			claims["iss"] = "https://evil.example"
-			want = "reject"
-		case "expired":
-			claims["exp"] = now.Add(-2 * time.Minute).Unix()
-			want = "reject"
-		case "future-iat":
-			claims["iat"] = now.Add(5 * time.Minute).Unix()
-			want = "reject"
-		case "no-sub":
-			delete(claims, "sub")
-			want = "reject"
-		case "long-sub":
-			claims["sub"] = strings.Repeat("9", 256)
-			want = "reject"
-		case "no-email":
-			delete(claims, "email")
-			want = "reject"
-		case "no-exp":
-			delete(claims, "exp")
-			want = "reject"
-		case "skew-exp-ok":
-			claims["exp"] = now.Add(-30 * time.Second).Unix()
-		case "skew-iat-bad":
-			claims["iat"] = now.Add(2 * time.Minute).Unix()
-			want = "reject"
+			claims["azp"] = "another-client"
+		case "list-only-good-noazp":
+			claims["aud"] = []string{tcClientID}
+			delete(claims, "azp")
 		}
-		_, err := ks.verify(context.Background(), idp.endpoints(), tcClientID, idp.sign(claims), "nonce-1")
+		switch in.EvMode {
+		case "true-string":
+			claims["email_verified"] = "true"
+		case "false-bool":
+			claims["email_verified"] = false
+		case "false-string":
+			claims["email_verified"] = "false"
+		case "missing":
+			delete(claims, "email_verified")
+		}
+		if in.SubLen == 0 {
+			delete(claims, "sub")
+		}
+		_, err := ks.verify(context.Background(), idp.endpoints(), tcClientID, idp.sign(claims), nonce)
 		out["ok"] = err == nil
-		out["want"] = want
+		out["expOff"] = in.ExpOff
+		out["iatOff"] = in.IatOff
+		out["audMode"] = in.AudMode
+		out["evMode"] = in.EvMode
+		out["subLen"] = in.SubLen
+		out["nonceEq"] = in.NonceEq
+		out["issGood"] = in.IssGood
 	case "forged":
 		idp := newFakeIdP()
 		defer idp.close()
@@ -931,12 +1041,10 @@ func oidcAct(w *tearhost.World, raw tearhost.Raw) (tearhost.Raw, error) {
 		out["ok"] = err == nil
 	case "pkce":
 		got := pkceChallenge(in.Verifier)
-		want := got
-		if in.Verifier == "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk" {
-			want = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
-		}
 		out["got"] = got
-		out["want"] = want
+		if in.Verifier == "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk" {
+			out["fixed"] = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+		}
 	case "flowstore":
 		store := newFlowStore()
 		now := time.Now()
