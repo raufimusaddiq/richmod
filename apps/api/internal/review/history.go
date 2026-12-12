@@ -5,6 +5,9 @@ import (
 	"net/http"
 	"time"
 
+
+	"github.com/jackc/pgx/v5"
+
 	"github.com/raufimusaddiq/richmod/apps/reviewdomain"
 )
 
@@ -82,6 +85,18 @@ func (h *Handler) Reopen(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback(r.Context())
+	var preTx *string
+	if err := tx.QueryRow(r.Context(), `SELECT transaction_id::text FROM review_item WHERE id=$1 AND household_id=$2`, r.PathValue("id"), household).Scan(&preTx); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		writeJSON(w, 500, map[string]string{"error": "unable to reopen review"})
+		return
+	}
+	if preTx != nil {
+		var lockedTx string
+		if err := tx.QueryRow(r.Context(), `SELECT id::text FROM transaction WHERE id=$1 AND household_id=$2 FOR UPDATE`, *preTx, household).Scan(&lockedTx); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			writeJSON(w, 500, map[string]string{"error": "unable to reopen review"})
+			return
+		}
+	}
 	id, err := reviewdomain.ReopenReview(r.Context(), tx, reviewdomain.ReopenCommand{HouseholdID: household, ActorUserID: p.UserID, ReviewItemID: r.PathValue("id")})
 	if errors.Is(err, reviewdomain.ErrReopenNotReversible) {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "keputusan ini tidak dapat dibuka kembali dari tinjauan"})

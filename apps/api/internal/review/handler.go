@@ -352,17 +352,17 @@ func (h *Handler) Confirm(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback(r.Context())
 	id := r.PathValue("id")
-	var storedDecisionJSON []byte
-	if err := tx.QueryRow(r.Context(), `SELECT COALESCE(decision,'{}'::jsonb) FROM review_item WHERE household_id=$1 AND transaction_id=$2 AND status IN ('PENDING_SEND','OPEN') FOR UPDATE`, household, id).Scan(&storedDecisionJSON); err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		writeJSON(w, 500, map[string]string{"error": "unable to confirm review"})
-		return
-	}
 	var kind string
 	var currentCategory, merchantID *string
 	if err := reviewdomain.ValidateTransactionReview(r.Context(), tx, household, id); errors.Is(err, reviewdomain.ErrAlreadyResolved) {
 		writeJSON(w, 404, map[string]string{"error": "review not found"})
 		return
 	} else if err != nil {
+		writeJSON(w, 500, map[string]string{"error": "unable to confirm review"})
+		return
+	}
+	var storedDecisionJSON []byte
+	if err := tx.QueryRow(r.Context(), `SELECT COALESCE(decision,'{}'::jsonb) FROM review_item WHERE household_id=$1 AND transaction_id=$2 AND status IN ('PENDING_SEND','OPEN') FOR UPDATE`, household, id).Scan(&storedDecisionJSON); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		writeJSON(w, 500, map[string]string{"error": "unable to confirm review"})
 		return
 	}
