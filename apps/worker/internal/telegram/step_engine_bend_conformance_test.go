@@ -3,12 +3,12 @@ package telegram
 import (
 	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/raufimusaddiq/richmod/apps/reviewdomain/testsupport"
 )
 
 type stepEngineFlow struct {
@@ -67,94 +67,6 @@ func stepEngineAsk(kind stepKind) string {
 	return "none"
 }
 
-func TestStepEngineBendTableMatchesGo(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "verify", "bend", "step_engine", "fixture.txt"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
-	table := lines
-	replayed := 0
-	for i, line := range lines {
-		if strings.Count(line, " ") != 2 || strings.Contains(line, "|") {
-			table = lines[:i]
-			replayed = len(lines) - i
-			break
-		}
-	}
-	if len(table) != 66 {
-		t.Fatalf("step table has %d rows, want 66", len(table))
-	}
-	if replayed != 12 {
-		t.Fatalf("fixture replays %d rows, want 12", replayed)
-	}
-	ubah := 0
-	for _, line := range lines[len(table):] {
-		switch strings.SplitN(line, "|", 2)[0] {
-		case "BEFORE", "AT", "AFTER":
-			ubah++
-		}
-	}
-	if ubah != 4 {
-		t.Fatalf("fixture has %d ubah window rows, want 4", ubah)
-	}
-	compared, terminal, unreachable := 0, 0, 0
-	for _, line := range table {
-		fields := strings.Fields(line)
-		if len(fields) != 3 {
-			t.Fatalf("malformed step row %q", line)
-		}
-		flowName, phase, want := fields[0], fields[1], fields[2]
-		flow, ok := stepEngineFlows[flowName]
-		if !ok {
-			t.Fatalf("no Go flow for %q", flowName)
-		}
-		if phase == "DONE" || phase == "QUEUED" {
-			terminal++
-			continue
-		}
-		state, ok := stepEnginePhases[phase]
-		if !ok || !contains(flow.reachable, phase) {
-			unreachable++
-			continue
-		}
-		card := agentReviewBinding{
-			Kind: flow.kind, ReviewType: flow.reviewType, ConversationState: state,
-			MerchantID: flow.merchantID, TargetID: "x", ReviewRequestID: "r",
-		}
-		step, ok := stepForBinding(card)
-		if !ok {
-			t.Fatalf("%s %s has no Go step, model asks %q", flowName, phase, want)
-		}
-		if got := stepEngineAsk(step.Kind); got != want {
-			t.Fatalf("%s %s: Go asks %q (kind=%q fact=%q state=%q), model asks %q", flowName, phase, got, step.Kind, step.Fact, step.State, want)
-		}
-		compared++
-	}
-	if compared != 16 {
-		t.Fatalf("compared %d reachable steps, want 16", compared)
-	}
-	if terminal != 12 || unreachable != 38 {
-		t.Fatalf("skipped terminal=%d unreachable=%d, want 12 and 38", terminal, unreachable)
-	}
-	t.Logf("compared %d steps; %d terminal rows have no card because exactAgentReviewBinding only returns OPEN requests; %d rows are unreachable in the model's own reachable() set; %d ubah window rows are replayed by TestUbahWindowMatchesBendModel", compared, terminal, unreachable, ubah)
-}
-
-func TestStepEngineBendCycleReplaysOnTheRealSplit(t *testing.T) {
-	t.Parallel()
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL is not configured")
-	}
-	for _, line := range stepEngineCycleLines(t) {
-		t.Run(line, func(t *testing.T) {
-			got := replayStepEngineCycle(t, line)
-			if stepEngineCycleCanonical(got) != stepEngineCycleCanonical(line) {
-				t.Fatalf("model and Go disagree\nmodel: %s\nreal:  %s", line, got)
-			}
-		})
-	}
-}
-
 func stepEngineCycleCanonical(line string) string {
 	parts := strings.Split(line, "|")
 	if len(parts) != 5 {
@@ -167,7 +79,7 @@ func stepEngineCycleCanonical(line string) string {
 
 func stepEngineCycleLines(t *testing.T) []string {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "verify", "bend", "step_engine", "fixture.txt"))
+	raw, err := testsupport.ReadGolden("step_engine", "fixture.txt")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -219,6 +131,7 @@ func replayStepEngineCycle(t *testing.T, line string) string {
 	residual += remaining
 
 	h := newContractHarness(t, cycleReviewType, withSavingsAccounts("A", "B"))
+	defer h.f.pool.Close()
 	h.exec(`UPDATE transaction SET amount=$2::numeric WHERE household_id=$1 AND type='INCOME' AND status='CONFIRMED' AND transaction_at >= '2026-08-25' AND transaction_at < '2026-09-25'`, h.f.householdID, residual)
 	h.exec(`UPDATE cycle_residual_case SET basis_income_idr=$2::numeric,basis_expense_idr=0,basis_savings_idr=0,basis_residual_idr=$2::numeric WHERE id=$1`, h.caseID, residual)
 	h.tapLabel("Bagi ke beberapa akun")

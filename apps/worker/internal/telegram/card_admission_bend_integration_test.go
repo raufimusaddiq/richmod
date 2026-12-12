@@ -2,10 +2,7 @@ package telegram
 
 import (
 	"errors"
-	"os"
-	"path/filepath"
 	"strings"
-	"testing"
 )
 
 func (c *liveCardChat) failSend(i int) {
@@ -38,8 +35,7 @@ func (c *liveCardChat) claim(i int) {
 
 func (c *liveCardChat) sweep() {
 	c.t.Helper()
-	_, _, err := c.processor.SweepReviewProjections(c.ctx, 1000)
-	c.must(err)
+	tg8SweepChat(c)
 }
 
 func requestClass(status string) string {
@@ -64,30 +60,4 @@ func (c *liveCardChat) observed() string {
 		out[i] = r.delivery + ":" + requestClass(r.request)
 	}
 	return strings.Join(out, ",")
-}
-
-func TestCardAdmissionMatchesTheBendModel(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "verify", "bend", "card_admission", "fixture.txt"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
-	if len(lines) < 60 {
-		t.Fatalf("only %d fixture sequences", len(lines))
-	}
-	for _, line := range lines {
-		events, want, ok := strings.Cut(line, "|")
-		if !ok {
-			t.Fatalf("malformed fixture line %q", line)
-		}
-		t.Run(events, func(t *testing.T) {
-			c := newLiveCardChat(t)
-			for _, event := range strings.Split(events, ",") {
-				c.apply(event)
-			}
-			if got := c.observed(); got != want {
-				t.Fatalf("model and SQL disagree after %s\nmodel: %s\nreal:  %s", events, want, got)
-			}
-		})
-	}
 }

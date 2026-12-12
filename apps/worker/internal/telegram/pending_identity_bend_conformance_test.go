@@ -4,18 +4,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/raufimusaddiq/richmod/apps/reviewdomain/testsupport"
 )
 
 func pendingIdentityRows(t *testing.T, kind string) [][]string {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "verify", "bend", "pending_identity", "fixture.txt"))
+	raw, err := testsupport.ReadGolden("pending_identity", "fixture.txt")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,50 +114,6 @@ func (f agentIntegrationFixture) cancelPending(t *testing.T, ctx context.Context
 	mustAgentTest(t, err)
 }
 
-func TestPendingActionMatchesBendModel(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	f := newAgentIntegrationFixture(t, "pending-action")
-	for _, fields := range pendingIdentityRows(t, "action") {
-		if len(fields) != 10 {
-			t.Fatalf("malformed action fixture row %q", strings.Join(fields, " "))
-		}
-		status, expired, txStatus := fields[1], fields[2] == "true", txStatusFromFixture(fields[3])
-		cur, want := amountFromFixture(fields[4]), amountFromFixture(fields[5])
-		expect := fixtureFields(t, fields, 6)
-		label := fmt.Sprintf("%s expired=%t tx=%s cur=%s want=%s", status, expired, fields[3], fields[4], fields[5])
-		t.Run(label, func(t *testing.T) {
-			action := f.seedPendingAction(t, ctx, txStatus, status, cur, want, expired)
-			t.Cleanup(func() {
-				_, _ = f.pool.Exec(ctx, `DELETE FROM telegram_pending_action WHERE id=$1`, action)
-			})
-			f.confirmPending(t, ctx, action)
-			if got := f.actionStatus(t, ctx, action); got != expect["confirm"] {
-				t.Fatalf("after confirm status=%s want %s", got, expect["confirm"])
-			}
-			if got := f.actionAmount(t, ctx, action); got != amountFromFixture(expect["confirmCur"]) {
-				t.Fatalf("after confirm amount=%s want %s", got, expect["confirmCur"])
-			}
-			f.confirmPending(t, ctx, action)
-			if got := f.actionStatus(t, ctx, action); got != expect["confirmAgain"] {
-				t.Fatalf("after second confirm status=%s want %s", got, expect["confirmAgain"])
-			}
-
-			if _, err := f.pool.Exec(ctx, `DELETE FROM telegram_pending_action WHERE id=$1`, action); err != nil {
-				t.Fatal(err)
-			}
-			cancelled := f.seedPendingAction(t, ctx, txStatus, status, cur, want, expired)
-			t.Cleanup(func() {
-				_, _ = f.pool.Exec(ctx, `DELETE FROM telegram_pending_action WHERE id=$1`, cancelled)
-			})
-			f.cancelPending(t, ctx, cancelled)
-			if got := f.actionStatus(t, ctx, cancelled); got != expect["cancel"] {
-				t.Fatalf("after cancel status=%s want %s", got, expect["cancel"])
-			}
-		})
-	}
-}
-
 func (f agentIntegrationFixture) seedCardChoice(t *testing.T, ctx context.Context, status string, expired bool) string {
 	t.Helper()
 	if status == "CLAIMED" {
@@ -211,53 +166,5 @@ func assertCardOutcome(t *testing.T, got string, expect map[string]string, key s
 	}
 	if (got == "RESOLVED") != (expect[key+"Applied"] == "true") {
 		t.Fatalf("after %s applied mismatch for %s", key, got)
-	}
-}
-
-func TestCardChoiceMatchesBendModel(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	f := newAgentIntegrationFixture(t, "pending-card")
-	for _, fields := range pendingIdentityRows(t, "card") {
-		if len(fields) != 12 {
-			t.Fatalf("malformed card fixture row %q", strings.Join(fields, " "))
-		}
-		status, expired := fields[1], fields[2] == "true"
-		expect := fixtureFields(t, fields, 4)
-		label := fmt.Sprintf("%s expired=%t applied=%s", status, expired, fields[3])
-		t.Run(label, func(t *testing.T) {
-			attempt := f.seedCardChoice(t, ctx, status, expired)
-			t.Cleanup(func() {
-				_, _ = f.pool.Exec(ctx, `DELETE FROM telegram_pending_card_choice WHERE id=$1`, attempt)
-			})
-			if f.attemptCardChoice(t, ctx, attempt, true) > 1 {
-				t.Fatal("one attempt claimed more than one row")
-			}
-			assertCardOutcome(t, f.cardStatus(t, ctx, attempt), expect, "attempt")
-
-			failed := f.seedCardChoice(t, ctx, status, expired)
-			t.Cleanup(func() {
-				_, _ = f.pool.Exec(ctx, `DELETE FROM telegram_pending_card_choice WHERE id=$1`, failed)
-			})
-			f.attemptCardChoice(t, ctx, failed, false)
-			assertCardOutcome(t, f.cardStatus(t, ctx, failed), expect, "fail")
-
-			crashed := f.seedCardChoice(t, ctx, status, expired)
-			t.Cleanup(func() {
-				_, _ = f.pool.Exec(ctx, `DELETE FROM telegram_pending_card_choice WHERE id=$1`, crashed)
-			})
-			f.attemptCardChoice(t, ctx, crashed, false)
-			assertCardOutcome(t, f.cardStatus(t, ctx, crashed), expect, "crash")
-
-			twice := f.seedCardChoice(t, ctx, status, expired)
-			t.Cleanup(func() {
-				_, _ = f.pool.Exec(ctx, `DELETE FROM telegram_pending_card_choice WHERE id=$1`, twice)
-			})
-			f.attemptCardChoice(t, ctx, twice, true)
-			if f.attemptCardChoice(t, ctx, twice, true) != 0 {
-				t.Fatal("a second attempt claimed again")
-			}
-			assertCardOutcome(t, f.cardStatus(t, ctx, twice), expect, "attemptTwice")
-		})
 	}
 }
