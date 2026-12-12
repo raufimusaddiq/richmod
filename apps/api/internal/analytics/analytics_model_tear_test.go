@@ -33,6 +33,7 @@ type amApp struct {
 	user2         string
 	foreigner     string
 	aliasMerchant string
+	catalogIDs    []string
 	source        string
 	wealth        string
 	now           time.Time
@@ -56,6 +57,7 @@ type amTx struct {
 	CatID    string
 	Merchant string
 	Counter  string
+	MerchKey string
 	MemberID string
 }
 
@@ -77,6 +79,8 @@ type amAction struct {
 	Purpose string `json:"purpose,omitempty"`
 	Creator string `json:"creator,omitempty"`
 	Cat     int    `json:"cat,omitempty"`
+	CatIdx  int    `json:"catIdx,omitempty"`
+	Link    string `json:"link,omitempty"`
 }
 
 var amKinds = []any{"EXPENSE", "REFUND", "INCOME", "TRANSFER"}
@@ -180,15 +184,17 @@ func amOpen(ctx tearhost.Ctx) (any, error) {
 		pool.Close()
 		return nil, err
 	}
+	var catalogIDs []string
 	for i := 0; i < 12; i++ {
 		var mid string
 		if err := pool.QueryRow(bg, `INSERT INTO merchant(household_id,normalized_name) VALUES($1,$2) RETURNING id`, household, fmt.Sprintf("Catalog %02d", i)).Scan(&mid); err != nil {
 			pool.Close()
 			return nil, err
 		}
+		catalogIDs = append(catalogIDs, mid)
 	}
 	a := &amApp{
-		pool: pool, household: household, other: other, user: user, user2: user2, foreigner: foreigner, aliasMerchant: aliasMerchant, source: source, wealth: wealthAccount, now: now,
+		pool: pool, household: household, other: other, user: user, user2: user2, foreigner: foreigner, aliasMerchant: aliasMerchant, catalogIDs: catalogIDs, source: source, wealth: wealthAccount, now: now,
 		mine:    auth.Principal{UserID: user, HouseholdID: household, HasHousehold: true},
 		foreign: auth.Principal{UserID: user, HouseholdID: other, HasHousehold: true},
 	}
@@ -233,8 +239,13 @@ func amChoices(w *tearhost.World) ([]tearhost.Choice, error) {
 			tearhost.GenField{Name: "day", Gen: tearhost.GInt(0, 85)},
 			tearhost.GenField{Name: "kind", Gen: tearhost.GConst(0)},
 			tearhost.GenField{Name: "amount", Gen: tearhost.GElement("100", "5000", "99999")},
-			tearhost.GenField{Name: "counter", Gen: tearhost.GElement("Warung  Baru", "warung baru", "WARUNG BARU", "Orang  Tua", "ORANG  TUA payee", "Catalog 05", "catalog 05")},
-		), 2),
+			tearhost.GenField{Name: "catIdx", Gen: tearhost.GInt(0, 11)},
+			tearhost.GenField{Name: "counter", Gen: tearhost.GElement("Warung  Baru", "warung baru", "WARUNG BARU", "Orang  Tua", "ORANG  TUA payee", "orang tua  PAYEE", "")},
+			tearhost.GenField{Name: "link", Gen: tearhost.GElement("alias", "direct", "catalog")},
+		), 3),
+		tearhost.Generated("seed-merchant-batch", tearhost.GObject(
+			tearhost.GenField{Name: "op", Gen: tearhost.GConst("seed-batch")},
+		), 1),
 		tearhost.Generated("seed-review", tearhost.GObject(
 			tearhost.GenField{Name: "op", Gen: tearhost.GConst("seed")},
 			tearhost.GenField{Name: "day", Gen: tearhost.GInt(0, 85)},
@@ -419,33 +430,67 @@ func amDo(a *amApp, act amAction) amReply {
 			tx.HasCat = true
 			tx.CatID = *cat
 		}
-		if act.Counter != "" {
-			if _, err := a.pool.Exec(ctx, `UPDATE transaction SET counterparty_name=$2 WHERE id=$1`, id, act.Counter); err != nil {
-				return amReply{Op: act.Op, Status: 500, Body: err.Error()}
+		counterName := act.Counter
+		merchKey := "tanpa merchant"
+		if act.Link == "catalog" {
+			idx := act.CatIdx % 12
+			counterName = fmt.Sprintf("Catalog %02d", idx)
+			merchKey = strings.ToLower(counterName)
+			if idx < len(a.catalogIDs) {
+				if _, err := a.pool.Exec(ctx, `UPDATE transaction SET merchant_id=$2 WHERE id=$1`, id, a.catalogIDs[idx]); err != nil {
+					return amReply{Op: act.Op, Status: 500, Body: err.Error()}
+				}
 			}
-			if strings.Contains(strings.ToLower(act.Counter), "orang") {
+		} else if counterName != "" {
+			merchKey = strings.ToLower(strings.Join(strings.Fields(counterName), " "))
+			norm := merchKey
+			if norm == "orang tua payee" {
+				merchKey = "orang tua payee"
+			}
+			if act.Link == "direct" && strings.Contains(norm, "orang") {
+				merchKey = "orang tua payee"
 				if _, err := a.pool.Exec(ctx, `UPDATE transaction SET merchant_id=$2 WHERE id=$1`, id, a.aliasMerchant); err != nil {
 					return amReply{Op: act.Op, Status: 500, Body: err.Error()}
 				}
 			}
-			if strings.HasPrefix(strings.ToLower(act.Counter), "catalog") {
-				var mid string
-				_ = a.pool.QueryRow(ctx, `SELECT id FROM merchant WHERE household_id=$1 AND lower(normalized_name)=lower($2) LIMIT 1`, a.household, act.Counter).Scan(&mid)
-				if mid != "" {
-					if _, err := a.pool.Exec(ctx, `UPDATE transaction SET merchant_id=$2 WHERE id=$1`, id, mid); err != nil {
-						return amReply{Op: act.Op, Status: 500, Body: err.Error()}
-					}
-				}
+		}
+		tx.Counter = counterName
+		tx.MerchKey = merchKey
+		if counterName != "" {
+			if _, err := a.pool.Exec(ctx, `UPDATE transaction SET counterparty_name=$2 WHERE id=$1`, id, counterName); err != nil {
+				return amReply{Op: act.Op, Status: 500, Body: err.Error()}
 			}
 		}
 		a.mu.Lock()
 		a.txs = append(a.txs, tx)
 		a.mu.Unlock()
 		return amReply{Op: act.Op, Status: 201}
+	case "seed-batch":
+		return amSeedBatch(a)
 	case "verify":
 		return amVerify(a, act.Query)
 	}
 	return amReply{Op: act.Op, Status: -1}
+}
+
+func amSeedBatch(a *amApp) amReply {
+	ctx := context.Background()
+	loc := time.FixedZone("Asia/Jakarta", 7*60*60)
+	at := time.Date(2026, 7, 15, 10, 0, 0, 0, loc)
+	for i := 0; i < 12; i++ {
+		amt := fmt.Sprintf("%d", 1000*(i+1))
+		var id string
+		if err := a.pool.QueryRow(ctx, `INSERT INTO transaction(household_id,type,status,amount,transaction_at,confirmed_at,created_by_user_id,purpose) VALUES($1,'EXPENSE','CONFIRMED',$2::numeric,$3::timestamptz,now(),$4,'GENERAL') RETURNING id`, a.household, amt, at, a.user).Scan(&id); err != nil {
+			return amReply{Op: "seed-batch", Status: 500, Body: err.Error()}
+		}
+		if _, err := a.pool.Exec(ctx, `UPDATE transaction SET merchant_id=$2,counterparty_name=$3 WHERE id=$1`, id, a.catalogIDs[i], fmt.Sprintf("Catalog %02d", i)); err != nil {
+			return amReply{Op: "seed-batch", Status: 500, Body: err.Error()}
+		}
+		a.mu.Lock()
+		a.txs = append(a.txs, amTx{ID: id, At: at, Type: "EXPENSE", Status: "CONFIRMED", Amount: amt, Purpose: "GENERAL", Counter: fmt.Sprintf("Catalog %02d", i), MerchKey: strings.ToLower(fmt.Sprintf("Catalog %02d", i))})
+		a.mu.Unlock()
+	}
+	return amReply{Op: "seed-batch", Status: 201}
 }
 
 func (a *amApp) serve(p auth.Principal, handler func(http.ResponseWriter, *http.Request), query string) *httptest.ResponseRecorder {
@@ -781,14 +826,14 @@ func amJudgeRankings(a *amApp, wantExpense *big.Int) error {
 		if at.Before(winStart) || !at.Before(winEnd) {
 			continue
 		}
-		key := "tanpa merchant"
-		if tx.Counter != "" {
-			key = strings.ToLower(strings.Join(strings.Fields(tx.Counter), " "))
-			if strings.Contains(key, "orang") {
-				key = "orang tua payee"
-			}
-			if strings.HasPrefix(key, "catalog") {
+		key := tx.MerchKey
+		if key == "" {
+			key = "tanpa merchant"
+			if tx.Counter != "" {
 				key = strings.ToLower(strings.Join(strings.Fields(tx.Counter), " "))
+				if key == "orang tua payee" {
+					key = "orang tua payee"
+				}
 			}
 		}
 		if netByKey[key] == nil {
@@ -804,6 +849,44 @@ func amJudgeRankings(a *amApp, wantExpense *big.Int) error {
 	for _, v := range netByKey {
 		if v.Sign() > 0 {
 			fullPositive.Add(fullPositive, v)
+		}
+	}
+	type oracleRow struct {
+		Key    string
+		Amount *big.Int
+	}
+	var positive []oracleRow
+	for k, v := range netByKey {
+		if v.Sign() > 0 {
+			positive = append(positive, oracleRow{Key: k, Amount: new(big.Int).Set(v)})
+		}
+	}
+	sort.Slice(positive, func(i, j int) bool {
+		c := positive[i].Amount.Cmp(positive[j].Amount)
+		if c != 0 {
+			return c > 0
+		}
+		return positive[i].Key < positive[j].Key
+	})
+	if len(positive) > 10 {
+		if len(mers) != 10 {
+			return tearhost.Assert("merchant-top10", fmt.Sprintf("oracle positive=%d served=%d want 10", len(positive), len(mers)))
+		}
+	}
+	for i, want := range positive {
+		if i >= 10 || i >= len(mers) {
+			break
+		}
+		gotKey := strings.ToLower(strings.Join(strings.Fields(mers[i].Name), " "))
+		if gotKey != want.Key || amBig(mers[i].Amount).Cmp(want.Amount) != 0 {
+			return tearhost.Assert("merchant-top10-rows", fmt.Sprintf("row %d got %s %s want %s %s", i, mers[i].Name, mers[i].Amount, want.Key, want.Amount))
+		}
+	}
+	for _, m := range mers {
+		if strings.ToLower(strings.Join(strings.Fields(m.Name), " ")) == "orang tua payee" {
+			if m.ID == nil || *m.ID != a.aliasMerchant {
+				return tearhost.Assert("merchant-alias-merged", "payee row not resolved to alias merchant: "+m.Name)
+			}
 		}
 	}
 	if fullPositive.Sign() > 0 && len(mers) > 0 {

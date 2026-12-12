@@ -340,9 +340,6 @@ func wmDo(a *wmApp, act wmAction) wmReply {
 			cutoff = "2026-08-06T12:00:00+07:00"
 			late = "2026-08-20"
 		}
-		if act.Query == "open" {
-			cutoff = "2026-08-06T12:00:00+07:00"
-		}
 		metrics := fmt.Sprintf(`{"period_kind":"CURRENT_CYCLE","period_start":%q,"period_end":"2026-08-11","facts_snapshot":{"generatedAt":%q}}`, start, cutoff)
 		a.mu.Lock()
 		a.next++
