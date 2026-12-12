@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { OTHER_CATEGORY_COLOR } from "../app/lib/categoryColors.js";
-import { addMonths, calendarCategoryView, calendarErrorMessage, calendarKpiCells, calendarPeriodLabel, calendarTransactionHref, calendarVerdict, currentMonthKey, firstActiveMonth, hasActivity, hasRefunds, monthChoices, monthName, monthRowLabel, monthSpan, nextMonthKey, rangeSummary, validateCustomRange } from "../app/lib/calendarReview.js";
+import { addMonths, calendarCategoryView, calendarErrorMessage, calendarKpiCells, calendarPeriodLabel, calendarTransactionHref, calendarVerdict, currentMonthKey, hasActivity, hasRefunds, monthChoices, monthName, monthRowLabel, monthSpan, nextMonthKey, rangeSummary, validateCustomRange } from "../app/lib/calendarReview.js";
 
 const october = new Date("2026-10-02T05:00:00Z");
 
@@ -45,17 +45,13 @@ test("zero-filled months are marked and the running month says so", () => {
   assert.doesNotMatch(monthRowLabel("2026-09", october), /berjalan/);
 });
 
-test("months before the first transaction collapse into one line, and the refund column only appears when it has a value", () => {
+test("the refund column only appears when it has a value", () => {
   const months = [
     { period: "2026-06", income: "0", expense: "0", refund: "0", netCashflow: "0" },
     { period: "2026-07", income: "0", expense: "0", refund: "0", netCashflow: "0" },
     { period: "2026-08", income: "12500000", expense: "8100000", refund: "0", netCashflow: "4400000" },
     { period: "2026-09", income: "12500000", expense: "2590000", refund: "0", netCashflow: "9910000" },
   ];
-  assert.equal(firstActiveMonth(months), 2, "the first month with a confirmed transaction");
-  assert.equal(firstActiveMonth(months.slice(2)), 0, "a range that starts with data needs no line");
-  assert.equal(firstActiveMonth([{ period: "2026-06", income: "0", expense: "0" }]), -1, "an empty range has no start");
-  assert.equal(firstActiveMonth([]), -1);
   assert.equal(hasRefunds(months), false, "an all-Rp0 refund column is hidden");
   assert.equal(hasRefunds([{ refund: "0" }, { refund: "250" }]), true, "one refund keeps the column");
   assert.equal(hasRefunds([{ period: "2026-08" }]), false, "a missing refund field is not a refund");

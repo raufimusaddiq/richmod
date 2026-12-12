@@ -33,9 +33,3 @@ test("every relative import in app/ resolves to a file", () => {
   assert.ok(checked > 60, `expected to inspect the app's imports, saw ${checked}`);
   assert.deepEqual(broken, [], `unresolved relative imports:\n${broken.join("\n")}`);
 });
-
-test("the import check would catch the review-card mistake", () => {
-  const entry = join(root, "components", "ReviewCards.js");
-  assert.equal(resolves(entry, "./CanonicalCard"), false, "cards are not beside ReviewCards.js");
-  assert.equal(resolves(entry, "./review/CanonicalCard"), true);
-});

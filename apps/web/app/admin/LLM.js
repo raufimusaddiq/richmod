@@ -1,30 +1,30 @@
 import { useState } from "react";
-import { time, number, percent, ms, Badge, Metric, Empty, Pending, useLoad, useAdminList, Table } from "./shared";
+import { time, number, percent, Badge, Metric, Empty, Pending, useLoad, useAdminList, Table } from "./shared";
 
 export default function LLM({ setError }) {
   const [filters, setFilters] = useState({ range: "24h", task: "", status: "" });
   const [summary, refreshSummary, summaryState] = useLoad(`/api/v1/admin/llm/summary?range=${filters.range}`, setError, { keepPrevious: true });
   const [calls, refreshCalls, more, callsState] = useAdminList("/api/v1/admin/llm/calls", filters, setError);
   const refresh = () => { refreshSummary(); refreshCalls(); };
-  if (!summary || !calls) return <Pending state={summaryState.error ? summaryState : callsState} retry={summaryState.error ? refreshSummary : refreshCalls}>Memuat LLM…</Pending>;
+  if (!summary || !calls) return <Pending state={summaryState.error ? summaryState : callsState} retry={summaryState.error ? refreshSummary : refreshCalls}>Memuat model AI…</Pending>;
   return (
     <section className="admin-stack">
       <div className="admin-section-head">
         <div>
-          <span className="eyebrow">Gerbang LLM cloud</span>
-          <h2>LLM</h2>
+          <span className="eyebrow">Model AI</span>
+          <h2>Model AI</h2>
         </div>
         <button className="secondary" onClick={refresh}>
           Perbarui
         </button>
       </div>
       <div className="admin-filters">
-        <select aria-label="Rentang LLM" value={filters.range} onChange={(e) => setFilters({...filters, range:e.target.value})}><option value="1h">1 jam</option><option value="24h">24 jam</option><option value="7d">7 hari</option><option value="30d">30 hari</option></select>
-        <input aria-label="Tugas LLM" placeholder="Tugas" value={filters.task} onChange={(e) => setFilters({...filters, task:e.target.value})} />
-        <select aria-label="Status LLM" value={filters.status} onChange={(e) => setFilters({...filters, status:e.target.value})}><option value="">Semua status</option><option value="SUCCEEDED">Berhasil</option><option value="FAILED">Gagal</option></select>
+        <select aria-label="Rentang model AI" value={filters.range} onChange={(e) => setFilters({...filters, range:e.target.value})}><option value="1h">1 jam</option><option value="24h">24 jam</option><option value="7d">7 hari</option><option value="30d">30 hari</option></select>
+        <input aria-label="Tugas model AI" placeholder="Tugas" value={filters.task} onChange={(e) => setFilters({...filters, task:e.target.value})} />
+        <select aria-label="Status model AI" value={filters.status} onChange={(e) => setFilters({...filters, status:e.target.value})}><option value="">Semua status</option><option value="SUCCEEDED">Berhasil</option><option value="FAILED">Gagal</option></select>
       </div>
       <div className="admin-metrics" data-stagger=".admin-metric">
-        <Metric label="Panggilan 24 jam" value={number(summary.calls)} />
+        <Metric label="Panggilan model AI" value={number(summary.calls)} />
         <Metric
           label="Tingkat keberhasilan"
           value={
@@ -84,11 +84,11 @@ export default function LLM({ setError }) {
           headers={[
             "Waktu",
             "Tugas",
-            "Protocol",
+            "Protokol",
             "Model",
             "Status",
             "Latensi",
-            "Tokens",
+            "Token",
           ]}
         >
           {calls.items.length ? (
@@ -108,7 +108,7 @@ export default function LLM({ setError }) {
           ) : (
             <tr>
               <td colSpan="7">
-                <Empty>Belum ada panggilan LLM.</Empty>
+                <Empty>Belum ada panggilan model AI.</Empty>
               </td>
             </tr>
           )}

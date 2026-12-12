@@ -25,7 +25,6 @@ export const reviewTypeCopy = {
 };
 
 export const reviewTypes = Object.fromEntries(Object.entries(reviewTypeCopy).map(([key, [label]]) => [key, label]));
-export const reasons = reviewTypes;
 
 export function reviewLabel(type) { return reviewTypes[type] || "Perlu ditinjau"; }
 export function reviewExplanation(type) { return reviewTypeCopy[type]?.[1] || "Richmod membutuhkan konfirmasi untuk bukti ini."; }
@@ -38,9 +37,9 @@ export function ProposalFacts({ item, known, missing }) {
   return <>{knownRow.length > 0 && <dl className="review-proposal">{knownRow.map(([key, value]) => <div key={key}><dt>{label(key)}</dt><dd>{text(value)}</dd></div>)}</dl>}{proposedRow.length > 0 && <><p className="review-source">Richmod mengusulkan</p><dl className="review-proposal">{proposedRow.map(([key, value]) => <div key={key}><dt>{label(key)}</dt><dd>{text(value)}</dd></div>)}</dl></>}{item.whyNotAutoConfirm && <p className="review-why"><b>Kenapa perlu kamu:</b> {item.whyNotAutoConfirm}</p>}{missing.length > 0 && <p className="review-missing">Yang belum pasti: {missing.map(label).join(", ")}</p>}</>;
 }
 
-const fieldLabels = { amount_idr: "Jumlah", amount: "Jumlah", transaction_at: "Waktu", direction: "Arah", merchant: "Merchant", category: "Kategori", categorySlug: "Kategori", funding_account: "Rekening sumber", wealth_account: "Akun kekayaan", wealthAccountId: "Akun kekayaan", transfer_relationship: "Jenis transfer", duplicate_relationship: "Hubungan duplikat", transaction_semantics: "Jenis transaksi", evidence_support: "Dukungan bukti", observation_type: "Jenis observasi", cash_movement: "Pergerakan dana", transaction_ambiguity: "Ambiguitas transaksi", resolvedAccountId: "Rekening sumber", resolvedWealthAccountId: "Akun kekayaan", residual_allocation: "Alokasi sisa", wealth_snapshot_confirmation: "Konfirmasi akun", document_extraction: "Isi dokumen", document_type: "Jenis dokumen", salary_classification: "Jenis gaji", correction_details: "Koreksi", receipt_arithmetic: "Rincian struk", transaction_observed: "Bukti transaksi", type: "Jenis", channel: "Saluran", kind: "Jenis", residual_idr: "Sisa" };
+const fieldLabels = { amount_idr: "Jumlah", amount: "Jumlah", transaction_at: "Waktu transaksi", direction: "Arah", merchant: "Tempat transaksi", category: "Kategori", categorySlug: "Kategori", account: "Rekening", funding_account: "Rekening sumber", wealth_account: "Akun kekayaan", wealthAccountId: "Akun kekayaan", transfer_relationship: "Jenis transfer", duplicate_relationship: "Hubungan duplikat", transaction_semantics: "Jenis transaksi", evidence_support: "Dukungan bukti", observation_type: "Jenis observasi", cash_movement: "Pergerakan dana", transaction_ambiguity: "Ambiguitas transaksi", resolvedAccountId: "Rekening sumber", resolvedWealthAccountId: "Akun kekayaan", residual_allocation: "Alokasi sisa", wealth_snapshot_confirmation: "Konfirmasi akun", document_extraction: "Isi dokumen", document_type: "Jenis dokumen", salary_classification: "Klasifikasi gaji", correction_details: "Koreksi", receipt_arithmetic: "Rincian struk", transaction_observed: "Bukti transaksi", type: "Jenis", channel: "Saluran", kind: "Jenis", residual_idr: "Sisa" };
 
-function label(key) { if (fieldLabels[key] || reviewTypes[key]) return fieldLabels[key] || reviewTypes[key]; const words = String(key).split("_").join(" ").toLowerCase(); return words.charAt(0).toUpperCase() + words.slice(1); }
+function label(key) { if (fieldLabels[key] || reviewTypes[key]) return fieldLabels[key] || reviewTypes[key]; return "Detail lain"; }
 
 export function MissingInputs(item) {
   const missing = item.missingFacts || [];

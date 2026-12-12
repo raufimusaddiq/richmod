@@ -1,12 +1,13 @@
 import { Link } from "../router";
 import { ArrowUpRight, LockKey, ShieldCheck } from "@phosphor-icons/react";
+import { PublicTheme } from "./ThemeToggle";
 
 export function PublicNav({ hideLogin = false }) {
-  return <header className="public-nav-wrap"><nav className="public-nav" aria-label="Navigasi publik">
+  return <PublicTheme><header className="public-nav-wrap"><nav className="public-nav" aria-label="Navigasi publik">
     <Link className="public-brand" href="/" aria-label="Richmod beranda"><span>R</span><strong>Richmod</strong></Link>
     <div className="public-nav-links"><a href="/#cara-kerja">Cara kerja</a><a href="/#kepercayaan">Kepercayaan</a><Link href="/privacy">Privasi</Link></div>
     {!hideLogin && <Link className="public-nav-login" href="/login">Masuk <ArrowUpRight aria-hidden="true"/></Link>}
-  </nav></header>;
+  </nav></header></PublicTheme>;
 }
 
 export function PublicFooter() {
@@ -14,5 +15,5 @@ export function PublicFooter() {
 }
 
 export function PublicTrustNote() {
-  return <p className="public-trust-note"><LockKey aria-hidden="true"/> Model membantu memahami. Richmod yang memutuskan.</p>;
+  return <p className="public-trust-note"><LockKey aria-hidden="true"/> Catatan yang belum jelas menunggu keputusanmu di Kotak Tinjauan.</p>;
 }

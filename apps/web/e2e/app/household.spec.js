@@ -26,11 +26,34 @@ test.describe("tabs", () => {
     await expect(page.getByRole("tab", { name: "Kategori & aturan" })).toHaveAttribute("aria-selected", "true");
   });
 
-  test("an old anchor opens the tab that holds it, and /settings is the same hub", { tag: "@desktop-only" }, async ({ page }) => {
+  test("an old anchor opens the tab that holds it, clears the sticky header and tabs, and /settings is the same hub", { tag: "@desktop-only" }, async ({ page }) => {
+    const measure = locator => locator.evaluate(target => {
+      const rect = element => element?.getBoundingClientRect();
+      const topbar = rect(document.querySelector(".app-topbar"));
+      const tabs = rect(document.querySelector(".settings-tabs-wrap"));
+      const box = rect(target);
+      return { topbarBottom: topbar.bottom, tabsTop: tabs.top, tabsBottom: tabs.bottom, top: box.top, viewportHeight: window.innerHeight };
+    });
+    const arrival = async locator => {
+      await expect(locator, "the deep link itself brings the anchored content into view").toBeVisible();
+      await expect.poll(async () => {
+        const box = await measure(locator);
+        return box.tabsTop >= box.topbarBottom - 1 && box.top >= box.tabsBottom - 1 && box.top >= 0 && box.top < box.viewportHeight;
+      }, "the automatic anchor scroll settles clear of the sticky bars").toBe(true);
+      return measure(locator);
+    };
+    const expectClear = (box, label) => {
+      expect(box.tabsTop, `${label}: sticky tabs sit below the sticky header, not under it`).toBeGreaterThanOrEqual(box.topbarBottom - 1);
+      expect(box.top, `${label}: anchored content starts below the sticky tabs`).toBeGreaterThanOrEqual(box.tabsBottom - 1);
+      expect(box.top, `${label}: anchored content starts inside the viewport`).toBeGreaterThanOrEqual(0);
+      expect(box.top, `${label}: anchored content starts above the viewport bottom`).toBeLessThan(box.viewportHeight);
+    };
     await page.goto("/household#akun-kekayaan", { waitUntil: "networkidle" });
     await expect(page.getByRole("tab", { name: "Akun & kekayaan" })).toHaveAttribute("aria-selected", "true");
+    expectClear(await arrival(page.locator("#akun-kekayaan")), "akun-kekayaan");
     await page.goto("/settings#status-pemrosesan", { waitUntil: "networkidle" });
     await expect(page.getByRole("tab", { name: "Sumber otomatis" })).toHaveAttribute("aria-selected", "true");
+    expectClear(await arrival(page.locator("#status-pemrosesan")), "status-pemrosesan");
   });
 
   test.describe("for a member", () => {
@@ -41,7 +64,13 @@ test.describe("tabs", () => {
       const tabs = page.getByRole("tablist", { name: "Bagian keluarga" }).getByRole("tab");
       expect(await tabs.allTextContents()).toEqual(["Anggota", "Notifikasi"]);
       await expect(page.getByRole("tab", { name: "Anggota" })).toHaveAttribute("aria-selected", "true");
+      await expect(page.getByRole("heading", { name: "Anggota", exact: true }), "a member still sees the member list").toBeVisible();
+      await expect(page.locator("#main-content article").filter({ hasText: "Dina Rahmawati" }), "a member sees who belongs to the household").toBeVisible();
       await expect(page.locator("#tambah-anggota"), "a member cannot add members").toHaveCount(0);
+      await expect(page.getByRole("button", { name: /Nonaktifkan|Undang|Atur ulang|Tambah/ }), "a member has no member-management actions").toHaveCount(0);
+      await page.goto("/household?tab=akun", { waitUntil: "networkidle" });
+      await expect(page.getByRole("tab", { name: "Anggota" })).toHaveAttribute("aria-selected", "true");
+      await expect(page.getByRole("heading", { name: "Anggota", exact: true })).toBeVisible();
     });
   });
 
@@ -64,6 +93,9 @@ test.describe("members", () => {
     await expect(row("Rafi")).toContainText("Administrator · Telegram terhubung · Aktif");
     await expect(row("Dina")).toContainText("Terhubung dengan Google");
     await expect(row("Budi")).toContainText("Belum mengaktifkan akun");
+    await expect(page.getByRole("heading", { name: "Anggota", exact: true }), "the owner sees the member list").toBeVisible();
+    await expect(page.locator("#tambah-anggota"), "the owner can add members").toBeVisible();
+    await expect(page.getByRole("button", { name: "Nonaktifkan Dina" }), "the owner manages members").toBeVisible();
     await expect(page.locator("#tambah-anggota .form-legend")).toContainText("wajib diisi");
     await expect(page.getByLabel("Nama anggota")).toBeVisible();
     await expect(page.getByLabel("Email anggota")).toHaveAttribute("type", "email");

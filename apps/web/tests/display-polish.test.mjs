@@ -30,11 +30,7 @@ test("every app route sets its own title", () => {
     titles.set(title, route);
   }
   assert.equal(titles.size, 10);
-  assert.equal(routeMeta["/transactions"].title, "Transaksi · Richmod");
-});
-
-test("displayDate treats a date-only string as a Jakarta calendar day", () => {
-  assert.equal(displayDate("2026-12-31"), "31 Des 2026");
+  assert.equal(routeMeta["/transactions"].title, "Catatan · Richmod");
 });
 
 test("snapshot source labels cover exactly the values the schema allows", () => {

@@ -16,9 +16,9 @@ const tabs = [
   ["overview", "Ringkasan"],
   ["reviews", "Tinjauan"],
   ["jobs", "Tugas"],
-  ["llm", "LLM"],
+  ["llm", "Model AI"],
   ["logs", "Log"],
-  ["households", "Rumah tangga"],
+  ["households", "Keluarga"],
   ["users", "Pengguna"],
   ["audit", "Audit"],
 ];
@@ -62,13 +62,13 @@ function AdminConsole() {
   return (
     <AppShell
       user={me}
-      eyebrow="Administrasi platform"
-      title="Konsol platform"
+      eyebrow="Administrasi"
+      title="Operasional"
     >
       <p className="page-intro">
-        Operasi platform. Data sensitif dan isi finansial tidak ditampilkan.
+        Status layanan, tugas, dan keluarga. Isi keuangan keluarga tidak ditampilkan.
       </p>
-      <nav aria-label="Navigasi admin">
+      <nav className="family-admin-nav" aria-label="Navigasi admin">
         <div className="admin-tabs" data-slide data-slide-panel="#admin-panel" role="tablist" aria-label="Navigasi admin">
           {tabs.map(([key, label], index) => (
             <button
@@ -88,7 +88,7 @@ function AdminConsole() {
         </div>
       </nav>
       {error && <p className="notice error" role="alert">{error}</p>}
-      <div role="tabpanel" id="admin-panel" aria-labelledby={`admin-tab-${tab}`}>
+      <div role="tabpanel" id="admin-panel" className="family-plane" aria-labelledby={`admin-tab-${tab}`}>
         <AdminTab tab={tab} setError={setError} />
       </div>
     </AppShell>

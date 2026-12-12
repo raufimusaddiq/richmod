@@ -71,8 +71,8 @@ export function cycleReviewApi(api) {
     if (path === "/api/v1/analytics/cashflow") {
       return [
         { period: "2026-07", income: "0", expense: "0", refund: "0", netCashflow: "0" },
-        { period: "2026-08", income: "12000000", expense: "2800000", netCashflow: "9200000" },
-        { period: "2026-09", income: "12000000", expense: "4200000", netCashflow: "7800000" },
+        { period: "2026-08", income: "12000000", expense: "2800000", refund: "0", netCashflow: "9200000" },
+        { period: "2026-09", income: "1000000", expense: "4200000", refund: "0", netCashflow: "-3200000" },
         { period: "2026-10", income: "0", expense: "0", refund: "0", netCashflow: "0" },
       ];
     }

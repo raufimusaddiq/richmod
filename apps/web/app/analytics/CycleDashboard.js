@@ -2,9 +2,10 @@ import { useEffect, useState } from "react";
 import { CyclePaceChart } from "../components/Charts";
 import CountUp from "../components/CountUp";
 import { paceCurves, paceReferences } from "../lib/cycleLedger";
-import { deltaView, kpiCells, shouldShowLastCycleCard, unsignedPercentText } from "../lib/cycleKpi";
+import { baselineFor, deltaView, isComparisonTooEarly, kpiCells, shouldShowLastCycleCard, unsignedPercentText } from "../lib/cycleKpi";
 import { cycleRangeLabel } from "../lib/cycleDates";
 import { isBlockingQuality, measuredLabel, qualityCopy, splitDataQuality, transactionHref } from "../lib/cycleReview";
+import { categoryKey } from "../lib/cycleWhere";
 import { dayLabel } from "../lib/chartData";
 import { money } from "../lib/format";
 import { SectionTitle } from "./shared";
@@ -21,7 +22,7 @@ export function NoticeStrip({ facts }) {
     <ul>
       {calendar && <li><span>Menampilkan bulan kalender sementara. Belum ada gaji utama terkonfirmasi untuk menentukan siklus.</span></li>}
       {blocking.map(blocker => {
-        const [label, action] = qualityCopy[blocker.kind] || ["Data tinjauan perlu dilengkapi", "Buka Inbox"];
+        const [label, action] = qualityCopy[blocker.kind] || ["Data tinjauan perlu dilengkapi", "Buka Kotak Tinjauan"];
         return <li key={blocker.kind}><span>{counted.includes(blocker.kind) ? `${blocker.count} ` : ""}{label}{blocker.amount != null && ` (${money(blocker.amount)})`}</span><a href={qualityHref(blocker, facts.period)}>{action}</a></li>;
       })}
     </ul>
@@ -73,7 +74,7 @@ export function QualityFooter({ facts, step, openTrigger = 0 }) {
                 <a href="/settings">Buka pengaturan</a>
               </li>}
               {items.map(item => {
-                const [label, action] = qualityCopy[item.kind] || ["Data tinjauan perlu dilengkapi", "Buka Inbox"];
+                const [label, action] = qualityCopy[item.kind] || ["Data tinjauan perlu dilengkapi", "Buka Kotak Tinjauan"];
                 const block = isBlockingQuality(item.kind);
                 return <li key={item.kind}>
                   <div>
@@ -124,7 +125,7 @@ export function LastCycleCard({ facts, meeting = false, onReviewPrevious }) {
       <div>
         <dt>Sisa belum dialokasikan</dt>
         <dd>{money(prev.unallocatedSurplus)}</dd>
-        <small><a className="last-cycle-link" href="/inbox">Putuskan di Inbox →</a></small>
+        <small>Sisa setelah ditabung dan pengeluaran. Belum tentu perlu tindakan.</small>
       </div>
     </dl>
     <div className="last-cycle-actions">
@@ -138,7 +139,7 @@ export function KpiStrip({ facts, updated = 0, meeting = false, onStartReview })
   const cells = kpiCells(facts);
   const showReviewCta = facts.period.kind === "SALARY_CYCLE" && facts.period.state === "CLOSED" && !meeting && Boolean(onStartReview);
   return <section id="position" className="kpi-strip" aria-labelledby="position-title" data-updated={updated || undefined}>
-    <h2 id="position-title" className="visually-hidden" tabIndex={-1}>Posisi siklus</h2>
+    <h2 id="position-title" className={meeting ? "position-title-visible" : "visually-hidden"} tabIndex={-1}>Posisi siklus</h2>
     <dl key={updated} className="surface">
       {cells.map(cell => <div key={cell.key} className="kpi-cell" data-lead={cell.lead || undefined}>
         <dt>{cell.label}</dt>
@@ -158,6 +159,80 @@ export function KpiStrip({ facts, updated = 0, meeting = false, onStartReview })
       </div>)}
     </dl>
   </section>;
+}
+
+export function MoneyCell({ facts, onOpenCategory }) {
+  const { cashflow } = facts;
+  const surplus = cashflow.unallocatedSurplus;
+  const basis = baselineFor(facts.period, facts.spendingShape?.days);
+  const early = isComparisonTooEarly(facts);
+  const hasBaseline = Boolean(facts.comparison?.previousFullCycle || facts.comparison?.previous);
+  const total = expenseDeltaView(facts, basis);
+  const top = !early && hasBaseline ? changesTop(facts, basis) : null;
+  const calcRows = [
+    ["Pemasukan", money(cashflow.income)],
+    ["Pengeluaran bersih", money(cashflow.expense)],
+    ["Ditabung", money(cashflow.savingsAllocated)],
+    ["Arus kas bersih", money(cashflow.netCashflow)],
+    ["Sisa belum dialokasikan", money(surplus)],
+  ];
+  return <section id="money" className="money-cell" aria-labelledby="money-title">
+    <div className="money-cell-head">
+      <h2 id="money-title" tabIndex={-1}>Sisa uang periode ini</h2>
+      <details className="calc-disclosure">
+        <summary>Cara menghitung</summary>
+        <dl className="calc-rows">{calcRows.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
+        <p className="dash-caption">Sisa belum dialokasikan adalah pemasukan dikurangi pengeluaran bersih dan tabungan yang sudah dialokasikan. Transfer antar-akun tidak masuk pengeluaran.</p>
+      </details>
+    </div>
+    <p className="money-cell-amount"><CountUp text={money(surplus)}/></p>
+    <p className="money-cell-note">{facts.period.state === "CLOSED" ? `Periode ${measuredLabel(facts.period)} sudah berakhir.` : `Berjalan${facts.spendingShape?.days ? ` · hari ke-${facts.spendingShape.days}` : ""} · ${measuredLabel(facts.period)}.`} Sisa setelah menabung dan membayar pengeluaran.</p>
+    <div className="paired-cell">
+      <h3>Ke mana uangnya?</h3>
+      <dl className="paired-rows">
+        <div><dt>Pemasukan</dt><dd>{money(cashflow.income)}</dd></div>
+        <div><dt>Ditabung</dt><dd>{money(cashflow.savingsAllocated)}</dd></div>
+        <div><dt>Pengeluaran bersih</dt><dd>{money(cashflow.expense)}</dd></div>
+      </dl>
+      <h3>{early ? "Belanja" : total.empty ? "Belanja" : total.zero ? "Belanja tetap sama" : <>Belanja <span className="paired-direction" data-tone={total.tone}><span aria-hidden="true">{total.mark} </span>{total.word} {total.text}</span></>}</h3>
+      {early
+        ? <p className="paired-copy">Perbandingan kategori mulai hari ke-4.</p>
+        : total.empty || !hasBaseline
+          ? <p className="paired-copy">Belum ada pembanding untuk perubahan belanja.</p>
+          : top
+            ? <><p className="paired-copy">Perubahan terbesar ada di kategori {top.name.toLowerCase()}. Pengeluaran <span className="paired-direction" data-tone={top.view.tone}><span aria-hidden="true">{top.view.mark} </span>{top.view.word} {top.view.text}</span> {basis.label}.</p>
+              {top.selectable && <button type="button" className="paired-open" aria-haspopup="dialog" aria-controls="category-drawer" onClick={event => onOpenCategory?.(categoryKey(top), event.currentTarget)}>Lihat {top.name.toLowerCase()} →</button>}</>
+            : <p className="paired-copy">{total.zero ? "Total pengeluaran sama dengan pembanding ini." : "Belum ada perubahan kategori pada pembanding ini."}</p>}
+    </div>
+  </section>;
+}
+
+const absBig = value => {
+  try { const n = BigInt(String(value).trim().split(".")[0] || "0"); return n < 0n ? -n : n; } catch { return null; }
+};
+const isZeroBig = value => { const n = absBig(value); return n === 0n; };
+
+function expenseDeltaView(facts, basis) {
+  const value = facts.comparison?.expense?.[basis.delta];
+  if (value == null) return { empty: true, tone: "none", mark: "", word: "", text: "—" };
+  if (isZeroBig(value)) return { zero: true, tone: "none", mark: "", word: "tetap sama", text: money("0") };
+  const negative = String(value).trim().startsWith("-");
+  return { tone: negative ? "good" : "bad", mark: negative ? "▼" : "▲", word: negative ? "lebih rendah" : "lebih tinggi", text: money(String(value).replace(/^-/, "").replace(/^\+/, "")), negative };
+}
+
+function changesTop(facts, basis) {
+  const items = (facts.categoryChanges || []).filter(item => {
+    const value = item?.[basis.delta];
+    return value != null && absBig(value) != null && !isZeroBig(value);
+  });
+  items.sort((a, b) => {
+    const x = absBig(b[basis.delta]), y = absBig(a[basis.delta]);
+    return x > y ? 1 : x < y ? -1 : 0;
+  });
+  const item = items[0];
+  if (!item) return null;
+  const negative = String(item[basis.delta]).trim().startsWith("-");
+  return { ...item, selectable: Boolean(item.merchants?.length || item.transactions?.length) || Boolean(item.id) && (facts.categoryChanges || []).some(candidate => categoryKey(candidate) === categoryKey(item) && (candidate.merchants?.length || candidate.transactions?.length)), view: { tone: negative ? "good" : "bad", mark: negative ? "▼" : "▲", word: negative ? "lebih rendah" : "lebih tinggi", text: money(String(item[basis.delta]).replace(/^-/, "").replace(/^\+/, "")) } };
 }
 
 export function PaceCard({ facts, step }) {

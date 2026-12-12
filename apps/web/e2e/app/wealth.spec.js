@@ -1,4 +1,5 @@
 import { test, expect, reply } from "../support/fixtures.js";
+import { idr } from "../support/data.js";
 
 const accounts = () => [
   { id: "asset-1", name: "Tabungan", institution: "Bank", wealthType: "BANK", usageRole: "SPENDING", active: true },
@@ -95,19 +96,85 @@ test("the snapshot drawer shows an Indonesian source label, not the raw MANUAL v
   await expect(drawer).not.toContainText("MANUAL");
 });
 
-test("the net worth history tooltip names the series Kekayaan bersih and resolves each same-day snapshot", { tag: "@desktop-only" }, async ({ page, api }) => {
-  wealthApi(api);
+test("each wealth bar resolves its same-day snapshot by pointer and by keyboard, with exact prior differences", { tag: "@desktop-only" }, async ({ page, api }) => {
   const older = { ...snapshot("wealth-0", "800000"), observedAt: "2026-08-03T10:00:00+07:00" };
-  const sameDay = (id, value, hour) => ({ ...snapshot(id, value), observedAt: `2026-09-03T${hour}:00:00+07:00` });
-  api.use(({ path }) => (path === "/api/v1/wealth/history" ? [sameDay("wealth-3", "1200000", "14"), sameDay("wealth-2", "1100000", "12"), sameDay("wealth-1", "1000000", "10"), older] : undefined));
+  const sameDay = (id, value, hour, minute = "00") => ({ ...snapshot(id, value), observedAt: `2026-09-03T${hour}:${minute}:00+07:00` });
+  const snaps = [sameDay("wealth-3", "1200000", "14"), sameDay("wealth-2", "1100000", "12"), sameDay("wealth-1", "1000000", "10", "15"), older];
+  wealthApi(api, { latest: snaps[0] });
+  api.use(({ path }) => (path === "/api/v1/wealth/history" ? snaps : undefined));
   await page.goto("/wealth", { waitUntil: "networkidle" });
-  const chart = page.locator(".chart-wrap").filter({ has: page.locator(".recharts-line") }).first();
-  await chart.scrollIntoViewIfNeeded();
-  const box = await chart.boundingBox();
-  await page.mouse.move(box.x + box.width - 16, box.y + box.height / 2);
-  const tooltip = page.locator(".recharts-tooltip-wrapper");
-  await expect(tooltip).toContainText("Kekayaan bersih");
-  await expect(tooltip).toContainText("3 Sep");
-  await expect(tooltip).toContainText("1.200.000");
-  await expect(tooltip).not.toContainText("value");
+  const bars = page.locator(".wealth-bars > button");
+  await expect(bars).toHaveCount(4);
+  await expect(bars.nth(0)).toHaveAttribute("aria-label", `3 Agu 2026, 10.00 waktu Jakarta, kekayaan bersih ${idr("800000")}`);
+  await expect(bars.nth(0)).toHaveAttribute("title", `3 Agu 2026, 10.00 · ${idr("800000")}`);
+  await expect(bars.nth(1)).toHaveAttribute("aria-label", `3 Sep 2026, 10.15 waktu Jakarta, kekayaan bersih ${idr("1000000")}`);
+  await expect(bars.nth(2)).toHaveAttribute("aria-label", `3 Sep 2026, 12.00 waktu Jakarta, kekayaan bersih ${idr("1100000")}`);
+  await expect(bars.nth(3)).toHaveAttribute("aria-label", `3 Sep 2026, 14.00 waktu Jakarta, kekayaan bersih ${idr("1200000")}`);
+  await expect(bars.nth(1).locator("small")).toHaveText("10.15");
+  await expect(bars.nth(2).locator("small")).toHaveText("12.00");
+  await expect(bars.nth(3).locator("small")).toHaveText("14.00");
+  const detail = page.locator(".wealth-trend-detail");
+  await expect(detail).toContainText("3 Sep 2026, 14.00");
+  await expect(detail).toContainText(idr("1200000"));
+  await expect(detail).toContainText(`${idr("100000")} dibandingkan dengan 3 Sep 2026, 12.00`);
+  await expect(bars.nth(3)).toHaveAttribute("aria-pressed", "true");
+  await bars.nth(1).click();
+  await expect(bars.nth(1)).toHaveAttribute("aria-pressed", "true");
+  await expect(bars.nth(3)).toHaveAttribute("aria-pressed", "false");
+  await expect(detail).toHaveText(`3 Sep 2026, 10.15 · ${idr("1000000")} · +${idr("200000")} dibandingkan dengan 3 Agu 2026, 10.00`);
+  await bars.nth(2).click();
+  await expect(detail).toHaveText(`3 Sep 2026, 12.00 · ${idr("1100000")} · +${idr("100000")} dibandingkan dengan 3 Sep 2026, 10.15`);
+  await bars.nth(0).focus();
+  await expect(bars.nth(0), "bar is reachable by keyboard focus").toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(bars.nth(0)).toHaveAttribute("aria-pressed", "true");
+  await expect(detail).toHaveText(`3 Agu 2026, 10.00 · ${idr("800000")}`);
+  await bars.nth(3).focus();
+  await page.keyboard.press("Space");
+  await expect(detail).toHaveText(`3 Sep 2026, 14.00 · ${idr("1200000")} · +${idr("100000")} dibandingkan dengan 3 Sep 2026, 12.00`);
+});
+
+test("mixed-sign wealth bars meet at the zero line with proportional magnitudes and unobscured labels", { tag: "@desktop-only" }, async ({ page, api }) => {
+  const negative = { ...snapshot("wealth-neg", "-600000"), observedAt: "2026-08-03T10:00:00+07:00" };
+  const positiveHalf = { ...snapshot("wealth-pos-half", "600000"), observedAt: "2026-09-01T10:00:00+07:00" };
+  const zero = { ...snapshot("wealth-zero", "0"), observedAt: "2026-09-02T10:00:00+07:00" };
+  const positiveMax = { ...snapshot("wealth-pos", "1200000"), observedAt: "2026-09-03T10:00:00+07:00" };
+  const snaps = [positiveMax, zero, positiveHalf, negative];
+  wealthApi(api, { latest: positiveMax });
+  api.use(({ path }) => (path === "/api/v1/wealth/history" ? snaps : undefined));
+  await page.goto("/wealth", { waitUntil: "networkidle" });
+  const chart = page.locator(".wealth-bars");
+  await expect(page.locator(".wealth-bars > button")).toHaveCount(4);
+  await page.waitForFunction(() => document.getAnimations().every(animation => animation.playState !== "running" || !animation.target?.closest?.(".wealth-bars")));
+  await chart.evaluate(element => element.scrollIntoView({ block: "center" }));
+  const geometry = await page.evaluate(() => {
+    const rect = element => { const box = element.getBoundingClientRect(); return { top: box.top, bottom: box.bottom, left: box.left, right: box.right, height: box.height }; };
+    const line = document.querySelector(".wealth-zero-line")?.getBoundingClientRect();
+    const bars = [...document.querySelectorAll(".wealth-bars > button")].map(button => ({ bar: rect(button.querySelector("i")), label: rect(button.querySelector("small")), labelText: button.querySelector("small").textContent, labelScrollWidth: button.querySelector("small").scrollWidth, labelClientWidth: button.querySelector("small").clientWidth }));
+    return {
+      zeroY: line ? line.top + line.height / 2 : null,
+      bars,
+      coveredLabels: bars.map(({ label }) => bars.some(({ bar }) => Math.min(label.right, bar.right) - Math.max(label.left, bar.left) > 1 && Math.min(label.bottom, bar.bottom) - Math.max(label.top, bar.top) > 1)),
+    };
+  });
+  const [negativeBar, positiveHalfBar, zeroBar, positiveMaxBar] = geometry.bars;
+  expect(geometry.zeroY, "the zero line is rendered").not.toBeNull();
+  expect(Math.abs(negativeBar.bar.top - geometry.zeroY), "the negative bar starts at the zero line").toBeLessThanOrEqual(1);
+  expect(Math.abs(positiveHalfBar.bar.bottom - geometry.zeroY), "the positive bar ends at the zero line").toBeLessThanOrEqual(1);
+  expect(Math.abs(positiveMaxBar.bar.bottom - geometry.zeroY), "the largest positive bar ends at the zero line").toBeLessThanOrEqual(1);
+  expect(Math.abs((zeroBar.bar.top + zeroBar.bar.bottom) / 2 - geometry.zeroY), "the zero marker sits on the zero line").toBeLessThanOrEqual(1);
+  expect(zeroBar.bar.height, "a zero snapshot renders as a marker, not a bar").toBeLessThanOrEqual(4);
+  expect(zeroBar.bar.height, "the zero marker is visible").toBeGreaterThan(0);
+  expect(Math.abs(positiveMaxBar.bar.height - 2 * negativeBar.bar.height), "the largest positive magnitude renders twice the largest negative").toBeLessThanOrEqual(2);
+  expect(Math.abs(positiveHalfBar.bar.height - negativeBar.bar.height), "equal opposite magnitudes render equal heights").toBeLessThanOrEqual(2);
+  expect(Math.abs(positiveMaxBar.bar.top - positiveHalfBar.bar.top), "different positive magnitudes start at different tops").toBeGreaterThan(10);
+  expect(geometry.bars.map(bar => bar.labelText), "bar labels stay in snapshot order").toEqual(["3 Agu", "1 Sep", "2 Sep", "3 Sep"]);
+  expect(geometry.coveredLabels, "no bar covers a date label").toEqual([false, false, false, false]);
+  expect(geometry.bars.every(bar => bar.labelScrollWidth <= bar.labelClientWidth + 1), "date labels are not clipped").toBe(true);
+  const hits = await page.evaluate(() => [...document.querySelectorAll(".wealth-bars > button")].map(button => {
+    const label = button.querySelector("small").getBoundingClientRect();
+    const hit = document.elementFromPoint(label.left + label.width / 2, label.top + label.height / 2);
+    return hit !== null && button.contains(hit);
+  }));
+  expect(hits, "each date label centre hit-tests to its own bar").toEqual([true, true, true, true]);
 });

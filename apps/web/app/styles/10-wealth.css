@@ -1,5 +1,5 @@
 .wealth-page { display: grid; gap: 20px; }
-.wealth-page > .surface, .wealth-analysis-grid > .surface { min-width: 0; }
+.wealth-page > .surface { min-width: 0; }
 .wealth-empty { display: grid; justify-items: start; gap: 14px; padding: var(--card-padding); }
 .wealth-empty h2 { margin: 0; font-size: var(--hero-title-size); letter-spacing: -.035em; }
 .wealth-empty p { max-width: 56ch; margin: 0; color: var(--muted); }
@@ -16,16 +16,14 @@
 .wealth-change { padding: var(--card-padding); }
 .wealth-change .section-title { align-items: flex-end; margin-bottom: 21px; }
 .wealth-change-total { font-size: 23px; font-variant-numeric: tabular-nums; letter-spacing: -.04em; }
+.wealth-cycle, .wealth-snapshot, .wealth-records { padding: var(--card-padding); }
+.wealth-records .section-title { margin-bottom: 20px; }
 .wealth-change-equation { display: grid; grid-template-columns: minmax(0, 1.08fr) 24px minmax(0, 1fr) 24px minmax(0, 1fr) 24px minmax(0, 1.08fr); align-items: stretch; }
 .wealth-change-equation > div { display: grid; align-content: start; gap: 5px; min-height: 112px; padding: 13px 15px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface-strong); }
 .wealth-change-equation > div.is-current { border-color: var(--accent); background: var(--accent-soft); }
 .wealth-change-equation span, .wealth-change-equation small { color: var(--muted); font-size: var(--text-xs); }
 .wealth-change-equation strong { font-size: var(--text-lg); font-variant-numeric: tabular-nums; letter-spacing: -.025em; }
 .wealth-change-equation i { display: grid; place-items: center; color: var(--muted); font-size: 17px; font-style: normal; }
-.wealth-analysis-grid { display: grid; grid-template-columns: minmax(0, 1.12fr) minmax(400px, .88fr); gap: 20px; align-items: stretch; }
-.wealth-composition, .wealth-trend, .wealth-cycle, .wealth-snapshot, .wealth-records { padding: var(--card-padding); }
-.wealth-composition .section-title, .wealth-trend .section-title, .wealth-records .section-title { margin-bottom: 20px; }
-.wealth-composition-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 26px; }
 .wealth-account-group.is-liability { padding-left: 26px; border-left: 1px solid var(--line); }
 .wealth-account-group > header { display: flex; align-items: start; justify-content: space-between; gap: 14px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
 .wealth-account-group header div, .wealth-account-group header span, .wealth-account-group header small { display: block; }
@@ -39,8 +37,6 @@
 .wealth-account-row b { overflow-wrap: anywhere; font-size: 12px; }
 .wealth-account-row small { margin-top: 2px; color: var(--muted); font-size: var(--text-xs); }
 .wealth-account-row > strong { font-size: 12px; font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
-.wealth-trend { display: flex; flex-direction: column; }
-.wealth-trend .chart-wrap { flex: 1 1 auto; margin-top: 7px; }
 .wealth-cycle { display: grid; grid-template-columns: minmax(260px, .68fr) minmax(0, 1.32fr); gap: 28px; align-items: stretch; }
 .wealth-cycle-summary { padding-right: 28px; border-right: 1px solid var(--line); }
 .wealth-cycle-summary h2 { margin: 7px 0 0; font-size: var(--card-title-size); font-weight: var(--card-title-weight); letter-spacing: -.025em; }

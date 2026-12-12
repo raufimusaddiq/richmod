@@ -122,8 +122,8 @@ test("a missing served rounded average is null: no Rp 0 row and no reference lin
 });
 
 test("delta direction is also text for screen readers, beside the aria-hidden glyph", () => {
-  assert.equal(deltaView("-750000", { lowerIsBetter: true }).word, "turun");
-  assert.equal(deltaView("750000").word, "naik");
+  assert.equal(deltaView("-750000", { lowerIsBetter: true }).word, "lebih rendah");
+  assert.equal(deltaView("750000").word, "lebih tinggi");
   assert.equal(deltaView("0").word, undefined);
   assert.equal(deltaView(null).word, undefined);
 });

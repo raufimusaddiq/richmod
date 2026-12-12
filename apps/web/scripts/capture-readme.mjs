@@ -78,7 +78,7 @@ const responseHeaders = new Map([
 const freezeStyle = "*,*::before,*::after{animation:none!important;transition:none!important}html{scroll-behavior:auto!important}";
 const desktop = { width: 1440, height: 1050 };
 const shots = [
-  { path: "/", file: "landing.png", viewport: desktop, authenticated: false, ready: page => page.locator(".landing-hero").waitFor() },
+  { path: "/", file: "landing.png", viewport: desktop, authenticated: false, ready: page => page.locator("#landing-title").waitFor() },
   { path: "/login", file: "login.png", viewport: desktop, authenticated: false, ready: page => page.locator(".login-card").waitFor() },
   { path: "/", file: "dashboard.png", viewport: desktop, ready: page => page.locator(".home-hero-amount").first().waitFor() },
   { path: "/inbox?view=transactions", file: "review-inbox.png", viewport: desktop, ready: page => page.getByText("Masuk kategori apa?").first().waitFor() },

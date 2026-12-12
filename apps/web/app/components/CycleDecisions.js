@@ -85,6 +85,7 @@ export default function CycleDecisions({ cycleStart, closed, body, onBodyChange,
         <p className="review-description">Konteks yang dicatat keluarga, bukan bukti bahwa keputusan menyebabkan perubahan keuangan.</p>
       </div>
     </div>}
+    {closed ? <p className="decision-closed-note">Siklus ini sudah ditutup. Tulis keputusan untuk siklus ini di bawah.</p> : null}
     {closed ? <form className="decision-form" onSubmit={save} aria-busy={busy}>
       <label htmlFor="decision-body">Keputusan baru untuk siklus ini</label>
       <textarea ref={field} id="decision-body" name="body" rows={4} autoCapitalize="sentences" value={body} disabled={busy} aria-describedby={`decision-hint${saveError ? " decision-error" : ""}`} aria-invalid={Boolean(saveError)} onChange={event => { onBodyChange(event.target.value); setSaveError(""); setStatus(""); }} onKeyDown={event => { if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) event.currentTarget.form.requestSubmit(); }}/>

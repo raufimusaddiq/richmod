@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { PublicNav } from "../components/PublicShell";
 import GoogleMark from "../components/GoogleMark";
 import { GOOGLE_INVITE_START_PATH, googleStartHref } from "../lib/authErrors";
 
@@ -64,5 +65,5 @@ export default function InvitePage() {
     }
   }
 
-  return <main className="auth-page"><section className="auth-card"><span className="eyebrow">Undangan Richmod</span><h1>Aktifkan akun</h1><p>Aktifkan akun dengan Google, atau buat kata sandi baru minimal 12 karakter.</p><button type="button" className="button public-button-google" disabled={busy} onClick={startGoogle}><GoogleMark/>Aktifkan dengan Google</button><div className="login-divider" role="separator"><span>atau buat kata sandi</span></div><form onSubmit={submit}><input type="password" aria-label="Kata sandi baru" autoComplete="new-password" enterKeyHint="next" minLength="12" value={password} onChange={edit(setPassword)} required/><input type="password" aria-label="Ulangi kata sandi" autoComplete="new-password" enterKeyHint="go" minLength="12" value={confirmation} onChange={edit(setConfirmation)} required/><button disabled={busy}>{busy ? "Mengaktifkan…" : "Aktifkan dan masuk"}</button></form>{error && <p className="notice error" role="alert">{error}</p>}</section></main>;
+  return <main className="auth-page"><PublicNav hideLogin /><section className="auth-card"><span className="eyebrow">Undangan Richmod</span><h1>Aktifkan akun</h1><p>Aktifkan akun dengan Google, atau buat kata sandi baru minimal 12 karakter.</p><button type="button" className="button public-button-google" disabled={busy} onClick={startGoogle}><GoogleMark/>Aktifkan dengan Google</button><div className="login-divider" role="separator"><span>atau buat kata sandi</span></div><form onSubmit={submit}><label htmlFor="invite-password">Kata sandi baru</label><input id="invite-password" type="password" autoComplete="new-password" enterKeyHint="next" minLength="12" value={password} onChange={edit(setPassword)} required/><label htmlFor="invite-confirmation">Ulangi kata sandi</label><input id="invite-confirmation" type="password" autoComplete="new-password" enterKeyHint="go" minLength="12" value={confirmation} onChange={edit(setConfirmation)} required/><button type="submit" disabled={busy}>{busy ? "Mengaktifkan…" : "Aktifkan dan masuk"}</button></form>{error && <p className="notice error" role="alert">{error}</p>}</section></main>;
 }

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { auditActionLabel, auditActionText } from "../app/lib/labels.js";
-import { VOID_CONFIRM_MESSAGE, canVoidTransaction, mergeSummary, reverseMergeConfirmMessage, reverseMergeFailure, voidFailure, createErrorMessage, createFormErrors, dateRangeError, hasActiveFilters, isScopedToTransaction, listSearch, normalizeAmount, transactionsErrorMessage, trapTarget, activeFilterCount, pageLabel, pageSize, resultCountLabel } from "../app/lib/transactionForm.js";
+import { VOID_CONFIRM_MESSAGE, canVoidTransaction, mergeSummary, reverseMergeConfirmMessage, reverseMergeFailure, voidFailure, createErrorMessage, dateRangeError, hasActiveFilters, isScopedToTransaction, listSearch, transactionsErrorMessage, trapTarget, pageLabel, pageSize, resultCountLabel } from "../app/lib/transactionForm.js";
 
 test("focus trap cycles Tab and Shift+Tab inside the dialog", () => {
   const [a, b, c] = ["a", "b", "c"], dialog = "dialog", items = [a, b, c];
@@ -28,20 +28,12 @@ test("API errors are mapped to Indonesian copy and never shown raw", () => {
   assert.match(transactionsErrorMessage(400, { error: raw }), /Dari/);
   assert.equal(transactionsErrorMessage(400, { error: "limit must be between 1 and 250" }), "Filter tidak valid. Periksa kembali filter lalu coba lagi.");
   assert.equal(transactionsErrorMessage(500, { error: "boom" }), "Transaksi belum dapat dimuat. Coba lagi.");
-  assert.doesNotMatch(createErrorMessage(422, { error: "amount must be positive" }), /amount/);
+  assert.equal(createErrorMessage(422), "Transaksi belum dapat disimpan. Periksa isian lalu coba lagi.");
 });
 
 test("a failed load keeps the visible results and offers a filter reset", () => {
   assert.equal(hasActiveFilters("?q=grab&limit=50"), true);
   assert.equal(hasActiveFilters("?limit=50&cursor=abc"), false);
-});
-
-test("add form validates required fields inline", () => {
-  assert.deepEqual(Object.keys(createFormErrors({ type: "EXPENSE", amount: "", description: " " })).sort(), ["amount", "description"]);
-  assert.deepEqual(createFormErrors({ type: "EXPENSE", amount: "25000", description: "Kopi" }), {});
-  assert.ok(createFormErrors({ type: "EXPENSE", amount: "0", description: "x" }).amount);
-  assert.ok(createFormErrors({ type: "TRANSFER", amount: "1", description: "x" }).accountId);
-  assert.ok(createFormErrors({ type: "EXPENSE", amount: "1", description: "x" }, { cycle: true }).transactionAt);
 });
 
 test("an ?id= evidence link keeps scoping the ledger to that row", () => {
@@ -52,11 +44,11 @@ test("an ?id= evidence link keeps scoping the ledger to that row", () => {
 });
 
 test("locale-formatted amounts are normalized, malformed ones rejected", () => {
-  assert.equal(normalizeAmount("25.000"), "25000");
-  assert.equal(normalizeAmount("1.250.000"), "1250000");
-  assert.equal(normalizeAmount("2.5"), "2.5");
-  assert.deepEqual(createFormErrors({ type: "EXPENSE", amount: "25.000", description: "Kopi" }), {});
-  assert.ok(createFormErrors({ type: "EXPENSE", amount: "2.5", description: "x" }).amount);
+  const own = { type: "EXPENSE", description: "Lama", amount: "5000", transactionAt: "2026-09-06T08:35:00Z", factsEditable: true };
+  assert.deepEqual(editPayload(own, { description: "Lama", amount: "25.000", transactionDate: "2026-09-06" }), { amount: "25000" });
+  assert.deepEqual(editPayload(own, { description: "Lama", amount: "1.250.000", transactionDate: "2026-09-06" }), { amount: "1250000" });
+  assert.deepEqual(editPayload(own, { description: "Lama", amount: "2.5", transactionDate: "2026-09-06" }), { amount: "2.5" });
+  assert.ok(editFormErrors({ description: "x", amount: "2.5", transactionDate: "2026-09-06" }, own).amount);
 });
 
 test("audit actions show Indonesian labels with a safe fallback", () => {
@@ -65,7 +57,7 @@ test("audit actions show Indonesian labels with a safe fallback", () => {
     assert.notEqual(auditActionText(code), code);
     assert.doesNotMatch(auditActionText(code), /_/);
   }
-  assert.equal(auditActionText("SOME_NEW_ACTION"), "Some new action");
+  assert.equal(auditActionText("SOME_NEW_ACTION"), "Tindakan lain");
   assert.equal(auditActionText(""), "—");
   assert.equal(auditActionText(undefined), "—");
 });
@@ -83,7 +75,7 @@ test("T-16 polish: actors, evidence, minus sign, admin durations and decimal com
   const { duration, percent, ms } = await import("../app/lib/adminFormat.js");
   for (const code of ["WORKER", "TELEGRAM_CALLBACK", "USER", "SYSTEM", "TELEGRAM"]) assert.doesNotMatch(actorText(code), /[A-Z_]{4,}/);
   assert.equal(evidenceTypeText("MANUAL_ENTRY"), "Input manual");
-  assert.equal(evidenceTypeText("SOME_NEW_KIND"), "Some new kind");
+  assert.equal(evidenceTypeText("SOME_NEW_KIND"), "Sumber pencatatan");
   assert.equal(auditActionText("Auto confirm screenshot row"), "Baris tangkapan layar dikonfirmasi otomatis");
   assert.equal(money("-2777998"), "\u2212Rp\u00a02.777.998");
   assert.equal(ratioLabel("-0.165"), "\u221216,5%");
@@ -228,22 +220,12 @@ test("T-30: the results heading shows the real total, not the page size", () => 
   assert.equal(pageLabel(0, 0, 50), "");
 });
 
-test("T-30: the mobile filter toggle counts active filters", () => {
-  assert.equal(activeFilterCount("?limit=50&cursor=x"), 0);
-  assert.equal(activeFilterCount("?q=grab&type=EXPENSE&limit=50"), 2);
-  assert.equal(activeFilterCount("?id=abc"), 0, "a drawer id is not a filter");
-});
-
 test("T-30: a row drawer is not an evidence-link scope, so pagination and the full page stay", () => {
   assert.equal(isScopedToTransaction("?open=abc"), false);
   assert.equal(isScopedToTransaction("?id=abc"), true);
   assert.equal(listSearch("?open=abc&limit=50"), "?limit=50", "the drawer id never reaches the list request");
   assert.equal(listSearch("?id=abc&open=abc"), "?id=abc&limit=50", "an evidence link still scopes");
   assert.equal(hasActiveFilters("?open=abc&limit=50"), false, "an open drawer is not a filter");
-});
-
-test("T-37: applying filters collapses the mobile panel and the badge shows the new count", () => {
-  assert.equal(activeFilterCount("?q=grab&type=EXPENSE"), 2);
 });
 
 test("T-37: the page label and range use the ?limit= page size", () => {
@@ -255,12 +237,10 @@ test("T-37: the page label and range use the ?limit= page size", () => {
   assert.equal(pageLabel(50, 1, pageSize("?limit=1")), "Halaman 51 · 51–51", "a one-row page is page 51, not page 2");
 });
 
-test("T-37: one filter-key list drives the count and hasFilters, unknown params ignored", () => {
+test("T-37: the filter-key list drives hasFilters, unknown params ignored", () => {
   assert.equal(hasActiveFilters("?sort=x"), false);
-  assert.equal(activeFilterCount("?sort=x"), 0);
   assert.equal(hasActiveFilters("?open=abc&limit=50&sort=x"), false);
   for (const key of ["q", "from", "to", "type", "categoryId", "memberId", "status", "accountId", "source", "merchantId", "cycle", "review"]) {
     assert.equal(hasActiveFilters(`?${key}=1`), true, key);
-    assert.equal(activeFilterCount(`?${key}=1`), 1, key);
   }
 });

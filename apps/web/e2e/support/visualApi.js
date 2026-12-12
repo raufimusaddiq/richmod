@@ -10,17 +10,23 @@ const transactions = () => [
   { id: "tx-3", type: "TRANSFER", status: "NEEDS_REVIEW", amount: "750000", counterpartyName: "Transfer ke rekening lain", categoryName: null, memberName: "Rafi", sourceType: "BANK_EMAIL", transactionAt: "2026-09-05T15:00:00+07:00", accountName: "Jago utama" },
 ];
 
-const categories = () => [
+const currentCategories = () => [
   { id: "11111111-1111-4111-8111-111111111111", name: "Belanja rumah", amount: "1250000", active: true, slug: "belanja-rumah" },
   { id: "66666666-6666-4666-8666-666666666666", name: "Transportasi", amount: "640000", active: true, slug: "transportasi" },
   { id: "55555555-5555-4555-8555-555555555555", name: "Makan", amount: "420000", active: true, slug: "makan" },
-  { id: "cat-4", name: "Tagihan", amount: "280000", active: true, slug: "tagihan" },
+  { id: "cat-4", name: "Tagihan", amount: "180000", active: true, slug: "tagihan" },
+  { id: "cal-cat-5", name: "Kesehatan", amount: "100000", active: true, slug: "kesehatan" },
 ];
 
-const overviewCategories = () => [
-  "Belanja rumah", "Transportasi", "Makan", "Tagihan", "Kesehatan", "Pendidikan", "Hiburan", "Hadiah",
-  "Perawatan diri", "Perlengkapan", "Donasi", "Biaya admin", "Lain-lain",
-].map((name, index) => ({ id: `cal-cat-${index + 1}`, name, amount: String((13 - index) * 180000) }));
+const last3Categories = () => [
+  { id: "11111111-1111-4111-8111-111111111111", name: "Belanja rumah", amount: "1980000", active: true, slug: "belanja-rumah" },
+  { id: "66666666-6666-4666-8666-666666666666", name: "Transportasi", amount: "980000", active: true, slug: "transportasi" },
+  { id: "55555555-5555-4555-8555-555555555555", name: "Makan", amount: "610000", active: true, slug: "makan" },
+  { id: "cat-4", name: "Tagihan", amount: "350000", active: true, slug: "tagihan" },
+  { id: "cal-cat-5", name: "Kesehatan", amount: "220000", active: true, slug: "kesehatan" },
+];
+
+const categories = () => currentCategories();
 
 const calendarCategories = () => [
   { id: "11111111-1111-4111-8111-111111111111", name: "Belanja rumah", amount: "5400000", share: "0.302" },
@@ -33,7 +39,22 @@ const calendarCategories = () => [
   { id: "cal-cat-8", name: "Lain-lain", amount: "580000", share: "0.033" },
 ];
 
-const daily = () => Array.from({ length: 12 }, (_, index) => ({ period: `2026-09-${String(index + 1).padStart(2, "0")}`, grossExpense: String((index % 4) * 80000 + 120000), refund: "0", expense: String((index % 4) * 80000 + 120000), income: index === 0 ? "12500000" : "0" }));
+const daily = () => {
+  let cumulative = 0n;
+  return [
+    ["2026-09-01", "12500000", "120000", "0"],
+    ["2026-09-02", "0", "200000", "0"],
+    ["2026-09-03", "0", "280000", "40000"],
+    ["2026-09-04", "0", "360000", "0"],
+    ["2026-09-05", "0", "440000", "0"],
+    ["2026-09-06", "0", "520000", "0"],
+    ["2026-09-07", "0", "710000", "0"],
+  ].map(([period, income, grossExpense, refund]) => {
+    const expense = (BigInt(grossExpense) - BigInt(refund)).toString();
+    cumulative += BigInt(expense);
+    return { period, income, grossExpense, refund, expense, netCashflow: (BigInt(income) - BigInt(expense)).toString(), cumulativeExpense: cumulative.toString() };
+  });
+};
 
 const review = () => [{ id: "review-1", reason: "AMBIGUOUS_CATEGORY", amount: "750000", merchantName: "Transfer ke rekening lain", transactionAt: "2026-09-05T15:00:00+07:00", sourceType: "BANK_EMAIL", proposalStatus: "NEEDS_REVIEW", missingFacts: ["merchant"], description: "Tujuan transfer belum jelas" }];
 
@@ -75,7 +96,8 @@ function cycleReviewFacts(start, scenario) {
 export function visualApi(api, { scenario = {}, authenticated = true } = {}) {
   const transactionList = transactions();
   const categoryList = categories();
-  const overviewCategoryList = overviewCategories();
+  const overviewCategoryList = currentCategories();
+  const last3CategoryList = last3Categories();
   const calendarList = calendarCategories();
   const dailySeries = daily();
   const snapshots = wealthSnapshots();
@@ -84,7 +106,7 @@ export function visualApi(api, { scenario = {}, authenticated = true } = {}) {
     if (!authenticated && path === "/api/v1/auth/me") return reply({}, { status: 401 });
     if (path === "/api/v1/analytics/cycle-review") return cycleReviewFacts(query.get("cycle_start") || undefined, scenario);
     if (path === "/api/v1/analytics/cycle-decisions") return { items: [], previous: [], previousCycleStart: "2026-08-26" };
-    if (path === "/api/v1/analytics/overview") return { income: "12500000", expense: "2590000", netCashflow: "9910000", savingsAllocated: "6500000", unallocatedSurplus: "3410000", reviewCount: 1, periodKind: "CURRENT_CYCLE" };
+    if (path === "/api/v1/analytics/overview") return { period: "2026-09-01", periodKind: "CURRENT_CYCLE", periodStart: "2026-09-01", periodEnd: "2026-10-01", currency: "IDR", income: "12500000", expense: "2590000", netCashflow: "9910000", savingsAllocated: "6500000", unallocatedSurplus: "3410000", reviewCount: 1, confirmedCount: 2, previousExpense: "2800000", previousDays: 31, elapsedDays: 7, expenseDelta: "-210000" };
     if (path === "/api/v1/wealth/snapshots/latest") return snapshots[0];
     if (path === "/api/v1/wealth/accounts") return wealthAccounts();
     if (path === "/api/v1/wealth/history") return snapshots;
@@ -92,9 +114,10 @@ export function visualApi(api, { scenario = {}, authenticated = true } = {}) {
     if (path === "/api/v1/wealth/current-cycle-savings") return null;
     if (path === "/api/v1/wealth/cycle-recaps") return [];
     if (path === "/api/v1/wealth/observations") return [];
-    if (path === "/api/v1/analytics/cycle" || path === "/api/v1/analytics/cycle/daily") return { kind: "CURRENT_CYCLE", start: "2026-09-01", end: "2026-09-30", cycleStart: "2026-09-01", salary: "12500000", spent: "2590000", remaining: "9910000", daysElapsed: 6, daysTotal: 30, daily: dailySeries };
+    if (path === "/api/v1/analytics/cycle") return { kind: "CURRENT_CYCLE", start: "2026-09-01", end: "2026-10-01", open: false, configured: true };
+    if (path === "/api/v1/analytics/cycle/daily") return { configured: true, kind: "CURRENT_CYCLE", start: "2026-09-01", end: "2026-10-01", cycleStart: "2026-09-01", cycleEnd: "2026-10-01", salary: "12500000", spent: "2590000", remaining: "9910000", daysElapsed: 7, daysTotal: 30, daily: dailySeries };
     if (path.startsWith("/api/v1/analytics/range-summary")) return { income: "36800000", expense: "17890000", refund: "0", netCashflow: "18910000", months: 3, averageMonthlyExpenseRounded: "5963333", peakMonth: "2026-08", peakMonthExpense: "8100000" };
-    if (path.startsWith("/api/v1/analytics/categories")) return query.get("period") === "last_3_cycles" ? categoryList : (query.get("period") === "calendar" || query.get("period") === "custom") ? calendarList : overviewCategoryList;
+    if (path.startsWith("/api/v1/analytics/categories")) return query.get("period") === "last_3_cycles" ? last3CategoryList : (query.get("period") === "calendar" || query.get("period") === "custom") ? calendarList : overviewCategoryList;
     if (path.startsWith("/api/v1/analytics/cashflow")) return [{ period: "2026-06", income: "0", expense: "0", refund: "0", netCashflow: "0" }, { period: "2026-07", income: "11800000", expense: "7200000", refund: "0", netCashflow: "4600000" }, { period: "2026-08", income: "12500000", expense: "8100000", refund: "0", netCashflow: "4400000" }, { period: "2026-09", income: "12500000", expense: "2590000", refund: "0", netCashflow: "9910000" }, { period: "2026-10", income: "0", expense: "0", refund: "0", netCashflow: "0" }, { period: "2026-11", income: "0", expense: "0", refund: "0", netCashflow: "0" }];
     if (path.startsWith("/api/v1/analytics/merchants")) return [{ id: "m-1", name: "Pasar Minggu", amount: "4200000", share: "0.235" }, { id: "m-2", name: "Grab", amount: "2640000", share: "0.148" }, { id: "m-3", name: "PLN", amount: "1920000", share: "0.107" }, { id: "m-4", name: "Superindo", amount: "1480000", share: "0.083" }];
     if (path.startsWith("/api/v1/analytics/members")) return [{ id: "member-1", name: "Rafi", amount: "11890000", share: "0.665" }, { id: "member-2", name: "Dina", amount: "6000000", share: "0.335" }];

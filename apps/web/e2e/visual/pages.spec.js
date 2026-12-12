@@ -5,6 +5,12 @@ test.use({ user: visualUser() });
 
 const shot = (page, name) => expect(page).toHaveScreenshot(`${name}.png`, { fullPage: true });
 
+const waitForHome = async page => {
+  await page.locator(".home-balance-summary").waitFor({ state: "visible" });
+  await page.locator(".home-balance-summary").filter({ hasText: "Sisa uang setelah menabung" }).waitFor({ state: "visible" });
+  await page.locator(".home-chart-svg").waitFor({ state: "visible" });
+};
+
 const desktopStates = [
   ["analytics-cycle-closed-desktop", "/analytics?cycle=2026-08-26", {}, page => page.getByRole("heading", { name: "Ritme harian" })],
   ["analytics-cycle-category-desktop", "/analytics?category=11111111-1111-4111-8111-111111111111", {}, page => page.getByRole("heading", { name: "Belanja rumah", exact: true })],
@@ -30,15 +36,25 @@ test.describe("desktop 1440x900", () => {
   for (const [name, path] of [["overview-desktop", "/"], ["transactions-desktop", "/transactions"], ["inbox-desktop", "/inbox"], ["analytics-cycle-desktop", "/analytics"]]) {
     test(name, async ({ page }) => {
       await page.goto(path, { waitUntil: "networkidle" });
+      if (path === "/") await waitForHome(page);
       await page.locator("#main-content").waitFor();
       await shot(page, name);
     });
   }
 
+  test("overview-desktop-light", async ({ page }) => {
+    await page.addInitScript(() => { try { localStorage.setItem("richmod:theme", "light"); } catch {} });
+    await page.goto("/", { waitUntil: "networkidle" });
+    await waitForHome(page);
+    await page.locator("#main-content").waitFor();
+    await shot(page, "overview-desktop-light");
+  });
+
   test("analytics-calendar-desktop", async ({ page }) => {
     await page.goto("/analytics", { waitUntil: "networkidle" });
-    await page.getByRole("button", { name: "Kalender" }).click();
-    await page.getByRole("heading", { name: "Pemasukan vs pengeluaran" }).waitFor();
+    await page.getByRole("tablist", { name: "Jenis laporan" }).getByRole("tab", { name: "Kalender" }).click();
+    await page.getByRole("heading", { name: "Per bulan kalender" }).waitFor();
+    await page.locator(".calendar-monthly-table").waitFor();
     await shot(page, "analytics-calendar-desktop");
   });
 
@@ -59,6 +75,13 @@ test.describe("desktop 1440x900", () => {
         await page.evaluate(() => { document.querySelector("#history details").open = true; });
         await page.locator(".heat-table").waitFor();
       }
+      if (name === "analytics-cycle-category-desktop") {
+        await page.locator("#category-drawer").waitFor({ state: "visible" });
+        await page.evaluate(async () => { await document.fonts.ready; window.scrollTo({ top: 0, behavior: "instant" }); });
+        await page.locator("#category-drawer").waitFor({ state: "visible" });
+        await expect(page).toHaveScreenshot(`${name}.png`);
+        return;
+      }
       await shot(page, name);
     });
   }
@@ -70,6 +93,7 @@ test.describe("wide 1920x1080", () => {
   test("overview-wide-desktop", async ({ page, api }) => {
     visualApi(api);
     await page.goto("/", { waitUntil: "networkidle" });
+    await waitForHome(page);
     await page.locator("#main-content").waitFor();
     await shot(page, "overview-wide-desktop");
   });
@@ -80,6 +104,13 @@ test.describe("mobile 390x844", () => {
 
   test.beforeEach(({ api }) => visualApi(api));
 
+  test("overview-mobile", async ({ page }) => {
+    await page.goto("/", { waitUntil: "networkidle" });
+    await waitForHome(page);
+    await page.locator("#main-content").waitFor();
+    await shot(page, "overview-mobile");
+  });
+
   test("analytics-cycle-mobile", async ({ page }) => {
     await page.goto("/analytics", { waitUntil: "networkidle" });
     await page.locator("#main-content").waitFor();
@@ -89,8 +120,9 @@ test.describe("mobile 390x844", () => {
   test("analytics-calendar-mobile", async ({ page }) => {
     await page.goto("/analytics", { waitUntil: "networkidle" });
     await page.locator("#main-content").waitFor();
-    await page.getByRole("button", { name: "Kalender" }).click();
-    await page.getByRole("heading", { name: "Pemasukan vs pengeluaran" }).waitFor();
+    await page.getByRole("tablist", { name: "Jenis laporan" }).getByRole("tab", { name: "Kalender" }).click();
+    await page.getByRole("heading", { name: "Per bulan kalender" }).waitFor();
+    await page.locator(".calendar-monthly-table").waitFor();
     await shot(page, "analytics-calendar-mobile");
   });
 
@@ -105,13 +137,23 @@ test.describe("mobile 390x844", () => {
 });
 
 test.describe("signed out", () => {
+  test.use({ reducedMotion: "reduce" });
   test.beforeEach(({ api }) => visualApi(api, { authenticated: false }));
 
-  for (const [name, path, width, height, heading] of [["landing-desktop", "/", 1440, 900, "Keuangan keluarga, tanpa menebak."], ["landing-tablet", "/", 1024, 768, "Keuangan keluarga, tanpa menebak."], ["landing-mobile", "/", 390, 844, "Keuangan keluarga, tanpa menebak."], ["login-desktop", "/login", 1440, 900, "Masuk ke Richmod."], ["login-mobile", "/login", 390, 844, "Masuk ke Richmod."]]) {
+  for (const [name, path, width, height, heading] of [["landing-desktop", "/", 1440, 900, "Uang belanja sampai gajian"], ["landing-tablet", "/", 1024, 768, "Uang belanja sampai gajian"], ["landing-mobile", "/", 390, 844, "Uang belanja sampai gajian"], ["login-desktop", "/login", 1440, 900, "Masuk ke Richmod."], ["login-mobile", "/login", 390, 844, "Masuk ke Richmod."]]) {
     test(name, async ({ page }) => {
       await page.setViewportSize({ width, height });
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      if (name.startsWith("landing-")) await page.addInitScript(() => {
+        const original = HTMLCanvasElement.prototype.getContext;
+        HTMLCanvasElement.prototype.getContext = function (type, ...args) {
+          if (type === "webgl2" || type === "webgl" || type === "experimental-webgl") return null;
+          return original.call(this, type, ...args);
+        };
+      });
       await page.goto(path, { waitUntil: "networkidle" });
       await page.getByRole("heading", { name: heading }).waitFor();
+      if (name.startsWith("landing-")) await page.locator(".landing-book-fallback").waitFor({ state: "visible" });
       await shot(page, name);
     });
   }
