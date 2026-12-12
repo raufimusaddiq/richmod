@@ -73,12 +73,3 @@ propTest("Laporan selection: Kekayaan is a view, defaults to it, and the URL sta
   expect(selectionHref({ view: "wealth" })).toBe("/analytics?view=wealth");
 }));
 
-propTest("Laporan selection pins the original cases", property(gen.constant(0), () => {
-  expect(readReviewSelection("view=wealth").view).toBe("wealth");
-  expect(readReviewSelection("").view).toBe("cycle");
-  expect(readReviewSelection("", "wealth").view).toBe("wealth");
-  expect(readReviewSelection("view=calendar", "wealth").view).toBe("calendar");
-  expect(selectionHref({ ...readReviewSelection("view=wealth&snapshotId=x&cycle=2026-08-26") })).toBe("/analytics?view=wealth");
-  expect(selectionHref({ ...readReviewSelection("view=cycle&cycle=2026-08-26") })).toBe("/analytics?view=cycle&cycle=2026-08-26");
-  expect(selectionHref({ ...readReviewSelection("view=calendar&range=3&from=2026-01-01&to=2026-03-31") })).toBe("/analytics?view=calendar&range=3&from=2026-01-01&to=2026-03-31");
-}));

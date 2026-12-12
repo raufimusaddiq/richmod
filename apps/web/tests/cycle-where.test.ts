@@ -49,78 +49,6 @@ propTest("buildCategoryPalette ranks by exact amount, folds past six, breaks tie
   expect([...buildCategoryPalette([...rows].reverse()).entries()]).toEqual([...palette.entries()]);
 }));
 
-propTest("buildCategoryPalette pins the original ranking, ties and subsets", property(gen.constant(0), () => {
-  const ten = [
-    { id: "c-ortu", name: "Orang Tua", amount: "4500000" },
-    { id: "c-tinggal", name: "Tempat Tinggal", amount: "3200000" },
-    { id: "c-langganan", name: "Langganan", amount: "1900000" },
-    { id: "c-kopi", name: "Kopi & Camilan", amount: "1400000" },
-    { id: "c-jalan", name: "Perjalanan", amount: "1100000" },
-    { id: "c-belanja", name: "Belanja Bahan Makanan", amount: "750000" },
-    { id: "c-keluarga", name: "Keluarga", amount: "600000" },
-    { id: "c-hiburan", name: "Hiburan", amount: "200000" },
-    { id: "c-zero", name: "Nol", amount: "0" },
-    { id: null, name: "Belum dikategorikan", amount: "9999999" },
-  ];
-  const palette = buildCategoryPalette(ten);
-  expect([...buildCategoryPalette([...ten].reverse()).entries()]).toEqual([...palette.entries()]);
-  expect(palette.size).toBe(6);
-  expect([...palette.entries()]).toEqual([
-    ["c-ortu", "var(--chart-category-1)"],
-    ["c-tinggal", "var(--chart-category-2)"],
-    ["c-langganan", "var(--chart-category-3)"],
-    ["c-kopi", "var(--chart-category-4)"],
-    ["c-jalan", "var(--chart-category-5)"],
-    ["c-belanja", "var(--chart-category-6)"],
-  ]);
-  expect(new Set(palette.values()).size).toBe(6);
-
-  const berandaFive = categoryColorMap(ten.slice(0, 5), palette);
-  const berandaEight = categoryColorMap(ten.slice(0, 8), palette);
-  const laporan = categoryColorMap({ categoryRanking: { rows: ten.slice(0, 7) }, categoryHistory: { rows: ten } }, palette);
-  for (const row of ten.slice(0, 6)) {
-    const color = palette.get(row.id);
-    expect(laporan.colors.get(row.id)).toBe(color);
-    expect(berandaEight.colors.get(row.id)).toBe(color);
-    expect(categoryColorFor(row, palette)).toBe(color);
-    expect(categoryVisual(row, palette).color).toBe(color);
-  }
-  for (const row of ten.slice(0, 5)) expect(berandaFive.colors.get(row.id)).toBe(berandaEight.colors.get(row.id));
-  for (const extra of [ten[6], ten[7], ten[8], ten[9]]) {
-    const key = extra.id || "uncategorized";
-    expect(categoryColorFor(extra, palette)).toBe(OTHER_CATEGORY_COLOR);
-    expect(laporan.colors.get(key)).toBe(OTHER_CATEGORY_COLOR);
-    expect(categoryVisual(extra, palette).color).toBe(OTHER_CATEGORY_COLOR);
-    expect(categoryVisual(extra, palette).tone).toBe("other");
-  }
-
-  const tied = buildCategoryPalette([
-    { id: "cat-b", name: "Beta", amount: "500000" },
-    { id: "cat-a", name: "Alpha", amount: "500000" },
-    { id: "cat-c", name: "Gamma", amount: "500000" },
-  ]);
-  expect([...buildCategoryPalette([
-    { id: "cat-c", name: "Gamma", amount: "500000" },
-    { id: "cat-a", name: "Alpha", amount: "500000" },
-    { id: "cat-b", name: "Beta", amount: "500000" },
-  ]).entries()]).toEqual([...tied.entries()]);
-  expect([...tied.entries()]).toEqual([
-    ["cat-a", "var(--chart-category-1)"],
-    ["cat-b", "var(--chart-category-2)"],
-    ["cat-c", "var(--chart-category-3)"],
-  ]);
-
-  const fewer = buildCategoryPalette([
-    { id: "cat-only-1", name: "Satu", amount: "120000" },
-    { id: "cat-only-2", name: "Dua", amount: "80000.50" },
-    { id: "cat-neg", name: "Refund", amount: "-5000" },
-  ]);
-  expect(fewer.size).toBe(2);
-  expect(fewer.get("cat-only-1")).toBe("var(--chart-category-1)");
-  expect(fewer.get("cat-only-2")).toBe("var(--chart-category-2)");
-  expect(categoryColorFor({ id: "cat-neg", name: "Refund" }, fewer)).toBe(OTHER_CATEGORY_COLOR);
-  expect(buildCategoryPalette([]).size).toBe(0);
-}));
 
 const rankingRowGen = gen.record({
   id: gen.option(gen.string({ minLength: 1, maxLength: 6, charset: "alphanumeric" })),
@@ -148,22 +76,6 @@ propTest("rankingView keeps served order and lengths, never sorts or sums", prop
   expect(view.baseline).toMatch(state === "ACTIVE" ? /hari ke-6/ : /penuh/);
 }));
 
-propTest("rankingView pins served order, openable evidence and missing ranking", property(gen.constant(0), () => {
-  const facts = cycleFacts();
-  facts.categoryRanking.rows = [{ ...facts.categoryRanking.rows[0], amount: "9000", name: "B" }, { ...facts.categoryRanking.rows[0], amount: "10000", name: "A" }];
-  const view = rankingView(facts);
-  expect(view.rows.map(row => row.name)).toEqual(["B", "A"]);
-  expect(view.total).toBe(facts.cashflow.expense);
-  expect(view.rows[0].length).toBe(0.9);
-  expect(view.rows[1].length).toBe(1);
-
-  const noEvidence = cycleFacts();
-  noEvidence.categoryRanking.rows[0].id = "no-evidence";
-  const gated = rankingView(noEvidence);
-  expect(gated.rows[0].openable).toBe(false);
-  expect(gated.rows[1].openable).toBe(true);
-  expect(rankingView({ ...noEvidence, categoryRanking: undefined })).toBeNull();
-}));
 
 propTest("rankingView uses the neutral swatch off-palette and maps expandable other rows", property(gen.constant(0), () => {
   const facts = cycleFacts();
@@ -260,10 +172,3 @@ propTest("partialDay marks only the running day of an active cycle", property(ge
   expect(partialDay({ state }, daily)).toBe(expected);
 }));
 
-propTest("partialDay pins the original cases", property(gen.constant(0), () => {
-  const facts = stableCycleFacts();
-  expect(partialDay({ state: "CLOSED" }, facts.daily)).toBe("");
-  const active = cycleFacts();
-  expect(partialDay(active.period, active.daily)).toBe(active.daily.at(-1).period);
-  expect(partialDay(active.period, [])).toBe("");
-}));

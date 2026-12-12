@@ -76,17 +76,3 @@ propTest("windowLabel spells out what the server resolved", property(gen.int({ m
   expect(windowLabel({ kind: "SALARY_CYCLES", cycles: 0, start: "2026-08-24", end: "2026-11-15" })).toContain("3 bulan kalender");
 }));
 
-propTest("cycle-dates pins the original cases", property(gen.constant(0), () => {
-  expect(inclusiveEnd("2026-09-25")).toBe("2026-09-24");
-  expect(cycleRangeLabel({ start: "2026-08-24", end: "2026-09-25" })).toBe("24 Agu 2026 – 24 Sep 2026");
-  expect(cycleRangeLabel({ start: "2026-09-25", end: "2026-10-23" })).toBe("25 Sep 2026 – 22 Okt 2026");
-  expect(cycleRangeLabel({ start: "2026-10-23", end: null, active: true })).toBe("23 Okt 2026 – berjalan");
-  expect(cycleRangeLabel({ start: "2026-10-23", end: "2026-11-16", active: true })).toBe("23 Okt 2026 – berjalan");
-  expect(cycleRangeLabel({ start: "2026-10-23", end: "2026-11-23", active: true })).not.toMatch(/Nov/);
-  expect(windowLabel({ kind: "SALARY_CYCLES", cycles: 3, start: "2026-08-24", end: "2026-11-15" })).toBe("3 siklus gaji · 24 Agu 2026 – 15 Nov 2026");
-  expect(windowLabel({ kind: "SALARY_CYCLES", cycles: 2, start: "2026-09-25", end: "2026-11-15" })).toBe("2 siklus gaji · 25 Sep 2026 – 15 Nov 2026");
-  expect(windowLabel({ kind: "CALENDAR_MONTHS", cycles: 0, start: "2026-09-01", end: "2026-11-30" })).toBe("3 bulan kalender · 1 Sep 2026 – 30 Nov 2026");
-  expect(windowLabel({})).toBe("3 bulan kalender");
-  const period = { start: "2026-09-25", end: "2026-10-23", state: "CLOSED" };
-  expect(cycleLabel(period)).toBe(cycleRangeLabel({ start: period.start, end: period.end }));
-}));

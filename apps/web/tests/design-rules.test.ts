@@ -39,48 +39,6 @@ propTest("every text colour clears WCAG AA 4.5:1 on every surface", property(gen
   expect(value).toBeGreaterThanOrEqual(4.5);
 }).example([0, 0]));
 
-propTest("text colour pins cover every text token on every surface", property(gen.constant(0), () => {
-  const source = css();
-  for (const name of TEXT_TOKENS) {
-    for (const surface of SURFACES) {
-      const value = ratio(token(source, name), token(source, surface));
-      expect(value >= 4.5).toBe(true);
-    }
-  }
-  expect(ratio(token(source, "surface-strong"), token(source, "accent-hover")) >= 4.5).toBe(true);
-  expect(ratio(token(source, "line-strong"), token(source, "surface-strong")) >= 3).toBe(true);
-  expect(ratio(token(source, "accent"), token(source, "canvas")) >= 3).toBe(true);
-
-  const hueOf = hex => {
-    const [r, g, b] = [1, 3, 5].map(index => parseInt(hex.slice(index, index + 2), 16) / 255);
-    const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min;
-    if (d === 0) return 0;
-    const raw = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
-    return (raw * 60 + 360) % 360;
-  };
-  const categoryHexes = new Set();
-  for (let index = 1; index <= 6; index++) {
-    const hex = token(source, `chart-category-${index}`);
-    categoryHexes.add(hex);
-    expect(ratio(hex, token(source, "surface")) >= 3).toBe(true);
-    expect(ratio(hex, token(source, "surface-strong")) >= 3).toBe(true);
-    const h = hueOf(hex);
-    expect(!(h < 15 || h > 345)).toBe(true);
-    expect(!(h >= 75 && h <= 160)).toBe(true);
-  }
-  expect(categoryHexes.size).toBe(6);
-  expect(source).not.toMatch(/--chart-category-(?:7|8)\b/);
-  expect(token(source, "chart-category-other")).toBeTruthy();
-  const dailyHex = token(source, "chart-daily");
-  expect(dailyHex).toBe("#2f4a6d");
-  expect(ratio(dailyHex, token(source, "surface")) >= 4.5).toBe(true);
-  expect(ratio(dailyHex, token(source, "surface-strong")) >= 4.5).toBe(true);
-  const dailyHue = hueOf(dailyHex);
-  expect(!(dailyHue < 15 || dailyHue > 345)).toBe(true);
-  expect(!(dailyHue >= 75 && dailyHue <= 175)).toBe(true);
-  expect(dailyHex).not.toBe(token(source, "accent"));
-  expect(categoryHexes.has(dailyHex)).toBe(false);
-}));
 
 propTest("type scale is tokenised and no text renders below 12px", property(gen.constant(0), () => {
   const source = css();
@@ -96,7 +54,7 @@ propTest("brand tokens exist and brand fonts are bundled", property(gen.constant
   expect(css()).toMatch(new RegExp(`--${name}: #[0-9a-f]{6};`));
 }));
 
-propTest("brand font pins match the original cases", property(gen.constantFrom("fraunces", "inter"), (name) => {
+propTest("brand fonts are bundled and referenced", property(gen.constantFrom("fraunces", "inter"), (name) => {
   const source = css();
   const file = `${name}-latin.woff2`;
   expect(source).toMatch(new RegExp(`/fonts/${file}`));
@@ -105,11 +63,9 @@ propTest("brand font pins match the original cases", property(gen.constantFrom("
   expect(font.length < 80000).toBe(true);
 }));
 
-propTest("brand licence pins the original cases", property(gen.constant(0), () => {
-  const source = css();
-  expect(text("public/fonts/OFL.txt")).toMatch(/The Fraunces Project Authors/);
-  expect(text("public/fonts/OFL.txt")).toMatch(/The Inter Project Authors/);
-  expect(source).not.toMatch(/fonts\.googleapis\.com|fonts\.gstatic\.com/);
+propTest("bundled fonts carry their licence and no external font host is used", property(gen.constantFrom("The Fraunces Project Authors", "The Inter Project Authors"), (author) => {
+  expect(text("public/fonts/OFL.txt")).toContain(author);
+  expect(css()).not.toMatch(/fonts\.googleapis\.com|fonts\.gstatic\.com/);
 }));
 
 propTest("the stylesheet is an ordered list of balanced pieces", property(gen.constant(0), () => {

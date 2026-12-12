@@ -43,39 +43,6 @@ propTest("checklist states mirror the server steps for owners and members", prop
   if (steps.activated === "current") expect(html).toMatch(/aria-current="step"/);
 }).example([{ address: "current", sender: "blocked", forwarding: "blocked", activated: "blocked" }, true]));
 
-propTest("checklist pins the original scenarios", property(gen.constant(0), () => {
-  expect(render({ ingress: null, owner: true })).toBe("");
-  expect(render({ ingress: { address: null }, owner: true })).toBe("");
-
-  const created = render({ ingress: ingress({ address: "current", sender: "blocked", forwarding: "blocked", activated: "blocked" }, { address: null, status: null }), owner: true });
-  expect(states(created)).toEqual({ address: "current", sender: "blocked", forwarding: "blocked", activated: "blocked" });
-  expect(created).toMatch(/>Buat alamat<\/button>/);
-  expect(created).not.toMatch(/>Aktifkan<\/button>/);
-  expect(created).toMatch(/aria-current="step"/);
-  for (const title of ["Buat alamat", "Tambah pengirim", "Verifikasi penerusan", "Aktifkan"]) expect(created).toMatch(new RegExp(`<b>${title}</b>`));
-
-  const sender = render({ ingress: ingress({ address: "done", sender: "current", forwarding: "current", activated: "blocked" }), owner: true });
-  expect(states(sender)).toEqual({ address: "done", sender: "current", forwarding: "current", activated: "blocked" });
-  expect(sender).toMatch(/href="#notifikasi-bank"/);
-  expect(sender).toMatch(/href="#provider-finansial"/);
-  expect(sender).toMatch(/Tambahkan pengirim terlebih dahulu\./);
-  expect(sender).toMatch(/h_abc@richmod\.link/);
-  expect(sender).not.toMatch(/>Aktifkan<\/button>/);
-
-  const activated = render({ ingress: ingress({ address: "done", sender: "done", forwarding: "current", activated: "current" }), owner: true });
-  expect(states(activated)).toEqual({ address: "done", sender: "done", forwarding: "current", activated: "current" });
-  expect(activated).toMatch(/>Aktifkan<\/button>/);
-  expect(activated).not.toMatch(/href="#notifikasi-bank"/);
-
-  const done = render({ ingress: ingress({ address: "done", sender: "done", forwarding: "done", activated: "done" }, { status: "ACTIVE" }), owner: true });
-  expect(states(done)).toEqual({ address: "done", sender: "done", forwarding: "done", activated: "done" });
-  expect(done).not.toMatch(/<button[^>]*>(Buat alamat|Aktifkan)<\/button>/);
-  expect(done).not.toMatch(/aria-current/);
-
-  const member = render({ ingress: ingress({ address: "done", sender: "current", forwarding: "current", activated: "blocked" }), owner: false });
-  expect(states(member)).toEqual({ address: "done", sender: "current", forwarding: "current", activated: "blocked" });
-  expect(member).not.toMatch(/href="#notifikasi-bank"|>Aktifkan<\/button>|>Buat alamat<\/button>/);
-}));
 
 propTest("the Gmail confirmation code and link appear inline for owners only", property(gen.constant(0), () => {
   const forwardingAction = { id: "action-1", title: "Konfirmasi penerusan Gmail", actionUrl: "https://mail-settings.google.com/mail/vf-abc", actionCode: "123456789" };

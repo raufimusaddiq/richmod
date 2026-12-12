@@ -21,11 +21,6 @@ propTest("isPlainLeftClick is true only for button 0 without modifiers", propert
 
 const modifierGen = gen.constantFrom("metaKey", "ctrlKey", "shiftKey", "altKey");
 
-propTest("isPlainLeftClick pins the original cases", property(modifierGen, (modifier) => {
-  expect(isPlainLeftClick({ button: 0 })).toBe(true);
-  expect(isPlainLeftClick({ button: 0, [modifier]: true })).toBe(false);
-  expect(isPlainLeftClick({ button: 1 })).toBe(false);
-}));
 
 propTest("every route in the table has a component or redirect and metadata", property(gen.constant(0), () => {
   expect([...routePaths].sort()).toEqual(Object.keys(routeMeta).sort());

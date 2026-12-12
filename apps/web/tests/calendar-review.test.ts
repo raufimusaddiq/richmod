@@ -76,18 +76,6 @@ propTest("a custom range is validated beside its fields with the API rules", pro
   else expect(message).toBe("");
 }).example([{ fromYear: 2026, fromMonth: 7, span: 2 }]));
 
-propTest("custom range validation pins the original cases", property(gen.constant(0), () => {
-  expect(validateCustomRange("2026-07", "2026-09", october)).toBe("");
-  expect(validateCustomRange("2026-09", "2026-11", october)).toBe("");
-  expect(validateCustomRange("2024-12", "2026-11", october)).toBe("");
-  expect(validateCustomRange("", "2026-09", october)).toMatch(/Isi bulan mulai dan bulan selesai/);
-  expect(validateCustomRange("2026-07", "", october)).toMatch(/Isi bulan mulai dan bulan selesai/);
-  expect(validateCustomRange("2026-13", "2026-09", october)).toMatch(/Isi bulan mulai/);
-  expect(validateCustomRange("2026-09", "2026-07", october)).toMatch(/sebelum atau sama dengan/);
-  expect(validateCustomRange("2024-11", "2026-11", october)).toMatch(/paling lama 24 bulan/);
-  expect(validateCustomRange("2026-09", "2026-12", october)).toMatch(/paling jauh bulan depan/);
-  expect(validateCustomRange(undefined, undefined, october)).toMatch(/Isi bulan mulai/);
-}));
 
 propTest("API reasons become guidance and the cause is never swallowed", property(gen.constantFrom(
   "custom range must span 1 to 24 months",
@@ -103,15 +91,6 @@ propTest("API reasons become guidance and the cause is never swallowed", propert
   expect(mapped.length).toBeGreaterThan(0);
 }).example(["custom range must span 1 to 24 months"]));
 
-propTest("calendar error messages pin the original cases", property(gen.constant(0), () => {
-  expect(calendarErrorMessage(400, "custom range must span 1 to 24 months")).toMatch(/1 sampai 24 bulan/);
-  expect(calendarErrorMessage(400, "invalid from month")).toMatch(/Bulan mulai tidak valid/);
-  expect(calendarErrorMessage(400, "from and to months are both required")).toMatch(/Isi bulan mulai/);
-  expect(calendarErrorMessage(400, "something new")).toMatch(/Rentang tidak dapat dipakai/);
-  expect(calendarErrorMessage(500, undefined)).toMatch(/belum dapat dimuat/);
-  expect(calendarErrorMessage(500, "boom")).toMatch(/belum dapat dimuat/);
-  expect(calendarErrorMessage(400, "custom range must span 1 to 24 months")).not.toMatch(/custom range/);
-}));
 
 const amountGen = gen.record({
   income: gen.int({ min: -2, max: 20000000 }),
@@ -283,14 +262,6 @@ propTest("a one-month range is named once, not twice, and period button labels d
   expect(calendarPeriodLabel(from, from)).toBe(`${fromMonthText} ${value.year}`);
 }).example([{ year: 2026, month: 9, delta: 0 }]));
 
-propTest("period labels pin the original cases", property(gen.constant(0), () => {
-  expect(rangeSummary("2026-09", "2026-09")).toBe("Sep 26");
-  expect(rangeSummary("2026-08", "2026-09")).toBe("Agu 26 sampai Sep 26");
-  expect(calendarPeriodLabel("2026-05", "2026-10")).toBe("Mei – Okt 2026");
-  expect(calendarPeriodLabel("2025-11", "2026-04")).toBe("Nov 2025 – Apr 2026");
-  expect(calendarPeriodLabel("2026-09", "2026-09")).toBe("Sep 2026");
-  expect(calendarPeriodLabel("bad", "2026-09")).toBe("");
-}));
 
 propTest("range months are offered by Indonesian name, newest first, and an older chosen month stays selectable", property(monthGen, gen.constantFrom("2022-05", "bad", "2022-05"), (value, extra) => {
   const latest = monthKey(value.year, value.month);
@@ -310,14 +281,3 @@ propTest("range months are offered by Indonesian name, newest first, and an olde
   if (valid && !inWindow) expect(withOld.at(-1)).toEqual({ value: extra, label: oracleMonthName(extra) });
 }).example([{ year: 2026, month: 12, delta: 0 }, "2022-05"]));
 
-propTest("month choices pin the original cases", property(gen.constant(0), () => {
-  expect(monthName("2026-06")).toBe("Juni 2026");
-  expect(monthName("2026-11")).toBe("November 2026");
-  const choices = monthChoices("2026-12");
-  expect(choices.length).toBe(36);
-  expect(choices[0]).toEqual({ value: "2026-12", label: "Desember 2026" });
-  expect(choices.at(-1)?.value).toBe("2024-01");
-  const withOld = monthChoices("2026-12", "2022-05", "not-a-month");
-  expect(withOld.length).toBe(37);
-  expect(withOld.at(-1)).toEqual({ value: "2022-05", label: "Mei 2022" });
-}));

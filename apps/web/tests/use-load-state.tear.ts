@@ -183,7 +183,7 @@ export default test<Act, Ref, { load: typeof loadHost }>({
   maxSteps: 14,
   hosts: { load: loadHost },
   state: (): Ref => ({ loadSeq: 0, failed: false, everReady: false, newestPending: false, lastTag: "A", appliedExpected: [], drawerId: null, drawerExpected: "closed", drawerPending: false, busyLive: [] }),
-  choices: () => [
+  choices: (w) => [
     choice<Act>({ op: "run" }, 3),
     choice<Act>({ op: "resolveNewest" }, 3),
     choice<Act>({ op: "rejectNewest" }),
@@ -197,8 +197,8 @@ export default test<Act, Ref, { load: typeof loadHost }>({
     choice<Act>({ op: "drawerReject" }),
     choice<Act>({ op: "busyRun", key: "a" }),
     choice<Act>({ op: "busyRun", key: "b" }),
-    choice<Act>({ op: "busyResolve", key: "a" }),
-    choice<Act>({ op: "busyResolve", key: "b" }),
+    ...(w.state.busyLive.includes("a") ? [choice<Act>({ op: "busyResolve", key: "a" })] : []),
+    ...(w.state.busyLive.includes("b") ? [choice<Act>({ op: "busyResolve", key: "b" })] : []),
   ],
   act(w, action) {
     w.hosts.load.send(action);

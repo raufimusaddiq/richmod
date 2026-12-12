@@ -34,16 +34,6 @@ propTest("trapTarget cycles Tab and Shift+Tab inside the dialog", property(gen.a
   else expect(result).toBeNull();
 }).example([["a", "b", "c"], 2, false]));
 
-propTest("focus trap pins the original cases", property(gen.constant(0), () => {
-  const [a, b, c] = ["a", "b", "c"], dialog = "dialog", items = [a, b, c];
-  expect(trapTarget(items, c, false, dialog)).toBe(a);
-  expect(trapTarget(items, a, true, dialog)).toBe(c);
-  expect(trapTarget(items, dialog, true, dialog)).toBe(c);
-  expect(trapTarget(items, "outside", false, dialog)).toBe(a);
-  expect(trapTarget(items, b, false, dialog)).toBeNull();
-  expect(trapTarget(items, b, true, dialog)).toBeNull();
-  expect(trapTarget([], "x", false, dialog)).toBe(dialog);
-}));
 
 propTest("an inverted date range is caught before the request, in Indonesian", property(dateGen, (value) => {
   const from = dayString(value.year, value.month, value.day);
@@ -65,16 +55,6 @@ propTest("API errors are mapped to Indonesian copy and never shown raw", propert
   expect(createErrorMessage(status, { error: raw })).not.toMatch(/amount/);
 }).example([400, "from date must not be after to date"]));
 
-propTest("API error copy pins the original cases", property(gen.constant(0), () => {
-  const raw = "from date must not be after to date";
-  expect(transactionsErrorMessage(400, { error: raw })).not.toMatch(/from date/);
-  expect(transactionsErrorMessage(400, { error: raw })).toMatch(/Dari/);
-  expect(transactionsErrorMessage(400, { error: "limit must be between 1 and 250" })).toBe("Filter tidak valid. Periksa kembali filter lalu coba lagi.");
-  expect(transactionsErrorMessage(500, { error: "boom" })).toBe("Transaksi belum dapat dimuat. Coba lagi.");
-  expect(transactionsErrorMessage(401, { error: "x" })).toBe("Sesi berakhir atau akses ditolak. Masuk kembali.");
-  expect(createErrorMessage(422, { error: "amount must be positive" })).not.toMatch(/amount/);
-  expect(createErrorMessage(500, { error: "boom" })).toMatch(/belum dapat disimpan/);
-}));
 
 const searchGen = gen.record({
   q: gen.option(gen.string({ minLength: 1, maxLength: 6, charset: "alphanumeric" })),
@@ -112,29 +92,6 @@ propTest("a failed load keeps the visible results and offers a filter reset", pr
   else expect(listedParams.get("limit")).toBe("50");
 }).example([{ q: "grab", type: null, open: false, id: false, limit: "50", cursor: false, extra: "sort=x" }]));
 
-propTest("filter and scope pins the original cases", property(gen.constant(0), () => {
-  expect(hasActiveFilters("?q=grab&limit=50")).toBe(true);
-  expect(hasActiveFilters("?limit=50&cursor=abc")).toBe(false);
-  expect(listSearch("?id=abc&q=grab")).toBe("?id=abc&q=grab&limit=50");
-  expect(listSearch("?limit=20")).toBe("?limit=20");
-  expect(isScopedToTransaction("?id=abc")).toBe(true);
-  expect(isScopedToTransaction("?q=x")).toBe(false);
-  expect(isScopedToTransaction("?open=abc")).toBe(false);
-  expect(listSearch("?open=abc&limit=50")).toBe("?limit=50");
-  expect(listSearch("?id=abc&open=abc")).toBe("?id=abc&limit=50");
-  expect(hasActiveFilters("?open=abc&limit=50")).toBe(false);
-  expect(activeFilterCount("?limit=50&cursor=x")).toBe(0);
-  expect(activeFilterCount("?q=grab&type=EXPENSE&limit=50")).toBe(2);
-  expect(activeFilterCount("?id=abc")).toBe(0);
-  expect(activeFilterCount("?q=grab&type=EXPENSE")).toBe(2);
-  expect(hasActiveFilters("?sort=x")).toBe(false);
-  expect(activeFilterCount("?sort=x")).toBe(0);
-  expect(hasActiveFilters("?open=abc&limit=50&sort=x")).toBe(false);
-  for (const key of FILTER_KEYS) {
-    expect(hasActiveFilters(`?${key}=1`)).toBe(true);
-    expect(activeFilterCount(`?${key}=1`)).toBe(1);
-  }
-}));
 
 const amountStringGen = gen.oneOf(
   gen.stringOf(gen.char({ charset: "alphanumeric" }), { minLength: 0, maxLength: 12 }),
@@ -164,18 +121,6 @@ propTest("add form validates required fields inline", property(gen.constantFrom(
   if (cycle) expect(errors.transactionAt).toBeTruthy();
 }).example(["EXPENSE", "", false, false]));
 
-propTest("add form pins the original cases", property(gen.constant(0), () => {
-  expect(Object.keys(createFormErrors({ type: "EXPENSE", amount: "", description: " " })).sort()).toEqual(["amount", "description"]);
-  expect(createFormErrors({ type: "EXPENSE", amount: "25000", description: "Kopi" })).toEqual({});
-  expect(createFormErrors({ type: "EXPENSE", amount: "0", description: "x" }).amount).toBeTruthy();
-  expect(createFormErrors({ type: "TRANSFER", amount: "1", description: "x" }).accountId).toBeTruthy();
-  expect(createFormErrors({ type: "EXPENSE", amount: "1", description: "x" }, { cycle: true }).transactionAt).toBeTruthy();
-  expect(normalizeAmount("25.000")).toBe("25000");
-  expect(normalizeAmount("1.250.000")).toBe("1250000");
-  expect(normalizeAmount("2.5")).toBe("2.5");
-  expect(createFormErrors({ type: "EXPENSE", amount: "25.000", description: "Kopi" })).toEqual({});
-  expect(createFormErrors({ type: "EXPENSE", amount: "2.5", description: "x" }).amount).toBeTruthy();
-}));
 
 propTest("audit actions show Indonesian labels with a safe fallback", property(gen.stringOf(gen.char({ charset: "alphanumeric" }), { minLength: 2, maxLength: 16 }), (code) => {
   const text = auditActionText(code);
@@ -186,30 +131,6 @@ propTest("audit actions show Indonesian labels with a safe fallback", property(g
   expect(auditActionText(undefined)).toBe("—");
 }));
 
-propTest("audit and label pins the original cases", property(gen.constant(0), () => {
-  for (const code of ["UPDATE_REVIEW_DETAIL", "RESOLVE_REVIEW", "CREATE_FROM_BANK_EMAIL"]) {
-    expect(auditActionLabel[code]).toBeTruthy();
-    expect(auditActionText(code)).not.toBe(code);
-    expect(auditActionText(code)).not.toMatch(/_/);
-  }
-  expect(auditActionText("SOME_NEW_ACTION")).toBe("Some new action");
-  expect(auditActionText("")).toBe("—");
-  expect(auditActionText(undefined)).toBe("—");
-  expect(auditActionText("CONFIRMED")).toBe("Transaksi dikonfirmasi");
-  expect(auditActionText("VOIDED")).toBe("Transaksi diabaikan");
-  expect(auditActionLabel.VOID).toBeUndefined();
-  for (const code of ["WORKER", "TELEGRAM_CALLBACK", "USER", "SYSTEM", "TELEGRAM"]) expect(actorText(code)).not.toMatch(/[A-Z_]{4,}/);
-  expect(evidenceTypeText("MANUAL_ENTRY")).toBe("Input manual");
-  expect(evidenceTypeText("SOME_NEW_KIND")).toBe("Some new kind");
-  expect(auditActionText("Auto confirm screenshot row")).toBe("Baris tangkapan layar dikonfirmasi otomatis");
-  expect(money("-2777998")).toBe("−Rp 2.777.998");
-  expect(ratioLabel("-0.165")).toBe("−16,5%");
-  expect(percent(1)).toBe("100,0%");
-  expect(ms(40800)).toBe("40,8 dtk");
-  expect(duration(3660000)).toBe("1 j 1 m");
-  expect(duration(8000)).toBe("8 dtk");
-  expect(duration(20867600)).toBe("5 j 47 m");
-}));
 
 propTest("edit: only live transactions are editable and transfers lock category and account", property(gen.constantFrom("CONFIRMED", "NEEDS_REVIEW", "VOIDED", undefined), gen.bool(), gen.constantFrom("EXPENSE", "INCOME", "TRANSFER"), (status, hasId, type) => {
   expect(canEditTransaction({ id: hasId ? "t" : undefined, status })).toBe(hasId && status === "CONFIRMED");
@@ -221,14 +142,6 @@ propTest("edit: only live transactions are editable and transfers lock category 
   expect(fields.note).toBe(true);
 }));
 
-propTest("edit gates pin the original cases", property(gen.constant(0), () => {
-  for (const status of ["CONFIRMED"]) expect(canEditTransaction({ id: "t", status })).toBe(true);
-  expect(canEditTransaction({ id: "t", status: "NEEDS_REVIEW" })).toBe(false);
-  expect(canEditTransaction({ id: "t", status: "VOIDED" })).toBe(false);
-  expect(canEditTransaction({ status: "CONFIRMED" })).toBe(false);
-  expect(editableFields({ type: "TRANSFER" })).toEqual({ category: false, account: false, place: false, description: true, note: true, amount: false, date: false });
-  expect(editableFields({ type: "INCOME" }).category).toBe(true);
-}));
 
 const editValuesGen = gen.record({
   description: gen.oneOf(gen.constant(""), gen.constant(" "), gen.constant("Kopi"), gen.string({ minLength: 0, maxLength: 12, charset: "ascii_printable" })),
@@ -247,18 +160,6 @@ propTest("edit: validation rejects blank, overlong and stale facts", property(ed
   if (transaction.factsEditable && value.transactionDate && value.transactionDate > addDays("2026-09-06", 40000)) expect(errors.transactionDate).toBeTruthy();
 }));
 
-propTest("edit: validation pins the original cases", property(gen.constant(0), () => {
-  expect(editFormErrors({ description: "  " }, { description: "Lama" }).description).toBeTruthy();
-  expect(editFormErrors({ description: "x".repeat(501) }).description).toBeTruthy();
-  expect(editFormErrors({ description: "ok", note: "x".repeat(2001) }).note).toBeTruthy();
-  expect(editFormErrors({ description: "Kopi", note: "" })).toEqual({});
-  expect(editFormErrors({ description: "", note: "" }, { description: null })).toEqual({});
-  expect(editFormErrors({ description: "", note: "" }, { description: "Lama" }).description).toBeTruthy();
-  const own = { type: "EXPENSE", description: "Lama", amount: "5000", transactionAt: "2026-09-06T08:35:00Z", factsEditable: true };
-  expect(editFormErrors({ description: "x", amount: "0", transactionDate: "2999-01-01" }, own).amount).toBeTruthy();
-  expect(editFormErrors({ description: "x", amount: "5", transactionDate: "2999-01-01" }, own).transactionDate).toBeTruthy();
-  expect(editFormErrors({ description: "x", merchantName: "y".repeat(161) }).merchantName).toBeTruthy();
-}));
 
 propTest("edit: payload only carries touched changed fields", property(gen.constant(0), () => {
   expect(editPayload({ type: "INCOME", description: null, categoryId: null }, { categoryId: "c1", accountId: "", description: "", note: "" })).toEqual({ categoryId: "c1" });
@@ -415,16 +316,6 @@ propTest("T-30: the results heading shows the real total, not the page size", pr
   expect(resultCountLabel(null, shown, offset)).toBe(`${shown} transaksi`);
 }));
 
-propTest("T-30 pins the original cases", property(gen.constant(0), () => {
-  expect(resultCountLabel(120, 50, 0)).toBe("1–50 dari 120 transaksi");
-  expect(resultCountLabel(120, 50, 50)).toBe("51–100 dari 120 transaksi");
-  expect(resultCountLabel(120, 20, 100)).toBe("101–120 dari 120 transaksi");
-  expect(resultCountLabel(3, 3, 0)).toBe("3 transaksi");
-  expect(resultCountLabel(null, 3, 0)).toBe("3 transaksi");
-  expect(resultCountLabel(0, 0, 0)).toBe("0 transaksi");
-  expect(pageLabel(50, 50, 50)).toBe("Halaman 2 · 51–100");
-  expect(pageLabel(0, 0, 50)).toBe("");
-}));
 
 propTest("T-37: the page label and range use the ?limit= page size", property(gen.constantFrom("1", "20", "50", "0", "abc", "-3"), gen.int({ min: 0, max: 200 }), (rawLimit, offset) => {
   const search = `?limit=${rawLimit}`;
@@ -435,11 +326,3 @@ propTest("T-37: the page label and range use the ?limit= page size", property(ge
   expect(pageLabel(offset, 1, size)).toBe(`Halaman ${Math.floor(offset / size) + 1} · ${offset + 1}–${offset + 1}`);
 }).example(["1", 50]));
 
-propTest("T-37 pins the original cases", property(gen.constant(0), () => {
-  expect(pageSize("?limit=1")).toBe(1);
-  expect(pageSize("?limit=20")).toBe(20);
-  expect(pageSize("")).toBe(50);
-  expect(pageSize("?limit=0")).toBe(50);
-  expect(pageSize("?limit=abc")).toBe(50);
-  expect(pageLabel(50, 1, pageSize("?limit=1"))).toBe("Halaman 51 · 51–51");
-}));

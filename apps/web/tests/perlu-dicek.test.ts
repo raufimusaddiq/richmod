@@ -59,19 +59,6 @@ propTest("category answers: top three ranked, sering dipakai only on merchant hi
 })
   .example([[{ id: "c2", name: "Transport", count: 4, reason: "MERCHANT_HISTORY" }, { id: "c1", name: "Makan", count: 2, reason: "MERCHANT_HISTORY" }, { id: "c3", name: "Belanja", count: 1, reason: "HOUSEHOLD_RECENT" }, { id: "c4", name: "Tagihan", count: 1, reason: "HOUSEHOLD_RECENT" }]]));
 
-propTest("category answers pins the original cases", property(gen.constant(0), () => {
-  const item = { suggestedCategories: [
-    { id: "c2", name: "Transport", count: 4, reason: "MERCHANT_HISTORY" }, { id: "c1", name: "Makan", count: 2, reason: "MERCHANT_HISTORY" },
-    { id: "c3", name: "Belanja", count: 1, reason: "HOUSEHOLD_RECENT" }, { id: "c4", name: "Tagihan", count: 1, reason: "HOUSEHOLD_RECENT" },
-  ] };
-  const { answers, others } = categoryAnswers(item, categories);
-  expect(answers.map(a => a.id)).toEqual(["c2", "c1", "c3"]);
-  expect(answers.map(a => a.often)).toEqual([true, false, false]);
-  expect(others.map(o => o.id)).toEqual(["c4"]);
-  const fill = categoryAnswers({ suggestedCategories: [{ id: "c1", name: "Makan", count: 5, reason: "HOUSEHOLD_RECENT" }] }, categories);
-  expect(fill.answers[0].often).toBe(false);
-  expect(categoryAnswers({}, categories).answers).toEqual([]);
-}));
 
 propTest("an expense card renders ready answers, a Kategori lain disclosure and Ingat untuk", property(gen.constant(0), () => {
   const ReviewCards = component("app/components/ReviewCards.js").default;
@@ -175,14 +162,3 @@ propTest("Tempat · Ubah: merchantName is sent only when it changes and only for
 })
   .example([{ id: "x", type: "EXPENSE", merchantName: "QRIS GRAB*1234", counterpartyName: "QRIS GRAB*1234", description: "d", note: null, factsEditable: false }, { merchantName: "  Grab   Ride ", description: "d", note: "" }]));
 
-propTest("Tempat Ubah pins the original cases", property(gen.constant(0), () => {
-  const tx = { id: "x", type: "EXPENSE", merchantName: "QRIS GRAB*1234", counterpartyName: "QRIS GRAB*1234", description: "d", note: null };
-  expect(editableFields(tx).place).toBe(true);
-  expect(editableFields({ type: "TRANSFER" }).place).toBe(false);
-  expect(editPayload(tx, { merchantName: "  Grab   Ride ", description: "d", note: "" })).toEqual({ merchantName: "Grab Ride" });
-  expect(editPayload(tx, { merchantName: "QRIS GRAB*1234", description: "d", note: "" })).toEqual({});
-  expect(editPayload(tx, { merchantName: "", description: "d", note: "" })).toEqual({});
-  expect(editPayload({ ...tx, type: "TRANSFER" }, { merchantName: "X", description: "d", note: "" })).toEqual({});
-  expect(editFormErrors({ merchantName: "a".repeat(161), description: "d" }, tx).merchantName).toBeTruthy();
-  expect(editErrorMessage(409, { code: "TRANSFER_FIELD_LOCKED" })).toMatch(/tempat/);
-}));

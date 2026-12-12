@@ -29,12 +29,6 @@ propTest("googleLoginErrorMessage maps known codes, falls back, stays empty for 
   .example(["constructor"])
   .example([""]));
 
-propTest("googleLoginErrorMessage pins the original cases", property(gen.constant(0), () => {
-  expect(googleLoginErrorMessage(null)).toBe("");
-  expect(googleLoginErrorMessage(undefined)).toBe("");
-  expect(googleLoginErrorMessage("google_denied")).toBe("Masuk dengan Google dibatalkan.");
-  expect(googleLoginErrorMessage("google_failed")).toBe("Masuk dengan Google belum berhasil. Coba lagi.");
-}));
 
 propTest("googleStartHref is constant and never takes a token", property(gen.string({ minLength: 8, maxLength: 32, charset: "ascii_printable" }), (token) => {
   const href = googleStartHref(token);

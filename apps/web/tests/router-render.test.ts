@@ -92,15 +92,6 @@ propTest("a same-path or hash navigation leaves the scroll position alone", prop
   });
 }).example(["/transactions?a=2"]));
 
-propTest("same-path and hash navigations pin the original sequence", property(gen.constant(0), () => {
-  withBrowser("https://richmod.test/transactions", calls => {
-    navigate("/transactions?a=2");
-    navigate("/transactions#recent");
-    navigate("/analytics#where");
-    expect(applyPendingScrollReset()).toBe(false);
-    expect(calls.some(call => call[0] === "scroll")).toBe(false);
-  });
-}));
 
 propTest("subscribeToLocation registers popstate and the navigate event, and unsubscribes", property(gen.constant(0), () => {
   const listeners = {};

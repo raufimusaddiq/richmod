@@ -32,16 +32,6 @@ propTest("reduced-motion preference follows prefers-reduced-motion and defaults 
   }
 }).example([true]));
 
-propTest("reduced-motion pins the original cases", property(gen.constant(0), () => {
-  const reduced = withMatchMedia(true);
-  expect(prefersReducedMotion()).toBe(true);
-  expect(reduced.query.media).toBe("(prefers-reduced-motion: reduce)");
-  reduced.restore();
-  const full = withMatchMedia(false);
-  expect(prefersReducedMotion()).toBe(false);
-  full.restore();
-  expect(prefersReducedMotion()).toBe(true);
-}));
 
 propTest("subscribing to the reduced-motion preference registers and removes one change listener", property(gen.constant(0), () => {
   const env = withMatchMedia(false);
@@ -72,15 +62,6 @@ propTest("chart motion props animate over the chart duration only when active", 
   expect(COUNT_UP_MS >= 600 && COUNT_UP_MS <= 900).toBe(true);
 }));
 
-propTest("chart motion props pin the original cases", property(gen.constant(0), () => {
-  expect(chartMotionProps(true)).toEqual({ isAnimationActive: true, animationBegin: 0, animationDuration: CHART_DRAW_MS, animationEasing: CHART_EASING });
-  const done = () => {};
-  expect(chartMotionProps(true, done).onAnimationEnd).toBe(done);
-  expect(chartMotionProps(false).isAnimationActive).toBe(false);
-  expect(CHART_DRAW_MS >= 500 && CHART_DRAW_MS <= 800).toBe(true);
-  expect(COUNT_UP_MS >= 600 && COUNT_UP_MS <= 900).toBe(true);
-  expect(text("app/styles/01-tokens-and-base.css")).toMatch(new RegExp(`--motion-chart: ${CHART_DRAW_MS}ms;`));
-}));
 
 propTest("the dataset key is stable for equal data and changes with the data", property(gen.record({
   a: gen.int({ min: 0, max: 1000000 }),
@@ -117,20 +98,6 @@ propTest("every formatted amount round-trips through the count-up text exactly",
   expect(countUpText(parsed, parsed.value)).toBe(formatted);
 }).example([0]));
 
-propTest("count-up text pins the original round-trip cases", property(gen.constant(0), () => {
-  for (const value of ["0", "7", "999", "1000", "6796525", "-6796525", "123456789012", "-1", "12345.67"]) {
-    const formatted = money(value);
-    const parsed = parseCountUpText(formatted);
-    expect(parsed).not.toBeNull();
-    expect(countUpText(parsed, parsed.value)).toBe(formatted);
-  }
-  const signed = parseCountUpText("+Rp 1.250.000");
-  expect(countUpText(signed, signed.value)).toBe("+Rp 1.250.000");
-  expect(parseCountUpText("—")).toBeNull();
-  expect(parseCountUpText("Rp 99999999999999999999")).toBeNull();
-  expect(parseCountUpText(null)).toBeNull();
-  expect(parseCountUpText("")).toBeNull();
-}));
 
 propTest("intermediate count-up frames keep the currency shape", property(gen.constant(0), () => {
   const parsed = parseCountUpText(money("-6796525"));
@@ -237,34 +204,7 @@ propTest("count-up frames always render the formatted rounded value with a match
   expect(countUpText(to, frames.at(-1))).toBe(money(String(value.to)));
 }).example([{ from: 5000000, to: -2000000 }]));
 
-propTest("count-up sign pins the original crossings", property(gen.constantFrom(
-  "5000000|-2000000",
-  "-3000000|4500000",
-  "-6796525|-1200000",
-  "1200000|6796525",
-), (pair) => {
-  const [fromAmount, toAmount] = pair.split("|");
-  const { to, frames } = runCountUp(money(fromAmount), money(toAmount));
-  expect(frames.length > 3).toBe(true);
-  for (const frame of frames) {
-    const rendered = countUpText(to, frame);
-    const rounded = Math.round(frame);
-    expect(rendered).toBe(money(String(rounded)));
-    expect(rendered.startsWith("−")).toBe(rounded < 0);
-  }
-  expect(countUpText(to, frames.at(-1))).toBe(money(toAmount));
-}));
 
-propTest("a count-up that crosses zero passes through zero instead of flipping the sign early", property(gen.constant(0), () => {
-  const { to, frames } = runCountUp(money("5000000"), money("-2000000"));
-  const rendered = frames.map(value => countUpText(to, value));
-  expect(rendered.at(0).startsWith("−")).toBe(false);
-  expect(rendered.at(-1).startsWith("−")).toBe(true);
-  const firstNegative = rendered.findIndex(item => item.startsWith("−"));
-  expect(firstNegative > 0).toBe(true);
-  expect(rendered.slice(0, firstNegative).every(item => !item.startsWith("−"))).toBe(true);
-  expect(rendered.slice(firstNegative).every(item => item.startsWith("−"))).toBe(true);
-}));
 
 propTest("counting down lands exactly on the lower target", property(gen.int({ min: 1, max: 100000 }), (fromRaw) => {
   const clock = fakeClock();

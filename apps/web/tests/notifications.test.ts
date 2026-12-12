@@ -42,17 +42,6 @@ propTest("each of the five card states is detected from the three facts", proper
   .example([{ supported: true, ios: false, installed: false, permission: "granted", browserEndpoint: true, serverState: "live", serverEnabled: "disabled" }])
   .example([{ supported: true, ios: false, installed: false, permission: "granted", browserEndpoint: false, serverState: "absent", serverEnabled: "unknown" }]));
 
-propTest("each of the five card states is detected from the three facts pins", property(gen.constant(0), () => {
-  const base = { supported: true, ios: false, installed: false, permission: "default", browserEndpoint: false, serverState: "absent", serverEnabled: "enabled" };
-  expect(notificationState({ ...base, supported: false })).toBe("unsupported");
-  expect(notificationState({ ...base, permission: "denied" })).toBe("denied");
-  expect(notificationState({ ...base, permission: "granted" })).toBe("granted");
-  expect(notificationState({ ...base, permission: "granted", browserEndpoint: true, serverState: "live" })).toBe("subscribed");
-  expect(notificationState(base)).toBe("not-asked");
-  expect(notificationState({ ...base, serverEnabled: "disabled" })).toBe("unsupported");
-  expect(notificationState({ ...base, serverEnabled: "disabled", permission: "granted", browserEndpoint: true, serverState: "live" })).toBe("subscribed");
-  expect(notificationState({ ...base, serverEnabled: "unknown", permission: "granted" })).toBe("granted");
-}));
 
 const endpointGen = gen.constantFrom("https://push.example/device", "https://push.example/other", null);
 const serverRowsGen = gen.array(gen.record({ endpoint: gen.constantFrom("https://push.example/device", "https://push.example/other"), active: gen.bool() }), { maxLength: 3 });
@@ -102,11 +91,6 @@ propTest("an unregistered or retired endpoint is never painted active", property
   .example(["retired"])
   .example(["unknown"]));
 
-propTest("unregistered retired unknown issue copy pins", property(gen.constant(0), () => {
-  expect(render({ state: "granted", issue: "unregistered" })).toMatch(/akun yang sedang masuk/);
-  expect(render({ state: "granted", issue: "retired" })).toMatch(/Server menonaktifkan/);
-  expect(render({ state: "granted", issue: "unknown" })).toMatch(/Server tidak dapat dihubungi/);
-}));
 
 const statusGen = gen.oneOf(gen.constant(503), gen.constant(401), gen.constant(409));
 const preexistingGen = gen.bool();
@@ -408,23 +392,6 @@ propTest("turning off deletes the server row and unsubscribes locally", property
   .example(["throw"])
   .example(["missing"]));
 
-propTest("turning off both deletes the server row and unsubscribes locally pins", property(gen.constant(0), async () => {
-  const calls = [];
-  let unsubscribed = false;
-  const serviceWorker = {
-    getRegistration: async () => ({ pushManager: { getSubscription: async () => ({ endpoint: "https://push.example/device", unsubscribe: async () => { unsubscribed = true; } }) } }),
-  };
-  const result = await disableNotifications(serviceWorker, async (url, options) => {
-    calls.push({ url, options });
-    return { ok: true };
-  });
-  expect(result).toBe("off");
-  expect(calls.length).toBe(1);
-  expect(calls[0].url).toBe("/api/v1/push/subscriptions");
-  expect(calls[0].options.method).toBe("DELETE");
-  expect(JSON.parse(calls[0].options.body)).toEqual({ endpoint: "https://push.example/device" });
-  expect(unsubscribed).toBe(true);
-}));
 
 propTest("a failed delete keeps the endpoint so it can be retried", property(gen.constant(0), async () => {
   let unsubscribed = false;

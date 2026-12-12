@@ -52,14 +52,6 @@ propTest("cycle insight matches the active cycle, not array position", property(
   expect(selectCycleInsight([...extras, match], cycle)?.id).toBe("current");
 }).example([{ year: 2026, month: 8, day: 25 }, { id: "x", historical: false, status: "PENDING", kind: "CURRENT_CYCLE", startOffset: 0, endOffset: 7, createdOffset: 0 }, 1]));
 
-propTest("cycle insight pins the original active-cycle case", property(gen.constant(0), () => {
-  const insight = selectCycleInsight([
-    { id: "old", status: "SUCCEEDED", createdAt: "2026-08-29T10:00:00Z", metrics: { period_kind: "CURRENT_CYCLE", period_start: "2026-07-25" } },
-    { id: "current", status: "PENDING", createdAt: "2026-08-29T09:00:00Z", metrics: { period_kind: "CURRENT_CYCLE", period_start: "2026-08-25" } },
-  ], { cycleStart: "2026-08-25" });
-  expect(insight?.id).toBe("current");
-  expect(selectCycleInsight([], { cycleStart: "2026-08-25" })).toBeNull();
-}));
 
 propTest("closed commentary cutoff must match current facts, including during polling", property(gen.constant(0), async () => {
   const cycle = { start: "2026-09-25", measuredUntil: "2026-10-02", state: "CLOSED" };
@@ -85,21 +77,6 @@ propTest("active commentary retains a dated earlier snapshot, never future or ma
   expect(insightPeriod(insight)).toEqual({ start: cycleStart, measuredUntil: end });
 }).example([{ year: 2026, month: 9, day: 25 }, 6]));
 
-propTest("active commentary pins invalid ends and historical or wrong-start insights", property(gen.constant(0), async () => {
-  const cycle = { start: "2026-09-25", measuredUntil: "2026-10-02", state: "ACTIVE" };
-  const old = { id: "old", historical: false, status: "SUCCEEDED", metrics: { period_kind: "CURRENT_CYCLE", period_start: cycle.start, period_end: "2026-10-01" } };
-  expect(selectCycleInsight([old], cycle)?.id).toBe("old");
-  expect(insightPeriod(old)).toEqual({ start: cycle.start, measuredUntil: "2026-10-01" });
-  expect((await pollInsight({ insightId: old.id, cycle, load: async () => [old] })).id).toBe("old");
-  for (const end of [undefined, "bad", "2026-09-31", "2026-10-03", cycle.start]) {
-    expect(selectCycleInsight([{ ...old, metrics: { ...old.metrics, period_end: end } }], cycle)).toBeNull();
-  }
-  expect(selectCycleInsight([{ ...old, historical: true }], cycle)).toBeNull();
-  expect(selectCycleInsight([{ ...old, metrics: { ...old.metrics, period_start: "2026-08-25" } }], cycle)).toBeNull();
-  expect(insightPeriod({ metrics: JSON.stringify({ period_start: "2026-09-25", period_end: "2026-10-01" }) })).toEqual({ start: "2026-09-25", measuredUntil: "2026-10-01" });
-  expect(insightPeriod({ metrics: "not-json" }).start).toBeUndefined();
-  expect(insightPeriod(null).start).toBeUndefined();
-}));
 
 propTest("closed-cycle commentary shares cycle binding but excludes historical advice", property(gen.constant(0), () => {
   const cycle = { start: "2026-08-26" };

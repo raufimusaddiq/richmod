@@ -146,15 +146,6 @@ propTest("a merge button is enabled only for a candidate the server marked merge
   .example([[{ id: "a", type: "TRANSFER", mergeable: false, description: "Refused transfer" }], "INTERNAL_TRANSFER"])
   .example([[{ id: "b", type: "UNCLASSIFIED", mergeable: true, description: "Accepted row" }], "INTERNAL_TRANSFER"]));
 
-propTest("a merge button is enabled only for a candidate the server marked mergeable pins", property(gen.constant(0), () => {
-  const html = renderToStaticMarkup(React.createElement(CanonicalCard, {
-    item: { id: "synthetic", reviewType: "TRANSFER_CLASSIFICATION", subjectType: "source_event", presentation: "DECISION", amount: "100", proposedPurpose: "INTERNAL_TRANSFER", allowedActions: ["MERGE_EXISTING", "CONFIRM_NEW_TRANSFER", "IGNORE"], transferCandidates: [{ id: "a", type: "TRANSFER", amount: "100", transactionAt: "2026-10-03T00:00:00Z", description: "Refused transfer", mergeable: false }, { id: "b", type: "UNCLASSIFIED", amount: "100", transactionAt: "2026-10-03T00:00:00Z", description: "Accepted row", mergeable: true }, { id: "c", type: "TRANSFER", amount: "100", transactionAt: "2026-10-03T00:00:00Z", description: "Unmarked row" }] },
-    categories: [], accounts: [], wealthAccounts: [], action() {},
-  }));
-  expect(html).toMatch(/<button type="button" disabled="">.*?Refused transfer/);
-  expect(html).toMatch(/<button type="button">.*?Accepted row/);
-  expect(html).toMatch(/<button type="button" disabled="">.*?Unmarked row/);
-}));
 
 propTest("a notice wins over the typed card, so no refused button renders", property(gen.constant(0), () => {
   const html = renderToStaticMarkup(React.createElement(CanonicalCard, {

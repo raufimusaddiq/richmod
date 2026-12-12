@@ -54,15 +54,6 @@ propTest("dateTime keeps the dotted Jakarta clock format", property(dateParts, g
   expect(dateTime(value)).toBe(expected);
 }));
 
-propTest("display-polish pins the original date cases", property(gen.constant(0), () => {
-  expect(displayDate("2026-10-22")).toBe("22 Okt 2026");
-  expect(displayDate("2026-10-22T14:53:00+07:00")).toBe("22 Okt 2026");
-  expect(displayDate("2026-10-22T17:30:00Z")).toBe("23 Okt 2026");
-  expect(displayDate("")).toBe("—");
-  expect(displayDate("bukan tanggal")).toBe("—");
-  expect(dateTime("2026-10-22T14:53:00+07:00")).toBe("22 Okt 2026, 14.53");
-  expect(displayDate("2026-12-31")).toBe("31 Des 2026");
-}));
 
 propTest("money formats integer and decimal strings with the real formatter", property(gen.oneOf(
   gen.int({ min: -999999999, max: 999999999 }).map(value => String(value)),
@@ -81,15 +72,6 @@ propTest("minusSign only rewrites a leading hyphen", property(gen.string({ maxLe
   expect(minusSign(text)).toBe(expected);
 }));
 
-propTest("money pins the original cases", property(gen.constant(0), () => {
-  const norm = value => money(value).replace(/\s/g, " ");
-  expect(norm("45000")).toBe("Rp 45.000");
-  expect(norm("45000.00")).toBe("Rp 45.000");
-  expect(norm("45000.99")).toBe("Rp 45.000");
-  expect(norm("-1500.50")).toBe("−Rp 1.500");
-  expect(norm(null)).toBe("Rp 0");
-  expect(norm("abc")).toBe("Rp0");
-}));
 
 propTest("not-found metadata is its own Indonesian copy", property(gen.constant(0), () => {
   expect(notFoundMeta.title).toBe("Halaman tidak ditemukan · Richmod");

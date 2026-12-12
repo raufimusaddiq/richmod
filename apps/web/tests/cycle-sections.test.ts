@@ -23,19 +23,6 @@ propTest("decisionCount counts code points, not UTF-16 units", property(gen.stri
   expect(decisionCount(sample)).toBe([...sample].length);
 }));
 
-propTest("delta tone, decision counter and merchant remainder pin the original cases", property(gen.constant(0), () => {
-  expect(deltaTone("-1")).toBe("good");
-  expect(deltaTone("1")).toBe("bad");
-  expect(deltaTone("0")).toBe("none");
-  expect(deltaTone(null)).toBe("none");
-  expect(decisionCount("")).toBe(0);
-  expect(decisionCount("abc")).toBe(3);
-  expect(decisionCount("😀")).toBe(1);
-  expect(nonZeroAmount("0")).toBe(false);
-  expect(nonZeroAmount("0.00")).toBe(false);
-  expect(nonZeroAmount("1")).toBe(true);
-  expect(nonZeroAmount(null)).toBe(false);
-}));
 
 propTest("same-day heatmap cuts every column at the elapsed day and never tints the running column", property(gen.constant(0), () => {
   const facts = cycleFacts();

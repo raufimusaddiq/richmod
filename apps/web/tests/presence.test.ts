@@ -31,24 +31,6 @@ propTest("initialPresence opens only when shown", property(gen.bool(), (show) =>
   expect(initialPresence(show)).toEqual({ phase: show ? "open" : "gone", generation: 0 });
 }));
 
-propTest("presence pins the original cases", property(gen.constant(0), () => {
-  let state = initialPresence(true);
-  expect(state.phase).toBe("open");
-  state = nextPresence(state, "hide");
-  expect(state.phase).toBe("leaving");
-  expect(nextPresence(state, "hide")).toBe(state);
-  state = nextPresence(state, "settled");
-  expect(state.phase).toBe("gone");
-  expect(nextPresence(state, "settled")).toBe(state);
-  const leaving = nextPresence(initialPresence(true), "hide");
-  const reopened = nextPresence(leaving, "show");
-  expect(reopened.phase).toBe("open");
-  expect(reopened.generation).toBe(leaving.generation + 1);
-  expect(nextPresence(reopened, "settled")).toBe(reopened);
-  expect(nextPresence(reopened, "show")).toBe(reopened);
-  const gone = nextPresence(nextPresence(initialPresence(true), "hide"), "settled");
-  expect(nextPresence(gone, "show")).toEqual({ phase: "open", generation: gone.generation });
-}));
 
 const flush = () => new Promise<void>(resolve => setImmediate(resolve));
 

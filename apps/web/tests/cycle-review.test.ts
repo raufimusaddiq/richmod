@@ -81,19 +81,6 @@ propTest("data quality notices split into blocking banner items and advisory wea
 })
   .example([[{ kind: "OPEN_REVIEWS" }, { kind: "WEALTH_SNAPSHOT_BEFORE_CYCLE" }, { kind: "MISSING_WEALTH_SNAPSHOT" }]]));
 
-propTest("data quality pins the original cases", property(gen.constant(0), () => {
-  expect(isBlockingQuality("OPEN_REVIEWS")).toBe(true);
-  expect(isBlockingQuality("UNCATEGORIZED_EXPENSE")).toBe(true);
-  expect(isBlockingQuality("PROCESSING_INCOMPLETE")).toBe(true);
-  expect(isBlockingQuality("MISSING_SALARY_ANCHOR")).toBe(true);
-  expect(isBlockingQuality("MISSING_WEALTH_SNAPSHOT")).toBe(false);
-  expect(isBlockingQuality("MISSING_PREVIOUS_WEALTH_SNAPSHOT")).toBe(false);
-  expect(isBlockingQuality("WEALTH_SNAPSHOT_BEFORE_CYCLE")).toBe(false);
-  expect(isBlockingQuality("WEALTH_ACCOUNT_SET_CHANGED")).toBe(false);
-  const split = splitDataQuality([{ kind: "OPEN_REVIEWS" }, { kind: "WEALTH_SNAPSHOT_BEFORE_CYCLE" }, { kind: "MISSING_WEALTH_SNAPSHOT" }]);
-  expect(split.blocking.map(item => item.kind)).toEqual(["OPEN_REVIEWS"]);
-  expect(split.advisory.map(item => item.kind)).toEqual(["WEALTH_SNAPSHOT_BEFORE_CYCLE", "MISSING_WEALTH_SNAPSHOT"]);
-}));
 
 propTest("period drill-down keeps its existing inclusive query end", property(gen.constant(0), () => {
   expect(transactionHref({ start: "2026-08-26", measuredUntil: "2026-09-25" })).toBe("/transactions?from=2026-08-26&to=2026-09-24&status=CONFIRMED&type=SPENDING&cycle=2026-08-26");

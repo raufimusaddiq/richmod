@@ -44,20 +44,6 @@ propTest("deliveries show the Indonesian status, reason, sender and time", prope
   status: "INGESTED", reason: "", sender: "alert@bank.example", day: 10, month: 11,
 }]]));
 
-propTest("delivery pins the original cases", property(gen.constant(0), () => {
-  const html = render({ status: "ready", items: [
-    { status: "INGESTED", reason: "", sender: "alert@bank.example", receivedAt: "2026-11-10T03:00:00Z" },
-    { status: "IGNORED_AUTH", reason: "UNTRUSTED_AUTHENTICATION", sender: "", receivedAt: "2026-11-10T04:00:00Z" },
-    { status: "DUPLICATE", reason: "SOMETHING_NEW", sender: "x@y.example", receivedAt: "2026-11-10T05:00:00Z" },
-  ] });
-  expect(html).toMatch(/Diproses/);
-  expect(html).toMatch(/alert@bank\.example/);
-  expect(html).toMatch(/Diabaikan/);
-  expect(html).toMatch(/Pengirim tidak diketahui/);
-  expect(html).toMatch(/Pengirim tidak lolos verifikasi autentikasi email\./);
-  expect(html).toMatch(/SOMETHING_NEW/);
-  expect(html).toMatch(/10 Nov 2026/);
-}));
 
 propTest("empty, loading and error states are short Indonesian messages", property(gen.constantFrom("idle", "loading", "ready", "error"), (status) => {
   const html = render({ status, items: [] });

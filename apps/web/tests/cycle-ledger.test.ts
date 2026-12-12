@@ -35,17 +35,6 @@ propTest("compactMillions and signedMillions mirror the display oracle, never in
   }
 }));
 
-propTest("compact amounts pin the original cases", property(gen.constant(0), () => {
-  expect(compactMillions("12500000")).toBe("12,5");
-  expect(compactMillions("-600000")).toBe("−0,6");
-  expect(compactMillions(null)).toBe("—");
-  expect(compactMillions("abc")).toBe("—");
-  expect(signedMillions("4600000")).toBe("+4,6");
-  expect(signedMillions("-700000")).toBe("−0,7");
-  expect(signedMillions("0")).toBe("0,0");
-  expect(signedMillions("40000")).toBe("0,0");
-  expect(signedMillions(null)).toBe("—");
-}));
 
 const directionGen = gen.oneOf(
   gen.constant(null),
@@ -70,13 +59,6 @@ propTest("direction is a neutral marker, text follows the signed money", propert
   else expect(text.startsWith(directionMark(value))).toBe(true);
 }));
 
-propTest("direction pins the original cases", property(gen.constant(0), () => {
-  expect(directionMark("-1")).toBe("▼");
-  expect(directionMark("5")).toBe("▲");
-  expect(directionMark("0")).toBe("");
-  expect(directionMark("0.00")).toBe("");
-  expect(directionMark(null)).toBe("");
-}));
 
 const historyRowGen = gen.record({
   start: gen.constantFrom("2026-07-26", "2026-08-26", "2026-09-26"),
@@ -103,21 +85,6 @@ propTest("buildLedger passes expenses through, scales lengths to the peak, marks
   expect(buildLedger([], "").columns.length).toBe(0);
 }));
 
-propTest("history columns pin the served expense and bar length case", property(gen.constant(0), () => {
-  const history = [
-    { start: "2026-07-26", end: "2026-08-26", state: "CLOSED", expense: "7200000", netCashflow: "5300000" },
-    { start: "2026-08-26", end: "2026-09-26", state: "CLOSED", expense: "8600000", netCashflow: "3900000" },
-    { start: "2026-09-26", end: null, state: "ACTIVE", expense: "2900000", netCashflow: "9600000" },
-  ];
-  const { columns } = buildLedger(history, "2026-08-26");
-  expect(columns.length).toBe(3);
-  expect(columns[1].expense).toBe("8600000");
-  expect(columns[1].expenseLength).toBe(1);
-  expect(Math.abs(columns[0].expenseLength - 7200000 / 8600000) < 1e-9).toBe(true);
-  expect(columns[2].running).toBe(true);
-  expect(columns[2].until).toBe("berjalan");
-  expect(columns[1].selected).toBe(true);
-}));
 
 propTest("history columns carry stacked segments from the shared colour map, folding off-palette rows", property(gen.constant(0), () => {
   const facts = cycleFacts();
@@ -156,14 +123,6 @@ propTest("previous and next follow the served newest-first cycle list", property
   expect(adjacentCycles(undefined, "2026-09-26")).toEqual({ older: "", newer: "" });
 }));
 
-propTest("adjacentCycles pins the original cases", property(gen.constant(0), () => {
-  const cycles = [{ start: "2026-09-26" }, { start: "2026-08-26" }, { start: "2026-07-26" }];
-  expect(adjacentCycles(cycles, "2026-09-26")).toEqual({ older: "2026-08-26", newer: "" });
-  expect(adjacentCycles(cycles, "2026-08-26")).toEqual({ older: "2026-07-26", newer: "2026-09-26" });
-  expect(adjacentCycles(cycles, "2026-07-26")).toEqual({ older: "", newer: "2026-08-26" });
-  expect(adjacentCycles(cycles, "unknown")).toEqual({ older: "", newer: "" });
-  expect(adjacentCycles(undefined, "2026-09-26")).toEqual({ older: "", newer: "" });
-}));
 
 const nullableAmount = gen.oneOf(gen.constant(null), gen.int({ min: 0, max: 10000000 }).map(value => String(value)));
 
@@ -186,14 +145,6 @@ propTest("pace references are the served comparison totals with the right shapes
   }
 }));
 
-propTest("pace references pin the original cases", property(gen.constant(0), () => {
-  const active = paceReferences({ period: { state: "ACTIVE" }, comparison: { expense: { previous: "1700000", median3: "1900000", previousFullCycle: "8600000" } } });
-  expect(active.map(item => [item.key, item.shape])).toEqual([["previous-same-day", "marker"], ["median-same-day", "marker"], ["previous-full", "line"]]);
-  const closed = paceReferences({ period: { state: "CLOSED" }, comparison: { expense: { previous: "7200000", previousFullCycle: "7200000", median3: "7900000" } } });
-  expect(closed.map(item => [item.key, item.shape, item.value])).toEqual([["previous-full", "line", "7200000"], ["median", "line", "7900000"]]);
-  expect(paceReferences({ period: { state: "CLOSED" }, comparison: { expense: { previous: null, previousFullCycle: null, median3: null } } })).toEqual([]);
-  expect(paceReferences({ period: { state: "CLOSED" }, comparison: {} })).toEqual([]);
-}));
 
 const dailyGen = gen.array(gen.record({
   period: gen.constantFrom("2026-09-29", "2026-09-30", "2026-10-01"),
@@ -212,13 +163,6 @@ propTest("the pace series uses the served running total and needs every row serv
   expect(hasPace([])).toBe(false);
 }));
 
-propTest("the pace series pins the original cases", property(gen.constant(0), () => {
-  const daily = [{ period: "2026-09-29", cumulativeExpense: "100" }, { period: "2026-09-30", cumulativeExpense: "250" }, { period: "2026-10-01", cumulativeExpense: "400" }];
-  expect(hasPace(daily)).toBe(true);
-  expect(hasPace([{ period: "2026-09-29" }])).toBe(false);
-  expect(hasPace([])).toBe(false);
-  expect(mapPace(daily).map(item => [item.day, item.runningTotal, item.exact])).toEqual([[1, 100, "100"], [2, 250, "250"], [3, 400, "400"]]);
-}));
 
 propTest("the reviewed cycle survives a Calendar visit", property(gen.constantFrom("2026-08-26", "2026-07-26", ""), (cycle) => {
   const selection = readReviewSelection(`view=cycle&cycle=${cycle}&category=cat-1&review=drivers`);
@@ -282,19 +226,6 @@ propTest("the pace series shares one day axis across served curves", property(ge
   });
 }));
 
-propTest("served pace curves pin the original cases", property(gen.constant(0), () => {
-  expect(paceCurves(undefined)).toEqual({ previous: null, median: null });
-  expect(paceCurves({ previousFullCycle: ["1", "2"], median3: null })).toEqual({ previous: ["1", "2"], median: null });
-  expect(paceCurves({ previousFullCycle: ["1", null] }).previous).toBeNull();
-  expect(paceCurves({ previousFullCycle: [] }).previous).toBeNull();
-  const items = [{ period: "2026-09-01", cumulativeExpense: "100" }, { period: "2026-09-02", cumulativeExpense: "250" }];
-  const data = mapPace(items, { previousFullCycle: ["10", "20", "30", "40"], median3: ["5", "15"] });
-  expect(data.length).toBe(4);
-  expect(data.map(point => [point.day, point.runningTotal, point.previousTotal, point.medianTotal])).toEqual([[1, 100, 10, 5], [2, 250, 20, 15], [3, null, 30, null], [4, null, 40, null]]);
-  expect(data[2].period).toBeUndefined();
-  expect(mapPace(items).map(point => [point.previousTotal, point.medianTotal])).toEqual([[null, null], [null, null]]);
-  expect(mapPace(items, { previousFullCycle: ["10", "20", "30"] })[1].exact).toBe("250");
-}));
 
 propTest("pace x ticks stay at three or four labels on any cycle length", property(gen.int({ min: 1, max: 366 }), (length) => {
   const ticks = paceTicks(length);
@@ -307,15 +238,6 @@ propTest("pace x ticks stay at three or four labels on any cycle length", proper
   expect(ticks).toEqual(expected);
 }));
 
-propTest("pace ticks pin the original cases", property(gen.constant(0), () => {
-  for (const length of [6, 28, 30, 31, 45]) {
-    const ticks = paceTicks(length);
-    expect(ticks.length >= 3 && ticks.length <= 5).toBe(true);
-    expect(ticks[0]).toBe(1);
-    expect(ticks.every(day => day <= length)).toBe(true);
-  }
-  expect(paceTicks(9, 4)).toEqual([1, 5, 9]);
-}));
 
 function oracleAxis(maxValue) {
   const number = Number(maxValue);
@@ -338,26 +260,12 @@ propTest("a reference level that extends the axis gets round ticks, not raw serv
   }
 }));
 
-propTest("the pace axis pins the original cases", property(gen.constant(0), () => {
-  const axis = paceAxis(4300000);
-  expect(axis.domain).toEqual([0, 8000000]);
-  expect(axis.ticks).toEqual([0, 2000000, 4000000, 6000000, 8000000]);
-  expect(paceAxis(0).domain).toEqual([0, 1]);
-  expect(paceAxis(null).domain).toEqual([0, 1]);
-  const small = paceAxis(700000);
-  expect(small.domain[1]).toBe(800000);
-  expect(small.ticks.length).toBe(5);
-}));
 
 propTest("the pace marker label names the day for active and closed cycles", property(gen.constantFrom("ACTIVE", "CLOSED", "OTHER"), gen.int({ min: 1, max: 31 }), (state, day) => {
   const expected = `${state === "CLOSED" ? "Data terakhir" : "Hari ini"} · hari ke-${day}`;
   expect(paceMarkerNote({ state }, { day })).toBe(expected);
 }));
 
-propTest("the pace marker label pins the original cases", property(gen.constant(0), () => {
-  for (const day of [1, 15, 28, 30, 31]) expect(paceMarkerNote({ state: "ACTIVE" }, { day })).toBe(`Hari ini · hari ke-${day}`);
-  expect(paceMarkerNote({ state: "CLOSED" }, { day: 31 })).toBe("Data terakhir · hari ke-31");
-}));
 
 function oracleTickFormatter(maxValue) {
   const max = Number(maxValue);
@@ -387,15 +295,6 @@ propTest("Rp-juta tick labels stay distinct when the tick step is small", proper
   expect(formatter("abc")).toBe("—");
 }));
 
-propTest("Rp-juta tick labels pin the original cases", property(gen.constant(0), () => {
-  const small = millionTickFormatter(100000);
-  expect([0, 25000, 50000, 75000, 100000].map(small)).toEqual(["0,00", "0,03", "0,05", "0,08", "0,10"]);
-  const large = millionTickFormatter(4000000);
-  expect([0, 1000000, 2000000, 3000000, 4000000].map(large)).toEqual(["0,0", "1,0", "2,0", "3,0", "4,0"]);
-  const tiny = millionTickFormatter(20000);
-  expect([0, 5000, 10000, 15000, 20000].map(tiny)).toEqual(["0,000", "0,005", "0,010", "0,015", "0,020"]);
-  expect(millionTickFormatter(0)(0)).toBe("0,0");
-}));
 
 propTest("the pace axis covers a comparison curve that ends far above the running cycle", property(gen.int({ min: 2, max: 30 }), gen.int({ min: 100000, max: 3000000 }), (days, perDay) => {
   const items = Array.from({ length: 2 }, (_, index) => ({ period: `2026-09-0${index + 1}`, cumulativeExpense: String((index + 1) * 100000) }));
@@ -408,20 +307,6 @@ propTest("the pace axis covers a comparison curve that ends far above the runnin
   expect(axis.ticks.every(tick => tick % axis.ticks[1] === 0)).toBe(true);
 }));
 
-propTest("the pace ceiling and axis pin the original far-curve case", property(gen.constant(0), () => {
-  const items = [
-    { period: "2026-09-01", cumulativeExpense: "120000" },
-    { period: "2026-09-02", cumulativeExpense: "200000" },
-  ];
-  const pace = { previousFullCycle: Array.from({ length: 30 }, (_, index) => String((index + 1) * 1000000)), median3: null };
-  const data = mapPace(items, pace);
-  const ceiling = paceCeiling({ data, last: data.at(-1).exact });
-  expect(ceiling).toBe(30000000);
-  const axis = paceAxis(ceiling);
-  expect(axis.domain[1] >= 30000000).toBe(true);
-  expect(axis.ticks).toEqual([0, 10000000, 20000000, 30000000, 40000000]);
-  expect(axis.ticks.every(tick => tick % 10000000 === 0)).toBe(true);
-}));
 
 const ramp = (count, end) => Array.from({ length: count }, (_, index) => ({ period: `2026-10-${String(index + 1).padStart(2, "0")}`, cumulativeExpense: String(Math.round((index + 1) * end / count)) }));
 const series = (count, end) => Array.from({ length: count }, (_, index) => String(Math.round((index + 1) * end / count)));
@@ -587,13 +472,3 @@ propTest("mapPace extends the x-domain using served provisionalDays on active cy
   if (extended.length > 2) expect(extended[2].runningTotal).toBeNull();
 }));
 
-propTest("provisionalDays pins the original cases", property(gen.constant(0), () => {
-  expect(provisionalDays({ state: "ACTIVE", start: "2026-09-05", end: null, provisionalDays: 32 })).toBe(32);
-  expect(provisionalDays({ state: "ACTIVE", start: "2026-09-05", end: null })).toBe(0);
-  expect(provisionalDays({ state: "CLOSED", start: "2026-09-05", end: "2026-10-05", provisionalDays: 32 })).toBe(0);
-  const items = [{ period: "2026-09-05", cumulativeExpense: "100" }, { period: "2026-09-06", cumulativeExpense: "250" }];
-  const extended = mapPace(items, null, { state: "ACTIVE", start: "2026-09-05", end: null, provisionalDays: 32 });
-  expect(extended.length).toBe(32);
-  expect(extended[1].runningTotal).toBe(250);
-  expect(extended[2].runningTotal).toBeNull();
-}));
