@@ -102,7 +102,7 @@ func (f reviewFixture) review(t *testing.T, query string) cycleReview {
 	if w.Header().Get("Cache-Control") != "private, no-store" {
 		t.Fatal("financial facts must not be cached as immutable closed-cycle data")
 	}
-	var facts cycleReview
+	facts := cycleReview{PreviousCycleCashflow: []string{"missing"}}
 	if err := json.Unmarshal(w.Body.Bytes(), &facts); err != nil {
 		t.Fatal(err)
 	}
@@ -177,7 +177,7 @@ func TestCycleReviewHistoryAvailabilityAndActiveElapsedDays(t *testing.T) {
 	}
 	f.anchor(t, "2026-08-01")
 	noHistory := f.review(t, "")
-	if noHistory.Comparison.EligibleCycles != 0 || noHistory.Comparison.Expense.Previous != nil {
+	if noHistory.Comparison.EligibleCycles != 0 || noHistory.Comparison.Expense.Previous != nil || noHistory.PreviousCycleCashflow != nil {
 		t.Fatalf("history=%+v", noHistory.Comparison)
 	}
 	f.anchor(t, "2026-09-01")
@@ -187,6 +187,9 @@ func TestCycleReviewHistoryAvailabilityAndActiveElapsedDays(t *testing.T) {
 	f.transaction(t, "2026-09-05", "EXPENSE", "CONFIRMED", "1500", true)
 	f.transaction(t, "2026-09-11", "EXPENSE", "CONFIRMED", "9999", true)
 	active := f.review(t, "")
+	if curve := active.PreviousCycleCashflow; len(curve) != 31 || curve[0] != "10000000" || curve[4] != "9999000" || curve[19] != "9990000" {
+		t.Fatalf("expected the full previous cycle curve alongside the elapsed comparison, got %v", curve)
+	}
 	if active.Period.Start != "2026-09-01" || active.Period.End != nil || active.Period.State != "ACTIVE" || len(active.Daily) != 10 || active.Cashflow.Expense != "1500" {
 		t.Fatalf("active=%+v", active)
 	}

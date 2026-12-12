@@ -88,6 +88,17 @@ test("every formatted amount round-trips through the count-up text exactly", () 
   assert.equal(parseCountUpText("Rp 99999999999999999999"), null, "values beyond safe integers are never animated");
 });
 
+test("compact report amounts animate in rupiah across decimal and unit changes", () => {
+  const target = parseCountUpText("Rp18,5 juta");
+  assert.equal(target.value, 18500000);
+  assert.equal(countUpText(target, 0), "Rp0 juta");
+  assert.equal(countUpText(target, target.value / 2), "Rp9,25 juta");
+  assert.equal(countUpText(target, target.value), "Rp18,5 juta");
+  assert.equal(parseCountUpText("−Rp4,88 juta").value, -4880000);
+  assert.equal(countUpText(parseCountUpText("Rp2 miliar"), 500000000), "Rp0,5 miliar");
+  assert.equal(parseCountUpText("Rp10.000 triliun"), null);
+});
+
 test("intermediate count-up frames keep the currency shape", () => {
   const parsed = parseCountUpText(money("-6796525"));
   assert.equal(parsed.value, -6796525, "the parsed value carries its sign");

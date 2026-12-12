@@ -126,12 +126,14 @@ export default function LandingDemo({ sceneRef, openSample }) {
 
 
 
+const demoToday = new Date("2026-12-12T00:00:00Z");
+const demoHeading = demoToday.toLocaleDateString("id-ID", { dateStyle: "full", timeZone: "Asia/Jakarta" });
 const demoTransactions = [
-  ["Pasar Santa", "Belanja harian", "12 Des · 10.24", -185000],
-  ["Gaji keluarga", "Pemasukan", "25 Nov · 08.00", 18500000],
-  ["Listrik rumah", "Rumah dan tagihan", "8 Des · 19.10", -320000],
-  ["Transfer ke tabungan", "Tabungan", "28 Nov · 21.05", -5000000],
-  ["Bensin motor", "Transportasi", "10 Des · 07.40", -75000],
+  ["Pasar Santa", "Belanja harian", "12 Des · 10.24", -185000, "market"],
+  ["Gaji keluarga", "Pemasukan", "25 Nov · 08.00", 18500000, "salary"],
+  ["Listrik rumah", "Rumah dan tagihan", "8 Des · 19.10", -320000, "electricity"],
+  ["Transfer ke tabungan", "Tabungan", "28 Nov · 21.05", -5000000, "savings"],
+  ["Bensin motor", "Transportasi", "10 Des · 07.40", -75000, "fuel"],
 ];
 
 function TourBook({ entries = [] }) {
@@ -146,7 +148,7 @@ function TourBook({ entries = [] }) {
       <input type="search" placeholder="Cari catatan, misalnya pasar" value={query} onChange={event => setQuery(event.target.value)} aria-label="Cari catatan" />
     </label>
     {visible.length ? <ul className="landing-tour-list">
-      {visible.map(([title, category, when, amount], index) => <li key={index}>
+      {visible.map(([title, category, when, amount, id]) => <li key={id}>
         <span><b>{title}</b><small>{category} · {when}</small></span>
         <strong className={amount > 0 ? "is-positive" : ""}>{money(amount)}</strong>
       </li>)}
@@ -262,7 +264,7 @@ export function SampleDashboard({ close, active, setActive, entries, setEntries 
   const expenses = [200000, 280000, 3580000, 85000, 60000, 135000, 260000, 70000, 140000, 185000, 540000, 175000, 225000, 320000, 190000, 75000, 435000];
   const last = spent - expenses.reduce((sum, value) => sum + value, 0);
   const days = [...expenses, last].map((expense, i) => ({
-    period: new Date(Date.UTC(2026, 10, 25 + i)).toISOString().slice(0, 10),
+    period: new Date(demoToday.getTime() - (expenses.length - i) * 86400000).toISOString().slice(0, 10),
     netCashflow: String((i === 0 ? 18500000 : 0) - expense),
   }));
   const save = event => {
@@ -270,7 +272,7 @@ export function SampleDashboard({ close, active, setActive, entries, setEntries 
     const data = new FormData(event.currentTarget);
     const name = data.get("name").trim();
     if (!name) return;
-    setEntries([[name, data.get("category"), "12 Des · contoh", -Number(data.get("amount"))], ...entries]);
+    setEntries([[name, data.get("category"), "12 Des · contoh", -Number(data.get("amount")), crypto.randomUUID()], ...entries]);
     event.currentTarget.reset();
     setRecording(false);
     setActive("home");
@@ -278,7 +280,7 @@ export function SampleDashboard({ close, active, setActive, entries, setEntries 
   return <div className="sample-app">
     {close && <><header><b>Richmod · Keluarga Putra</b><button type="button" onClick={close}>Tutup contoh</button></header>
     <nav className="landing-modes" aria-label="Dasbor contoh">{tourScreens.map(item => <button key={item.id} type="button" aria-pressed={active === item.id} onClick={() => setActive(item.id)}>{item.label}</button>)}</nav></>}
-    <div className="landing-spread"><h2>{active === "home" ? "Sabtu, 12 Desember 2026" : screen.label}</h2><button className="landing-tour-primary" type="button" aria-expanded={recording} onClick={() => setRecording(!recording)}>{recording ? "Batal" : "+ Catat"}</button></div>
+    <div className="landing-spread"><h2>{active === "home" ? demoHeading : screen.label}</h2><button className="landing-tour-primary" type="button" aria-expanded={recording} onClick={() => setRecording(!recording)}>{recording ? "Batal" : "+ Catat"}</button></div>
     {recording && <form className="sample-form" onSubmit={save}>
       <label>Nama pengeluaran<input name="name" required pattern=".*\S.*" maxLength={80}/></label>
       <label>Jumlah (Rp)<input name="amount" type="number" min="1" max="999999999" required/></label>
@@ -298,7 +300,7 @@ export function SampleDashboard({ close, active, setActive, entries, setEntries 
         {totals.map(([name, amount]) => <div className="landing-spread" key={name}>{name}<b>{money(amount)}</b></div>)}
         <button onClick={() => setActive("report")}>Rincian belanja →</button>
       </section>
-      <section><h3>Catatan terbaru</h3>{[...entries, ...demoTransactions].slice(0, 4).map(([name,,, amount], i) => <div key={i} className="landing-spread">{name}<b>{money(amount)}</b></div>)}<button onClick={() => setActive("book")}>Semua transaksi →</button></section>
+      <section><h3>Catatan terbaru</h3>{[...entries, ...demoTransactions].slice(0, 4).map(([name,,, amount, id]) => <div key={id} className="landing-spread">{name}<b>{money(amount)}</b></div>)}<button onClick={() => setActive("book")}>Semua transaksi →</button></section>
       <section><h3>Perlu diperiksa</h3><p>Pastikan jumlah dan kategori pada struk Pasar Santa.</p><button onClick={() => setActive("check")}>Periksa struk →</button></section>
     </div> : <screen.Component entries={entries}/>}
     <p>Data contoh · Perubahan hanya berlaku di halaman ini.</p>

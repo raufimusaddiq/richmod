@@ -6,6 +6,10 @@ const units = [
 
 const grouped = value => value.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ".");
 
+export function reportUnit(suffix) {
+  return units.find(unit => suffix === ` ${unit.label}`)?.limit;
+}
+
 export function reportMoney(value) {
   if (value == null || value === "") return "—";
   const text = String(value).trim();

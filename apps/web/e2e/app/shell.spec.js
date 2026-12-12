@@ -239,6 +239,8 @@ test.describe("the session", () => {
     const modes = tour.getByRole("group", { name: "Tampilan demo Richmod" });
     await page.getByRole("button", { name: "Coba dengan data contoh" }).click();
     const sample = page.getByRole("dialog", { name: "Dasbor contoh keluarga Putra" });
+    await expect(sample.getByRole("heading", { name: "Sabtu, 12 Desember 2026" })).toBeVisible();
+    await expect(sample.locator(".home-chart-svg text").last()).toHaveText("12 Des");
     await expect(sample.getByText("Sisa uang setelah menabung")).toBeVisible();
     await sample.getByRole("button", { name: "+ Catat" }).click();
     await sample.getByLabel("Nama pengeluaran").fill("Ongkos");

@@ -530,6 +530,16 @@ test("without AI every section is still there and nothing is posted", async ({ p
 });
 
 test("Tinjau bersama picker on the active report leads to all 7 focused meeting steps and records decisions only on explicit save", async ({ page, api }) => {
+  const checkStepTargets = async step => {
+    const panel = page.locator(`[data-meeting-step="${step}"]`);
+    await expect(panel).toBeVisible();
+    await expect(panel.locator(".report-more")).toHaveCount(0);
+    const duplicates = await panel.locator("[id]").evaluateAll(nodes => {
+      const ids = nodes.map(node => node.id);
+      return ids.filter((id, index) => ids.indexOf(id) !== index);
+    });
+    expect(duplicates, `unique review targets in ${step}, including collapsed sections`).toEqual([]);
+  };
   flags.aiAvailable = false;
   flags.advisory = true;
   await visit(page, CYCLE);
@@ -543,6 +553,7 @@ test("Tinjau bersama picker on the active report leads to all 7 focused meeting 
   await page.waitForFunction(() => document.querySelector(".cycle-review")?.getAttribute("data-meeting-step") === "position" && document.activeElement?.id === "position-title");
   expect(searchOf(page).get("cycle"), "picker selects the closed cycle").toBe("2026-08-26");
   expect(searchOf(page).get("review")).toBe("position");
+  await checkStepTargets("position");
   expect(await page.locator("#position h2").evaluate(element => element === document.activeElement)).toBe(true);
   await expect(page.locator("#position-title"), "step 1 focuses Sisa uang").toHaveText("Sisa uang");
   await expect(page.locator("#position")).toBeVisible();
@@ -575,6 +586,7 @@ test("Tinjau bersama picker on the active report leads to all 7 focused meeting 
   expect(searchOf(page).get("review"), "step 2 uses the drivers key").toBe("drivers");
   await page.waitForFunction(() => document.activeElement?.id === "where-title");
   await expect(page.locator("#where-title"), "step 2 focuses Pengeluaran per kategori").toHaveText("Pengeluaran per kategori");
+  await checkStepTargets("drivers");
   await expect(page.locator("#where")).toBeVisible();
   await expect(page.locator("#where").getByRole("button", { name: "Terbesar", exact: true }), "step 2 forces Terbesar").toHaveAttribute("aria-pressed", "true");
   await expect(page.locator("#merchants")).toBeVisible();
@@ -598,6 +610,7 @@ test("Tinjau bersama picker on the active report leads to all 7 focused meeting 
   expect(searchOf(page).get("review"), "step 3 uses the changes key").toBe("changes");
   await page.waitForFunction(() => document.activeElement?.id === "where-title");
   await expect(page.locator("#where-title"), "step 3 focuses Perubahan per kategori").toHaveText("Perubahan per kategori");
+  await checkStepTargets("changes");
   await expect(page.locator("#where")).toBeVisible();
   await expect(page.locator("#where").getByRole("button", { name: "Paling berubah", exact: true }), "step 3 forces Paling berubah").toHaveAttribute("aria-pressed", "true");
   await expect(page.locator("details#changes table"), "step 3 auto-opens Perbandingan lengkap").toBeVisible();
@@ -607,6 +620,7 @@ test("Tinjau bersama picker on the active report leads to all 7 focused meeting 
   expect(searchOf(page).get("review"), "step 4 uses the spending-shape key").toBe("spending-shape");
   await page.waitForFunction(() => document.activeElement?.id === "daily-title");
   await expect(page.locator("#daily-title"), "step 4 focuses Belanja harian").toHaveText("Belanja harian");
+  await checkStepTargets("spending-shape");
   await expect(page.locator("#daily")).toBeVisible();
   await expect(page.locator("#spending-shape")).toBeVisible();
   expect(await page.evaluate(() => Boolean(document.querySelector("#daily").compareDocumentPosition(document.querySelector("#spending-shape")) & Node.DOCUMENT_POSITION_FOLLOWING)), "Belanja harian precedes the pace card").toBe(true);
@@ -623,6 +637,7 @@ test("Tinjau bersama picker on the active report leads to all 7 focused meeting 
     await page.locator(`#${section}`).waitFor({ state: "visible" });
     await expect(page.locator(`#${section}`)).toBeVisible();
     expect(searchOf(page).get("review")).toBe(section);
+    await checkStepTargets(section);
     await page.waitForFunction(id => document.activeElement?.id === id, titleId);
     await expect(page.locator(`#${titleId}`), `step focuses ${titleText} title`).toBeFocused();
     await expect(page.locator(`#${titleId}`)).toContainText(titleText);
