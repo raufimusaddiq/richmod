@@ -164,6 +164,9 @@ func plainlabelDef() tearhost.TestDef {
 			case "value":
 				s, _ := r.Out.(string)
 				if isCode(a.Code) {
+					if _, known := labels[a.Code]; !known && !strings.Contains(a.Code, "_") && s != a.Code {
+						return tearhost.Mismatch("single-word-unknown-passthrough", a.Code, s)
+					}
 					if _, known := labels[a.Code]; known && isCode(s) {
 						return tearhost.Assert("value-rewrites-code", "known code survived Value: "+s)
 					}

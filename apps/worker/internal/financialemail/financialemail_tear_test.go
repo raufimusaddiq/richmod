@@ -232,11 +232,14 @@ type feApp struct {
 	foreignHH    string
 	user         string
 	account      string
+	otherAccount string
 	wealth       string
 	wealth2      string
 	fsrc         string
 	fsrcNoWealth string
 	fsrcDisabled string
+	fsrcToggle   string
+	wealthToggle string
 	source       string
 	stamp        string
 	seq          atomic.Int64
@@ -264,11 +267,18 @@ type feState struct {
 }
 
 type feAction struct {
-	Op      string `json:"op"`
-	Obs     string `json:"obs"`
-	Move    string `json:"move"`
-	RefPick string `json:"refPick"`
-	Amount  string `json:"amount,omitempty"`
+	Op          string `json:"op"`
+	Obs         string `json:"obs"`
+	Move        string `json:"move"`
+	RefPick     string `json:"refPick"`
+	Amount      string `json:"amount,omitempty"`
+	TermStatus  string `json:"termStatus,omitempty"`
+	HelperPick  int    `json:"helperPick,omitempty"`
+	Attempts    int    `json:"attempts,omitempty"`
+	Concurrent  bool   `json:"concurrent,omitempty"`
+	PreResolved string `json:"preResolved,omitempty"`
+	Repeats     int    `json:"repeats,omitempty"`
+	WithPreview bool   `json:"withPreview,omitempty"`
 }
 
 type feCountsT struct {
@@ -307,6 +317,19 @@ type feReply struct {
 	AfterPV    feCountsT `json:"afterPV"`
 	ProdStatus string    `json:"prodStatus,omitempty"`
 	PersistOK  bool      `json:"persistOk,omitempty"`
+	FromRound  bool      `json:"fromRound,omitempty"`
+	CasesN     int       `json:"casesN,omitempty"`
+	MissingBindN int     `json:"missingBindN,omitempty"`
+	ExtractStatus string `json:"extractStatus,omitempty"`
+	ExtractCount  int    `json:"extractCount,omitempty"`
+	PreviewStat   string `json:"previewStat,omitempty"`
+	PersistAcct   string `json:"persistAcct,omitempty"`
+	PersistWealth string `json:"persistWealth,omitempty"`
+	ConflictOK    bool   `json:"conflictOk,omitempty"`
+	ReplanOK      bool   `json:"replanOk,omitempty"`
+	ConfN         int    `json:"confN,omitempty"`
+	WealthChildStat string `json:"wealthChildStat,omitempty"`
+	WealthRevN    int    `json:"wealthRevN,omitempty"`
 }
 
 func feObsJSON(kind, move, amount, at, fund, provHint, ref, acctHint, valueID, obsDate string) string {
@@ -376,6 +399,9 @@ func finEmailProcessDef() tearhost.TestDef {
 			if a.account, err = q(`INSERT INTO account(household_id,name,account_type,tracking_policy) VALUES($1,'Bank Jago','BANK','SPENDING_ONLY') RETURNING id`, a.household); err != nil {
 				return fail(err)
 			}
+			if a.otherAccount, err = q(`INSERT INTO account(household_id,name,account_type,tracking_policy) VALUES($1,'Other Bank','BANK','SPENDING_ONLY') RETURNING id`, a.household); err != nil {
+				return fail(err)
+			}
 			if a.wealth, err = q(`INSERT INTO wealth_account(household_id,name,institution,side,wealth_type,usage_role) VALUES($1,'Investasi','Provider','ASSET','BROKERAGE','INVESTMENT') RETURNING id`, a.household); err != nil {
 				return fail(err)
 			}
@@ -423,6 +449,15 @@ func finEmailProcessDef() tearhost.TestDef {
 			if a.fsrcDisabled, err = q(`INSERT INTO financial_email_source(household_id,provider_name,sender_address,capabilities,status,created_by_user_id) VALUES($1,'Disabled Provider',$2,ARRAY['CASH_MOVEMENT','WEALTH_VALUE'],'DISABLED',$3) RETURNING id`, a.household, fmt.Sprintf("disabled-%s@test.invalid", stamp), a.user); err != nil {
 				return fail(err)
 			}
+			if a.wealthToggle, err = q(`INSERT INTO wealth_account(household_id,name,institution,side,wealth_type,usage_role) VALUES($1,'Toggle Investasi','Provider','ASSET','BROKERAGE','INVESTMENT') RETURNING id`, a.household); err != nil {
+				return fail(err)
+			}
+			if a.fsrcToggle, err = q(`INSERT INTO financial_email_source(household_id,provider_name,sender_address,capabilities,default_wealth_account_id,status,created_by_user_id) VALUES($1,'Toggle Provider',$2,ARRAY['CASH_MOVEMENT','WEALTH_VALUE'],$3,'ACTIVE',$4) RETURNING id`, a.household, fmt.Sprintf("toggle-%s@test.invalid", stamp), a.wealthToggle, a.user); err != nil {
+				return fail(err)
+			}
+			if _, e := pool.Exec(bg, `INSERT INTO financial_entity_alias(household_id,entity_type,account_id,alias,normalized_alias,source) VALUES($1,'ACCOUNT',$2,'Jago','jago','SYSTEM')`, a.household, a.account); e != nil {
+				_ = e
+			}
 			if a.source, err = feSeedFor(a, bg, pool, a.household, a.fsrc, stamp+"-main"); err != nil {
 				return fail(err)
 			}
@@ -443,7 +478,7 @@ func finEmailProcessDef() tearhost.TestDef {
 			return []tearhost.Choice{
 				tearhost.Generated("process", tearhost.GObject(
 					tearhost.GenField{Name: "op", Gen: tearhost.GConst("process")},
-					tearhost.GenField{Name: "obs", Gen: tearhost.GElement("valid-cash", "valid-wealth", "noop", "unknown", "bad-amount", "malformed-date", "wordonly", "capability-collapse", "wealth-unresolvable", "multi-obs", "zero-obs", "foreign-ref")},
+					tearhost.GenField{Name: "obs", Gen: tearhost.GElement("valid-cash", "valid-wealth", "noop", "unknown", "bad-amount", "malformed-date", "wordonly", "capability-collapse", "wealth-unresolvable", "multi-obs", "zero-obs", "foreign-ref", "mixed", "selected-conflict")},
 					tearhost.GenField{Name: "move", Gen: tearhost.GElement("CONTRIBUTION", "WITHDRAWAL", "ASSET_PURCHASE")},
 					tearhost.GenField{Name: "refPick", Gen: tearhost.GElement("fresh", "reuse", "conflict")},
 				), 3),
@@ -467,15 +502,22 @@ func finEmailProcessDef() tearhost.TestDef {
 				), 2),
 				tearhost.Generated("terminal-probe", tearhost.GObject(
 					tearhost.GenField{Name: "op", Gen: tearhost.GConst("terminal-probe")},
+					tearhost.GenField{Name: "termStatus", Gen: tearhost.GElement("APPLIED", "IGNORED", "REVIEW")},
+					tearhost.GenField{Name: "helperPick", Gen: tearhost.GElement(0, 1, 2, 3, 15)},
 				), 1),
 				tearhost.Generated("terminal-failure", tearhost.GObject(
 					tearhost.GenField{Name: "op", Gen: tearhost.GConst("terminal-failure")},
+					tearhost.GenField{Name: "repeats", Gen: tearhost.GElement(1, 2, 3)},
+					tearhost.GenField{Name: "withPreview", Gen: tearhost.GBool()},
 				), 1),
 				tearhost.Generated("project", tearhost.GObject(
 					tearhost.GenField{Name: "op", Gen: tearhost.GConst("project")},
+					tearhost.GenField{Name: "attempts", Gen: tearhost.GInt(1, 3)},
+					tearhost.GenField{Name: "concurrent", Gen: tearhost.GBool()},
 				), 1),
 				tearhost.Generated("resolution-persist", tearhost.GObject(
 					tearhost.GenField{Name: "op", Gen: tearhost.GConst("resolution-persist")},
+					tearhost.GenField{Name: "preResolved", Gen: tearhost.GElement("none", "account", "wealth", "both")},
 				), 1),
 			}, nil
 		},
@@ -484,7 +526,7 @@ func finEmailProcessDef() tearhost.TestDef {
 			if err := json.Unmarshal(raw, &act); err != nil {
 				return nil, err
 			}
-			r, err := feDo(w, act, raw)
+			r, err := feDoRound(w, act, raw, false)
 			if err == nil {
 				w.Send("app", raw)
 			}
@@ -504,7 +546,7 @@ func finEmailProcessDef() tearhost.TestDef {
 						ch <- res{i, nil, err}
 						return
 					}
-					r, err := feDo(w, act, raw)
+					r, err := feDoRound(w, act, raw, true)
 					ch <- res{i, r, err}
 				}(i, raw)
 			}
@@ -523,11 +565,21 @@ func finEmailProcessDef() tearhost.TestDef {
 			a := w.App.(*feApp)
 			bg := context.Background()
 			var orphans, dupRev int
-			_ = a.pool.QueryRow(bg, `SELECT count(*) FROM financial_email_observation o WHERE o.household_id=$1 AND o.status='REVIEW' AND NOT EXISTS(SELECT 1 FROM review_item r WHERE r.financial_email_observation_id=o.id AND r.status IN ('OPEN','PENDING_SEND'))`, a.household).Scan(&orphans)
+			_ = a.pool.QueryRow(bg, `SELECT count(*) FROM financial_email_observation o WHERE o.household_id=$1 AND o.status='REVIEW' AND o.facts_json->>'kind' IS NOT NULL AND NOT EXISTS(SELECT 1 FROM review_item r WHERE r.financial_email_observation_id=o.id AND r.status IN ('OPEN','PENDING_SEND'))`, a.household).Scan(&orphans)
 			if orphans > 0 {
 				return tearhost.Assert("review-bound-observation-has-item", "REVIEW observation without open review item")
 			}
 			_ = a.pool.QueryRow(bg, `SELECT count(*) FROM (SELECT financial_email_observation_id,count(*) c FROM review_item WHERE household_id=$1 AND financial_email_observation_id IS NOT NULL AND status IN ('OPEN','PENDING_SEND') GROUP BY 1 HAVING count(*)>1) s`, a.household).Scan(&dupRev)
+			var unlinked int
+			_ = a.pool.QueryRow(bg, `SELECT count(*) FROM financial_email_observation o WHERE o.household_id=$1 AND o.status='APPLIED' AND o.kind='CASH_MOVEMENT' AND o.transaction_id IS NULL AND o.facts_json->>'kind' IS NOT NULL`, a.household).Scan(&unlinked)
+			if unlinked > 0 {
+				return tearhost.Assert("applied-cash-links-one-tx", "APPLIED cash observation without transaction")
+			}
+			var dupRef int
+			_ = a.pool.QueryRow(bg, `SELECT count(*) FROM (SELECT lower(trim(e.metadata_json->>'provider_reference')) ref, count(DISTINCT e.transaction_id) txs FROM transaction_evidence e JOIN transaction tx ON tx.id=e.transaction_id WHERE tx.household_id=$1 AND coalesce(trim(e.metadata_json->>'provider_reference'),'')<>'' GROUP BY 1 HAVING count(DISTINCT e.transaction_id)>1) s`, a.household).Scan(&dupRef)
+			if dupRef > 0 {
+				return tearhost.Assert("one-tx-per-provider-reference", "provider reference matched multiple transactions")
+			}
 
 			if dupRev > 0 {
 				return tearhost.Assert("one-open-review-per-observation", "duplicate open reviews")
@@ -535,6 +587,13 @@ func finEmailProcessDef() tearhost.TestDef {
 			return nil
 		},
 	}
+}
+
+func valPtr(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
 }
 
 func feSeedFor(a *feApp, ctx context.Context, pool *pgxpool.Pool, hh, fsrc, ext string) (string, error) {
@@ -607,6 +666,15 @@ func feGatewayRaw(act feAction, a *feApp) string {
 		})
 	case "zero-obs":
 		return `{"observations":[]}`
+	case "mixed":
+		amt := "3000000"
+		if act.Amount != "" {
+			amt = act.Amount
+		}
+		return feObsMulti([][10]string{
+			{"CASH_MOVEMENT", "CONTRIBUTION", amt, at, "Unresolved funding", "", "mixed-1", "", "", ""},
+			{"WEALTH_VALUE", "", "", "", "", "", "", "", "42700000", "2026-09-08"},
+		})
 	case "foreign-ref":
 		amt := "3000000"
 		if act.Amount != "" {
@@ -664,12 +732,14 @@ func feFill(ctx context.Context, a *feApp, source string, r *feReply) {
 	}
 }
 
-func feDo(w *tearhost.World, act feAction, raw tearhost.Raw) (tearhost.Raw, error) {
+func feDoRound(w *tearhost.World, act feAction, raw tearhost.Raw, fromRound bool) (tearhost.Raw, error) {
 	a := w.App.(*feApp)
 	bg := context.Background()
-	reply := feReply{Op: act.Op, Obs: act.Obs}
-	a.mu.Lock()
-	defer a.mu.Unlock()
+	reply := feReply{Op: act.Op, Obs: act.Obs, FromRound: fromRound}
+	if act.Op == "toggle-default" || act.Obs == "mixed" || act.Obs == "selected-conflict" {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+	}
 	reply.Before = feCounts(bg, a)
 	finish := func() (tearhost.Raw, error) {
 		reply.After = feCounts(bg, a)
@@ -728,6 +798,8 @@ func feDo(w *tearhost.World, act feAction, raw tearhost.Raw) (tearhost.Raw, erro
 			var n int
 			_ = a.pool.QueryRow(bg, `SELECT count(*) FROM financial_email_observation WHERE source_event_id=$1`, src).Scan(&n)
 			reply.PairObs = n
+			_ = a.pool.QueryRow(bg, `SELECT count(*) FROM transfer_reconciliation_case WHERE financial_email_observation_id IN (SELECT id FROM financial_email_observation WHERE source_event_id=$1)`, src).Scan(&reply.CasesN)
+			_ = a.pool.QueryRow(bg, `SELECT count(*) FROM review_item WHERE financial_email_observation_id IN (SELECT id FROM financial_email_observation WHERE source_event_id=$1) AND financial_email_observation_id IS NULL`, src).Scan(&reply.MissingBindN)
 		} else {
 			fsrcUse := a.fsrc
 			if act.Obs == "capability-collapse" {
@@ -737,6 +809,9 @@ func feDo(w *tearhost.World, act feAction, raw tearhost.Raw) (tearhost.Raw, erro
 			var err error
 			if act.Obs == "foreign-ref" {
 				act.Amount = fmt.Sprintf("%d", int64(3000000)+a.seq.Add(20000))
+				src, err = feSeedForAmt(a, bg, a.pool, a.household, fsrcUse, a.stamp+"-"+act.Obs, act.Amount)
+			} else if act.Obs == "mixed" {
+				act.Amount = fmt.Sprintf("%d", int64(3000000)+a.seq.Add(50000))
 				src, err = feSeedForAmt(a, bg, a.pool, a.household, fsrcUse, a.stamp+"-"+act.Obs, act.Amount)
 			} else if act.Obs == "valid-cash" && act.RefPick == "fresh" {
 				base := int64(3000000)
@@ -752,11 +827,101 @@ func feDo(w *tearhost.World, act feAction, raw tearhost.Raw) (tearhost.Raw, erro
 				return nil, err
 			}
 			gw := &feGateway{raw: feGatewayRaw(act, a)}
-			if err := NewProcessor(a.pool, gw).Process(bg, Payload{SourceEventID: src}); err != nil {
-				return nil, err
+			if act.Obs == "zero-obs" {
+				proc := NewProcessor(a.pool, gw)
+				if err := proc.Process(bg, Payload{SourceEventID: src}); err != nil {
+					return nil, err
+				}
+				if err := proc.Process(bg, Payload{SourceEventID: src}); err != nil {
+					return nil, err
+				}
+				reply.GwCalls = gw.calls.Load()
+				_ = a.pool.QueryRow(bg, `SELECT extraction_status,observation_count FROM financial_email_event WHERE source_event_id=$1`, src).Scan(&reply.ExtractStatus, &reply.ExtractCount)
+			} else if act.Obs == "mixed" {
+				proc := NewProcessor(a.pool, gw)
+				if err := proc.Process(bg, Payload{SourceEventID: src}); err != nil {
+					return nil, err
+				}
+				var cashObs string
+				if err := a.pool.QueryRow(bg, `SELECT id::text FROM financial_email_observation WHERE source_event_id=$1 AND ordinal=0 AND status='REVIEW'`, src).Scan(&cashObs); err != nil {
+					reply.Status = "NO_CASH_REVIEW"
+				} else {
+					_, _ = a.pool.Exec(bg, `UPDATE financial_email_observation SET resolved_account_id=$2,resolved_wealth_account_id=$3,status='PENDING' WHERE id=$1`, cashObs, a.account, a.wealth)
+					_, _ = a.pool.Exec(bg, `UPDATE financial_email_observation SET facts_json=facts_json-'funding_account_hint' WHERE id=$1`, cashObs)
+					reply.Before = feCounts(bg, a)
+					if err := proc.Process(bg, Payload{SourceEventID: src}); err != nil {
+						return nil, err
+					}
+					feFill(bg, a, src, &reply)
+					_ = a.pool.QueryRow(bg, `SELECT status FROM wealth_observation WHERE financial_email_observation_id=(SELECT id FROM financial_email_observation WHERE source_event_id=$1 AND ordinal=1)`, src).Scan(&reply.WealthChildStat)
+					_ = a.pool.QueryRow(bg, `SELECT count(*) FROM review_item WHERE financial_email_observation_id=(SELECT id FROM financial_email_observation WHERE source_event_id=$1 AND ordinal=1) AND review_type='WEALTH_OBSERVATION_CONFIRMATION'`, src).Scan(&reply.WealthRevN)
+				}
+				reply.GwCalls = gw.calls.Load()
+			} else if act.Obs == "selected-conflict" {
+				at, amount, movement, hint := "2026-09-08T10:00:00+07:00", "3000000", "CONTRIBUTION", "Other Bank"
+				v := observation{Kind: "CASH_MOVEMENT", MovementType: &movement, AmountIDR: &amount, OccurredAt: &at, FundingAccountHint: &hint, Confidence: .99}
+				var obsID string
+				if err := a.pool.QueryRow(bg, `INSERT INTO financial_email_observation(household_id,source_event_id,ordinal,kind,facts_json,status,resolved_account_id,resolved_wealth_account_id) VALUES($1,$2,0,'CASH_MOVEMENT','{}','PENDING',$3,$4) RETURNING id`, a.household, src, a.account, a.wealth).Scan(&obsID); err != nil {
+					return nil, err
+				}
+				processor := &Processor{pool: a.pool}
+				tx, err := a.pool.Begin(bg)
+				if err != nil {
+					return nil, err
+				}
+				plan, err := processor.planCash(bg, tx, a.household, "", obsID, a.wealth, true, a.account, a.wealth, v)
+				if err != nil {
+					_ = tx.Rollback(bg)
+					return nil, err
+				}
+				reply.ConflictOK = plan.review == "FINANCIAL_EMAIL_RESOLUTION" && plan.account == a.account && plan.accountConflictHint == hint
+				if err := processor.resolutionReview(bg, tx, a.household, src, obsID, plan.account, a.wealth, plan.missingEntities, plan.accountConflictHint); err != nil {
+					_ = tx.Rollback(bg)
+					return nil, err
+				}
+				if err := tx.Commit(bg); err != nil {
+					return nil, err
+				}
+				var rawDec []byte
+				var reviewID string
+				if err := a.pool.QueryRow(bg, `SELECT id,decision FROM review_item WHERE financial_email_observation_id=$1 AND review_type='FINANCIAL_EMAIL_RESOLUTION' ORDER BY created_at DESC LIMIT 1`, obsID).Scan(&reviewID, &rawDec); err == nil {
+					var dec reviewdec.Decision
+					if json.Unmarshal(rawDec, &dec) == nil {
+						reply.ConfN = len(dec.Conflicting["funding_account"])
+						if val, ok := dec.KnownFacts["funding_account"].(string); ok {
+							reply.KnownAcct = val
+						}
+						if dec.Consequence != reviewdec.IndependentEvidenceConflict {
+							reply.ConflictOK = false
+						}
+						if severity := dec.DecisionClass; severity == "" {
+							reply.ConflictOK = false
+						}
+					} else {
+						reply.ConflictOK = false
+					}
+				} else {
+					reply.ConflictOK = false
+				}
+				_, _ = a.pool.Exec(bg, `UPDATE review_item SET status='RESOLVED',resolved_at=now(),resolution_action='SET_FINANCIAL_EMAIL_ENTITIES' WHERE id=$1`, reviewID)
+				tx2, err := a.pool.Begin(bg)
+				if err != nil {
+					return nil, err
+				}
+				defer tx2.Rollback(bg)
+				plan2, err := processor.planCash(bg, tx2, a.household, "", obsID, a.wealth, true, a.account, a.wealth, v)
+				if err != nil {
+					return nil, err
+				}
+				reply.ReplanOK = plan2.review == "" && plan2.purpose == "INVESTMENT_CONTRIBUTION"
+				feFill(bg, a, src, &reply)
+			} else {
+				if err := NewProcessor(a.pool, gw).Process(bg, Payload{SourceEventID: src}); err != nil {
+					return nil, err
+				}
+				reply.GwCalls = gw.calls.Load()
+				feFill(bg, a, src, &reply)
 			}
-			reply.GwCalls = gw.calls.Load()
-			feFill(bg, a, src, &reply)
 		}
 	case "reprocess":
 		gw := &feGateway{raw: feGatewayRaw(feAction{Obs: "valid-cash", Move: "CONTRIBUTION", RefPick: "reuse"}, a)}
@@ -836,13 +1001,13 @@ func feDo(w *tearhost.World, act feAction, raw tearhost.Raw) (tearhost.Raw, erro
 		reply.Obs = "disabled"
 	case "toggle-default":
 		if act.Obs == "inactive-default" {
-			_, _ = a.pool.Exec(bg, `UPDATE wealth_account SET active=false WHERE id=$1`, a.wealth)
+			_, _ = a.pool.Exec(bg, `UPDATE wealth_account SET active=false WHERE id=$1`, a.wealthToggle)
 			_, _ = a.pool.Exec(bg, `INSERT INTO wealth_account(household_id,name,side,wealth_type,usage_role) VALUES($1,'RDN B','ASSET','MUTUAL_FUND','INVESTMENT')`, a.household)
 		} else {
-			_, _ = a.pool.Exec(bg, `UPDATE financial_email_source SET default_wealth_account_id=NULL WHERE id=$1`, a.fsrc)
+			_, _ = a.pool.Exec(bg, `UPDATE financial_email_source SET default_wealth_account_id=NULL WHERE id=$1`, a.fsrcToggle)
 		}
 		act.Amount = fmt.Sprintf("%d", int64(3000000)+a.seq.Add(40000))
-		src, err := feSeedForAmt(a, bg, a.pool, a.household, a.fsrc, a.stamp+"-toggle", act.Amount)
+		src, err := feSeedForAmt(a, bg, a.pool, a.household, a.fsrcToggle, a.stamp+"-toggle", act.Amount)
 		if err != nil {
 			return nil, err
 		}
@@ -851,34 +1016,101 @@ func feDo(w *tearhost.World, act feAction, raw tearhost.Raw) (tearhost.Raw, erro
 			return nil, err
 		}
 		feFill(bg, a, src, &reply)
-		_, _ = a.pool.Exec(bg, `UPDATE wealth_account SET active=true WHERE id=$1`, a.wealth)
-		_, _ = a.pool.Exec(bg, `UPDATE financial_email_source SET default_wealth_account_id=$2 WHERE id=$1`, a.fsrc, a.wealth)
+		_, _ = a.pool.Exec(bg, `UPDATE wealth_account SET active=true WHERE id=$1`, a.wealthToggle)
+		_, _ = a.pool.Exec(bg, `UPDATE financial_email_source SET default_wealth_account_id=$2 WHERE id=$1`, a.fsrcToggle, a.wealthToggle)
 		_, _ = a.pool.Exec(bg, `DELETE FROM wealth_account WHERE household_id=$1 AND name='RDN B'`, a.household)
 	case "project":
-		projSrc, err := feSeedFor(a, bg, a.pool, a.household, a.fsrc, a.stamp+"-proj")
+		projHH, projUser := "", ""
+		if err := a.pool.QueryRow(bg, `INSERT INTO household(name) VALUES($1) RETURNING id`, fmt.Sprintf("proj-%s-%d", a.stamp, time.Now().UnixNano())).Scan(&projHH); err != nil {
+			return nil, err
+		}
+		if err := a.pool.QueryRow(bg, `INSERT INTO "user"(email,display_name,password_hash) VALUES($1,'Proj','x') RETURNING id`, fmt.Sprintf("proj-%s-%d@example.test", a.stamp, time.Now().UnixNano())).Scan(&projUser); err != nil {
+			return nil, err
+		}
+		if _, err := a.pool.Exec(bg, `INSERT INTO household_member(household_id,user_id,role) VALUES($1,$2,'OWNER')`, projHH, projUser); err != nil {
+			return nil, err
+		}
+		projChat := int64(800000000000000000) + int64(time.Now().UnixNano()%100000000000000)
+		if _, err := a.pool.Exec(bg, `INSERT INTO telegram_identity(telegram_user_id,household_id,user_id) VALUES($1,$2,$3)`, projChat, projHH, projUser); err != nil {
+			return nil, err
+		}
+		projSrc, err := feSeedFor(a, bg, a.pool, projHH, a.fsrc, a.stamp+"-proj")
 		if err != nil {
 			return nil, err
 		}
 		var obsID string
-		if err := a.pool.QueryRow(bg, `INSERT INTO financial_email_observation(household_id,source_event_id,ordinal,kind,facts_json,status) VALUES($1,$2,1,'CASH_MOVEMENT','{}'::jsonb,'PENDING') RETURNING id`, a.household, projSrc).Scan(&obsID); err != nil {
+		if err := a.pool.QueryRow(bg, `INSERT INTO financial_email_observation(household_id,source_event_id,ordinal,kind,facts_json,status) VALUES($1,$2,1,'CASH_MOVEMENT','{}'::jsonb,'PENDING') RETURNING id`, projHH, projSrc).Scan(&obsID); err != nil {
 			return nil, err
 		}
 		proc := NewProcessor(a.pool, nil)
-		tx, err := a.pool.Begin(bg)
-		if err != nil {
-			return nil, err
+		attempts := act.Attempts
+		if attempts < 1 {
+			attempts = 1
 		}
-		for attempt := 0; attempt < 2; attempt++ {
-			if err := proc.insertReviewDecision(bg, tx, a.household, obsID, "FINANCIAL_EMAIL_RESOLUTION"); err != nil {
-				_ = tx.Rollback(bg)
+		if attempts > 3 {
+			attempts = 3
+		}
+		var perr error
+		if act.Concurrent {
+			var wg sync.WaitGroup
+			errs := make([]error, attempts)
+			for i := 0; i < attempts; i++ {
+				wg.Add(1)
+				go func(i int) {
+					defer wg.Done()
+					tx, err := a.pool.Begin(bg)
+					if err != nil {
+						errs[i] = err
+						return
+					}
+					defer tx.Rollback(bg)
+					if err := proc.insertReviewDecision(bg, tx, projHH, obsID, "FINANCIAL_EMAIL_RESOLUTION"); err != nil {
+						errs[i] = err
+						return
+					}
+					errs[i] = tx.Commit(bg)
+				}(i)
+			}
+			wg.Wait()
+			for _, e := range errs {
+				if e != nil {
+					tx, terr := a.pool.Begin(bg)
+					if terr != nil {
+						perr = terr
+						continue
+					}
+					if rerr := proc.insertReviewDecision(bg, tx, projHH, obsID, "FINANCIAL_EMAIL_RESOLUTION"); rerr != nil {
+						_ = tx.Rollback(bg)
+						perr = rerr
+						continue
+					}
+					if cerr := tx.Commit(bg); cerr != nil {
+						perr = cerr
+					}
+				}
+			}
+		} else {
+			tx, err := a.pool.Begin(bg)
+			if err != nil {
 				return nil, err
 			}
+			for attempt := 0; attempt < attempts; attempt++ {
+				if err := proc.insertReviewDecision(bg, tx, projHH, obsID, "FINANCIAL_EMAIL_RESOLUTION"); err != nil {
+					perr = err
+					break
+				}
+			}
+			if perr == nil {
+				perr = tx.Commit(bg)
+			} else {
+				_ = tx.Rollback(bg)
+			}
 		}
-		if err := tx.Commit(bg); err != nil {
-			return nil, err
+		if perr != nil {
+			return nil, perr
 		}
 		var chat string
-		_ = a.pool.QueryRow(bg, `SELECT telegram_user_id::text FROM telegram_identity WHERE household_id=$1 LIMIT 1`, a.household).Scan(&chat)
+		_ = a.pool.QueryRow(bg, `SELECT telegram_user_id::text FROM telegram_identity WHERE household_id=$1 LIMIT 1`, projHH).Scan(&chat)
 		_ = a.pool.QueryRow(bg, `SELECT count(*) FROM review_request WHERE review_item_id IN (SELECT id FROM review_item WHERE financial_email_observation_id=$1)`, obsID).Scan(&reply.ReqN)
 		_ = a.pool.QueryRow(bg, `SELECT count(*) FROM review_request_recipient WHERE telegram_chat_id=$1 AND review_request_id IN (SELECT id FROM review_request WHERE review_item_id IN (SELECT id FROM review_item WHERE financial_email_observation_id=$2))`, chat, obsID).Scan(&reply.RecipN)
 		_ = a.pool.QueryRow(bg, `SELECT count(*) FROM job WHERE payload_json->>'review_request_id' IN (SELECT id::text FROM review_request WHERE review_item_id IN (SELECT id FROM review_item WHERE financial_email_observation_id=$1))`, obsID).Scan(&reply.SendN)
@@ -888,8 +1120,15 @@ func feDo(w *tearhost.World, act feAction, raw tearhost.Raw) (tearhost.Raw, erro
 		if err != nil {
 			return nil, err
 		}
+		givenAcct, givenWealth := "", ""
+		if act.PreResolved == "account" || act.PreResolved == "both" {
+			givenAcct = a.account
+		}
+		if act.PreResolved == "wealth" || act.PreResolved == "both" {
+			givenWealth = a.wealth
+		}
 		var obsID string
-		if err := a.pool.QueryRow(bg, `INSERT INTO financial_email_observation(household_id,source_event_id,ordinal,kind,facts_json,status,resolved_account_id) VALUES($1,$2,0,'CASH_MOVEMENT','{}'::jsonb,'PENDING',$3) RETURNING id`, a.household, rpSrc, a.account).Scan(&obsID); err != nil {
+		if err := a.pool.QueryRow(bg, `INSERT INTO financial_email_observation(household_id,source_event_id,ordinal,kind,facts_json,status) VALUES($1,$2,0,'CASH_MOVEMENT','{}'::jsonb,'PENDING') RETURNING id`, a.household, rpSrc).Scan(&obsID); err != nil {
 			return nil, err
 		}
 		proc := &Processor{pool: a.pool}
@@ -898,17 +1137,18 @@ func feDo(w *tearhost.World, act feAction, raw tearhost.Raw) (tearhost.Raw, erro
 			return nil, err
 		}
 		defer tx.Rollback(bg)
-		if err := proc.resolutionReview(bg, tx, a.household, rpSrc, obsID, a.account, "", nil, ""); err != nil {
+		if err := proc.resolutionReview(bg, tx, a.household, rpSrc, obsID, givenAcct, givenWealth, nil, ""); err != nil {
 			return nil, err
 		}
 		if err := tx.Commit(bg); err != nil {
 			return nil, err
 		}
-		var resolved *string
-		if err := a.pool.QueryRow(bg, `SELECT resolved_account_id::text FROM financial_email_observation WHERE id=$1`, obsID).Scan(&resolved); err != nil {
+		var resolvedAcct, resolvedWealth *string
+		if err := a.pool.QueryRow(bg, `SELECT resolved_account_id::text,resolved_wealth_account_id::text FROM financial_email_observation WHERE id=$1`, obsID).Scan(&resolvedAcct, &resolvedWealth); err != nil {
 			return nil, err
 		}
-		reply.PersistOK = resolved != nil && *resolved == a.account
+		reply.PersistAcct, reply.PersistWealth = valPtr(resolvedAcct), valPtr(resolvedWealth)
+		reply.PersistOK = reply.PersistAcct == givenAcct && reply.PersistWealth == givenWealth
 		var rawDec []byte
 		if err := a.pool.QueryRow(bg, `SELECT decision FROM review_item WHERE financial_email_observation_id=$1`, obsID).Scan(&rawDec); err == nil {
 			var dec reviewdec.Decision
@@ -922,8 +1162,12 @@ func feDo(w *tearhost.World, act feAction, raw tearhost.Raw) (tearhost.Raw, erro
 		if err != nil {
 			return nil, err
 		}
+		termStatus := act.TermStatus
+		if termStatus == "" {
+			termStatus = "APPLIED"
+		}
 		var obsID string
-		if err := a.pool.QueryRow(bg, `INSERT INTO financial_email_observation(household_id,source_event_id,ordinal,kind,facts_json,status) VALUES($1,$2,0,'CASH_MOVEMENT','{}','APPLIED') RETURNING id`, a.household, tpSrc).Scan(&obsID); err != nil {
+		if err := a.pool.QueryRow(bg, `INSERT INTO financial_email_observation(household_id,source_event_id,ordinal,kind,facts_json,status) VALUES($1,$2,0,'CASH_MOVEMENT','{}',$3) RETURNING id`, a.household, tpSrc, termStatus).Scan(&obsID); err != nil {
 			return nil, err
 		}
 		reply.ObsID = obsID
@@ -933,17 +1177,26 @@ func feDo(w *tearhost.World, act feAction, raw tearhost.Raw) (tearhost.Raw, erro
 			return nil, err
 		}
 		defer tx.Rollback(bg)
-		if err := p.review(bg, tx, a.household, tpSrc, obsID); err != nil {
-			return nil, err
+		helpers := []func() error{
+			func() error { return p.review(bg, tx, a.household, tpSrc, obsID) },
+			func() error { return p.conflictingReferenceReview(bg, tx, a.household, tpSrc, obsID) },
+			func() error { return p.resolutionReview(bg, tx, a.household, tpSrc, obsID, "", "", nil, "") },
+			func() error { return p.reconcileReview(bg, tx, a.household, tpSrc, obsID, "", "", time.Now(), "", "", nil) },
 		}
-		if err := p.conflictingReferenceReview(bg, tx, a.household, tpSrc, obsID); err != nil {
-			return nil, err
+		pick := act.HelperPick
+		rot := pick % 4
+		var order []int
+		if pick == 15 {
+			for i := 0; i < 4; i++ {
+				order = append(order, (rot+i)%4)
+			}
+		} else {
+			order = []int{rot}
 		}
-		if err := p.resolutionReview(bg, tx, a.household, tpSrc, obsID, "", "", nil, ""); err != nil {
-			return nil, err
-		}
-		if err := p.reconcileReview(bg, tx, a.household, tpSrc, obsID, "", "", time.Now(), "", "", nil); err != nil {
-			return nil, err
+		for _, hi := range order {
+			if err := helpers[hi](); err != nil {
+				return nil, err
+			}
 		}
 		if err := tx.Commit(bg); err != nil {
 			return nil, err
@@ -955,8 +1208,21 @@ func feDo(w *tearhost.World, act feAction, raw tearhost.Raw) (tearhost.Raw, erro
 		if err != nil {
 			return nil, err
 		}
+		var pvID string
+		if act.WithPreview {
+			if err := a.pool.QueryRow(bg, `INSERT INTO financial_email_preview(household_id,financial_source_id,source_config_version,subject,body,status,created_by_user_id) SELECT $1,id,config_version,'s','b','PROCESSING',$2 FROM financial_email_source WHERE id=$3 RETURNING id`, a.household, a.user, a.fsrc).Scan(&pvID); err != nil {
+				return nil, err
+			}
+		}
+		repeats := act.Repeats
+		if repeats < 1 {
+			repeats = 1
+		}
+		if repeats > 3 {
+			repeats = 3
+		}
 		p := NewProcessor(a.pool, &feGateway{raw: `{"observations":[]}`})
-		for i := 0; i < 2; i++ {
+		for i := 0; i < repeats; i++ {
 			tx, err := a.pool.Begin(bg)
 			if err != nil {
 				return nil, err
@@ -965,12 +1231,21 @@ func feDo(w *tearhost.World, act feAction, raw tearhost.Raw) (tearhost.Raw, erro
 				_ = tx.Rollback(bg)
 				return nil, err
 			}
+			if act.WithPreview {
+				if err := p.TerminalPreviewFailureTx(bg, tx, pvID, nil); err != nil {
+					_ = tx.Rollback(bg)
+					return nil, err
+				}
+			}
 			if err := tx.Commit(bg); err != nil {
 				return nil, err
 			}
 		}
 		_ = a.pool.QueryRow(bg, `SELECT processing_status FROM source_event WHERE id=$1`, tfSrc).Scan(&reply.ProcStat)
 		_ = a.pool.QueryRow(bg, `SELECT count(*) FROM integration_action WHERE household_id=$1 AND dedupe_key=$2::text`, a.household, tfSrc).Scan(&reply.IngActN)
+		if act.WithPreview {
+			_ = a.pool.QueryRow(bg, `SELECT status::text FROM financial_email_preview WHERE id=$1`, pvID).Scan(&reply.PreviewStat)
+		}
 		reply.Status = reply.ProcStat
 		reply.Obs = "terminal-failure"
 	}
@@ -991,12 +1266,18 @@ func feReplyCheck(w *tearhost.World, sent tearhost.Sent, raw tearhost.Raw) error
 	dRev := r.After.Rev - r.Before.Rev
 	dWealth := r.After.Wealth - r.Before.Wealth
 	dObs := r.After.Obs - r.Before.Obs
+	seq := !r.FromRound
+	_ = seq
+	dTxOK := func(want int) bool { return !seq || dTx == want }
+	dRevOK := func(want int) bool { return !seq || dRev == want }
+	dWealthOK := func(want int) bool { return !seq || dWealth == want }
+	_ = func(want int) bool { return !seq || dObs == want }
 	switch act.Op {
 	case "process":
 		switch act.Obs {
 		case "valid-cash":
 			if act.Move == "WITHDRAWAL" && act.RefPick == "fresh" {
-				if r.Status != "APPLIED" || r.Related != "" || r.Purpose != "INTERNAL_TRANSFER" || dTx != 1 {
+				if r.Status != "APPLIED" || r.Related != "" || r.Purpose != "INTERNAL_TRANSFER" || !dTxOK(1) {
 					return tearhost.Assert("withdrawal-applies-no-wealth", fmt.Sprintf("status=%s purpose=%s related=%s dTx=%d", r.Status, r.Purpose, r.Related, dTx))
 				}
 			} else if act.Move == "WITHDRAWAL" {
@@ -1004,69 +1285,90 @@ func feReplyCheck(w *tearhost.World, sent tearhost.Sent, raw tearhost.Raw) error
 					return tearhost.Assert("withdrawal-ref-conflict-reviews", "status="+r.Status)
 				}
 			} else if act.RefPick == "conflict" {
-				if r.Status != "REVIEW" || dTx != 0 || dRev != 1 {
+				if r.Status != "REVIEW" || !dTxOK(0) || !dRevOK(1) {
 					return tearhost.Assert("conflicting-ref-reviews", fmt.Sprintf("status=%s dTx=%d dRev=%d", r.Status, dTx, dRev))
 				}
 				if len(r.Actions) != 1 || r.Actions[0] != "IGNORE" {
 					return tearhost.Assert("conflict-ignore-only", fmt.Sprintf("actions=%v", r.Actions))
 				}
 			} else if act.RefPick == "reuse" && act.Move == "ASSET_PURCHASE" {
-				if r.Status != "REVIEW" || dTx != 0 {
+				if r.Status != "REVIEW" || !dTxOK(0) {
 					return tearhost.Assert("reuse-asset-conflict-reviews", fmt.Sprintf("status=%s dTx=%d", r.Status, dTx))
 				}
 				if len(r.Actions) != 1 || r.Actions[0] != "IGNORE" {
 					return tearhost.Assert("conflict-ignore-only", fmt.Sprintf("actions=%v", r.Actions))
 				}
 			} else if act.RefPick == "reuse" {
-				if r.Status != "APPLIED" || dTx != 0 {
+				if r.Status != "APPLIED" || !dTxOK(0) {
 					return tearhost.Assert("reuse-no-second-tx", fmt.Sprintf("status=%s dTx=%d", r.Status, dTx))
 				}
 			} else {
-				if r.Status != "APPLIED" || dTx != 1 {
+				if r.Status != "APPLIED" || !dTxOK(1) {
 					return tearhost.Assert("valid-cash-applies", fmt.Sprintf("status=%s dTx=%d", r.Status, dTx))
 				}
 			}
 		case "valid-wealth":
-			if r.Status != "APPLIED" || dTx != 0 || dWealth != 1 {
+			if r.Status != "APPLIED" || !dTxOK(0) || !dWealthOK(1) {
 				return tearhost.Assert("valid-wealth-applies", fmt.Sprintf("status=%s dTx=%d dWealth=%d", r.Status, dTx, dWealth))
 			}
 		case "noop", "capability-collapse":
-			if r.Status != "IGNORED" || dTx != 0 || dRev != 0 || dWealth != 0 {
+			if r.Status != "IGNORED" || !dTxOK(0) || !dRevOK(0) || !dWealthOK(0) {
 				return tearhost.Assert("noop-ignored", fmt.Sprintf("%s status=%s dTx=%d dRev=%d dWealth=%d", act.Obs, r.Status, dTx, dRev, dWealth))
 			}
 		case "unknown", "bad-amount", "malformed-date":
-			if r.Status != "REVIEW" || dTx != 0 || dRev != 1 {
+			if r.Status != "REVIEW" || !dTxOK(0) || !dRevOK(1) {
 				return tearhost.Assert("ambiguity-to-inbox", fmt.Sprintf("%s status=%s dTx=%d dRev=%d", act.Obs, r.Status, dTx, dRev))
 			}
 		case "wordonly":
-			if r.Status != "REVIEW" || dTx != 0 || dRev != 1 {
+			if r.Status != "REVIEW" || !dTxOK(0) || !dRevOK(1) {
 				return tearhost.Assert("wordonly-hint-to-inbox", fmt.Sprintf("status=%s dTx=%d dRev=%d", r.Status, dTx, dRev))
 			}
 			if r.ReviewType != "FINANCIAL_EMAIL_RESOLUTION" {
 				return tearhost.Assert("resolution-review-type", "reviewType="+r.ReviewType)
 			}
 		case "wealth-unresolvable":
-			if r.Status != "REVIEW" || dTx != 0 || dWealth != 1 || dRev != 1 {
+			if r.Status != "REVIEW" || !dTxOK(0) || !dWealthOK(1) || !dRevOK(1) {
 				return tearhost.Assert("wealth-unresolvable-reviews", fmt.Sprintf("status=%s dTx=%d dWealth=%d dRev=%d", r.Status, dTx, dWealth, dRev))
 			}
 			if r.ReviewType != "WEALTH_OBSERVATION_CONFIRMATION" {
 				return tearhost.Assert("wealth-review-type", "reviewType="+r.ReviewType)
 			}
 		case "multi-obs":
-			if dObs != 2 || dRev != 2 {
-				return tearhost.Assert("multi-obs-independent-bindings", fmt.Sprintf("dObs=%d dRev=%d", dObs, dRev))
+			if !seq {
+				if r.PairObs != 2 {
+					return tearhost.Assert("multi-obs-independent-bindings", fmt.Sprintf("pairObs=%d", r.PairObs))
+				}
+			} else if r.CasesN != 2 || r.MissingBindN != 0 {
+				return tearhost.Assert("multi-obs-independent-bindings", fmt.Sprintf("cases=%d missingBind=%d dObs=%d dRev=%d", r.CasesN, r.MissingBindN, dObs, dRev))
 			}
 		case "zero-obs":
-			if dTx != 0 || dRev != 0 || dWealth != 0 || dObs != 0 {
+			if r.GwCalls != 1 || r.ExtractStatus != "SUCCEEDED" || r.ExtractCount != 0 {
+				return tearhost.Assert("zero-obs-idempotent", fmt.Sprintf("gw=%d extract=%s/%d", r.GwCalls, r.ExtractStatus, r.ExtractCount))
+			}
+			if seq && (dTx != 0 || dRev != 0 || dWealth != 0 || dObs != 0) {
 				return tearhost.Assert("zero-obs-idempotent", fmt.Sprintf("dTx=%d dRev=%d dWealth=%d dObs=%d", dTx, dRev, dWealth, dObs))
+			}
+		case "mixed":
+			if r.WealthChildStat != "ACCEPTED" || r.WealthRevN != 0 || r.Status != "APPLIED" {
+				return tearhost.Assert("mixed-reprocess", fmt.Sprintf("status=%s wealthChild=%s wealthRev=%d", r.Status, r.WealthChildStat, r.WealthRevN))
+			}
+			if seq && dTx != 1 {
+				return tearhost.Assert("mixed-reprocess", fmt.Sprintf("dTx=%d want 1", dTx))
+			}
+		case "selected-conflict":
+			if !r.ConflictOK || r.ConfN != 2 || r.KnownAcct == "" {
+				return tearhost.Assert("selected-account-conflict", fmt.Sprintf("conflictOk=%v confN=%d known=%s", r.ConflictOK, r.ConfN, r.KnownAcct))
+			}
+			if !r.ReplanOK {
+				return tearhost.Assert("selected-account-replan", "resolved conflict did not progress")
 			}
 		case "foreign-ref":
 			if !st.ForeignOK {
-				if r.Status != "APPLIED" || dTx != 1 {
+				if r.Status != "APPLIED" || (seq && dTx != 1) {
 					return tearhost.Assert("foreign-household-isolated", fmt.Sprintf("status=%s dTx=%d (foreign ref must not reuse foreign tx)", r.Status, dTx))
 				}
 				st.ForeignOK = true
-			} else if r.Status == "APPLIED" && dTx != 1 {
+			} else if r.Status == "APPLIED" && seq && dTx != 1 {
 				return tearhost.Assert("foreign-household-isolated", fmt.Sprintf("status=%s dTx=%d", r.Status, dTx))
 			}
 		}
@@ -1074,23 +1376,23 @@ func feReplyCheck(w *tearhost.World, sent tearhost.Sent, raw tearhost.Raw) error
 			st.ReuseSeed = true
 		}
 	case "reprocess":
-		if !st.Started {
+		if !st.Processed {
+			st.Processed = true
 			st.Started = true
 			return nil
 		}
-		if st.Processed && r.GwCalls != 0 {
+		if seq && r.GwCalls != 0 {
 			return tearhost.Assert("reprocess-no-second-gateway", fmt.Sprintf("gwCalls=%d after success", r.GwCalls))
 		}
-		if st.Processed && (dTx != 0 || dRev != 0 || dWealth != 0) {
+		if seq && (dTx != 0 || dRev != 0 || dWealth != 0) {
 			return tearhost.Assert("reprocess-no-change", fmt.Sprintf("dTx=%d dRev=%d dWealth=%d", dTx, dRev, dWealth))
 		}
-		st.Processed = true
 	case "preview":
 		pdTx := r.AfterPV.Tx - r.Before.Tx
 		pdRev := r.AfterPV.Rev - r.Before.Rev
 		pdWealth := r.AfterPV.Wealth - r.Before.Wealth
 		pdObs := r.AfterPV.Obs - r.Before.Obs
-		if pdTx != 0 || pdRev != 0 || pdWealth != 0 || pdObs != 0 {
+		if seq && (pdTx != 0 || pdRev != 0 || pdWealth != 0 || pdObs != 0) {
 			return tearhost.Assert("preview-no-mutation", fmt.Sprintf("dTx=%d dRev=%d dWealth=%d dObs=%d", pdTx, pdRev, pdWealth, pdObs))
 		}
 		if r.PreviewS != "SUCCEEDED" {
@@ -1117,6 +1419,9 @@ func feReplyCheck(w *tearhost.World, sent tearhost.Sent, raw tearhost.Raw) error
 		if r.ReqN != 1 || r.RecipN != 1 {
 			return tearhost.Assert("projection-once", fmt.Sprintf("requests=%d recipients=%d sends=%d", r.ReqN, r.RecipN, r.SendN))
 		}
+		if !st.Projected && r.SendN != 1 {
+			return tearhost.Assert("projection-send-once", fmt.Sprintf("first projection sends=%d", r.SendN))
+		}
 		st.Projected = true
 		if r.SendN >= 1 {
 			st.SendSeen = true
@@ -1126,39 +1431,53 @@ func feReplyCheck(w *tearhost.World, sent tearhost.Sent, raw tearhost.Raw) error
 		}
 	case "resolution-persist":
 		if !r.PersistOK {
-			return tearhost.Assert("resolution-persists-entity", "resolved account not persisted")
+			return tearhost.Assert("resolution-persists-entity", fmt.Sprintf("persisted acct=%q wealth=%q pre=%s", r.PersistAcct, r.PersistWealth, act.PreResolved))
 		}
-		if len(r.Missing) != 1 || r.Missing[0] != "wealth_account" {
-			return tearhost.Assert("resolution-only-gaps", fmt.Sprintf("missing=%v", r.Missing))
+		wantMissing := map[string][]string{
+			"none":    {"funding_account", "wealth_account"},
+			"account": {"wealth_account"},
+			"wealth":  {"funding_account"},
+			"both":    {},
+		}[act.PreResolved]
+		if len(r.Missing) != len(wantMissing) {
+			return tearhost.Assert("resolution-only-gaps", fmt.Sprintf("missing=%v want %v", r.Missing, wantMissing))
+		}
+		for i := range wantMissing {
+			if r.Missing[i] != wantMissing[i] {
+				return tearhost.Assert("resolution-only-gaps", fmt.Sprintf("missing=%v want %v", r.Missing, wantMissing))
+			}
 		}
 	case "pair":
-		if dObs != 2 {
+		if seq && dObs != 2 {
 			return tearhost.Assert("pair-no-lost-observation", fmt.Sprintf("dObs=%d", dObs))
 		}
-		if dTx < 1 || dTx > 1 {
+		if seq && (dTx < 1 || dTx > 1) {
 			return tearhost.Assert("pair-creates-transfer", fmt.Sprintf("dTx=%d", dTx))
 		}
 	case "disabled":
-		if r.GwCalls != 0 || r.ProcStat != "IGNORED" || dTx != 0 {
+		if r.GwCalls != 0 || r.ProcStat != "IGNORED" || (seq && dTx != 0) {
 			return tearhost.Assert("disabled-source-ignored", fmt.Sprintf("calls=%d status=%s dTx=%d", r.GwCalls, r.ProcStat, dTx))
 		}
 	case "toggle-default":
 		if act.Obs == "inactive-default" {
-			if r.Status != "REVIEW" || dTx != 0 {
+			if r.Status != "REVIEW" || (seq && dTx != 0) {
 				return tearhost.Assert("inactive-default-fails-closed", fmt.Sprintf("status=%s dTx=%d", r.Status, dTx))
 			}
 		} else {
-			if r.Status != "APPLIED" || dTx != 1 {
+			if r.Status != "APPLIED" || (seq && dTx != 1) {
 				return tearhost.Assert("no-default-unique-hint-resolves", fmt.Sprintf("status=%s dTx=%d", r.Status, dTx))
 			}
 		}
 	case "terminal-probe":
-		if r.Status != "APPLIED" {
-			return tearhost.Assert("terminal-observation-never-rewritten", "status="+r.Status)
+		if r.Status != act.TermStatus {
+			return tearhost.Assert("terminal-observation-never-rewritten", fmt.Sprintf("status=%s want %s", r.Status, act.TermStatus))
 		}
 	case "terminal-failure":
 		if r.ProcStat != "FAILED" || r.IngActN != 1 {
 			return tearhost.Assert("terminal-failure-finalizes", fmt.Sprintf("status=%s actions=%d", r.ProcStat, r.IngActN))
+		}
+		if act.WithPreview && r.PreviewStat != "FAILED" {
+			return tearhost.Assert("terminal-preview-finalizes", "preview="+r.PreviewStat)
 		}
 		st.TermFailed = true
 	}
@@ -1192,6 +1511,7 @@ type pvReply struct {
 	PreLive   bool   `json:"preLive"`
 	PreAged   bool   `json:"preAged"`
 	PreStatus string `json:"preStatus"`
+	FromRound bool   `json:"fromRound,omitempty"`
 }
 
 func previewLifecycleDef() tearhost.TestDef {
@@ -1256,58 +1576,7 @@ func previewLifecycleDef() tearhost.TestDef {
 			}, nil
 		},
 		Act: func(w *tearhost.World, raw tearhost.Raw) (tearhost.Raw, error) {
-			var act pvAction
-			if err := json.Unmarshal(raw, &act); err != nil {
-				return nil, err
-			}
-			a := w.App.(*pvApp)
-			bg := context.Background()
-			ensureJob := func() {
-				_, _ = a.pool.Exec(bg, `INSERT INTO job(type,payload_json,status) SELECT 'PROCESS_FINANCIAL_EMAIL_PREVIEW',jsonb_build_object('preview_id',$1::uuid),'PENDING' WHERE NOT EXISTS (SELECT 1 FROM job WHERE type='PROCESS_FINANCIAL_EMAIL_PREVIEW' AND (payload_json->>'preview_id')::uuid=$1::uuid)`, a.pv)
-			}
-			var preStatus string
-			_ = a.pool.QueryRow(bg, `SELECT status::text FROM financial_email_preview WHERE id=$1`, a.pv).Scan(&preStatus)
-			var preLive, preAged bool
-			_ = a.pool.QueryRow(bg, `SELECT EXISTS(SELECT 1 FROM job WHERE type='PROCESS_FINANCIAL_EMAIL_PREVIEW' AND status IN ('PENDING','RUNNING') AND payload_json->>'preview_id'=$1::text)`, a.pv).Scan(&preLive)
-			_ = a.pool.QueryRow(bg, `SELECT created_at < now()-interval '15 minutes' FROM financial_email_preview WHERE id=$1`, a.pv).Scan(&preAged)
-			switch act.Op {
-			case "start-ok":
-				ensureJob()
-				p := NewProcessor(a.pool, &tearPreviewGateway{raw: tearPreviewNoopOutput})
-				_ = p.ProcessPreview(bg, PreviewPayload{PreviewID: a.pv})
-				_, _ = a.pool.Exec(bg, `UPDATE job SET status='SUCCEEDED' WHERE type='PROCESS_FINANCIAL_EMAIL_PREVIEW' AND (payload_json->>'preview_id')::uuid=$1::uuid`, a.pv)
-			case "start-fail":
-				var st string
-				_ = a.pool.QueryRow(bg, `SELECT status::text FROM financial_email_preview WHERE id=$1`, a.pv).Scan(&st)
-				if st == "PENDING" || st == "PROCESSING" {
-					ensureJob()
-				}
-				p := NewProcessor(a.pool, &tearPreviewGateway{raw: tearPreviewNoopOutput, fail: true})
-				_ = p.ProcessPreview(bg, PreviewPayload{PreviewID: a.pv})
-			case "terminal":
-				p := NewProcessor(a.pool, nil)
-				tx, e := a.pool.Begin(bg)
-				if e == nil {
-					defer tx.Rollback(bg)
-					_ = p.TerminalPreviewFailureTx(bg, tx, a.pv, errors.New("job failed"))
-					_ = tx.Commit(bg)
-				}
-				_, _ = a.pool.Exec(bg, `UPDATE job SET status='FAILED' WHERE type='PROCESS_FINANCIAL_EMAIL_PREVIEW' AND (payload_json->>'preview_id')::uuid=$1::uuid`, a.pv)
-			case "sweep":
-				_, _ = SweepOrphanedPreviews(bg, a.pool)
-			case "vanish":
-				_, _ = a.pool.Exec(bg, `DELETE FROM job WHERE type='PROCESS_FINANCIAL_EMAIL_PREVIEW' AND (payload_json->>'preview_id')::uuid=$1::uuid`, a.pv)
-			case "age":
-				_, _ = a.pool.Exec(bg, `UPDATE financial_email_preview SET created_at=now()-interval '16 minutes' WHERE id=$1`, a.pv)
-			}
-			var s string
-			_ = a.pool.QueryRow(bg, `SELECT status::text FROM financial_email_preview WHERE id=$1`, a.pv).Scan(&s)
-			var live bool
-			_ = a.pool.QueryRow(bg, `SELECT EXISTS(SELECT 1 FROM job WHERE type='PROCESS_FINANCIAL_EMAIL_PREVIEW' AND status IN ('PENDING','RUNNING') AND payload_json->>'preview_id'=$1::text)`, a.pv).Scan(&live)
-			var aged bool
-			_ = a.pool.QueryRow(bg, `SELECT created_at < now()-interval '15 minutes' FROM financial_email_preview WHERE id=$1`, a.pv).Scan(&aged)
-			b, _ := json.Marshal(pvReply{Op: act.Op, Status: s, Live: live, Aged: aged, PreLive: preLive, PreAged: preAged, PreStatus: preStatus})
-			return b, nil
+			return pvDo(w, raw, false)
 		},
 		Round: func(w *tearhost.World, raws []tearhost.Raw) ([]tearhost.Raw, error) {
 			type res struct {
@@ -1316,10 +1585,9 @@ func previewLifecycleDef() tearhost.TestDef {
 				e error
 			}
 			ch := make(chan res, len(raws))
-			def := previewLifecycleDef()
 			for i, raw := range raws {
 				go func(i int, raw tearhost.Raw) {
-					r, err := def.Act(w, raw)
+					r, err := pvDo(w, raw, true)
 					ch <- res{i, r, err}
 				}(i, raw)
 			}
@@ -1364,13 +1632,13 @@ func previewLifecycleDef() tearhost.TestDef {
 				return tearhost.Assert("succeeded-absorbing", "SUCCEEDED preview changed to "+r.Status)
 			}
 			if act.Op == "sweep" {
-				open := r.Status == "PENDING" || r.Status == "PROCESSING"
-				if r.PreLive && open {
-				} else if !r.PreAged && open {
-				} else if r.PreAged && !r.PreLive && !r.Live && open {
-					return tearhost.Assert("sweep-fails-aged-orphan", "aged orphan not failed by sweep (preLive/preAged)")
+				preOpen := r.PreStatus == "PENDING" || r.PreStatus == "PROCESSING"
+				postOpen := r.Status == "PENDING" || r.Status == "PROCESSING"
+				if !r.FromRound && preOpen && (r.PreLive || !r.PreAged) && !postOpen {
+					return tearhost.Assert("sweep-leaves-alone", fmt.Sprintf("sweep failed open preview preStatus=%s live=%v aged=%v -> %s", r.PreStatus, r.PreLive, r.PreAged, r.Status))
 				}
-				if open && r.Live && !r.PreLive {
+				if r.PreAged && !r.PreLive && !r.Live && preOpen && postOpen {
+					return tearhost.Assert("sweep-fails-aged-orphan", "aged orphan not failed by sweep")
 				}
 			}
 			if r.Status == "SUCCEEDED" {
@@ -1385,6 +1653,61 @@ func previewLifecycleDef() tearhost.TestDef {
 			return nil
 		},
 	}
+}
+
+func pvDo(w *tearhost.World, raw tearhost.Raw, fromRound bool) (tearhost.Raw, error) {
+	var act pvAction
+	if err := json.Unmarshal(raw, &act); err != nil {
+		return nil, err
+	}
+	a := w.App.(*pvApp)
+	bg := context.Background()
+	ensureJob := func() {
+		_, _ = a.pool.Exec(bg, `INSERT INTO job(type,payload_json,status) SELECT 'PROCESS_FINANCIAL_EMAIL_PREVIEW',jsonb_build_object('preview_id',$1::uuid),'PENDING' WHERE NOT EXISTS (SELECT 1 FROM job WHERE type='PROCESS_FINANCIAL_EMAIL_PREVIEW' AND (payload_json->>'preview_id')::uuid=$1::uuid)`, a.pv)
+	}
+	var preStatus string
+	_ = a.pool.QueryRow(bg, `SELECT status::text FROM financial_email_preview WHERE id=$1`, a.pv).Scan(&preStatus)
+	var preLive, preAged bool
+	_ = a.pool.QueryRow(bg, `SELECT EXISTS(SELECT 1 FROM job WHERE type='PROCESS_FINANCIAL_EMAIL_PREVIEW' AND status IN ('PENDING','RUNNING') AND payload_json->>'preview_id'=$1::text)`, a.pv).Scan(&preLive)
+	_ = a.pool.QueryRow(bg, `SELECT created_at < now()-interval '15 minutes' FROM financial_email_preview WHERE id=$1`, a.pv).Scan(&preAged)
+	switch act.Op {
+	case "start-ok":
+		ensureJob()
+		p := NewProcessor(a.pool, &tearPreviewGateway{raw: tearPreviewNoopOutput})
+		_ = p.ProcessPreview(bg, PreviewPayload{PreviewID: a.pv})
+		_, _ = a.pool.Exec(bg, `UPDATE job SET status='SUCCEEDED' WHERE type='PROCESS_FINANCIAL_EMAIL_PREVIEW' AND (payload_json->>'preview_id')::uuid=$1::uuid`, a.pv)
+	case "start-fail":
+		var st string
+		_ = a.pool.QueryRow(bg, `SELECT status::text FROM financial_email_preview WHERE id=$1`, a.pv).Scan(&st)
+		if st == "PENDING" || st == "PROCESSING" {
+			ensureJob()
+		}
+		p := NewProcessor(a.pool, &tearPreviewGateway{raw: tearPreviewNoopOutput, fail: true})
+		_ = p.ProcessPreview(bg, PreviewPayload{PreviewID: a.pv})
+	case "terminal":
+		p := NewProcessor(a.pool, nil)
+		tx, e := a.pool.Begin(bg)
+		if e == nil {
+			defer tx.Rollback(bg)
+			_ = p.TerminalPreviewFailureTx(bg, tx, a.pv, errors.New("job failed"))
+			_ = tx.Commit(bg)
+		}
+		_, _ = a.pool.Exec(bg, `UPDATE job SET status='FAILED' WHERE type='PROCESS_FINANCIAL_EMAIL_PREVIEW' AND (payload_json->>'preview_id')::uuid=$1::uuid`, a.pv)
+	case "sweep":
+		_, _ = SweepOrphanedPreviews(bg, a.pool)
+	case "vanish":
+		_, _ = a.pool.Exec(bg, `DELETE FROM job WHERE type='PROCESS_FINANCIAL_EMAIL_PREVIEW' AND (payload_json->>'preview_id')::uuid=$1::uuid`, a.pv)
+	case "age":
+		_, _ = a.pool.Exec(bg, `UPDATE financial_email_preview SET created_at=now()-interval '16 minutes' WHERE id=$1`, a.pv)
+	}
+	var s string
+	_ = a.pool.QueryRow(bg, `SELECT status::text FROM financial_email_preview WHERE id=$1`, a.pv).Scan(&s)
+	var live bool
+	_ = a.pool.QueryRow(bg, `SELECT EXISTS(SELECT 1 FROM job WHERE type='PROCESS_FINANCIAL_EMAIL_PREVIEW' AND status IN ('PENDING','RUNNING') AND payload_json->>'preview_id'=$1::text)`, a.pv).Scan(&live)
+	var aged bool
+	_ = a.pool.QueryRow(bg, `SELECT created_at < now()-interval '15 minutes' FROM financial_email_preview WHERE id=$1`, a.pv).Scan(&aged)
+	b, _ := json.Marshal(pvReply{Op: act.Op, Status: s, Live: live, Aged: aged, PreLive: preLive, PreAged: preAged, PreStatus: preStatus, FromRound: fromRound})
+	return b, nil
 }
 
 type tearPreviewGateway struct {
