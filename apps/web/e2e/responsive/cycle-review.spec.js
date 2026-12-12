@@ -83,7 +83,7 @@ test("an active cycle opens calm: wide verdict lead tile, pace first, unified ca
   await expect(page.locator("#where .cat-list > li")).toHaveCount(3);
   await page.locator("#where").getByRole("button", { name: "Terbesar", exact: true }).click();
 
-  await expect(page.locator(".notice-strip").getByRole("link", { name: "Buka Inbox" }), "blocking notice stays actionable in top banner").toBeVisible();
+  await expect(page.locator(".notice-strip").getByRole("link", { name: "Buka Kotak Tinjauan" }), "blocking notice stays actionable in top banner").toBeVisible();
   await expect(page.locator("#quality"), "QualityFooter always renders").toHaveCount(1);
   await expect(page.locator("#main-content")).not.toContainText(/hemat|boros/i);
   expect(await overflows(page)).toBe(false);
@@ -95,7 +95,7 @@ test("days 1-7 early cycle renders the LastCycleCard, wealth chip, and disables 
   await expect(page.locator("#last-cycle")).toContainText("Siklus lalu sudah ditutup");
   await expect(page.locator("#last-cycle")).toContainText(idr(10960000));
   await expect(page.locator("#last-cycle")).toContainText("32 hari");
-  await expect(page.locator("#last-cycle").getByRole("link", { name: /Inbox/ })).toHaveAttribute("href", "/inbox");
+  await expect(page.locator("#last-cycle").getByRole("link", { name: /Kotak Tinjauan/ })).toHaveAttribute("href", "/inbox");
   await expect(page.locator(".notice-strip"), "wealth-only reminder is not shown as a blocking banner").toHaveCount(0);
   const chip = page.locator(".quality-chip");
   await expect(chip).toHaveText("1 perlu dilengkapi");
@@ -303,7 +303,7 @@ test("the merchant card and household split are exact and never write", async ({
   expect(api.requests.filter(request => request.method === "POST"), "opening the detail sections never writes").toHaveLength(0);
 });
 
-test("the pace chart comes first under KPI, draws three curves, and history + merchants balance height on desktop", async ({ page }) => {
+test("the pace chart pairs with the summary, draws three curves, and history + merchants balance height on desktop", async ({ page }) => {
   const name = test.info().project.name;
   await visit(page, CYCLE);
   await page.getByRole("heading", { name: "Posisi siklus" }).waitFor();
@@ -318,12 +318,13 @@ test("the pace chart comes first under KPI, draws three curves, and history + me
     const merchants = box("#merchants");
     return {
       paceBelowKpi: Boolean(kpi && pace) && pace.top >= kpi.bottom - 2,
+      paceBesideKpi: Boolean(kpi && pace) && Math.abs(pace.top - kpi.top) < 2 && pace.left >= kpi.right,
       whereBelowPace: Boolean(pace && where) && where.top >= pace.bottom - 2,
       splitSideBySide: Boolean(history && merchants) && Math.abs(history.top - merchants.top) < 4 && history.right <= merchants.left + 1,
       equalHeight: Boolean(history && merchants) && Math.abs(history.height - merchants.height) <= 2,
     };
   });
-  expect(layout.paceBelowKpi, "PaceCard sits directly under the KPI row").toBe(true);
+  expect(name === "desktop" ? layout.paceBesideKpi : layout.paceBelowKpi, "summary and pace share a row on desktop and stack on smaller screens").toBe(true);
   expect(layout.whereBelowPace, "CategoryTable sits below PaceCard").toBe(true);
   if (name === "desktop") {
     expect(layout.splitSideBySide, "HistoryCard and MerchantCard share the 7fr/5fr row on desktop").toBe(true);
@@ -411,9 +412,9 @@ test("without AI every section is still there and nothing is posted", async ({ p
   await page.locator("#family-talk > details > summary").getByText(/bahan pembahasan belum tersedia/).waitFor();
   for (const id of ["position", "spending-shape", "where", "changes", "daily", "history", "merchants", "family-talk", "household", "quality"]) await expect(page.locator(`#${id}`)).toHaveCount(1);
   expect(api.requests.filter(request => request.method === "POST")).toHaveLength(0);
-  await expect(page.locator(".notice-strip").getByRole("link", { name: "Buka Inbox" })).toHaveCount(1);
+  await expect(page.locator(".notice-strip").getByRole("link", { name: "Buka Kotak Tinjauan" })).toHaveCount(1);
   await openDisclosure(page, "#quality > details", "#quality .review-quality");
-  await expect(page.locator("#quality").getByRole("link", { name: "Buka Inbox" })).toHaveCount(1);
+  await expect(page.locator("#quality").getByRole("link", { name: "Buka Kotak Tinjauan" })).toHaveCount(1);
 });
 
 test("the closed-cycle meeting walks all 7 steps, auto-opens folds, keeps a draft, and records decisions only on explicit save", async ({ page, api }) => {

@@ -76,11 +76,11 @@ test("calendar KPI cells format served summary fields and handle zero active mon
   assert.equal(cells[0].lead, true);
   assert.equal(cells[0].label, "Pengeluaran bersih · Mei – Okt 2026");
   assert.match(cells[0].value, /17\.890\.000/);
-  assert.match(cells[0].verdict, /Rata-rata .*5\.963\.333 per bulan; tertinggi Agustus 2026, .*8\.100\.000\./);
+  assert.match(cells[0].verdict, /tertinggi pada Agustus 2026: .*8\.100\.000\./);
   assert.match(cells[1].value, /36\.800\.000/);
   assert.match(cells[2].value, /^\+.*18\.910\.000/);
   assert.match(cells[3].value, /5\.963\.333/);
-  assert.equal(cells[3].sub, "3 bulan aktif");
+  assert.equal(cells[3].sub, "Per bulan · 3 bulan aktif");
 
   const empty = calendarKpiCells({
     income: "0",
@@ -106,7 +106,7 @@ test("calendar KPI cells format served summary fields and handle zero active mon
     peakMonth: "2026-09",
     peakMonthExpense: "0",
   });
-  assert.match(incomeOnly, /^Rata-rata .*0 per bulan\.$/);
+  assert.equal(incomeOnly, "Pengeluaran bersih nol selama periode ini.");
   assert.doesNotMatch(incomeOnly, /tertinggi/i, "income-only range omits the zero peak clause");
   assert.doesNotMatch(calendarVerdict({ months: 2, averageMonthlyExpenseRounded: "0", peakMonth: "2026-09", peakMonthExpense: null }), /tertinggi/i);
 });
