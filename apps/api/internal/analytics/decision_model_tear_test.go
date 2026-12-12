@@ -31,6 +31,7 @@ type dmApp struct {
 	saved     map[string]string
 	revoked   map[string]bool
 	txBefore  int
+	deactivated bool
 }
 
 type dmState struct {
@@ -163,7 +164,7 @@ func dmChoices(w *tearhost.World) ([]tearhost.Choice, error) {
 	n := len(a.ids)
 	a.mu.Unlock()
 	cycles := []any{"2026-07-01", "2026-08-01", "2026-09-01", "2026-08-02"}
-	bodies := []any{"Catatan keluarga", "  Bukan transaksi.  ", "", " ", strings.Repeat("a", 2001)}
+	bodies := []any{"Catatan keluarga", "  Bukan transaksi.  ", "", " ", strings.Repeat("a", 2001), "__NUL__", strings.Repeat("字", 2001)}
 	create := tearhost.Generated("create", tearhost.GObject(
 		tearhost.GenField{Name: "op", Gen: tearhost.GConst("create")},
 		tearhost.GenField{Name: "query", Gen: tearhost.GElement(cycles...)},
@@ -178,7 +179,12 @@ func dmChoices(w *tearhost.World) ([]tearhost.Choice, error) {
 		tearhost.GenField{Name: "op", Gen: tearhost.GConst("list")},
 		tearhost.GenField{Name: "query", Gen: tearhost.GElement("2026-07-01", "2026-08-01", "2026-09-01")},
 	), 2)
-	choices := []tearhost.Choice{create, createForeign, list}
+	choices := []tearhost.Choice{create, createForeign, list,
+		tearhost.Exact(map[string]any{"op": "deactivate"}, 1),
+		tearhost.Exact(map[string]any{"op": "raw", "query": "unknown-field"}, 1),
+		tearhost.Exact(map[string]any{"op": "raw", "query": "double-json"}, 1),
+		tearhost.Exact(map[string]any{"op": "raw", "query": "oversize"}, 1),
+	}
 	if n > 0 {
 		choices = append(choices,
 			tearhost.Generated("revoke", tearhost.GObject(
@@ -215,8 +221,19 @@ func dmRound(w *tearhost.World, raws []tearhost.Raw) ([]tearhost.Raw, error) {
 	wg.Wait()
 	for i, r := range replies {
 		act := acts[i]
+		if act.Op == "raw" && r.Status != 400 {
+			return nil, tearhost.Assert("decision-raw-rejected", fmt.Sprintf("%s got %d want 400", act.Query, r.Status))
+		}
+		if act.Op == "deactivate" && r.Status != 404 {
+			return nil, tearhost.Assert("deactivated-member-404", fmt.Sprintf("got %d want 404", r.Status))
+		}
+		if (act.Op == "create") && act.Body == "__NUL__" && r.Status != 400 {
+			return nil, tearhost.Assert("decision-nul-rejected", fmt.Sprintf("got %d want 400", r.Status))
+		}
+		if r.Status >= 500 {
+			return nil, tearhost.Assert("decision-no-5xx", fmt.Sprintf("%s got %d %s", act.Op, r.Status, r.Body))
+		}
 		st.Kept[r.ID] = r.Status == 201
-		_ = act
 	}
 	out := make([]tearhost.Raw, len(replies))
 	for i, r := range replies {
@@ -253,8 +270,36 @@ func (a *dmApp) request(p auth.Principal, method, query, payload, id string) *ht
 
 func dmDo(a *dmApp, act dmAction) dmReply {
 	switch act.Op {
+	case "raw":
+		var payload string
+		switch act.Query {
+		case "unknown-field":
+			payload = `{"cycleStart":"2026-08-01","body":"note","householdId":"another"}`
+		case "double-json":
+			payload = `{"cycleStart":"2026-08-01","body":"note"} {}`
+		case "oversize":
+			over, _ := json.Marshal(map[string]string{"cycleStart": "2026-08-01", "body": strings.Repeat("a", 17000)})
+			payload = string(over)
+		}
+		w := a.request(a.principal(false), http.MethodPost, "", payload, "")
+		return dmReply{Op: act.Op, Status: w.Code, Body: w.Body.String()}
+	case "deactivate":
+		_, _ = a.pool.Exec(context.Background(), `UPDATE household_member SET active=false WHERE household_id=$1 AND user_id=$2`, a.household, a.user)
+		a.mu.Lock()
+		a.deactivated = true
+		a.mu.Unlock()
+		payload, _ := json.Marshal(map[string]string{"cycleStart": "2026-08-01", "body": "Stale membership"})
+		w := a.request(a.principal(false), http.MethodPost, "", string(payload), "")
+		return dmReply{Op: act.Op, Status: w.Code, Body: w.Body.String()}
 	case "create", "create-foreign":
-		payload, _ := json.Marshal(map[string]string{"cycleStart": act.Query, "body": act.Body})
+		body := act.Body
+		if body == "__NUL__" {
+			body = "note\u0000x"
+		}
+		payload, _ := json.Marshal(map[string]string{"cycleStart": act.Query, "body": body})
+		if act.Body == "__NUL__" {
+			payload = []byte(`{"cycleStart":"` + act.Query + `","body":"note\u0000x"}`)
+		}
 		w := a.request(a.principal(act.Op == "create-foreign"), http.MethodPost, "", string(payload), "")
 		reply := dmReply{Op: act.Op, Status: w.Code}
 		if w.Code == 201 {
@@ -361,9 +406,34 @@ func dmCheck(w *tearhost.World) error {
 			return tearhost.Assert("decision-list-scoped", "item from wrong cycle or revoked: "+it.ID)
 		}
 	}
+	hasPrev := false
+	for _, id := range ids {
+		if saved[id] == "2026-07-01" && !revoked[id] {
+			hasPrev = true
+		}
+	}
+	if hasPrev {
+		if list.PreviousCycleStart == nil || *list.PreviousCycleStart != "2026-07-01" {
+			return tearhost.Assert("decision-previous-start", fmt.Sprintf("previousCycleStart=%v", list.PreviousCycleStart))
+		}
+		if len(list.Previous) == 0 {
+			return tearhost.Assert("decision-previous-start", "previous decisions missing")
+		}
+	}
 	for _, it := range list.Previous {
 		if saved[it.ID] != "2026-07-01" || revoked[it.ID] {
 			return tearhost.Assert("decision-list-scoped", "previous from wrong cycle or revoked: "+it.ID)
+		}
+	}
+	pos := map[string]int{}
+	for i, id := range ids {
+		pos[id] = i
+	}
+	for _, seq := range [][]struct{ ID string }{list.Items, list.Previous} {
+		for i := 1; i < len(seq); i++ {
+			if pos[seq[i-1].ID] > pos[seq[i].ID] {
+				return tearhost.Assert("decision-oldest-first", "list not oldest-first")
+			}
 		}
 	}
 	fw := a.request(a.principal(true), http.MethodGet, "?cycle_start=2026-08-01", "", "")

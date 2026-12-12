@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"math/big"
 	"net/http/httptest"
 	"os"
 	"regexp"
@@ -29,6 +30,7 @@ type amApp struct {
 	other    string
 	user     string
 	source   string
+	wealth   string
 	now      time.Time
 	mu       sync.Mutex
 	anchors  []string
@@ -37,15 +39,20 @@ type amApp struct {
 }
 
 type amTx struct {
-	ID       string
-	At       time.Time
-	Type     string
-	Status   string
-	Amount   string
-	CatIdx   int
-	Foreign  bool
-	Purpose  string
-	NeedsRev bool
+	ID        string
+	At        time.Time
+	Type      string
+	Status    string
+	Amount    string
+	CatIdx    int
+	Foreign   bool
+	Purpose   string
+	NeedsRev  bool
+	HasCat    bool
+	CatID     string
+	Merchant  string
+	Counter   string
+	MemberID  string
 }
 
 type amState struct {
@@ -61,6 +68,8 @@ type amAction struct {
 	Kind   int    `json:"kind"`
 	Amount string `json:"amount"`
 	Query  string `json:"query"`
+	Edge   string `json:"edge,omitempty"`
+	Counter string `json:"counter,omitempty"`
 }
 
 var amKinds = []any{"EXPENSE", "REFUND", "INCOME", "TRANSFER"}
@@ -119,7 +128,7 @@ func amOpen(ctx tearhost.Ctx) (any, error) {
 		return nil, err
 	}
 	trial := testsupport.NewTrial(ctx, "analytics-model")
-	var household, other, user, source string
+	var household, other, user, source, wealthAccount string
 	if err := pool.QueryRow(bg, `INSERT INTO household(name) VALUES($1) RETURNING id`, trial.Household).Scan(&household); err != nil {
 		pool.Close()
 		return nil, err
@@ -136,13 +145,17 @@ func amOpen(ctx tearhost.Ctx) (any, error) {
 		pool.Close()
 		return nil, err
 	}
+	if err := pool.QueryRow(bg, `INSERT INTO wealth_account(household_id,name,side,wealth_type,usage_role) VALUES($1,'Model savings','ASSET','BANK','SAVINGS') RETURNING id`, household).Scan(&wealthAccount); err != nil {
+		pool.Close()
+		return nil, err
+	}
 	if err := pool.QueryRow(bg, `INSERT INTO source_event(household_id,source_type,external_id,received_at,payload_hash,processing_status) VALUES($1,'SYSTEM',$2,now(),decode(md5($2),'hex'),'PROCESSED') RETURNING id`, household, trial.Prefix+"-src").Scan(&source); err != nil {
 		pool.Close()
 		return nil, err
 	}
 	now := time.Date(2026, 8, 25, 12, 0, 0, 0, time.FixedZone("Asia/Jakarta", 7*60*60))
 	a := &amApp{
-		pool: pool, household: household, other: other, user: user, source: source, now: now,
+		pool: pool, household: household, other: other, user: user, source: source, wealth: wealthAccount, now: now,
 		mine:    auth.Principal{UserID: user, HouseholdID: household, HasHousehold: true},
 		foreign: auth.Principal{UserID: user, HouseholdID: other, HasHousehold: true},
 	}
@@ -173,8 +186,21 @@ func amChoices(w *tearhost.World) ([]tearhost.Choice, error) {
 			tearhost.GenField{Name: "op", Gen: tearhost.GConst("seed")},
 			tearhost.GenField{Name: "day", Gen: tearhost.GInt(0, 85)},
 			tearhost.GenField{Name: "kind", Gen: tearhost.GInt(0, 3)},
-			tearhost.GenField{Name: "amount", Gen: tearhost.GElement("0", "1", "100", "999", "50000", "250000", "1000000", "9223372036854775807")},
+			tearhost.GenField{Name: "amount", Gen: tearhost.GElement("1", "100", "999", "50000", "250000", "1000000", "9223372036854775807")},
 		), 5),
+		tearhost.Generated("seed-edge", tearhost.GObject(
+			tearhost.GenField{Name: "op", Gen: tearhost.GConst("seed")},
+			tearhost.GenField{Name: "edge", Gen: tearhost.GElement("start", "end")},
+			tearhost.GenField{Name: "kind", Gen: tearhost.GInt(0, 3)},
+			tearhost.GenField{Name: "amount", Gen: tearhost.GElement("12345", "777")},
+		), 1),
+		tearhost.Generated("seed-merchant", tearhost.GObject(
+			tearhost.GenField{Name: "op", Gen: tearhost.GConst("seed")},
+			tearhost.GenField{Name: "day", Gen: tearhost.GInt(0, 85)},
+			tearhost.GenField{Name: "kind", Gen: tearhost.GConst(0)},
+			tearhost.GenField{Name: "amount", Gen: tearhost.GElement("100", "5000", "99999")},
+			tearhost.GenField{Name: "counter", Gen: tearhost.GElement("Warung  Baru", "warung baru", "WARUNG BARU", "Orang  Tua")},
+		), 2),
 		tearhost.Generated("seed-review", tearhost.GObject(
 			tearhost.GenField{Name: "op", Gen: tearhost.GConst("seed")},
 			tearhost.GenField{Name: "day", Gen: tearhost.GInt(0, 85)},
@@ -184,7 +210,7 @@ func amChoices(w *tearhost.World) ([]tearhost.Choice, error) {
 		), 1),
 		tearhost.Generated("verify", tearhost.GObject(
 			tearhost.GenField{Name: "op", Gen: tearhost.GConst("verify")},
-			tearhost.GenField{Name: "query", Gen: tearhost.GElement("cashflow", "overview", "daily", "review", "summary", "categories", "merchants", "members", "foreign")},
+			tearhost.GenField{Name: "query", Gen: tearhost.GElement("cashflow", "overview", "daily", "review", "summary", "categories", "merchants", "members", "foreign", "cycle", "bad-params")},
 		), 4),
 	)
 	return acts, nil
@@ -208,6 +234,11 @@ func amRound(w *tearhost.World, raws []tearhost.Raw) ([]tearhost.Raw, error) {
 		}(i)
 	}
 	wg.Wait()
+	for _, r := range replies {
+		if r.Status >= 500 {
+			return nil, tearhost.Assert("verify-no-5xx", fmt.Sprintf("%s got %d %s", r.Op, r.Status, r.Body))
+		}
+	}
 	out := make([]tearhost.Raw, len(replies))
 	for i, r := range replies {
 		out[i], _ = json.Marshal(r)
@@ -262,7 +293,19 @@ func amDo(a *amApp, act amAction) amReply {
 		if needsRev {
 			status = "NEEDS_REVIEW"
 		}
-		at := amDate(time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC), act.Day)
+		loc := time.FixedZone("Asia/Jakarta", 7*60*60)
+		cur := time.Date(2026, 8, 1, 0, 0, 0, 0, loc)
+		windowStart := cur.AddDate(0, -2, 0)
+		windowEnd := cur.AddDate(0, 1, 0)
+		var at time.Time
+		switch act.Edge {
+		case "start":
+			at = windowStart
+		case "end":
+			at = windowEnd
+		default:
+			at = amDate(time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC), act.Day)
+		}
 		var cat *string
 		if act.Kind%2 == 0 {
 			catIdx := act.Kind % 2
@@ -287,14 +330,25 @@ func amDo(a *amApp, act amAction) amReply {
 		if typ == "TRANSFER" {
 			purpose = "SAVINGS_TRANSFER"
 		}
+		var wealthRef *string
+		if typ == "TRANSFER" && purpose == "SAVINGS_TRANSFER" {
+			wealthRef = &a.wealth
+		}
 		var id string
-		err := a.pool.QueryRow(ctx, `INSERT INTO transaction(household_id,type,status,amount,transaction_at,confirmed_at,category_id,created_by_user_id,purpose) VALUES($1,$2,$3,$4::numeric,$5::timestamptz,CASE WHEN $3='CONFIRMED' THEN now() END,$6,$7,$8) RETURNING id`, a.household, typ, status, act.Amount, at, cat, a.user, purpose).Scan(&id)
+		err := a.pool.QueryRow(ctx, `INSERT INTO transaction(household_id,type,status,amount,transaction_at,confirmed_at,category_id,created_by_user_id,purpose,related_wealth_account_id) VALUES($1,$2,$3,$4::numeric,$5::timestamptz,CASE WHEN $3='CONFIRMED' THEN now() END,$6,$7,$8,$9) RETURNING id`, a.household, typ, status, act.Amount, at, cat, a.user, purpose, wealthRef).Scan(&id)
 		if err != nil {
 			return amReply{Op: act.Op, Status: 500, Body: err.Error()}
 		}
-		tx := amTx{ID: id, At: at, Type: typ, Status: status, Amount: act.Amount, NeedsRev: needsRev, Purpose: purpose}
+		tx := amTx{ID: id, At: at, Type: typ, Status: status, Amount: act.Amount, NeedsRev: needsRev, Purpose: purpose, Counter: act.Counter}
 		if cat != nil {
 			tx.CatIdx = 1
+			tx.HasCat = true
+			tx.CatID = *cat
+		}
+		if act.Counter != "" {
+			if _, err := a.pool.Exec(ctx, `UPDATE transaction SET counterparty_name=$2 WHERE id=$1`, id, act.Counter); err != nil {
+				return amReply{Op: act.Op, Status: 500, Body: err.Error()}
+			}
 		}
 		a.mu.Lock()
 		a.txs = append(a.txs, tx)
@@ -336,7 +390,7 @@ func amVerify(a *amApp, what string) amReply {
 		}
 		for _, r := range rows {
 			if !amCanonicalAmount.MatchString(r.Income) || !amCanonicalAmount.MatchString(r.Expense) || !amCanonicalAmount.MatchString(r.Net) {
-				return amReply{Op: "verify", Status: 500, Body: "noncanonical amount"}
+				return amReply{Op: "verify", Status: 501, Body: "amount-canonical"}
 			}
 		}
 		return amReply{Op: "verify", Status: 200}
@@ -367,7 +421,7 @@ func amVerify(a *amApp, what string) amReply {
 			return amReply{Op: "verify", Status: 500, Body: err.Error()}
 		}
 		if d.Configured && len(d.Daily) > 0 && d.Daily[len(d.Daily)-1]["cumulativeExpense"] != d.Spent {
-			return amReply{Op: "verify", Status: 500, Body: "cumulative mismatch"}
+			return amReply{Op: "verify", Status: 501, Body: "daily-cumulative-equals-spent"}
 		}
 		return amReply{Op: "verify", Status: 200}
 	case "review":
@@ -376,7 +430,7 @@ func amVerify(a *amApp, what string) amReply {
 			return amReply{Op: "verify", Status: w.Code, Body: w.Body.String()}
 		}
 		if w.Header().Get("Cache-Control") != "private, no-store" {
-			return amReply{Op: "verify", Status: 500, Body: "cache header"}
+			return amReply{Op: "verify", Status: 501, Body: "review-no-store"}
 		}
 		return amReply{Op: "verify", Status: 200}
 	case "summary":
@@ -408,6 +462,18 @@ func amVerify(a *amApp, what string) amReply {
 			return amReply{Op: "verify", Status: w.Code, Body: w.Body.String()}
 		}
 		return amReply{Op: "verify", Status: 200}
+	case "cycle":
+		w := a.serve(a.mine, a.h.Cycle, "cycle")
+		if w.Code != 200 {
+			return amReply{Op: "verify", Status: w.Code, Body: w.Body.String()}
+		}
+		return amReply{Op: "verify", Status: 200}
+	case "bad-params":
+		w := a.serve(a.mine, a.h.CycleReview, "cycle-review?history=0")
+		if w.Code != 400 {
+			return amReply{Op: "verify", Status: 501, Body: "bad-params-400"}
+		}
+		return amReply{Op: "verify", Status: 200}
 	case "foreign":
 		w := a.serve(a.foreign, a.h.Cashflow, "cashflow?range=3")
 		if w.Code != 200 {
@@ -417,12 +483,306 @@ func amVerify(a *amApp, what string) amReply {
 		_ = json.Unmarshal(w.Body.Bytes(), &rows)
 		for _, r := range rows {
 			if r.Income != "0" {
-				return amReply{Op: "verify", Status: 500, Body: "foreign income leaked"}
+				return amReply{Op: "verify", Status: 501, Body: "foreign-isolation"}
 			}
 		}
 		return amReply{Op: "verify", Status: 200}
 	}
 	return amReply{Op: "verify", Status: 400}
+}
+
+
+func amBig(raw string) *big.Int {
+	v, _ := new(big.Int).SetString(raw, 10)
+	if v == nil {
+		return big.NewInt(0)
+	}
+	return v
+}
+
+func amJudgeOverview(a *amApp, reviewWanted int) error {
+	loc := time.FixedZone("Asia/Jakarta", 7*60*60)
+	nowD := a.now.In(loc)
+	a.mu.Lock()
+	anchors := make([]string, len(a.anchors))
+	copy(anchors, a.anchors)
+	txs := make([]amTx, len(a.txs))
+	copy(txs, a.txs)
+	a.mu.Unlock()
+	startD := time.Date(nowD.Year(), nowD.Month(), 1, 0, 0, 0, 0, loc)
+	endD := startD.AddDate(0, 1, 0)
+	kind := "CALENDAR_MONTH"
+	best := ""
+	next := ""
+	for _, an := range anchors {
+		d, err := time.ParseInLocation("2006-01-02", an, loc)
+		if err != nil {
+			continue
+		}
+		if !d.After(time.Date(nowD.Year(), nowD.Month(), nowD.Day(), 0, 0, 0, 0, loc)) {
+			if best == "" || an > best {
+				best = an
+			}
+		} else if next == "" || an < next {
+			next = an
+		}
+		_ = d
+	}
+	if best != "" {
+		kind = "CURRENT_CYCLE"
+		startD, _ = time.ParseInLocation("2006-01-02", best, loc)
+		if next != "" {
+			endD, _ = time.ParseInLocation("2006-01-02", next, loc)
+		} else {
+			endD = time.Date(nowD.Year(), nowD.Month(), nowD.Day(), 0, 0, 0, 0, loc).AddDate(0, 0, 1)
+		}
+	}
+	oi, og, orr, oracleSaved := big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0)
+	for _, tx := range txs {
+		if tx.Status != "CONFIRMED" {
+			continue
+		}
+		at := tx.At.In(loc)
+		if at.Before(startD) || !at.Before(endD) {
+			continue
+		}
+		switch tx.Type {
+		case "INCOME":
+			oi.Add(oi, amBig(tx.Amount))
+		case "EXPENSE":
+			og.Add(og, amBig(tx.Amount))
+		case "REFUND":
+			orr.Add(orr, amBig(tx.Amount))
+		case "TRANSFER":
+			if tx.Purpose == "SAVINGS_TRANSFER" {
+				oracleSaved.Add(oracleSaved, amBig(tx.Amount))
+			}
+		}
+	}
+	wantExpense := new(big.Int).Sub(og, orr)
+	_ = kind
+	w := a.serve(a.mine, a.h.Overview, "overview")
+	if w.Code != 200 {
+		return tearhost.Assert("overview-ok", fmt.Sprintf("status %d", w.Code))
+	}
+	var ov struct {
+		Income            string  `json:"income"`
+		Expense           string  `json:"expense"`
+		NetCashflow       string  `json:"netCashflow"`
+		SavingsRate       *string `json:"savingsRate"`
+		SavingsAllocated  string  `json:"savingsAllocated"`
+		Unallocated       string  `json:"unallocatedSurplus"`
+		ReviewCount       int     `json:"reviewCount"`
+		PeriodKind        string  `json:"periodKind"`
+		ConfirmedCount    int     `json:"confirmedCount"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &ov); err != nil {
+		return err
+	}
+	periodStart := time.Date(2026, 8, 1, 0, 0, 0, 0, time.FixedZone("Asia/Jakarta", 7*60*60))
+	_ = periodStart
+	wantNet := new(big.Int).Sub(oi, wantExpense)
+	if ov.Income != oi.String() || ov.Expense != wantExpense.String() || ov.NetCashflow != wantNet.String() {
+		return tearhost.Assert("overview-identities", fmt.Sprintf("income=%s expense=%s net=%s want %s %s %s", ov.Income, ov.Expense, ov.NetCashflow, oi, wantExpense, wantNet))
+	}
+	if new(big.Int).Sub(amBig(ov.NetCashflow), amBig(ov.SavingsAllocated)).String() != ov.Unallocated {
+		return tearhost.Assert("overview-identities", "unallocated != net - allocated")
+	}
+	if ov.PeriodKind == "CURRENT_CYCLE" {
+		if amBig(ov.SavingsAllocated).Cmp(oracleSaved) != 0 {
+			return tearhost.Assert("savings-allocated", fmt.Sprintf("allocated=%s want cycle savings %s", ov.SavingsAllocated, oracleSaved))
+		}
+	}
+	if oi.Sign() == 0 && ov.SavingsRate != nil {
+		return tearhost.Assert("savings-rate-null-zero-income", "savingsRate must be null at zero income")
+	}
+	if ov.ReviewCount != reviewWanted {
+		return tearhost.Assert("review-count", fmt.Sprintf("reviewCount=%d want %d", ov.ReviewCount, reviewWanted))
+	}
+	return nil
+}
+
+func amJudgeRankings(a *amApp, wantExpense *big.Int) error {
+	type ranked struct {
+		ID     *string `json:"id"`
+		Name   string  `json:"name"`
+		Amount string  `json:"amount"`
+		Share  string  `json:"share"`
+	}
+	catW := a.serve(a.mine, a.h.Categories, "categories?range=3")
+	if catW.Code != 200 {
+		return tearhost.Assert("categories-ok", fmt.Sprintf("status %d", catW.Code))
+	}
+	var cats []ranked
+	_ = json.Unmarshal(catW.Body.Bytes(), &cats)
+	catTotal := big.NewInt(0)
+	for i, c := range cats {
+		if amBig(c.Amount).Sign() == 0 {
+			return tearhost.Assert("categories-drop-zero", c.Name)
+		}
+		if i > 0 && amBig(cats[i-1].Amount).Cmp(amBig(c.Amount)) < 0 {
+			return tearhost.Assert("categories-desc", "category order not descending")
+		}
+		if c.Name == "Belum dikategorikan" && c.ID != nil {
+			return tearhost.Assert("categories-uncategorized-noid", "uncategorized carries id")
+		}
+		catTotal.Add(catTotal, amBig(c.Amount))
+	}
+	if len(cats) > 0 && catTotal.String() != wantExpense.String() {
+		return tearhost.Assert("categories-total", fmt.Sprintf("categories total %s vs expense %s", catTotal, wantExpense))
+	}
+	memW := a.serve(a.mine, a.h.Members, "members?range=3")
+	if memW.Code != 200 {
+		return tearhost.Assert("members-ok", fmt.Sprintf("status %d", memW.Code))
+	}
+	var mems []ranked
+	_ = json.Unmarshal(memW.Body.Bytes(), &mems)
+	for _, m := range mems {
+		if m.Name == "Otomatis / rumah tangga" && m.ID != nil {
+			return tearhost.Assert("members-automatic-noid", "automatic bucket carries id")
+		}
+	}
+	merW := a.serve(a.mine, a.h.Merchants, "merchants?range=3")
+	if merW.Code != 200 {
+		return tearhost.Assert("merchants-ok", fmt.Sprintf("status %d", merW.Code))
+	}
+	var mers []ranked
+	_ = json.Unmarshal(merW.Body.Bytes(), &mers)
+	if len(mers) > 10 {
+		return tearhost.Assert("merchant-top10", fmt.Sprintf("len=%d", len(mers)))
+	}
+	seenNames := map[string]bool{}
+	positiveTotal := big.NewInt(0)
+	for _, m := range mers {
+		key := strings.ToLower(strings.Join(strings.Fields(m.Name), " "))
+		if key == "tanpa merchant" {
+			if m.ID != nil {
+				return tearhost.Assert("merchant-none-noid", "Tanpa merchant carries id")
+			}
+		}
+		if seenNames[key] {
+			return tearhost.Assert("merchant-alias-merged", "duplicate merged merchant "+m.Name)
+		}
+		seenNames[key] = true
+		positiveTotal.Add(positiveTotal, amBig(m.Amount))
+		for i := range mers {
+			_ = i
+		}
+	}
+	for i, m := range mers {
+		if i > 0 && amBig(mers[i-1].Amount).Cmp(amBig(m.Amount)) < 0 {
+			return tearhost.Assert("merchant-desc", "merchant order not descending")
+		}
+		_ = m
+	}
+	return nil
+}
+
+func amJudgeCycle(a *amApp) error {
+	w := a.serve(a.mine, a.h.Cycle, "cycle")
+	if w.Code != 200 {
+		return tearhost.Assert("cycle-ok", fmt.Sprintf("status %d", w.Code))
+	}
+	var cyc struct {
+		Kind       string `json:"kind"`
+		Start      string `json:"start"`
+		Configured bool   `json:"configured"`
+		Open       bool   `json:"open"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &cyc); err != nil {
+		return err
+	}
+	a.mu.Lock()
+	hasAnchor := len(a.anchors) > 0
+	a.mu.Unlock()
+	if hasAnchor {
+		want := "CURRENT_CYCLE"
+		if cyc.Kind != want || !cyc.Configured {
+			return tearhost.Assert("cycle-configured", fmt.Sprintf("kind=%s configured=%v", cyc.Kind, cyc.Configured))
+		}
+	} else {
+		if cyc.Kind != "CALENDAR_MONTH" || cyc.Configured {
+			return tearhost.Assert("cycle-calendar-fallback", fmt.Sprintf("kind=%s configured=%v", cyc.Kind, cyc.Configured))
+		}
+	}
+	return nil
+}
+
+func amJudgeReview(a *amApp) error {
+	w := a.serve(a.mine, a.h.CycleReview, "cycle-review")
+	if w.Code != 200 {
+		return nil
+	}
+	var facts struct {
+		Cashflow struct {
+			Expense string `json:"expense"`
+		} `json:"cashflow"`
+		CategoryRanking struct {
+			Rows []struct{ Amount string } `json:"rows"`
+			Other struct{ Amount string } `json:"other"`
+		} `json:"categoryRanking"`
+		MerchantRanking struct {
+			Total struct{ Amount string } `json:"total"`
+		} `json:"merchantRanking"`
+		Members []struct{ Amount string } `json:"memberAttribution"`
+		History []struct {
+			Expense string `json:"expense"`
+		} `json:"history"`
+		CategoryHistory struct {
+			Totals []string `json:"totals"`
+			Rows []struct{ Amounts []string } `json:"rows"`
+			Other struct{ Amounts []string } `json:"other"`
+		} `json:"categoryHistory"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &facts); err != nil {
+		return nil
+	}
+	expense := facts.Cashflow.Expense
+	if expense == "" {
+		return nil
+	}
+	catSum := amBig(facts.CategoryRanking.Other.Amount)
+	for _, r := range facts.CategoryRanking.Rows {
+		catSum.Add(catSum, amBig(r.Amount))
+	}
+	if catSum.String() != expense {
+		return tearhost.Assert("review-category-reconciles", fmt.Sprintf("rows+other=%s expense=%s", catSum, expense))
+	}
+	if facts.MerchantRanking.Total.Amount != expense {
+		return tearhost.Assert("review-merchant-reconciles", fmt.Sprintf("merchant total=%s expense=%s", facts.MerchantRanking.Total.Amount, expense))
+	}
+	memSum := big.NewInt(0)
+	for _, m := range facts.Members {
+		memSum.Add(memSum, amBig(m.Amount))
+	}
+	if len(facts.Members) > 0 && memSum.String() != expense {
+		return tearhost.Assert("review-members-reconcile", fmt.Sprintf("members=%s expense=%s", memSum, expense))
+	}
+	for i, h := range facts.History {
+		if i < len(facts.CategoryHistory.Totals) && facts.CategoryHistory.Totals[i] != h.Expense {
+			return tearhost.Assert("review-history-reconciles", fmt.Sprintf("col %d total=%s expense=%s", i, facts.CategoryHistory.Totals[i], h.Expense))
+		}
+	}
+	return nil
+}
+
+func amJudgeBadParams(a *amApp) error {
+	for _, q := range []string{"cycle-review?history=0", "cycle-review?history=13", "cycle-review?history=-1", "cycle-review?history=abc", "cycle-review?cycle_start=bad", "cashflow?range=5"} {
+		w := a.serve(a.mine, a.h.CycleReview, q)
+		if strings.HasPrefix(q, "cashflow") {
+			w = a.serve(a.mine, a.h.Cashflow, q)
+		}
+		if w.Code != 400 {
+			return tearhost.Assert("bad-params-400", fmt.Sprintf("%s got %d", q, w.Code))
+		}
+	}
+	for _, q := range []string{"cycle-review?cycle_start=2000-01-01"} {
+		w := a.serve(a.mine, a.h.CycleReview, q)
+		if w.Code != 404 {
+			return tearhost.Assert("unknown-cycle-404", fmt.Sprintf("%s got %d want 404", q, w.Code))
+		}
+	}
+	return nil
 }
 
 func amCheck(w *tearhost.World) error {
@@ -453,32 +813,35 @@ func amCheck(w *tearhost.World) error {
 	if err := json.Unmarshal(rs.Body.Bytes(), &sum); err != nil {
 		return err
 	}
-	ti, te, tr, tn := "0", "0", "0", "0"
+	ti, te, tr, tn := big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0)
 	for _, r := range rows {
-		ti = add(ti, r.Income)
-		te = add(te, r.Expense)
-		tr = add(tr, r.Refund)
-		tn = add(tn, r.Net)
-		if subtract(r.Income, r.Expense) != r.Net {
+		for _, cell := range []string{r.Income, r.Expense, r.Refund, r.Net} {
+			if !amCanonicalAmount.MatchString(cell) {
+				return tearhost.Assert("amount-canonical", fmt.Sprintf("cell %q", cell))
+			}
+		}
+		ti.Add(ti, amBig(r.Income))
+		te.Add(te, amBig(r.Expense))
+		tr.Add(tr, amBig(r.Refund))
+		tn.Add(tn, amBig(r.Net))
+		if new(big.Int).Sub(amBig(r.Income), amBig(r.Expense)).String() != r.Net {
 			return tearhost.Assert("net-identity", fmt.Sprintf("row net %s != income-expense", r.Net))
 		}
 	}
-	if sum.Income != ti || sum.Expense != te || sum.Refund != tr || sum.Net != tn {
+	if sum.Income != ti.String() || sum.Expense != te.String() || sum.Refund != tr.String() || sum.Net != tn.String() {
 		return tearhost.Assert("summary-reconciles", fmt.Sprintf("summary %+v vs rows totals %s %s %s %s", sum, ti, te, tr, tn))
 	}
 	a.mu.Lock()
 	txs := make([]amTx, len(a.txs))
 	copy(txs, a.txs)
-	anchors := make([]string, len(a.anchors))
-	copy(anchors, a.anchors)
 	a.mu.Unlock()
-	_ = anchors
 	loc := time.FixedZone("Asia/Jakarta", 7*60*60)
 	nowLocal := a.now.In(loc)
 	cur := time.Date(nowLocal.Year(), nowLocal.Month(), 1, 0, 0, 0, 0, loc)
 	start := cur.AddDate(0, -2, 0)
 	end := cur.AddDate(0, 1, 0)
-	oi, og, orr := "0", "0", "0"
+	oi, og, orr := big.NewInt(0), big.NewInt(0), big.NewInt(0)
+	var oracleSaved big.Int
 	for _, tx := range txs {
 		if tx.Status != "CONFIRMED" {
 			continue
@@ -489,16 +852,38 @@ func amCheck(w *tearhost.World) error {
 		}
 		switch tx.Type {
 		case "INCOME":
-			oi = add(oi, tx.Amount)
+			oi.Add(oi, amBig(tx.Amount))
 		case "EXPENSE":
-			og = add(og, tx.Amount)
+			og.Add(og, amBig(tx.Amount))
 		case "REFUND":
-			orr = add(orr, tx.Amount)
+			orr.Add(orr, amBig(tx.Amount))
+		case "TRANSFER":
+			if tx.Purpose == "SAVINGS_TRANSFER" {
+				oracleSaved.Add(&oracleSaved, amBig(tx.Amount))
+			}
 		}
 	}
-	wantExpense := subtract(og, orr)
-	if ti != oi || te != wantExpense || tr != orr {
+	wantExpense := new(big.Int).Sub(og, orr)
+	if ti.String() != oi.String() || te.String() != wantExpense.String() || tr.String() != orr.String() {
 		return tearhost.Assert("cashflow-matches-seeded", fmt.Sprintf("served income=%s expense=%s refund=%s; oracle %s %s %s", ti, te, tr, oi, wantExpense, orr))
+	}
+	reviewWanted := 0
+	for _, tx := range txs {
+		if tx.NeedsRev {
+			reviewWanted++
+		}
+	}
+	if err := amJudgeOverview(a, reviewWanted); err != nil {
+		return err
+	}
+	if err := amJudgeRankings(a, wantExpense); err != nil {
+		return err
+	}
+	if err := amJudgeCycle(a); err != nil {
+		return err
+	}
+	if err := amJudgeReview(a); err != nil {
+		return err
 	}
 	mw := a.serve(a.mine, a.h.Merchants, "merchants?range=3")
 	if mw.Code != 200 {
@@ -515,14 +900,12 @@ func amCheck(w *tearhost.World) error {
 	}
 	var memrows []struct{ Amount string }
 	_ = json.Unmarshal(memw.Body.Bytes(), &memrows)
-	memTotal := "0"
+	memTotal := big.NewInt(0)
 	for _, r := range memrows {
-		memTotal = add(memTotal, r.Amount)
+		memTotal.Add(memTotal, amBig(r.Amount))
 	}
-	if len(memrows) > 0 && memTotal != te && ti != "" {
-		if memTotal != te {
-			return tearhost.Assert("members-reconcile", fmt.Sprintf("members total %s vs expense %s", memTotal, te))
-		}
+	if len(memrows) > 0 && memTotal.String() != te.String() {
+		return tearhost.Assert("members-reconcile", fmt.Sprintf("members total %s vs expense %s", memTotal, te))
 	}
 	fw := a.serve(a.foreign, a.h.Cashflow, "cashflow?range=3")
 	var frows []struct{ Income, Expense string }

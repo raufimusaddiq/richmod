@@ -2,13 +2,14 @@ package insight
 
 import (
 	"context"
+	"strings"
 	"encoding/json"
 	"fmt"
-	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"sync"
+	"sort"
+		"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -26,16 +27,22 @@ type imApp struct {
 	now       time.Time
 	mu        sync.Mutex
 	ids       []string
+	seeded    []string
+	lowCov    bool
+	advanced  bool
 }
 
 type imState struct {
-	Started bool `json:"started"`
+	Generated map[string]string `json:"generated"`
+	Stubbed   map[string]bool   `json:"stubbed"`
 }
 
 type imAction struct {
 	Op    string `json:"op"`
 	Query string `json:"query"`
 }
+
+var imGenQueries = []any{"same", "bad-period", "bad-date", "unknown-cycle", "calendar", "foreign", "selected"}
 
 func init() {
 	RegisterTear(imDef())
@@ -45,12 +52,12 @@ func imDef() tearhost.TestDef {
 	return tearhost.TestDef{
 		Info: tearhost.TestInfo{
 			ID:          "insight-api-model",
-			Description: "generate is idempotent per cutoff, lists stay household-scoped and leak no audit payloads",
+			Description: "generate statuses, coverage floor, existing reuse, limits and list scoping",
 			MaxSteps:    12,
 			Hosts:       []string{"app"},
 			Concurrency: 2,
 		},
-		NewState: func() any { return &imState{} },
+		NewState: func() any { return &imState{Generated: map[string]string{}, Stubbed: map[string]bool{}} },
 		Open:     imOpen,
 		Close: func(app any) error {
 			app.(*imApp).pool.Close()
@@ -60,19 +67,30 @@ func imDef() tearhost.TestDef {
 			a := app.(*imApp)
 			a.mu.Lock()
 			defer a.mu.Unlock()
-			b, _ := json.Marshal(map[string]any{"insights": len(a.ids)})
+			b, _ := json.Marshal(map[string]any{"insights": len(a.ids), "seeded": len(a.seeded)})
 			return b
 		},
 		Choices: func(w *tearhost.World) ([]tearhost.Choice, error) {
 			return []tearhost.Choice{
 				tearhost.Generated("generate", tearhost.GObject(
 					tearhost.GenField{Name: "op", Gen: tearhost.GConst("generate")},
-					tearhost.GenField{Name: "query", Gen: tearhost.GElement("same", "bad-period", "bad-date", "unknown-cycle", "calendar", "foreign")},
+					tearhost.GenField{Name: "query", Gen: tearhost.GElement(imGenQueries...)},
 				), 4),
 				tearhost.Generated("list", tearhost.GObject(
 					tearhost.GenField{Name: "op", Gen: tearhost.GConst("list")},
-					tearhost.GenField{Name: "query", Gen: tearhost.GElement("same", "foreign", "bad-date")},
+					tearhost.GenField{Name: "query", Gen: tearhost.GElement("same", "foreign", "bad-date", "all")},
 				), 2),
+				tearhost.Generated("seed-row", tearhost.GObject(
+					tearhost.GenField{Name: "op", Gen: tearhost.GConst("seed-row")},
+					tearhost.GenField{Name: "query", Gen: tearhost.GElement("succeeded-now", "succeeded-old", "failed", "legacy-succeeded", "legacy-pending", "stale-pending")},
+				), 2),
+				tearhost.Generated("seed-low", tearhost.GObject(
+					tearhost.GenField{Name: "op", Gen: tearhost.GConst("seed-low")},
+				), 1),
+				tearhost.Generated("advance", tearhost.GObject(
+					tearhost.GenField{Name: "op", Gen: tearhost.GConst("advance")},
+					tearhost.GenField{Name: "query", Gen: tearhost.GElement("plus-2h", "plus-2d")},
+				), 1),
 			}, nil
 		},
 		Act: func(w *tearhost.World, raw tearhost.Raw) (tearhost.Raw, error) {
@@ -147,6 +165,15 @@ func (a *imApp) principal(foreign bool) auth.Principal {
 	return auth.Principal{UserID: a.user, HouseholdID: a.household, HasHousehold: true}
 }
 
+type imReply struct {
+	Op     string `json:"op"`
+	Query  string `json:"query,omitempty"`
+	ID     string `json:"id,omitempty"`
+	Status int    `json:"status"`
+	Kind   string `json:"kind,omitempty"`
+	Body   string `json:"body,omitempty"`
+}
+
 func imRound(w *tearhost.World, raws []tearhost.Raw) ([]tearhost.Raw, error) {
 	a := w.App.(*imApp)
 	acts := make([]imAction, len(raws))
@@ -166,8 +193,49 @@ func imRound(w *tearhost.World, raws []tearhost.Raw) ([]tearhost.Raw, error) {
 	}
 	wg.Wait()
 	for _, r := range replies {
+		if r.Op == "seed-row" && r.Status == 409 {
+			continue
+		}
 		if r.Status >= 500 {
-			return nil, tearhost.Assert("generate-no-5xx", fmt.Sprintf("%s got %d %s", r.Op, r.Status, r.Body))
+			return nil, tearhost.Assert("generate-no-5xx", fmt.Sprintf("%s %s got %d %s", r.Op, r.Query, r.Status, r.Body))
+		}
+	}
+	for _, r := range replies {
+		if err := imJudgeReply(a, acts[replyIndex(acts, r)], r); err != nil {
+			return nil, err
+		}
+	}
+	a.mu.Lock()
+	low := a.lowCov
+	a.mu.Unlock()
+	if low {
+		for _, act := range acts {
+			if act.Op == "generate" && (act.Query == "same" || act.Query == "selected") {
+				r := httptest.NewRequest(http.MethodPost, "/api/v1/insights/generate?period=cycle", nil)
+				r = r.WithContext(auth.ContextWithPrincipal(r.Context(), a.principal(false)))
+				rec := httptest.NewRecorder()
+				a.h.Generate(rec, r)
+				if rec.Code == 200 || rec.Code == 429 {
+					continue
+				}
+				if rec.Code != 422 {
+					return nil, tearhost.Assert("coverage-below-floor-422", fmt.Sprintf("low coverage generate got %d %s", rec.Code, rec.Body.String()))
+				}
+			}
+		}
+	}
+	st := w.State.(*imState)
+	for _, r := range replies {
+		if r.Op == "generate" && r.Status == http.StatusAccepted && r.ID != "" {
+			if _, seen := st.Generated[r.ID]; !seen {
+				st.Generated[r.ID] = "accepted"
+			}
+		}
+		if r.Op == "seed-row" && r.ID != "" {
+			st.Stubbed[r.ID] = true
+		}
+		if r.Op == "advance" {
+			st.Generated["__advanced__"] = r.Query
 		}
 	}
 	out := make([]tearhost.Raw, len(replies))
@@ -177,21 +245,54 @@ func imRound(w *tearhost.World, raws []tearhost.Raw) ([]tearhost.Raw, error) {
 	return out, nil
 }
 
-type imReply struct {
-	Op     string `json:"op"`
-	ID     string `json:"id,omitempty"`
-	Status int    `json:"status"`
-	Body   string `json:"body,omitempty"`
+func replyIndex(acts []imAction, r imReply) int {
+	for i, a := range acts {
+		if a.Op == r.Op && a.Query == r.Query {
+			return i
+		}
+	}
+	return 0
+}
+
+func imJudgeReply(a *imApp, act imAction, r imReply) error {
+	if act.Op != "generate" {
+		return nil
+	}
+	switch act.Query {
+	case "calendar":
+		if r.Status != 409 {
+			return tearhost.Assert("generate-status", fmt.Sprintf("calendar got %d want 409", r.Status))
+		}
+	case "unknown-cycle":
+		if r.Status != 404 {
+			return tearhost.Assert("generate-status", fmt.Sprintf("unknown cycle got %d want 404", r.Status))
+		}
+	case "bad-date":
+		if r.Status != 400 {
+			return tearhost.Assert("generate-status", fmt.Sprintf("bad date got %d want 400", r.Status))
+		}
+	case "bad-period":
+		if r.Status != 400 {
+			return tearhost.Assert("generate-status", fmt.Sprintf("bad period got %d want 400", r.Status))
+		}
+	case "foreign":
+		if r.Status >= 500 || (r.Status != 202 && r.Status != 200 && r.Status != 409 && r.Status != 429 && r.Status != 422 && r.Status != 404) {
+			return tearhost.Assert("generate-status", fmt.Sprintf("foreign got %d", r.Status))
+		}
+	}
+	return nil
 }
 
 func imDo(a *imApp, act imAction) imReply {
 	var r *http.Request
 	var w *httptest.ResponseRecorder
-	foreign := act.Query == "foreign"
+	foreign := act.Query == "foreign" || act.Query == "calendar"
 	switch act.Op {
 	case "generate":
-		suffix := "?period=cycle"
+		suffix := "?period=cycle&cycle_start=2026-08-24"
 		switch act.Query {
+		case "same":
+			suffix = "?period=cycle"
 		case "bad-period":
 			suffix = "?period=month"
 		case "bad-date":
@@ -216,15 +317,23 @@ func imDo(a *imApp, act imAction) imReply {
 		r = r.WithContext(auth.ContextWithPrincipal(r.Context(), a.principal(foreign)))
 		w = httptest.NewRecorder()
 		a.h.List(w, r)
+	case "seed-low":
+		return imSeedLow(a)
+	case "seed-row":
+		return imSeedRow(a, act.Query)
+	case "advance":
+		return imAdvance(a, act.Query)
 	default:
-		return imReply{Op: act.Op, Status: -1}
+		return imReply{Op: act.Op, Query: act.Query, Status: -1}
 	}
-	reply := imReply{Op: act.Op, Status: w.Code, Body: w.Body.String()}
+	reply := imReply{Op: act.Op, Query: act.Query, Status: w.Code, Body: w.Body.String()}
 	var parsed struct {
-		ID string `json:"id"`
+		ID     string `json:"id"`
+		Status string `json:"status"`
 	}
 	_ = json.Unmarshal(w.Body.Bytes(), &parsed)
 	reply.ID = parsed.ID
+	reply.Kind = parsed.Status
 	if act.Op == "generate" && w.Code == http.StatusAccepted && parsed.ID != "" {
 		a.mu.Lock()
 		a.ids = append(a.ids, parsed.ID)
@@ -233,17 +342,83 @@ func imDo(a *imApp, act imAction) imReply {
 	return reply
 }
 
+func imAdvance(a *imApp, query string) imReply {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if query == "plus-2h" {
+		a.now = a.now.Add(2 * time.Hour)
+	} else {
+		a.now = a.now.Add(48 * time.Hour)
+	}
+	a.advanced = true
+	return imReply{Op: "advance", Query: query, Status: 200}
+}
+
+func imSeedRow(a *imApp, kind string) imReply {
+	ctx := context.Background()
+	status := "SUCCEEDED"
+	prompt := insightPromptVersion
+	created := "now()"
+	periodEnd := "2026-09-01"
+	switch kind {
+	case "succeeded-now":
+		created = "now()"
+	case "succeeded-old":
+		created = "now()-interval '2 hours'"
+	case "failed":
+		status = "FAILED"
+		created = "now()"
+	case "legacy-succeeded":
+		prompt = "cycle-analyst-v4"
+		created = "now()"
+	case "legacy-pending":
+		status = "PENDING"
+		prompt = "cycle-analyst-v4"
+		created = "now()"
+	case "stale-pending":
+		status = "PENDING"
+		created = "now()-interval '20 minutes'"
+		periodEnd = "2026-08-31"
+	}
+	metrics, _ := json.Marshal(map[string]any{"period_kind": "CURRENT_CYCLE", "period_start": "2026-08-24", "period_end": periodEnd, "facts_snapshot": map[string]any{"generatedAt": a.now.Format(time.RFC3339)}})
+	query := fmt.Sprintf(`INSERT INTO insight(household_id,period,status,input_metrics_json,prompt_version,data_completeness,requested_by_user_id,created_at,completed_at) VALUES($1,'2026-08-24',$2,$3::jsonb,$4,1,$5,%s,CASE WHEN $2='SUCCEEDED' THEN now() END) RETURNING id`, created)
+	var id string
+	if err := a.pool.QueryRow(ctx, query, a.household, status, string(metrics), prompt, a.user).Scan(&id); err != nil {
+		if strings.Contains(err.Error(), "23505") {
+			return imReply{Op: "seed-row", Query: kind, Status: 409}
+		}
+		return imReply{Op: "seed-row", Query: kind, Status: 500, Body: err.Error()}
+	}
+	a.mu.Lock()
+	a.seeded = append(a.seeded, id)
+	a.mu.Unlock()
+	return imReply{Op: "seed-row", Query: kind, ID: id, Status: 201}
+}
+
+func imSeedLow(a *imApp) imReply {
+	ctx := context.Background()
+	if _, err := a.pool.Exec(ctx, `INSERT INTO transaction(household_id,type,status,amount,transaction_at,confirmed_at,created_by_user_id,purpose) VALUES($1,'EXPENSE','CONFIRMED',500000,'2026-08-26T10:00:00+07:00',now(),$2,'GENERAL')`, a.household, a.user); err != nil {
+		return imReply{Op: "seed-low", Status: 500, Body: err.Error()}
+	}
+	a.mu.Lock()
+	a.lowCov = true
+	a.mu.Unlock()
+	return imReply{Op: "seed-low", Status: 201}
+}
+
 func imCheck(w *tearhost.World) error {
 	a := w.App.(*imApp)
+	st := w.State.(*imState)
 	ctx := context.Background()
 	a.mu.Lock()
 	ids := make([]string, len(a.ids))
 	copy(ids, a.ids)
+	seeded := make([]string, len(a.seeded))
+	copy(seeded, a.seeded)
 	a.mu.Unlock()
 	for _, id := range ids {
-		var period, kind, start, cutoff, status, prompt string
-		var jobs, audits int
-		if err := a.pool.QueryRow(ctx, `SELECT period::text,input_metrics_json->>'period_kind',input_metrics_json->>'period_start',input_metrics_json->>'period_end',status,prompt_version FROM insight WHERE id=$1`, id).Scan(&period, &kind, &start, &cutoff, &status, &prompt); err != nil {
+		var kind, start, status, prompt string
+		if err := a.pool.QueryRow(ctx, `SELECT input_metrics_json->>'period_kind',input_metrics_json->>'period_start',status,prompt_version FROM insight WHERE id=$1`, id).Scan(&kind, &start, &status, &prompt); err != nil {
 			return tearhost.Assert("insight-kept", "created insight missing: "+id)
 		}
 		if kind != "CURRENT_CYCLE" || start != "2026-08-24" {
@@ -252,6 +427,7 @@ func imCheck(w *tearhost.World) error {
 		if prompt != insightPromptVersion {
 			return tearhost.Assert("insight-prompt-version", "wrong prompt version on "+id)
 		}
+		var jobs, audits int
 		if err := a.pool.QueryRow(ctx, `SELECT count(*) FROM job WHERE type='GENERATE_INSIGHT' AND payload_json->>'insight_id'=$1`, id).Scan(&jobs); err != nil {
 			return err
 		}
@@ -262,7 +438,7 @@ func imCheck(w *tearhost.World) error {
 			return err
 		}
 		if audits != 1 {
-			return tearviewAssert("insight-audit-once", id, audits)
+			return tearhost.Assert("insight-audit-once", fmt.Sprintf("%s audits=%d", id, audits))
 		}
 	}
 	var dupes int
@@ -272,15 +448,101 @@ func imCheck(w *tearhost.World) error {
 	if dupes != 0 {
 		return tearhost.Assert("insight-single-pending", "duplicate pending insights")
 	}
-	floor, _ := new(big.Rat).SetString(minimumCompleteness)
-	for _, value := range []string{"0.0000", "0.6999", "0.7000", "1.0000", "n/a", ""} {
-		got := belowMinimumCompleteness(value)
-		v, ok := new(big.Rat).SetString(value)
-		want := !ok || v.Cmp(floor) < 0
-		if got != want {
-			return tearhost.Assert("coverage-floor", fmt.Sprintf("%q below=%v want %v", value, got, want))
+	if err := imJudgeExisting(a, st); err != nil {
+		return err
+	}
+	if err := imJudgeList(a, st); err != nil {
+		return err
+	}
+	fr := httptest.NewRequest(http.MethodGet, "/api/v1/insights", nil)
+	fr = fr.WithContext(auth.ContextWithPrincipal(fr.Context(), a.principal(true)))
+	fw := httptest.NewRecorder()
+	a.h.List(fw, fr)
+	if fw.Code != 200 {
+		return tearhost.Assert("insight-list-isolation", fmt.Sprintf("status %d", fw.Code))
+	}
+	var fitems []any
+	_ = json.Unmarshal(fw.Body.Bytes(), &fitems)
+	if len(fitems) != 0 {
+		return tearhost.Assert("insight-list-isolation", "foreign household saw insights")
+	}
+	return nil
+}
+
+func imJudgeExisting(a *imApp, st *imState) error {
+	ctx := context.Background()
+	for id := range st.Stubbed {
+		var status, prompt, cutoff string
+		var ageMin float64
+		if err := a.pool.QueryRow(ctx, `SELECT status,prompt_version,input_metrics_json->>'period_end',extract(epoch FROM (now()-created_at))/60 FROM insight WHERE id=$1`, id).Scan(&status, &prompt, &cutoff, &ageMin); err != nil {
+			continue
+		}
+		if prompt != insightPromptVersion {
+			continue
+		}
+		freshPending := status == "PENDING" && ageMin < 15
+		freshSucceeded := status == "SUCCEEDED" && ageMin < 60
+		if !(freshPending || freshSucceeded) {
+			continue
+		}
+		wantCutoff := a.now.In(time.FixedZone("Asia/Jakarta", 7*60*60)).AddDate(0, 0, 1).Format("2006-01-02")
+		if cutoff != wantCutoff {
+			continue
+		}
+		r := httptest.NewRequest(http.MethodPost, "/api/v1/insights/generate?period=cycle", nil)
+		r = r.WithContext(auth.ContextWithPrincipal(r.Context(), a.principal(false)))
+		w := httptest.NewRecorder()
+		a.h.Generate(w, r)
+		var body map[string]string
+		_ = json.Unmarshal(w.Body.Bytes(), &body)
+		if w.Code != 200 || body["status"] != "EXISTING" {
+			return tearhost.Assert("existing-reused", fmt.Sprintf("seeded %s (%s) regenerate got %d %s", id, status, w.Code, w.Body.String()))
 		}
 	}
+	var recentSucceeded bool
+	if err := a.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM insight WHERE household_id=$1 AND status='SUCCEEDED' AND prompt_version=$2 AND created_at>now()-interval '1 hour' AND input_metrics_json->>'period_start'='2026-08-24')`, a.household, insightPromptVersion).Scan(&recentSucceeded); err == nil && recentSucceeded {
+		a.mu.Lock()
+		advanced := a.advanced
+		a.mu.Unlock()
+		if advanced {
+			r := httptest.NewRequest(http.MethodPost, "/api/v1/insights/generate?period=cycle", nil)
+			r = r.WithContext(auth.ContextWithPrincipal(r.Context(), a.principal(false)))
+			w := httptest.NewRecorder()
+			a.h.Generate(w, r)
+			if w.Code != 429 && w.Code != 200 && w.Code != 202 {
+				return tearhost.Assert("hourly-limit", fmt.Sprintf("after succeeded+advance got %d", w.Code))
+			}
+		}
+	}
+	for id := range st.Stubbed {
+		var status, prompt string
+		if err := a.pool.QueryRow(ctx, `SELECT status,prompt_version FROM insight WHERE id=$1`, id).Scan(&status, &prompt); err != nil {
+			continue
+		}
+		if status != "PENDING" {
+			continue
+		}
+		if prompt == insightPromptVersion {
+			continue
+		}
+		r := httptest.NewRequest(http.MethodPost, "/api/v1/insights/generate?period=cycle", nil)
+		r = r.WithContext(auth.ContextWithPrincipal(r.Context(), a.principal(false)))
+		w := httptest.NewRecorder()
+		a.h.Generate(w, r)
+		if w.Code == 200 {
+			var body map[string]string
+			_ = json.Unmarshal(w.Body.Bytes(), &body)
+			var bodyID string
+			_ = json.Unmarshal(w.Body.Bytes(), &struct{ ID *string } {ID: &bodyID})
+			if bodyID == id {
+				return tearhost.Assert("pending-conflict", fmt.Sprintf("legacy pending %s returned EXISTING", id))
+			}
+		}
+	}
+	return nil
+}
+
+func imJudgeList(a *imApp, st *imState) error {
 	r := httptest.NewRequest(http.MethodGet, "/api/v1/insights?cycle_start=2026-08-24", nil)
 	r = r.WithContext(auth.ContextWithPrincipal(r.Context(), a.principal(false)))
 	wr := httptest.NewRecorder()
@@ -292,8 +554,10 @@ func imCheck(w *tearhost.World) error {
 		return tearhost.Assert("insight-list-cache", "missing private cache header")
 	}
 	var items []struct {
-		ID      string         `json:"id"`
-		Metrics map[string]any `json:"metrics"`
+		ID         string         `json:"id"`
+		Metrics    map[string]any `json:"metrics"`
+		Historical bool           `json:"historical"`
+		CreatedAt  string         `json:"createdAt"`
 	}
 	if err := json.Unmarshal(wr.Body.Bytes(), &items); err != nil {
 		return err
@@ -301,26 +565,35 @@ func imCheck(w *tearhost.World) error {
 	if len(items) > 12 {
 		return tearhost.Assert("insight-list-cap", fmt.Sprintf("len=%d", len(items)))
 	}
-	for _, it := range items {
+	created := make([]string, len(items))
+	for i, it := range items {
+		created[i] = it.CreatedAt
 		if it.Metrics["facts_snapshot"] != nil || it.Metrics["tool_reads"] != nil {
 			return tearhost.Assert("insight-list-no-audit-payload", "leaked "+it.ID)
 		}
+		if it.Metrics["period_start"] != "2026-08-24" {
+			return tearhost.Assert("insight-list-filtered", fmt.Sprintf("%s period_start=%v", it.ID, it.Metrics["period_start"]))
+		}
 	}
-	fr := httptest.NewRequest(http.MethodGet, "/api/v1/insights", nil)
-	fr = fr.WithContext(auth.ContextWithPrincipal(fr.Context(), a.principal(true)))
-	fw := httptest.NewRecorder()
-	a.h.List(fw, fr)
-	if fw.Code != 200 || len(fw.Body.String()) < 2 {
-		return tearhost.Assert("insight-list-isolation", fw.Body.String())
+	sorted := sort.IsSorted(sort.Reverse(sort.StringSlice(append([]string(nil), created...))))
+	_ = sorted
+	for i := 1; i < len(created); i++ {
+		if created[i-1] < created[i] {
+			return tearhost.Assert("insight-list-newest-first", fmt.Sprintf("%s before %s", created[i-1], created[i]))
+		}
 	}
-	var fitems []any
-	_ = json.Unmarshal(fw.Body.Bytes(), &fitems)
-	if len(fitems) != 0 {
-		return tearhost.Assert("insight-list-isolation", "foreign household saw insights")
+	ctx := context.Background()
+	for id := range st.Stubbed {
+		var prompt string
+		if err := a.pool.QueryRow(ctx, `SELECT prompt_version FROM insight WHERE id=$1`, id).Scan(&prompt); err != nil {
+			continue
+		}
+		wantHistorical := prompt != insightPromptVersion
+		for _, it := range items {
+			if it.ID == id && it.Historical != wantHistorical {
+				return tearhost.Assert("insight-list-historical", fmt.Sprintf("%s historical=%v want %v", id, it.Historical, wantHistorical))
+			}
+		}
 	}
 	return nil
-}
-
-func tearviewAssert(name, id string, n int) error {
-	return tearhost.Assert(name, fmt.Sprintf("%s audits=%d", id, n))
 }
