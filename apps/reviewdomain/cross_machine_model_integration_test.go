@@ -3,8 +3,6 @@ package reviewdomain
 import (
 	"context"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -47,22 +45,14 @@ type cmFixture struct {
 	stamp     int64
 }
 
-func newCmFixture(t *testing.T) *cmFixture {
+func newCmFixture(t *testing.T, app *rdaApp) *cmFixture {
 	t.Helper()
-	url := os.Getenv("TEST_DATABASE_URL")
-	if url == "" {
-		t.Skip("TEST_DATABASE_URL is not configured")
-	}
-	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, url)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
+	ctx := app.ctx
+	pool := app.pool
 	f := &cmFixture{t: t, ctx: ctx, pool: pool, stamp: testsupport.UniqueStamp()}
 	f.must(pool.QueryRow(ctx, `INSERT INTO household(name) VALUES($1) RETURNING id`, fmt.Sprintf("bend cross machine %d", f.stamp)).Scan(&f.household))
 	f.must(pool.QueryRow(ctx, `INSERT INTO "user"(email,display_name,password_hash) VALUES($1,'Owner','unused') RETURNING id`, fmt.Sprintf("bend-cross-%d@example.test", f.stamp)).Scan(&f.user))
-	_, err = pool.Exec(ctx, `INSERT INTO household_member(household_id,user_id,role) VALUES($1,$2,'OWNER')`, f.household, f.user)
+	_, err := pool.Exec(ctx, `INSERT INTO household_member(household_id,user_id,role) VALUES($1,$2,'OWNER')`, f.household, f.user)
 	f.must(err)
 	f.chat = 9000000000 + f.stamp%1000000
 	return f
@@ -453,71 +443,6 @@ func (f *cmFixture) attachment() string {
 	return id
 }
 
-func readCmLines(t *testing.T, name string) []string {
-	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("..", "..", "verify", "bend", "cross_machine", name))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var lines []string
-	for _, line := range strings.Split(string(raw), "\n") {
-		if strings.TrimSpace(line) != "" {
-			lines = append(lines, strings.TrimSpace(line))
-		}
-	}
-	return lines
-}
-
 func cmEventName(name string) string {
 	return strings.TrimPrefix(name, "noop_")
-}
-
-func TestCrossMachineEventConformance(t *testing.T) {
-	t.Parallel()
-	for _, line := range readCmLines(t, "events.txt") {
-		fields := strings.Fields(line)
-		if len(fields) != 3 {
-			t.Fatalf("malformed event line %q", line)
-		}
-		name, pre, want := fields[0], fields[1], fields[2]
-		t.Run(name, func(t *testing.T) {
-			f := newCmFixture(t)
-			f.materialise(parseCmWorld(t, pre))
-			f.apply(cmEventName(name))
-			if got := f.snapshot(); got != want {
-				t.Fatalf("%s: sql=%q bend=%q", name, got, want)
-			}
-		})
-	}
-}
-
-func TestCrossMachineSequencesMatchSQL(t *testing.T) {
-	t.Parallel()
-	lines := readCmLines(t, "sequences.txt")
-	if len(lines) < 50 {
-		t.Fatalf("sequences.txt has %d lines, want the generated set", len(lines))
-	}
-	for _, line := range lines {
-		fields := strings.Fields(line)
-		if len(fields) < 3 {
-			t.Fatalf("malformed sequence line %q", line)
-		}
-		id := fields[0]
-		pre := fields[1]
-		steps := fields[2:]
-		t.Run(id, func(t *testing.T) {
-			f := newCmFixture(t)
-			f.materialise(parseCmWorld(t, pre))
-			for _, step := range steps {
-				parts := strings.SplitN(step, ">", 2)
-				if len(parts) != 2 {
-					t.Fatalf("malformed step %q", step)
-				}
-				f.apply(parts[0])
-				if got := f.snapshot(); got != parts[1] {
-					t.Fatalf("%s after %s: sql=%q bend=%q", id, parts[0], got, parts[1])
-				}
-			}
-		})
-	}
 }

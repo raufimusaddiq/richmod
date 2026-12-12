@@ -3,11 +3,8 @@ package reviewdomain
 import (
 	"context"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -52,22 +49,14 @@ type rFixture struct {
 	stamp         int64
 }
 
-func newRFixture(t *testing.T) *rFixture {
+func newRFixture(t *testing.T, app *rdaApp) *rFixture {
 	t.Helper()
-	url := os.Getenv("TEST_DATABASE_URL")
-	if url == "" {
-		t.Skip("TEST_DATABASE_URL is not configured")
-	}
-	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, url)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
+	ctx := app.ctx
+	pool := app.pool
 	f := &rFixture{t: t, ctx: ctx, pool: pool, stamp: testsupport.UniqueStamp()}
 	f.must(pool.QueryRow(ctx, `INSERT INTO household(name) VALUES($1) RETURNING id`, fmt.Sprintf("bend reconciliation %d", f.stamp)).Scan(&f.house))
 	f.must(pool.QueryRow(ctx, `INSERT INTO "user"(email,display_name,password_hash) VALUES($1,'Owner','unused') RETURNING id`, fmt.Sprintf("bend-rec-%d@example.test", f.stamp)).Scan(&f.user))
-	_, err = pool.Exec(ctx, `INSERT INTO household_member(household_id,user_id,role) VALUES($1,$2,'OWNER')`, f.house, f.user)
+	_, err := pool.Exec(ctx, `INSERT INTO household_member(household_id,user_id,role) VALUES($1,$2,'OWNER')`, f.house, f.user)
 	f.must(err)
 	f.must(pool.QueryRow(ctx, `INSERT INTO source_event(household_id,source_type,external_id,received_at,payload_hash,processing_status) VALUES($1,'TELEGRAM_IMAGE',$2,now(),$3,'PROCESSED') RETURNING id`, f.house, fmt.Sprintf("rec-%d", f.stamp), []byte(fmt.Sprintf("rec-%d", f.stamp))).Scan(&f.source))
 	return f
@@ -421,124 +410,4 @@ func eventName(row string) string {
 		return "unmergeA"
 	}
 	return name
-}
-
-func readRLines(t *testing.T, name string) []string {
-	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("..", "..", "verify", "bend", "reconciliation", name))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var lines []string
-	for _, line := range strings.Split(string(raw), "\n") {
-		if strings.TrimSpace(line) != "" {
-			lines = append(lines, strings.TrimSpace(line))
-		}
-	}
-	return lines
-}
-
-func TestReconciliationEventsMatchSQL(t *testing.T) {
-	t.Parallel()
-	for _, line := range readRLines(t, "events.txt") {
-		fields := strings.Fields(line)
-		if len(fields) != 3 {
-			t.Fatalf("malformed event line %q", line)
-		}
-		name, pre, want := fields[0], fields[1], fields[2]
-		if strings.HasPrefix(name, "process") {
-			continue
-		}
-		t.Run(name, func(t *testing.T) {
-			f := newRFixture(t)
-			world := parseRWorld(t, pre)
-			f.materialise(world)
-			f.apply(eventName(name))
-			if got := f.snapshot(); got != want {
-				t.Fatalf("%s: sql=%q bend=%q", name, got, want)
-			}
-		})
-	}
-}
-
-func TestReconciliationSequencesMatchSQL(t *testing.T) {
-	t.Parallel()
-	for _, line := range readRLines(t, "sequences.txt") {
-		fields := strings.Fields(line)
-		if len(fields) < 3 {
-			t.Fatalf("malformed sequence line %q", line)
-		}
-		id, pre, steps := fields[0], fields[1], fields[2:]
-		t.Run(id, func(t *testing.T) {
-			f := newRFixture(t)
-			world := parseRWorld(t, pre)
-			f.materialise(world)
-			for _, step := range steps {
-				parts := strings.SplitN(step, ">", 2)
-				if len(parts) != 2 {
-					t.Fatalf("malformed step %q", step)
-				}
-				f.apply(parts[0])
-				if got := f.snapshot(); got != parts[1] {
-					t.Fatalf("%s after %s: sql=%q bend=%q", id, parts[0], got, parts[1])
-				}
-			}
-		})
-	}
-}
-
-func TestReconciliationMatchingDecision(t *testing.T) {
-	t.Parallel()
-	url := os.Getenv("TEST_DATABASE_URL")
-	if url == "" {
-		t.Skip("TEST_DATABASE_URL is not configured")
-	}
-	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, url)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pool.Close()
-	now := time.Now().UTC().Truncate(time.Second)
-	seed := func(hh string, at time.Time, merchant string) {
-		if _, err := pool.Exec(ctx, `INSERT INTO transaction(household_id,type,status,amount,currency,transaction_at,counterparty_name,confirmed_at) VALUES($1,'EXPENSE','CONFIRMED',10000,'IDR',$2,$3,now())`, hh, at, merchant); err != nil {
-			t.Fatal(err)
-		}
-	}
-	cases := []struct {
-		name string
-		seed func(string)
-		want string
-	}{
-		{"create", func(string) {}, "create"},
-		{"merge", func(hh string) { seed(hh, now, "Toko A") }, "merge"},
-		{"weak", func(hh string) { seed(hh, now.Add(-30*time.Hour), "Toko A") }, "review"},
-		{"ambiguous", func(hh string) { seed(hh, now, "Toko A"); seed(hh, now.Add(-30*time.Minute), "Toko A") }, "ambiguous"},
-	}
-	for _, tc := range cases {
-		tc := tc
-		t.Run(tc.name, func(t *testing.T) {
-			stamp := testsupport.UniqueStamp()
-			var hh string
-			if err := pool.QueryRow(ctx, `INSERT INTO household(name) VALUES($1) RETURNING id`, fmt.Sprintf("bend match %d", stamp)).Scan(&hh); err != nil {
-				t.Fatal(err)
-			}
-			tc.seed(hh)
-			matches, err := FindLedgerMatches(ctx, pool, LedgerMatchQuery{HouseholdID: hh, Type: "EXPENSE", AmountIDR: "10000", At: now, Merchant: "Toko A"})
-			if err != nil {
-				t.Fatal(err)
-			}
-			got := "create"
-			if strong := StrongLedgerMatch(matches); strong != nil {
-				got = "merge"
-			} else if len(matches) > 1 {
-				got = "ambiguous"
-			} else if len(matches) == 1 {
-				got = "review"
-			}
-			if got != tc.want {
-				t.Fatalf("%s: decision=%q want %q (matches=%d)", tc.name, got, tc.want, len(matches))
-			}
-		})
-	}
 }

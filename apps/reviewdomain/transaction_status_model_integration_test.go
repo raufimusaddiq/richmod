@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -28,23 +26,15 @@ type statusModelFixture struct {
 	user      string
 }
 
-func newStatusModelFixture(t *testing.T, label string) *statusModelFixture {
+func newStatusModelFixture(t *testing.T, label string, app *rdaApp) *statusModelFixture {
 	t.Helper()
-	url := os.Getenv("TEST_DATABASE_URL")
-	if url == "" {
-		t.Skip("TEST_DATABASE_URL is not configured")
-	}
-	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, url)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
+	ctx := app.ctx
+	pool := app.pool
 	f := &statusModelFixture{t: t, ctx: ctx, pool: pool}
 	stamp := testsupport.UniqueStamp()
 	f.must(pool.QueryRow(ctx, `INSERT INTO household(name) VALUES($1) RETURNING id`, fmt.Sprintf("%s %d", label, stamp)).Scan(&f.household))
 	f.must(pool.QueryRow(ctx, `INSERT INTO "user"(email,display_name,password_hash) VALUES($1,'Owner','unused') RETURNING id`, fmt.Sprintf("%s-%d@example.test", strings.ReplaceAll(label, " ", "-"), stamp)).Scan(&f.user))
-	_, err = pool.Exec(ctx, `INSERT INTO household_member(household_id,user_id,role) VALUES($1,$2,'OWNER')`, f.household, f.user)
+	_, err := pool.Exec(ctx, `INSERT INTO household_member(household_id,user_id,role) VALUES($1,$2,'OWNER')`, f.household, f.user)
 	f.must(err)
 	return f
 }
@@ -219,193 +209,4 @@ func (f *statusModelFixture) conformanceRow(row string) {
 	if status != wantStatus {
 		f.t.Errorf("%s: status %s after attempt, want %s", row, status, wantStatus)
 	}
-}
-
-func TestTransactionStatusTriggerMatchesBendModel(t *testing.T) {
-	t.Parallel()
-	f := newStatusModelFixture(t, "bend trigger conformance")
-	raw, err := os.ReadFile(filepath.Join("..", "..", "verify", "bend", "transaction_status", "fixture.txt"))
-	f.must(err)
-	rows := strings.Split(strings.TrimSpace(string(raw)), "\n")
-	if len(rows) != 63 {
-		t.Fatalf("fixture has %d rows, want 63", len(rows))
-	}
-	for _, row := range rows {
-		f.conformanceRow(row)
-	}
-}
-
-func TestDatabaseRefusesGapsFoundByBendModel(t *testing.T) {
-	t.Parallel()
-	t.Run("merge cycle", func(t *testing.T) {
-		f := newStatusModelFixture(t, "bend guard cycle")
-		a, b := f.transaction("NEEDS_REVIEW", "EXPENSE"), f.transaction("NEEDS_REVIEW", "EXPENSE")
-		err := f.inTx(func(tx pgx.Tx) error {
-			if err := f.mergeIn(tx, a, b, "ACTIVE", 0); err != nil {
-				return err
-			}
-			return f.mergeIn(tx, b, a, "ACTIVE", 0)
-		})
-		if !refusedBy(err, "reconciliation_merge_acyclic") {
-			t.Fatalf("closing a merge cycle: %v", err)
-		}
-	})
-	t.Run("merge into a voided target", func(t *testing.T) {
-		f := newStatusModelFixture(t, "bend guard voided target")
-		a, b := f.transaction("NEEDS_REVIEW", "EXPENSE"), f.transaction("VOIDED", "EXPENSE")
-		if err := f.mergeIn(f.pool, a, b, "ACTIVE", 0); !refusedBy(err, "reconciliation_merge_target_not_voided") {
-			t.Fatalf("merge into voided target: %v", err)
-		}
-	})
-	t.Run("active merge source left unvoided", func(t *testing.T) {
-		f := newStatusModelFixture(t, "bend guard source voided")
-		a, b := f.transaction("NEEDS_REVIEW", "EXPENSE"), f.transaction("CONFIRMED", "EXPENSE")
-		if err := f.mergeIn(f.pool, a, b, "ACTIVE", 0); !refusedBy(err, "reconciliation_merge_source_voided") {
-			t.Fatalf("unvoided merge source committed: %v", err)
-		}
-	})
-	t.Run("confirmed salary transaction moved to review", func(t *testing.T) {
-		f := newStatusModelFixture(t, "bend guard salary reopen")
-		a := f.transaction("CONFIRMED", "INCOME")
-		f.must(f.salaryEvent(a, "2026-01"))
-		if err := f.rawStatus(a, "NEEDS_REVIEW"); !refusedBy(err, "transaction_confirmed_salary_event") || f.status(a) != "CONFIRMED" {
-			t.Fatalf("reopen salary transaction: %v, status %s", err, f.status(a))
-		}
-	})
-	t.Run("voided row revived without a merge reversal", func(t *testing.T) {
-		f := newStatusModelFixture(t, "bend guard revive")
-		a := f.transaction("CONFIRMED", "EXPENSE")
-		f.must(f.rawStatus(a, "VOIDED"))
-		if err := f.rawStatus(a, "NEEDS_REVIEW"); !refusedBy(err, "transaction_revive_requires_merge_reversal") || f.status(a) != "VOIDED" {
-			t.Fatalf("revive without reversal: %v, status %s", err, f.status(a))
-		}
-	})
-	t.Run("confirmed salary event on an unconfirmed transaction", func(t *testing.T) {
-		f := newStatusModelFixture(t, "bend guard salary insert")
-		a := f.transaction("NEEDS_REVIEW", "INCOME")
-		if err := f.salaryEvent(a, "2026-02"); !refusedBy(err, "salary_event_confirmed_transaction") {
-			t.Fatalf("salary insert: %v", err)
-		}
-	})
-	t.Run("merge reversed without reviving its source", func(t *testing.T) {
-		f := newStatusModelFixture(t, "bend guard reversal")
-		a, b := f.transaction("NEEDS_REVIEW", "EXPENSE"), f.transaction("CONFIRMED", "EXPENSE")
-		f.must(f.inTx(func(tx pgx.Tx) error {
-			if err := f.mergeIn(tx, a, b, "ACTIVE", 0); err != nil {
-				return err
-			}
-			return f.rawStatusIn(tx, a, "VOIDED")
-		}))
-		_, err := f.pool.Exec(f.ctx, `UPDATE reconciliation_merge SET status='REVERSED',reversed_at=now() WHERE source_transaction_id=$1 AND status='ACTIVE'`, a)
-		if !refusedBy(err, "reconciliation_merge_reversal_revives_source") || f.status(a) != "VOIDED" {
-			t.Fatalf("reversal without revival: %v, status %s", err, f.status(a))
-		}
-	})
-	t.Run("merge of a transaction with a salary event", func(t *testing.T) {
-		f := newStatusModelFixture(t, "bend guard salary source")
-		a, b := f.transaction("CONFIRMED", "INCOME"), f.transaction("CONFIRMED", "INCOME")
-		f.must(f.salaryEvent(a, "2026-04"))
-		err := f.inTx(func(tx pgx.Tx) error {
-			if err := f.mergeIn(tx, a, b, "ACTIVE", 0); err != nil {
-				return err
-			}
-			return f.rawStatusIn(tx, a, "VOIDED")
-		})
-		if !refusedBy(err, "reconciliation_merge_source_without_salary") {
-			t.Fatalf("salary source merge: %v", err)
-		}
-	})
-	t.Run("salary event on an active merge source", func(t *testing.T) {
-		f := newStatusModelFixture(t, "bend guard salary on source")
-		a, b := f.transaction("NEEDS_REVIEW", "INCOME"), f.transaction("CONFIRMED", "INCOME")
-		f.must(f.inTx(func(tx pgx.Tx) error {
-			if err := f.mergeIn(tx, a, b, "ACTIVE", 0); err != nil {
-				return err
-			}
-			return f.rawStatusIn(tx, a, "VOIDED")
-		}))
-		if err := f.salaryEventIn(f.pool, a, "2026-05", "VOIDED"); !refusedBy(err, "salary_event_not_on_merge_source") {
-			t.Fatalf("salary on merge source: %v", err)
-		}
-	})
-}
-
-func TestGoPathsCloseDatabaseGapsFoundByBendModel(t *testing.T) {
-	t.Parallel()
-	t.Run("merge refuses a voided target and so cannot close a cycle", func(t *testing.T) {
-		f := newStatusModelFixture(t, "bend go cycle")
-		a, b := f.transaction("NEEDS_REVIEW", "EXPENSE"), f.transaction("NEEDS_REVIEW", "EXPENSE")
-		itemA := f.priorMatchReview(a, b)
-		itemB := f.priorMatchReview(b, a)
-		f.must(f.inTx(func(tx pgx.Tx) error {
-			_, err := MergeDuplicateReview(f.ctx, tx, DuplicateCommand{HouseholdID: f.household, ActorUserID: f.user, TransactionID: a, TargetTransactionID: b, ReviewItemID: itemA})
-			return err
-		}))
-		err := f.inTx(func(tx pgx.Tx) error {
-			_, err := MergeDuplicateReview(f.ctx, tx, DuplicateCommand{HouseholdID: f.household, ActorUserID: f.user, TransactionID: b, TargetTransactionID: a, ReviewItemID: itemB})
-			return err
-		})
-		if !errors.Is(err, ErrDuplicateTargetInvalid) {
-			t.Fatalf("closing merge cycle: %v", err)
-		}
-		if f.status(a) != "VOIDED" || f.status(b) != "NEEDS_REVIEW" {
-			t.Fatalf("a %s b %s", f.status(a), f.status(b))
-		}
-	})
-	t.Run("merge refuses an already voided target", func(t *testing.T) {
-		f := newStatusModelFixture(t, "bend go voided target")
-		a, b := f.transaction("NEEDS_REVIEW", "EXPENSE"), f.transaction("VOIDED", "EXPENSE")
-		item := f.priorMatchReview(a, b)
-		err := f.inTx(func(tx pgx.Tx) error {
-			_, err := MergeDuplicateReview(f.ctx, tx, DuplicateCommand{HouseholdID: f.household, ActorUserID: f.user, TransactionID: a, TargetTransactionID: b, ReviewItemID: item})
-			return err
-		})
-		if !errors.Is(err, ErrDuplicateTargetInvalid) || f.status(a) != "NEEDS_REVIEW" {
-			t.Fatalf("err %v status %s", err, f.status(a))
-		}
-	})
-	t.Run("reopen refuses a salary transaction but not a plain one", func(t *testing.T) {
-		f := newStatusModelFixture(t, "bend go salary reopen")
-		salary, plain := f.transaction("CONFIRMED", "INCOME"), f.transaction("CONFIRMED", "INCOME")
-		f.must(f.salaryEvent(salary, "2026-03"))
-		salaryItem, plainItem := f.resolvedConfirmReview(salary), f.resolvedConfirmReview(plain)
-		err := f.inTx(func(tx pgx.Tx) error {
-			_, err := ReopenReview(f.ctx, tx, ReopenCommand{HouseholdID: f.household, ActorUserID: f.user, ReviewItemID: salaryItem})
-			return err
-		})
-		if !errors.Is(err, ErrReopenNotReversible) || f.status(salary) != "CONFIRMED" || f.salaryStatus(salary) != "CONFIRMED" {
-			t.Fatalf("salary reopen err %v status %s", err, f.status(salary))
-		}
-		f.must(f.inTx(func(tx pgx.Tx) error {
-			_, err := ReopenReview(f.ctx, tx, ReopenCommand{HouseholdID: f.household, ActorUserID: f.user, ReviewItemID: plainItem})
-			return err
-		}))
-		if f.status(plain) != "NEEDS_REVIEW" {
-			t.Fatalf("plain reopen left %s", f.status(plain))
-		}
-	})
-	t.Run("reopen does not revive a voided transaction", func(t *testing.T) {
-		f := newStatusModelFixture(t, "bend go revive")
-		a := f.transaction("CONFIRMED", "EXPENSE")
-		item := f.resolvedConfirmReview(a)
-		f.must(f.rawStatus(a, "VOIDED"))
-		err := f.inTx(func(tx pgx.Tx) error {
-			_, err := ReopenReview(f.ctx, tx, ReopenCommand{HouseholdID: f.household, ActorUserID: f.user, ReviewItemID: item})
-			return err
-		})
-		if !errors.Is(err, ErrReopenNotReversible) || f.status(a) != "VOIDED" {
-			t.Fatalf("err %v status %s", err, f.status(a))
-		}
-	})
-	t.Run("salary mark refuses an unconfirmed transaction", func(t *testing.T) {
-		f := newStatusModelFixture(t, "bend go salary mark")
-		a := f.transaction("NEEDS_REVIEW", "INCOME")
-		err := f.inTx(func(tx pgx.Tx) error {
-			_, err := MarkPayslipIncomeAsSalary(f.ctx, tx, MarkSalaryCommand{HouseholdID: f.household, UserID: f.user, TransactionID: a})
-			return err
-		})
-		if !errors.Is(err, ErrSalaryMarkIneligible) {
-			t.Fatalf("mark %v", err)
-		}
-	})
 }
