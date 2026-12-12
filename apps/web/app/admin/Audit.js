@@ -98,6 +98,49 @@ export default function Audit({ setError }) {
 
 const NOOP_SET_ERROR = () => {};
 
-function AuditSummary() {
-  return <span>Perubahan administratif tercatat.</span>;
+const AUDIT_FIELDS = [
+  ["householdName", "Keluarga"],
+  ["ownerEmail", "Email pemilik"],
+  ["targetEmail", "Email pengguna"],
+  ["telegramLinked", (v) => (v ? "Telegram ditautkan" : "Telegram tidak ditautkan")],
+  ["oldActive", (v) => `Status awal: ${v ? "Aktif" : "Nonaktif"}`],
+  ["newActive", (v) => `Status baru: ${v ? "Aktif" : "Nonaktif"}`],
+  ["oldSuperAdmin", (v) => `Super admin awal: ${v ? "Ya" : "Tidak"}`],
+  ["newSuperAdmin", (v) => `Super admin baru: ${v ? "Ya" : "Tidak"}`],
+];
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const REQUEST_ID_RE = /^[A-Za-z0-9._:-]{8,128}$/;
+
+function safeTrace(requestId) {
+  if (typeof requestId !== "string") return null;
+  const text = requestId.trim();
+  if (!REQUEST_ID_RE.test(text)) return null;
+  if (UUID_RE.test(text)) return `…${text.slice(-4)}`;
+  return text;
+}
+
+function safeFieldText(value) {
+  if (typeof value !== "string") return null;
+  const text = value.trim();
+  if (!text || UUID_RE.test(text)) return null;
+  return text.replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, () => "…");
+}
+
+function AuditSummary({ item }) {
+  const metadata = item?.metadata && typeof item.metadata === "object" ? item.metadata : {};
+  const parts = [];
+  for (const [key, render] of AUDIT_FIELDS) {
+    if (!Object.prototype.hasOwnProperty.call(metadata, key)) continue;
+    const value = metadata[key];
+    if (typeof render === "function") {
+      if (typeof value === "boolean") parts.push(render(value));
+    } else if (typeof value === "string") {
+      const text = safeFieldText(value);
+      if (text) parts.push(`${render}: ${text}`);
+    }
+  }
+  const trace = safeTrace(item?.requestId);
+  if (trace) parts.push(`Jejak: ${trace}`);
+  return <span>{parts.length ? parts.join(" · ") : "Perubahan administratif tercatat."}</span>;
 }

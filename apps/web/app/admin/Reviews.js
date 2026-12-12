@@ -1,5 +1,8 @@
 import { useState } from "react";
 import { time, number, percent, ms, duration, Badge, Metric, Empty, Pending, useLoad, useAdminList, Table } from "./shared";
+import { reviewLabel } from "../components/review/shared";
+import { traceSuffix } from "./trace";
+const surfaceLabel = (surface) => ({ TELEGRAM: "Telegram", USER: "Web", SYSTEM: "Sistem" })[surface] || "—";
 
 export default function Reviews({ setError }) {
   const [range, setRange] = useState("24h");
@@ -131,7 +134,7 @@ export default function Reviews({ setError }) {
           {breakdown.rows?.length ? (
             breakdown.rows.map((row) => (
               <tr key={row.reviewType}>
-                <td>{row.reviewType}</td>
+                <td>{reviewLabel(row.reviewType)}</td>
                 <td>{number(row.created)}</td>
                 <td>{number(row.open)}</td>
                 <td>{number(row.telegramEligible)}</td>
@@ -190,7 +193,6 @@ export default function Reviews({ setError }) {
         <Table
           headers={[
             "Tinjauan",
-            "Jenis",
             "Status tinjauan",
             "Status proyeksi",
             "Pengiriman",
@@ -203,8 +205,11 @@ export default function Reviews({ setError }) {
           {projections?.items?.length ? (
             projections.items.map((item) => (
               <tr key={item.projectionId}>
-                <td>{item.reviewType ? `Tinjauan ${item.reviewType}` : "Tinjauan"}</td>
-                <td>{item.reviewType}</td>
+                <td>
+                  <b>{reviewLabel(item.reviewType)}</b>{" "}
+                  <span>{traceSuffix(item.projectionId)}</span>{" "}
+                  <small>{time(item.createdAt)}</small>
+                </td>
                 <td>
                   <Badge value={item.reviewStatus} />
                 </td>
@@ -216,13 +221,13 @@ export default function Reviews({ setError }) {
                 </td>
                 <td>{number(item.retryCount)}</td>
                 <td>{duration(item.ageMs)}</td>
-                <td>{item.resolvedSurface || "—"}</td>
+                <td>{surfaceLabel(item.resolvedSurface)}</td>
                 <td>{time(item.updatedAt)}</td>
               </tr>
             ))
           ) : (
             <tr>
-              <td colSpan="9">
+              <td colSpan="8">
                 <Empty>Tidak ada proyeksi pada rentang ini.</Empty>
               </td>
             </tr>

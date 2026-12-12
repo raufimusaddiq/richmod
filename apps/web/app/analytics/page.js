@@ -239,11 +239,12 @@ function AnalyticsReview() {
   const startReview = start => navigateTab("review", { cycle: start, category: "", step: "position" });
   const wealthView = selection.view === "wealth";
   const { advisory: wealthNotices } = splitDataQuality(facts?.dataQuality);
-  const plannedDays = facts?.period?.state === "ACTIVE" ? provisionalDays(facts.period) : 0;
+  const days = facts?.spendingShape?.days ?? null;
+  const plannedDays = days && facts?.period?.state === "ACTIVE" ? provisionalDays(facts.period) : 0;
   const statusLine = facts
     ? facts.period.state === "ACTIVE"
-      ? `Berjalan · hari ke-${facts.spendingShape.days}${plannedDays ? ` dari ±${plannedDays}` : ""} · data s.d. ${dayLabel(inclusiveEnd(facts.period.measuredUntil))}`
-      : `Ditutup · ${facts.spendingShape.days} hari · data s.d. ${dayLabel(inclusiveEnd(facts.period.measuredUntil))}`
+      ? `Berjalan${days ? ` · hari ke-${days}` : ""}${plannedDays ? ` dari ±${plannedDays}` : ""} · data s.d. ${dayLabel(inclusiveEnd(facts.period.measuredUntil))}`
+      : `Ditutup${days ? ` · ${days} hari` : ""} · data s.d. ${dayLabel(inclusiveEnd(facts.period.measuredUntil))}`
     : "";
 
   const jumpToQuality = event => {
@@ -319,7 +320,7 @@ function AnalyticsReview() {
                 <HouseholdSection members={facts.memberAttribution}/>
                 <section id="discussion" className="family-talk-part" aria-labelledby="discussion-title">
                   <h3 id="discussion-title" tabIndex={-1}>Bahan pembahasan</h3>
-                  <InsightCard insight={insight} cycle={facts.period} days={facts.spendingShape.days} loading={insightLoading} error={insightError} canGenerate={Boolean(cycleStart)} onGenerate={generateInsight}/>
+                  <InsightCard insight={insight} cycle={facts.period} days={days} loading={insightLoading} error={insightError} canGenerate={Boolean(cycleStart)} onGenerate={generateInsight}/>
                 </section>
                 {cycleStart && <CycleDecisions key={cycleStart} cycleStart={cycleStart} closed={facts.period.state === "CLOSED"} range={cycleLabel(facts.period)} body={drafts[cycleStart] || ""} onBodyChange={body => setDrafts(current => ({ ...current, [cycleStart]: body }))} onSummary={setDecisionMeta}/>}
               </div>

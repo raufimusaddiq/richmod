@@ -186,7 +186,7 @@ export function MoneyCell({ facts, onOpenCategory }) {
       </details>
     </div>
     <p className="money-cell-amount"><CountUp text={money(surplus)}/></p>
-    <p className="money-cell-note">{facts.period.state === "CLOSED" ? `Periode ${measuredLabel(facts.period)} sudah berakhir.` : `Berjalan · hari ke-${facts.spendingShape.days} · ${measuredLabel(facts.period)}.`} Sisa setelah menabung dan membayar pengeluaran.</p>
+    <p className="money-cell-note">{facts.period.state === "CLOSED" ? `Periode ${measuredLabel(facts.period)} sudah berakhir.` : `Berjalan${facts.spendingShape?.days ? ` · hari ke-${facts.spendingShape.days}` : ""} · ${measuredLabel(facts.period)}.`} Sisa setelah menabung dan membayar pengeluaran.</p>
     <div className="paired-cell">
       <h3>Ke mana uangnya?</h3>
       <dl className="paired-rows">

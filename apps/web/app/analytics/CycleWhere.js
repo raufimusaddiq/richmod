@@ -16,8 +16,8 @@ export function DailyCard({ facts, step }) {
   const partial = partialDay(facts.period, facts.daily);
   const parts = [];
   if (average != null) parts.push(`Rata-rata ${money(average)} per hari`);
-  if (shape.peakDay) parts.push(`hari terbesar ${dayLabel(shape.peakDay)}, ${money(shape.peakExpense)} (${ratioLabel(shape.peakShareOfExpense)})`);
-  parts.push(`${shape.zeroSpendDays} hari tanpa pengeluaran bersih`);
+  if (shape?.peakDay) parts.push(`hari terbesar ${dayLabel(shape.peakDay)}, ${money(shape.peakExpense)} (${ratioLabel(shape.peakShareOfExpense)})`);
+  if (shape?.zeroSpendDays != null) parts.push(`${shape.zeroSpendDays} hari tanpa pengeluaran bersih`);
 
   return <section id="daily" className="surface dash-card daily-card" aria-labelledby="daily-title">
     <div className="dash-card-head">
@@ -27,12 +27,12 @@ export function DailyCard({ facts, step }) {
       </div>
       <ul className="dash-legend" aria-label="Keterangan grafik">
         <li data-series="current"><i aria-hidden="true"/>Pengeluaran</li>
-        {shape.peakDay && <li data-series="peak"><i aria-hidden="true"/>Hari tertinggi</li>}
+        {shape?.peakDay && <li data-series="peak"><i aria-hidden="true"/>Hari tertinggi</li>}
         {average != null && <li data-series="average"><i aria-hidden="true"/>Rata-rata</li>}
         {partial && <li data-series="partial"><i aria-hidden="true"/>Hari ini, belum penuh</li>}
       </ul>
     </div>
-    <CycleSpendingPatternChart items={facts.daily} period={{ ...facts.period, reviewStep: step }} average={average} partialDay={partial} peakDay={shape.peakDay} height={150}/>
+    <CycleSpendingPatternChart items={facts.daily} period={{ ...facts.period, reviewStep: step }} average={average} partialDay={partial} peakDay={shape?.peakDay ?? ""} height={150}/>
     <details className="review-daily" open={step === "spending-shape" || undefined}>
       <summary>Nilai harian › <small>pengeluaran, pengembalian dana, total sampai hari itu</small></summary>
       <p className="dash-caption">Pengeluaran bersih per hari setelah pengembalian dana; transfer tidak termasuk. Hari berjalan belum penuh.</p>

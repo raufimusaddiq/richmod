@@ -1,6 +1,14 @@
 import { useState } from "react";
 import Presence from "../components/Presence";
 import { time, duration, ms, Badge, Empty, Pending, useDrawerA11y, useLoad, useAdminList, Table } from "./shared";
+import { traceSuffix } from "./trace";
+
+const referenceLabels = {
+  source_event_id: "Peristiwa sumber",
+  document_id: "Dokumen",
+  insight_id: "Pembahasan AI",
+  review_item_id: "Tinjauan",
+};
 
 export default function Jobs({ setError }) {
   const [filters, setFilters] = useState({ status: "", lane: "", type: "", range: "24h", q: "" });
@@ -52,7 +60,7 @@ export default function Jobs({ setError }) {
                   : "—"}
               </td>
               <td>{time(item.updatedAt)}</td>
-              <td><button className="admin-link" aria-label={`Detail tugas ${item.type}`} onClick={() => setSelected(item.id)}>Lihat detail</button></td>
+              <td><button className="admin-link" aria-label={`Detail tugas ${item.type} ${traceSuffix(item.id)}`} onClick={() => setSelected(item.id)}>Lihat detail</button></td>
             </tr>
           ))
         ) : (
@@ -79,6 +87,9 @@ export default function Jobs({ setError }) {
 function JobDetail({ id, close, setError }) {
   const [data, reload, state] = useLoad(`/api/v1/admin/jobs/${id}`, setError);
   const drawer = useDrawerA11y(close);
+  const references = Object.entries(referenceLabels)
+    .filter(([kind]) => Object.hasOwn(data?.references || {}, kind) && data.references[kind])
+    .map(([kind, label]) => ({ kind, label, suffix: traceSuffix(data.references[kind]) }));
   return (
     <aside
       ref={drawer}
@@ -116,14 +127,18 @@ function JobDetail({ id, close, setError }) {
             <dt>Selesai</dt>
             <dd>{time(data.finishedAt)}</dd>
           </dl>
-          <h3>Tautan terkait</h3>
-          {Object.keys(data.references).length ? (
+          <h3>Referensi terkait</h3>
+          {references.length ? (
             <dl className="admin-definition">
-              <dt>Jumlah tautan</dt>
-              <dd>{Object.keys(data.references).length} tautan tersimpan untuk penelusuran tugas ini</dd>
+              {references.map(({ kind, label, suffix }) => (
+                <div key={kind} style={{ display: "contents" }}>
+                  <dt>{label}</dt>
+                  <dd>Kode telusur {suffix}</dd>
+                </div>
+              ))}
             </dl>
           ) : (
-            <Empty>Tidak ada tautan terkait.</Empty>
+            <Empty>Tidak ada referensi terkait.</Empty>
           )}
           <h3>Riwayat percobaan ulang</h3>
           {data.retries.length ? (

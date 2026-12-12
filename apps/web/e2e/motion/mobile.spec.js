@@ -126,8 +126,20 @@ test("the active underline slides to the tapped tab and never lands on the add b
       const tick = () => {
         const bar = document.querySelector(".mobile-nav");
         const link = bar?.querySelector("a.active");
-        out.push({ t: performance.now() - start, x: new DOMMatrix(getComputedStyle(bar, "::before").transform).m41, goal: link ? link.getBoundingClientRect().left - bar.getBoundingClientRect().left : before, href: link?.getAttribute("href") });
-        if (performance.now() - start < 1200) requestAnimationFrame(tick);
+        const transitions = bar ? document.getAnimations().filter(animation => animation.effect?.pseudoElement === "::before" && animation.effect?.target === bar && animation.transitionProperty === "transform") : [];
+        if (transitions.length) {
+          const transition = transitions.at(-1);
+          transition.pause();
+          for (const at of [0, 75, 150, 225, 300]) {
+            transition.currentTime = at;
+            const goal = link ? link.getBoundingClientRect().left - bar.getBoundingClientRect().left : before;
+            out.push({ t: at, x: new DOMMatrix(getComputedStyle(bar, "::before").transform).m41, goal, href: link?.getAttribute("href"), duration: transition.effect.getTiming().duration });
+          }
+          transition.play();
+          resolve();
+          return;
+        }
+        if (performance.now() - start < 3000) requestAnimationFrame(tick);
         else resolve();
       };
       requestAnimationFrame(tick);
@@ -143,11 +155,14 @@ test("the active underline slides to the tapped tab and never lands on the add b
   expect(geometry.link).toBe("/analytics");
   expect(Math.abs(geometry.x - geometry.left), "the underline sits on the tapped tab").toBeLessThan(1.5);
   expect(Math.abs(geometry.w - geometry.width), "the underline spans the tapped tab").toBeLessThan(1.5);
+  expect(slide.length, "the real ::before transform transition was captured and scrubbed").toBeGreaterThan(0);
   const goal = slide.at(-1).goal;
+  expect(Math.abs(slide[0].x - before), `scrubbed start matches the pre-tap position: ${slide[0].x} vs ${before}`).toBeLessThanOrEqual(1);
   expect(slide.some(row => row.x > before && row.x < goal - 2), `underline slides across the route change: start ${before}, goal ${goal}, samples ${slide.map(row => Math.round(row.x))}`).toBe(true);
+  expect(slide.every(row => row.duration === 300), `underline keeps the 300ms slide duration: ${slide.map(row => row.duration)}`).toBe(true);
   expect(Math.abs(slide.at(-1).x - goal), `underline lands: ${slide.at(-1).x} vs ${goal}`).toBeLessThanOrEqual(1);
   expect(slide.at(-1).href).toBe("/analytics");
-  expect(await page.evaluate(() => window.__pill), "the underline moves by a transition, not a jump").toContain("::before:transform");
+  await expect.poll(() => page.evaluate(() => window.__pill), { message: "the underline moves by a transition, not a jump" }).toContain("::before:transform");
   const add = await page.locator(`${nav} .mobile-add`).boundingBox();
   const navBox = await page.locator(nav).boundingBox();
   expect(geometry.x + navBox.x + geometry.w <= add.x || geometry.x + navBox.x >= add.x + add.width, "the underline is not under the add button").toBe(true);

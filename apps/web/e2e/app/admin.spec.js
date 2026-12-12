@@ -120,6 +120,38 @@ test("household audit binds the searched family to its real id, and switching fa
   expect(auditCalls().every(call => call.query.get("householdId") === familyA.id || call.query.get("householdId") === familyB.id), "no missing, name-as-id, or other-family householdId ever reaches the audit endpoint").toBe(true);
 });
 
+test("platform audit summarizes each change in Indonesian with its trace, hiding sensitive extras and raw ids", { tag: "@desktop-only" }, async ({ page, api }) => {
+  const rows = [
+    { id: "9101", action: "ADMIN_USER_DEACTIVATE", entityType: "USER", entityId: "9f1c2e44-1111-4111-8111-111111111111", actorEmail: "rafi@example.test", requestId: "req-deactivate-001", createdAt: "2026-09-06T09:00:00Z", metadata: { targetEmail: "dina@example.test", oldActive: true, newActive: false, sessionToken: "secret-token-deactivate", ipAddress: "203.0.113.44", note: "raw-internal-note" } },
+    { id: "9102", action: "ADMIN_USER_ACTIVATE", entityType: "USER", entityId: "b7d8a210-2222-4222-8222-222222222222", actorEmail: "rafi@example.test", requestId: "req-activate-002", createdAt: "2026-09-06T10:00:00Z", metadata: { targetEmail: "sari@example.test", oldActive: false, newActive: true, sessionToken: "secret-token-activate" } },
+    { id: "9103", action: "ADMIN_GRANT_SUPERADMIN", entityType: "USER", entityId: "c3f4b5d6-3333-4333-8333-333333333333", actorEmail: "rafi@example.test", requestId: "req-grant-003", createdAt: "2026-09-06T11:00:00Z", metadata: { targetEmail: "bimo@example.test", oldSuperAdmin: false, newSuperAdmin: true, sessionToken: "secret-token-grant" } },
+    { id: "9104", action: "ADMIN_REVOKE_SUPERADMIN", entityType: "USER", entityId: "d9e0f1a2-4444-4444-8444-444444444444", actorEmail: "rafi@example.test", requestId: "req-revoke-004", createdAt: "2026-09-06T12:00:00Z", metadata: { targetEmail: "tina@example.test", oldSuperAdmin: true, newSuperAdmin: false, sessionToken: "secret-token-revoke" } },
+  ];
+  api.on("/api/v1/admin/audit/all", () => ({ items: rows, nextCursor: "" }), { method: "GET" });
+  api.on("/api/v1/admin/audit/platform", () => ({ items: rows, nextCursor: "" }), { method: "GET" });
+  await page.goto("/admin?tab=audit", { waitUntil: "networkidle" });
+  await page.getByLabel("Jenis audit").selectOption("platform");
+  const panel = page.getByRole("tabpanel");
+  await expect(panel.locator("tr")).toHaveCount(rows.length + 1);
+  const expected = {
+    "req-deactivate-001": ["Email pengguna: dina@example.test", "Status awal: Aktif", "Status baru: Nonaktif", "Jejak: req-deactivate-001"],
+    "req-activate-002": ["Email pengguna: sari@example.test", "Status awal: Nonaktif", "Status baru: Aktif", "Jejak: req-activate-002"],
+    "req-grant-003": ["Email pengguna: bimo@example.test", "Super admin awal: Tidak", "Super admin baru: Ya", "Jejak: req-grant-003"],
+    "req-revoke-004": ["Email pengguna: tina@example.test", "Super admin awal: Ya", "Super admin baru: Tidak", "Jejak: req-revoke-004"],
+  };
+  const summaries = [];
+  for (const row of rows) {
+    const summary = panel.locator("tr").filter({ hasText: row.requestId }).locator("td").last();
+    await expect(summary, `${row.action} summary`).toBeVisible();
+    for (const text of expected[row.requestId]) await expect(summary).toContainText(text);
+    await expect(summary).not.toContainText(/oldActive|newActive|oldSuperAdmin|newSuperAdmin|targetEmail/);
+    summaries.push(await summary.innerText());
+  }
+  expect(new Set(summaries).size, "each audit row has a distinct localized summary").toBe(rows.length);
+  for (const summary of summaries) expect(summary, "no generic placeholder summary").not.toContain("Perubahan administratif tercatat");
+  await expect(panel, "sensitive metadata extras and raw entity ids never render").not.toContainText(/secret-token|sessionToken|203\.0\.113\.44|raw-internal-note|9f1c2e44|b7d8a210|c3f4b5d6|d9e0f1a2/);
+});
+
 test("a session that cannot be read says so with a retry, and a 401 leaves the console", { tag: "@desktop-only" }, async ({ page, api }) => {
   let healthy = false;
   api.on("/api/v1/auth/me", () => (healthy ? undefined : reply({}, { status: 500 })));

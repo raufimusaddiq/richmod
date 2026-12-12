@@ -30,7 +30,7 @@ export function Badge({ value }) {
   );
 }
 
-const badgeLabel = { ACTIVE: "Aktif", INACTIVE: "Nonaktif", DISABLED: "Dinonaktifkan", PENDING: "Menunggu", RUNNING: "Berjalan", SUCCEEDED: "Berhasil", FAILED: "Gagal", HEALTHY: "Sehat", WARN: "Peringatan", ERROR: "Galat" };
+const badgeLabel = { ACTIVE: "Aktif", INACTIVE: "Nonaktif", DISABLED: "Dinonaktifkan", PENDING: "Menunggu", PENDING_SEND: "Menunggu kirim", OPEN: "Terbuka", RESOLVED: "Selesai", EXPIRED: "Kedaluwarsa", CANCELLED: "Dibatalkan", RUNNING: "Berjalan", SUCCEEDED: "Berhasil", FAILED: "Gagal", HEALTHY: "Sehat", WARN: "Peringatan", ERROR: "Galat" };
 
 export function Metric({ label, value, note }) {
   return (
@@ -126,7 +126,7 @@ export function useAdminList(path, filters, setError, { enabled = true } = {}) {
     }
   }, [path, query, setError, enabled, scope]);
   const more = useCallback(async () => {
-    if (!cursor.current || moreFlight.current) return;
+    if (!enabled || !cursor.current || moreFlight.current) return;
     const id = generation.current, signal = controller.current?.signal;
     moreFlight.current = true;
     setError("");
@@ -144,7 +144,7 @@ export function useAdminList(path, filters, setError, { enabled = true } = {}) {
     } finally {
       if (id === generation.current) moreFlight.current = false;
     }
-  }, [path, query, setError, scope]);
+  }, [path, query, setError, scope, enabled]);
   useEffect(() => {
     if (!enabled) { generation.current += 1; controller.current?.abort(); return undefined; }
     load();

@@ -37,13 +37,11 @@ function bookTexture(THREE, grain, type, background) {
   g.fillRect(0, 0, 768, 1024);
   g.save();
   g.globalAlpha = cover ? .55 : .8;
-  try {
-    const pattern = g.createPattern(grain.image, "repeat");
-    if (pattern) {
-      g.fillStyle = pattern;
-      g.fillRect(0, 0, 768, 1024);
-    }
-  } catch { }
+  const pattern = grain?.image ? g.createPattern(grain.image, "repeat") : null;
+  if (pattern) {
+    g.fillStyle = pattern;
+    g.fillRect(0, 0, 768, 1024);
+  }
   g.restore();
   g.fillStyle = g.strokeStyle = cover ? "#e7c079" : "#231f18";
   if (cover) {
@@ -103,6 +101,68 @@ function bookTexture(THREE, grain, type, background) {
   return tex;
 }
 
+function buildScene(THREE, RoundedBoxGeometry) {
+  const scene = new THREE.Scene();
+  const group = new THREE.Group();
+  scene.add(group);
+  scene.add(new THREE.HemisphereLight(0xfff6e8, 0x736659, 1.65));
+  for (const [x, y, z, p] of [[-5, 6, 7, 2.1], [6, 2, -4, 4], [1, -6, 3, .9]]) {
+    const light = new THREE.DirectionalLight(0xffefcf, p);
+    light.position.set(x, y, z);
+    scene.add(light);
+  }
+  const mat = (color, metalness = 0, roughness = .48, map = null) => new THREE.MeshStandardMaterial({ color, metalness, roughness, map });
+  const dark = mat(0x24221f);
+  const gold = mat(0xd39b44, .73, .28);
+  const cream = mat(0xe0ceb0);
+  const mesh = (geo, material, x, y, z, parent = group) => {
+    const obj = new THREE.Mesh(geo, material);
+    parent.add(obj);
+    obj.position.set(x, y, z);
+    return obj;
+  };
+  const box = (w, h, d, x, y, z, material, r = .045) => mesh(new RoundedBoxGeometry(w, h, d, 4, r), material, x, y, z);
+  const grain = grainTile(THREE);
+  const print = (type, background) => mat(0xffffff, 0, .78, bookTexture(THREE, grain, type, background));
+  box(3.22, 4.42, .43, -.23, 0, 0, cream);
+  for (let i = 0; i < 13; i++) box(3.225, 4.425, .004, -.23, 0, -.19 + i * .031, mat(0xb5a385), .001);
+  box(3.42, 4.6, .14, -.24, 0, -.27, dark);
+  const hinge = new THREE.Group();
+  const leaf = new THREE.Group();
+  for (const pivot of [hinge, leaf]) {
+    pivot.position.set(-1.88, 0, .25);
+    group.add(pivot);
+  }
+  const cover = box(3.42, 4.6, .14, -.24, 0, .31, [dark, dark, dark, dark, mat(0xffffff, .18, .68, bookTexture(THREE, grain, 0, "#26241f")), print(2, "#faf2dd")]);
+  hinge.attach(cover);
+  box(3.22, 4.42, .01, -.23, 0, .221, [cream, cream, cream, cream, print(4, "#faf2dd"), cream], .003);
+  const page = box(3.22, 4.42, .01, -.23, 0, .233, [cream, cream, cream, cream, print(3, "#faf2dd"), print(5, "#faf2dd")], .003);
+  leaf.attach(page);
+  box(.23, 4.59, .65, -1.88, 0, 0, dark, .11);
+  hinge.attach(box(.14, 4.64, .035, 1.05, 0, .399, gold));
+  box(.14, 4.64, .035, 1.05, 0, -.366, gold);
+  box(.18, .53, .03, -.94, -2.38, .07, gold);
+  const paper = mesh(new THREE.PlaneGeometry(1.95, 3.02, 40, 50), mat(0xffffff, 0, .84, bookTexture(THREE, grain, 1, "#faf2dd")), 1.45, -.3, .87);
+  paper.material.side = THREE.DoubleSide;
+  paper.rotation.z = -.39;
+  const pos = paper.geometry.attributes.position;
+  for (let i = 0; i < pos.count; i++) pos.setZ(i, .13 * Math.sin(pos.getY(i) * 3) + .07 * pos.getX(i) ** 2);
+  paper.geometry.computeVertexNormals();
+  function coin(x, y, z, r) {
+    const coinGroup = new THREE.Group();
+    group.add(coinGroup);
+    coinGroup.position.set(x, y, z);
+    coinGroup.rotation.set(.25, r, .15);
+    mesh(new THREE.CylinderGeometry(.43, .43, .1, 80), gold, 0, 0, 0, coinGroup).rotation.x = Math.PI / 2;
+    mesh(new THREE.TorusGeometry(.38, .016, 12, 64), gold, 0, 0, .055, coinGroup);
+    for (let i = -1; i < 2; i++) mesh(new THREE.BoxGeometry(.068, .35, .026), gold, i * .113, 0, .06, coinGroup).rotation.z = -.21;
+    return coinGroup;
+  }
+  const upper = coin(1.81, 1.94, .76, -.42);
+  const lower = coin(-1.98, -1.68, 1.15, .84);
+  return { scene, grain, group, hinge, leaf, paper, upper, lower };
+}
+
 export default function LandingBook({ sceneRef }) {
   const canvasRef = useRef(null);
   const stageRef = useRef(null);
@@ -126,7 +186,7 @@ export default function LandingBook({ sceneRef }) {
       let THREE;
       let RoundedBoxGeometry;
       try {
-        try { await document.fonts?.ready; } catch { }
+        await document.fonts?.ready;
         THREE = await import("three");
         ({ RoundedBoxGeometry } = await import("three/examples/jsm/geometries/RoundedBoxGeometry.js"));
       } catch {
@@ -134,24 +194,6 @@ export default function LandingBook({ sceneRef }) {
         return;
       }
       if (cancelled) return;
-      let probe = null;
-      let glContext = null;
-      try {
-        probe = document.createElement("canvas");
-        glContext = probe.getContext("webgl2", { alpha: true, antialias: true, failIfMajorPerformanceCaveat: false })
-          || probe.getContext("webgl", { alpha: true, antialias: true, failIfMajorPerformanceCaveat: false });
-      } catch {
-        glContext = null;
-      }
-      if (!glContext) {
-        if (!cancelled) setBookFailed(true);
-        return;
-      }
-      try {
-        glContext.getExtension("WEBGL_lose_context")?.loseContext();
-      } catch { }
-      probe = null;
-      glContext = null;
       let renderer;
       try {
         renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: "low-power", failIfMajorPerformanceCaveat: false });
@@ -164,6 +206,7 @@ export default function LandingBook({ sceneRef }) {
         if (failed || cancelled) return;
         failed = true;
         setBookFailed(true);
+        setBookReady(false);
         cleanup?.();
       };
       const onContextLost = event => {
@@ -173,66 +216,20 @@ export default function LandingBook({ sceneRef }) {
       const onContextCreationError = () => fail();
       canvas.addEventListener("webglcontextlost", onContextLost);
       canvas.addEventListener("webglcontextcreationerror", onContextCreationError);
-      const scene = new THREE.Scene();
+      let built;
+      try {
+        built = buildScene(THREE, RoundedBoxGeometry);
+      } catch {
+        canvas.removeEventListener("webglcontextlost", onContextLost);
+        canvas.removeEventListener("webglcontextcreationerror", onContextCreationError);
+        renderer.dispose();
+        renderer.forceContextLoss?.();
+        if (!cancelled) setBookFailed(true);
+        return;
+      }
+      const { scene, grain, group, hinge, leaf, paper, upper, lower } = built;
       const camera = new THREE.PerspectiveCamera(32, 1, .1, 80);
-      const group = new THREE.Group();
-      scene.add(group);
       camera.position.z = 12;
-      scene.add(new THREE.HemisphereLight(0xfff6e8, 0x736659, 1.65));
-      for (const [x, y, z, p] of [[-5, 6, 7, 2.1], [6, 2, -4, 4], [1, -6, 3, .9]]) {
-        const light = new THREE.DirectionalLight(0xffefcf, p);
-        light.position.set(x, y, z);
-        scene.add(light);
-      }
-      const mat = (color, metalness = 0, roughness = .48, map = null) => new THREE.MeshStandardMaterial({ color, metalness, roughness, map });
-      const dark = mat(0x24221f);
-      const gold = mat(0xd39b44, .73, .28);
-      const cream = mat(0xe0ceb0);
-      const mesh = (geo, material, x, y, z, parent = group) => {
-        const obj = new THREE.Mesh(geo, material);
-        parent.add(obj);
-        obj.position.set(x, y, z);
-        return obj;
-      };
-      const box = (w, h, d, x, y, z, material, r = .045) => mesh(new RoundedBoxGeometry(w, h, d, 4, r), material, x, y, z);
-      const grain = grainTile(THREE);
-      const print = (type, background) => mat(0xffffff, 0, .78, bookTexture(THREE, grain, type, background));
-      box(3.22, 4.42, .43, -.23, 0, 0, cream);
-      for (let i = 0; i < 13; i++) box(3.225, 4.425, .004, -.23, 0, -.19 + i * .031, mat(0xb5a385), .001);
-      box(3.42, 4.6, .14, -.24, 0, -.27, dark);
-      const hinge = new THREE.Group();
-      const leaf = new THREE.Group();
-      for (const pivot of [hinge, leaf]) {
-        pivot.position.set(-1.88, 0, .25);
-        group.add(pivot);
-      }
-      const cover = box(3.42, 4.6, .14, -.24, 0, .31, [dark, dark, dark, dark, mat(0xffffff, .18, .68, bookTexture(THREE, grain, 0, "#26241f")), print(2, "#faf2dd")]);
-      hinge.attach(cover);
-      box(3.22, 4.42, .01, -.23, 0, .221, [cream, cream, cream, cream, print(4, "#faf2dd"), cream], .003);
-      const page = box(3.22, 4.42, .01, -.23, 0, .233, [cream, cream, cream, cream, print(3, "#faf2dd"), print(5, "#faf2dd")], .003);
-      leaf.attach(page);
-      box(.23, 4.59, .65, -1.88, 0, 0, dark, .11);
-      hinge.attach(box(.14, 4.64, .035, 1.05, 0, .399, gold));
-      box(.14, 4.64, .035, 1.05, 0, -.366, gold);
-      box(.18, .53, .03, -.94, -2.38, .07, gold);
-      const paper = mesh(new THREE.PlaneGeometry(1.95, 3.02, 40, 50), mat(0xffffff, 0, .84, bookTexture(THREE, grain, 1, "#faf2dd")), 1.45, -.3, .87);
-      paper.material.side = THREE.DoubleSide;
-      paper.rotation.z = -.39;
-      const pos = paper.geometry.attributes.position;
-      for (let i = 0; i < pos.count; i++) pos.setZ(i, .13 * Math.sin(pos.getY(i) * 3) + .07 * pos.getX(i) ** 2);
-      paper.geometry.computeVertexNormals();
-      function coin(x, y, z, r) {
-        const coinGroup = new THREE.Group();
-        group.add(coinGroup);
-        coinGroup.position.set(x, y, z);
-        coinGroup.rotation.set(.25, r, .15);
-        mesh(new THREE.CylinderGeometry(.43, .43, .1, 80), gold, 0, 0, 0, coinGroup).rotation.x = Math.PI / 2;
-        mesh(new THREE.TorusGeometry(.38, .016, 12, 64), gold, 0, 0, .055, coinGroup);
-        for (let i = -1; i < 2; i++) mesh(new THREE.BoxGeometry(.068, .35, .026), gold, i * .113, 0, .06, coinGroup).rotation.z = -.21;
-        return coinGroup;
-      }
-      const upper = coin(1.81, 1.94, .76, -.42);
-      const lower = coin(-1.98, -1.68, 1.15, .84);
       let target = 0;
       let angle = 0;
       let start = null;
@@ -314,7 +311,9 @@ export default function LandingBook({ sceneRef }) {
       turnRef.current = direction => move(target + direction * .65);
       const onPointerDown = event => {
         start = [event.clientX, target];
-        try { canvas.setPointerCapture(event.pointerId); } catch { }
+        if (canvas.setPointerCapture) {
+          try { canvas.setPointerCapture(event.pointerId); } catch { start = null; }
+        }
       };
       const onPointerMove = event => {
         if (start) move(start[1] + (event.clientX - start[0]) * .012);
@@ -324,7 +323,6 @@ export default function LandingBook({ sceneRef }) {
       canvas.addEventListener("pointermove", onPointerMove);
       canvas.addEventListener("pointerup", endPointer);
       canvas.addEventListener("pointercancel", endPointer);
-      canvas.tabIndex = 0;
       const onKeyDown = event => {
         if (event.key === "ArrowLeft") { event.preventDefault(); turnRef.current?.(-1); }
         if (event.key === "ArrowRight") { event.preventDefault(); turnRef.current?.(1); }
@@ -340,6 +338,7 @@ export default function LandingBook({ sceneRef }) {
       window.addEventListener("scroll", onScroll, { passive: true });
       reducedQuery.addEventListener?.("change", onReducedChange);
       cleanup = () => {
+        if (disposed) return;
         disposed = true;
         if (frame) cancelAnimationFrame(frame);
         frame = 0;
@@ -363,8 +362,8 @@ export default function LandingBook({ sceneRef }) {
           }
         });
         grain.dispose();
-        try { renderer.dispose(); } catch { }
-        try { renderer.forceContextLoss?.(); } catch { }
+        renderer.dispose();
+        renderer.forceContextLoss?.();
       };
       try {
         resize();
@@ -427,7 +426,8 @@ export default function LandingBook({ sceneRef }) {
 
   return <div className="landing-stage" data-landing-stage ref={stageRef}>
     {!bookReady && <img className="landing-book-fallback" src="/brand/landing-book.png" alt="" aria-hidden="true" />}
-    <canvas ref={canvasRef} className={bookReady ? "is-ready" : undefined} aria-label="Buku kas keluarga Putra dan struk Pasar Santa. Gunakan tombol putar atau tombol panah kiri dan kanan." data-landing-book />
+    <canvas ref={canvasRef} className={bookReady ? "is-ready" : undefined} tabIndex={bookReady && !bookFailed ? 0 : -1} role="img" aria-label="Buku kas keluarga Putra dan struk Pasar Santa" aria-describedby={!bookFailed ? "landing-book-controls-help" : undefined} aria-keyshortcuts="ArrowLeft ArrowRight" data-landing-book />
+    {!bookFailed && <p id="landing-book-controls-help" className="visually-hidden">Kontrol buku: tekan panah kiri untuk memutar buku ke kiri, panah kanan untuk memutar ke kanan. Kamu juga bisa menyeret buku dengan tetikus atau sentuhan, atau memakai tombol Putar kiri dan Putar kanan di bawah.</p>}
     {!bookFailed && <div className="landing-turn">
       <button type="button" aria-label="Putar kiri" onClick={() => turn(-1)}><CaretLeft aria-hidden="true" /></button>
       <span aria-hidden="true">Putar buku</span>
