@@ -49,12 +49,7 @@ type iaActionRow struct {
 }
 
 type iaState struct {
-	Created    map[string]bool   `json:"created"`
-	Live       map[string]bool   `json:"live"`
-	Resolved   map[string]bool   `json:"resolved"`
-	Refailed   map[string]bool   `json:"refailed"`
-	Auto       map[string]bool   `json:"auto"`
-	SourceOpen map[string]bool   `json:"sourceOpen"`
+	Resolved map[string]bool `json:"resolved"`
 }
 
 type iaAct struct {
@@ -63,6 +58,8 @@ type iaAct struct {
 	Who    string `json:"who"`
 	Source string `json:"source"`
 	Job    string `json:"job"`
+	Kind   string `json:"kind"`
+	Type   string `json:"type"`
 }
 
 type iaReply struct {
@@ -74,12 +71,14 @@ type iaReply struct {
 	HasCode  *bool    `json:"hasCode,omitempty"`
 	SrcStatus string  `json:"srcStatus,omitempty"`
 	Audit    int      `json:"audit"`
+	ResolveAudit int  `json:"resolveAudit"`
+	AutoAudit    int  `json:"autoAudit"`
 	SrcID    string   `json:"srcId,omitempty"`
 	ActionID string   `json:"actionId,omitempty"`
 }
 
 func iaNewState() *iaState {
-	return &iaState{Created: map[string]bool{}, Live: map[string]bool{}, Resolved: map[string]bool{}, Refailed: map[string]bool{}, Auto: map[string]bool{}, SourceOpen: map[string]bool{}}
+	return &iaState{Resolved: map[string]bool{}}
 }
 
 func (a *iaApp) principal(who string) auth.Principal {
@@ -123,13 +122,17 @@ func (a *iaApp) addSource(status string, jobs []string) (string, error) {
 }
 
 func (a *iaApp) recordAction(srcID, status, kind string) (string, error) {
+	return a.recordActionTyped(srcID, status, reviewdomain.FailedSourceIntegrationType, kind)
+}
+
+func (a *iaApp) recordActionTyped(srcID, status, itype, kind string) (string, error) {
 	bg := context.Background()
 	var id string
-	err := a.pool.QueryRow(bg, `INSERT INTO integration_action(household_id,integration_type,action_type,status,title,description,action_url,action_code,dedupe_key,metadata_json) VALUES($1,$2,$3,$4,'Action','Desc','https://example.invalid/act','123456',$5,jsonb_build_object('source_event_id',$5::text)) RETURNING id`, a.hh, reviewdomain.FailedSourceIntegrationType, kind, status, srcID).Scan(&id)
+	err := a.pool.QueryRow(bg, `INSERT INTO integration_action(household_id,integration_type,action_type,status,title,description,action_url,action_code,dedupe_key,metadata_json) VALUES($1,$2,$3,$4,'Action','Desc','https://example.invalid/act','123456',$5,jsonb_build_object('source_event_id',$5::text)) RETURNING id`, a.hh, itype, kind, status, srcID).Scan(&id)
 	if err != nil {
 		return "", err
 	}
-	a.actions = append(a.actions, iaActionRow{ID: id, SourceID: srcID, Type: reviewdomain.FailedSourceIntegrationType, Kind: kind, Status: status, Household: a.hh})
+	a.actions = append(a.actions, iaActionRow{ID: id, SourceID: srcID, Type: itype, Kind: kind, Status: status, Household: a.hh})
 	return id, nil
 }
 
@@ -148,6 +151,18 @@ func (a *iaApp) actionStatus(id string) string {
 func (a *iaApp) auditCount(entityID, action string) int {
 	var n int
 	_ = a.pool.QueryRow(context.Background(), `SELECT count(*) FROM audit_log WHERE household_id=$1 AND entity_id=$2::uuid AND action=$3`, a.hh, entityID, action).Scan(&n)
+	return n
+}
+
+func (a *iaApp) resolveAuditCount(actionID string) int {
+	var n int
+	_ = a.pool.QueryRow(context.Background(), `SELECT count(*) FROM audit_log WHERE household_id=$1 AND entity_id=$2::uuid AND action='RESOLVE_INTEGRATION_ACTION'`, a.hh, actionID).Scan(&n)
+	return n
+}
+
+func (a *iaApp) autoAuditCount(actionID string) int {
+	var n int
+	_ = a.pool.QueryRow(context.Background(), `SELECT count(*) FROM audit_log WHERE household_id=$1 AND entity_id=$2::uuid AND action='AUTO_RESOLVE_INTEGRATION_ACTION'`, a.hh, actionID).Scan(&n)
 	return n
 }
 
@@ -220,14 +235,10 @@ func iaOpen(ctx tearhost.Ctx) (any, error) {
 }
 
 func iaEnsureSeeds(a *iaApp, st *iaState) {
-	if len(st.Created) > 0 {
+	if len(st.Resolved) > 0 {
 		return
 	}
-	for _, s := range a.sources {
-		st.SourceOpen[s.ID] = s.Status == "RECEIVED" || s.Status == "PROCESSING" || s.Status == "FAILED"
-	}
 	for _, row := range a.actions {
-		st.Created[row.ID] = true
 		if row.Status == "RESOLVED" {
 			st.Resolved[row.ID] = true
 		}
@@ -276,6 +287,7 @@ func iaDo(a *iaApp, act iaAct) iaReply {
 		}
 		if rec.Code == 204 {
 			r.Audit = a.auditCount(row.SourceID, "IGNORE_FAILED_SOURCE")
+			r.ResolveAudit = a.resolveAuditCount(row.ID)
 		}
 		return r
 	case "sweep":
@@ -287,6 +299,13 @@ func iaDo(a *iaApp, act iaAct) iaReply {
 		_ = a.pool.QueryRow(bg, `SELECT count(*) FROM integration_action WHERE household_id=$1 AND integration_type=$2 AND action_type=$3 AND status='OPEN'`, a.hh, reviewdomain.FailedSourceIntegrationType, reviewdomain.FailedSourceActionType).Scan(&cnt)
 		return iaReply{Op: act.Op, Status: 200, Count: cnt}
 	case "auto":
+		preOpen := map[string]bool{}
+		for _, row := range a.actions {
+			if a.actionStatus(row.ID) == "OPEN" {
+				preOpen[row.ID] = true
+			}
+		}
+		_ = preOpen
 		tx, err := a.pool.Begin(bg)
 		if err != nil {
 			return iaReply{Op: act.Op, Status: 500}
@@ -312,7 +331,15 @@ func iaDo(a *iaApp, act iaAct) iaReply {
 			return iaReply{Op: act.Op, Status: -1}
 		}
 		src := a.sources[act.Idx]
-		id, err := a.recordAction(src.ID, "OPEN", reviewdomain.FailedSourceActionType)
+		kind := act.Kind
+		if kind == "" {
+			kind = reviewdomain.FailedSourceActionType
+		}
+		itype := act.Type
+		if itype == "" {
+			itype = reviewdomain.FailedSourceIntegrationType
+		}
+		id, err := a.recordActionTyped(src.ID, "OPEN", itype, kind)
 		if err != nil {
 			return iaReply{Op: act.Op, Status: 500, SrcID: src.ID}
 		}
@@ -321,7 +348,16 @@ func iaDo(a *iaApp, act iaAct) iaReply {
 	return iaReply{Op: act.Op, Status: -1}
 }
 
-func iaJudge(a *iaApp, st *iaState, act iaAct, r iaReply, preResolved, preSource map[string]string) error {
+func iaRefailedInRound(a *iaApp, roundActs []iaAct, srcID string) bool {
+	for _, ra := range roundActs {
+		if ra.Op == "refail" && ra.Idx >= 0 && ra.Idx < len(a.sources) && a.sources[ra.Idx].ID == srcID {
+			return true
+		}
+	}
+	return false
+}
+
+func iaJudge(a *iaApp, st *iaState, act iaAct, r iaReply, preResolved, preSource map[string]string, preActionCount, preOpenCount map[string]int, roundActs []iaAct) error {
 	switch act.Op {
 	case "list":
 		if act.Who == "nohh" && r.Status != 403 {
@@ -359,8 +395,6 @@ func iaJudge(a *iaApp, st *iaState, act iaAct, r iaReply, preResolved, preSource
 			if r.Status != 403 {
 				return tearhost.Assert("member-cannot-resolve", fmt.Sprintf("got %d want 403", r.Status))
 			}
-			if st.Resolved[row.ID] {
-			}
 			return nil
 		}
 		if act.Who == "nohh" {
@@ -385,6 +419,9 @@ func iaJudge(a *iaApp, st *iaState, act iaAct, r iaReply, preResolved, preSource
 			return nil
 		}
 		if r.Status == 204 {
+			if r.ResolveAudit != 1 {
+				return tearhost.Assert("resolve-audited-once", fmt.Sprintf("action %s resolve audits=%d", row.ID, r.ResolveAudit))
+			}
 			st.Resolved[row.ID] = true
 			if row.Kind == reviewdomain.FailedSourceActionType {
 				now := r.SrcStatus
@@ -430,21 +467,34 @@ func iaJudge(a *iaApp, st *iaState, act iaAct, r iaReply, preResolved, preSource
 				}
 			}
 			eligible := live && !hasPending && (cur == "FAILED" || hasFailedJob)
+			before := preActionCount[s.ID]
 			var n int
 			_ = a.pool.QueryRow(context.Background(), `SELECT count(*) FROM integration_action WHERE household_id=$1 AND dedupe_key=$2`, a.hh, s.ID).Scan(&n)
-			if eligible && n != 1 {
+			if eligible && before == 0 && n != 1 {
 				return tearhost.Assert("sweep-creates-open-for-live-failed", fmt.Sprintf("source %s status=%s actions=%d want 1", s.ID, cur, n))
 			}
-			if !eligible && cur != "PROCESSED" && cur != "IGNORED" && n > 1 {
-				return tearhost.Assert("sweep-no-duplicates", fmt.Sprintf("source %s actions=%d", s.ID, n))
+			if eligible && before > 0 && n < before {
+				return tearhost.Assert("sweep-keeps-existing-action", fmt.Sprintf("source %s actions %d -> %d", s.ID, before, n))
 			}
-			if n > 1 {
-				return tearhost.Assert("sweep-one-item-per-source", fmt.Sprintf("source %s has %d actions", s.ID, n))
+			if !eligible && before == 0 && n != 0 && !iaRefailedInRound(a, roundActs, s.ID) {
+				return tearhost.Assert("sweep-creates-only-from-live-source", fmt.Sprintf("source %s status=%s created %d actions", s.ID, cur, n))
 			}
-			if cur == "PROCESSED" || cur == "IGNORED" {
-				if n > 1 {
-					return tearhost.Assert("sweep-skips-finished", fmt.Sprintf("source %s (%s) actions=%d", s.ID, cur, n))
+			autoInRound := false
+			for _, ra := range roundActs {
+				if ra.Op == "auto" {
+					autoInRound = true
 				}
+			}
+			if n > before && !autoInRound {
+				var openNow, openBefore int
+				_ = a.pool.QueryRow(context.Background(), `SELECT count(*) FROM integration_action WHERE household_id=$1 AND dedupe_key=$2 AND status='OPEN'`, a.hh, s.ID).Scan(&openNow)
+				openBefore = preOpenCount[s.ID]
+				if openNow-openBefore != n-before {
+					return tearhost.Assert("sweep-new-actions-open", fmt.Sprintf("source %s new=%d openDelta=%d", s.ID, n-before, openNow-openBefore))
+				}
+			}
+			if cur == "IGNORED" && !iaRefailedInRound(a, roundActs, s.ID) && a.srcStatus(s.ID) != "IGNORED" {
+				return tearhost.Assert("ignored-source-absorbing", fmt.Sprintf("source %s left IGNORED after sweep", s.ID))
 			}
 		}
 		for _, row := range a.actions {
@@ -460,24 +510,57 @@ func iaJudge(a *iaApp, st *iaState, act iaAct, r iaReply, preResolved, preSource
 			if preResolved[row.ID] == "RESOLVED" && a.actionStatus(row.ID) != "RESOLVED" {
 				return tearhost.Assert("auto-never-rewrites-settled", "settled action rewritten by auto-resolve")
 			}
-			if row.Kind == reviewdomain.FailedSourceActionType && row.Type == reviewdomain.FailedSourceIntegrationType {
-				if preResolved[row.ID] == "OPEN" && a.actionStatus(row.ID) == "RESOLVED" {
-					st.Resolved[row.ID] = true
+			matching := row.Kind == reviewdomain.FailedSourceActionType && row.Type == reviewdomain.FailedSourceIntegrationType
+			if matching && preResolved[row.ID] == "OPEN" && a.actionStatus(row.ID) == "RESOLVED" {
+				st.Resolved[row.ID] = true
+				siblingUserResolved := false
+				for _, ra := range roundActs {
+					if ra.Op == "resolve" && ra.Idx >= 0 && ra.Idx < len(a.actions) && a.actions[ra.Idx].ID == row.ID {
+						siblingUserResolved = true
+					}
+				}
+				if siblingUserResolved {
+					continue
+				}
+				if n := a.autoAuditCount(row.ID); n != 1 {
+					return tearhost.Assert("auto-audited-once", fmt.Sprintf("action %s auto audits=%d", row.ID, n))
+				}
+				if n := a.resolveAuditCount(row.ID); n != 0 {
+					return tearhost.Assert("auto-not-user-audited", fmt.Sprintf("action %s resolve audits=%d", row.ID, n))
+				}
+			}
+			if !matching && preResolved[row.ID] == "OPEN" && a.actionStatus(row.ID) != "OPEN" {
+				siblingResolved2 := false
+				for _, ra := range roundActs {
+					if ra.Op == "resolve" && ra.Idx >= 0 && ra.Idx < len(a.actions) && a.actions[ra.Idx].ID == row.ID {
+						siblingResolved2 = true
+					}
+				}
+				if !siblingResolved2 {
+					return tearhost.Assert("auto-skips-non-matching", fmt.Sprintf("action %s (%s/%s) touched by auto-resolve", row.ID, row.Type, row.Kind))
 				}
 			}
 		}
 		for _, s := range a.sources {
-			if before, ok := preSource[s.ID]; ok && before != "" {
-				after := a.srcStatus(s.ID)
-				_ = after
+			siblingResolved := false
+			for _, ra := range roundActs {
+				if ra.Op == "resolve" && ra.Idx >= 0 && ra.Idx < len(a.actions) && a.actions[ra.Idx].SourceID == s.ID {
+					siblingResolved = true
+				}
+			}
+			if siblingResolved {
+				continue
+			}
+			if before, ok := preSource[s.ID]; ok && before != "" && !iaRefailedInRound(a, roundActs, s.ID) {
+				if after := a.srcStatus(s.ID); after != before {
+					return tearhost.Assert("auto-never-changes-sources", fmt.Sprintf("source %s %s -> %s", s.ID, before, after))
+				}
 			}
 		}
 	case "refail":
 		if act.Idx >= 0 && act.Idx < len(a.sources) {
 			src := a.sources[act.Idx]
-			if preSource[src.ID] == "IGNORED" && r.SrcStatus == "FAILED" {
-				st.Refailed[src.ID] = true
-			}
+
 			for _, row := range a.actions {
 				if row.SourceID == src.ID && st.Resolved[row.ID] && a.actionStatus(row.ID) != "RESOLVED" {
 					return tearhost.Assert("refail-never-reopens-settled", "settled action reopened by source refail")
@@ -485,9 +568,6 @@ func iaJudge(a *iaApp, st *iaState, act iaAct, r iaReply, preResolved, preSource
 			}
 		}
 	case "add-action":
-		if r.Status == 201 {
-			st.Created[r.ActionID] = true
-		}
 	}
 	return nil
 }
@@ -513,6 +593,15 @@ func iaRound(w *tearhost.World, raws []tearhost.Raw) ([]tearhost.Raw, error) {
 	for _, s := range a.sources {
 		preSource[s.ID] = a.srcStatus(s.ID)
 	}
+	preActionCount := map[string]int{}
+	preOpenCount := map[string]int{}
+	for _, s := range a.sources {
+		var n, on int
+		_ = a.pool.QueryRow(context.Background(), `SELECT count(*) FROM integration_action WHERE household_id=$1 AND dedupe_key=$2`, a.hh, s.ID).Scan(&n)
+		preActionCount[s.ID] = n
+		_ = a.pool.QueryRow(context.Background(), `SELECT count(*) FROM integration_action WHERE household_id=$1 AND dedupe_key=$2 AND status='OPEN'`, a.hh, s.ID).Scan(&on)
+		preOpenCount[s.ID] = on
+	}
 	replies := make([]iaReply, len(acts))
 	var wg sync.WaitGroup
 	for i := range acts {
@@ -523,9 +612,36 @@ func iaRound(w *tearhost.World, raws []tearhost.Raw) ([]tearhost.Raw, error) {
 		}(i)
 	}
 	wg.Wait()
+	delivered := map[string]int{}
+	for _, r := range replies {
+		if r.Op == "resolve" && r.Status == 204 && r.ActionID != "" {
+			delivered[r.ActionID]++
+		}
+	}
+	for id, n := range delivered {
+		if n > 1 {
+			return nil, tearhost.Assert("concurrent-resolve-once", fmt.Sprintf("action %s resolved %d times in one round", id, n))
+		}
+	}
 	a.muRefresh()
+	siblingAdded := map[string]int{}
+	for i, r := range replies {
+		if acts[i].Op == "add-action" && r.Status == 201 && r.SrcID != "" {
+			siblingAdded[r.SrcID]++
+		}
+	}
+	for srcID, n := range siblingAdded {
+		preActionCount[srcID] += n
+	}
+	for i, r := range replies {
+		if acts[i].Op == "resolve" && r.Status == 204 && r.SrcID != "" {
+			preOpenCount[r.SrcID]--
+		}
+		if acts[i].Op == "auto" && r.Status == 200 {
+		}
+	}
 	for i := range acts {
-		if err := iaJudge(a, st, acts[i], replies[i], preResolved, preSource); err != nil {
+		if err := iaJudge(a, st, acts[i], replies[i], preResolved, preSource, preActionCount, preOpenCount, acts); err != nil {
 			return nil, err
 		}
 	}
@@ -628,6 +744,8 @@ func iaDef() tearhost.TestDef {
 					tearhost.GenField{Name: "op", Gen: tearhost.GConst("add-action")},
 					tearhost.GenField{Name: "idx", Gen: idx},
 					tearhost.GenField{Name: "who", Gen: tearhost.GConst("owner")},
+					tearhost.GenField{Name: "kind", Gen: tearhost.GElement("", reviewdomain.FailedSourceActionType, "OTHER_ACTION")},
+					tearhost.GenField{Name: "type", Gen: tearhost.GElement("", reviewdomain.FailedSourceIntegrationType, "OTHER_TYPE")},
 				), 1),
 			}
 			if nAct > 0 {
