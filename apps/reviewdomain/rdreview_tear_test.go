@@ -2,9 +2,7 @@ package reviewdomain
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
-	"strings"
 	"sync"
 	"time"
 
@@ -29,6 +27,8 @@ type rdrAction struct {
 	Salary    bool   `json:"salary"`
 	IsTarget  bool   `json:"isTarget"`
 	TargetSt  string `json:"targetSt"`
+	Drift     string `json:"drift"`
+	WasTarget bool   `json:"wasTarget,omitempty"`
 }
 
 type rdrReply struct {
@@ -98,6 +98,7 @@ func rdrDef() tearhost.TestDef {
 					tearhost.GenField{Name: "target", Gen: idx},
 					tearhost.GenField{Name: "carried", Gen: tearhost.GElement("none", "carried", "foreign")},
 					tearhost.GenField{Name: "foreign", Gen: tearhost.GBool()},
+					tearhost.GenField{Name: "drift", Gen: tearhost.GElement("amount", "window", "both")},
 				), 3),
 				tearhost.Generated("reopen", tearhost.GObject(
 					tearhost.GenField{Name: "op", Gen: tearhost.GConst("reopen")},
@@ -147,6 +148,11 @@ func rdrRound(w *tearhost.World, raws []tearhost.Raw) ([]tearhost.Raw, error) {
 	for i, raw := range raws {
 		if err := json.Unmarshal(raw, &acts[i]); err != nil {
 			return nil, err
+		}
+		if acts[i].Op == "reopen" && !acts[i].Foreign {
+			if id := a.txAt(acts[i].Subject); id != "" && a.txStatus(id) == "CONFIRMED" {
+				acts[i].WasTarget = a.countWhere(`SELECT count(*) FROM reconciliation_merge WHERE household_id=$1 AND target_transaction_id=$2 AND status='ACTIVE'`, a.household, id) > 0
+			}
 		}
 	}
 	before := a.txSnapshot()
@@ -276,7 +282,16 @@ func rdrDo(a *rdmApp, act rdrAction) (rdrReply, error) {
 				if samt == "10000" {
 					amt = 7500
 				}
-				driftTgt := a.seedTx(a.household, styp, "CONFIRMED", "ACCEPTED", amt, sat.Add(-200*time.Hour), "", "", `{"date_known":true}`, "", false)
+				driftAt := sat
+				if act.Drift != "amount" {
+					driftAt = sat.Add(-200 * time.Hour)
+				}
+				if act.Drift == "window" {
+					var srcAmt int64
+					_, _ = fmt.Sscan(samt, &srcAmt)
+					amt = srcAmt
+				}
+				driftTgt := a.seedTx(a.household, styp, "CONFIRMED", "ACCEPTED", amt, driftAt, "", "", `{"date_known":true}`, "", false)
 				a.mu.Lock()
 				targetID = driftTgt
 				a.mu.Unlock()
@@ -673,6 +688,9 @@ func rdrCheckRound(a *rdmApp, acts []rdrAction, results []rdrResult, before map[
 			}
 		}
 		if act.Op == "reopen" && rep.Err == "" {
+			if act.WasTarget && !act.Foreign {
+				return tearhost.Assert("reopen-refuses-merge-target", fmt.Sprintf("live merge target %s reopened successfully", rep.Tx))
+			}
 			if prev == "VOIDED" {
 				return tearhost.Assert("reopen-does-not-revive", "voided revived by reopen")
 			}
@@ -705,11 +723,19 @@ func rdrCheckRound(a *rdmApp, acts []rdrAction, results []rdrResult, before map[
 			}
 		}
 		if act.Op == "reopen" && rep.Err != "" && act.IsTarget && act.Foreign == false && prev == "CONFIRMED" {
-			if !errors.Is(errors.New(rep.Err), ErrReopenNotReversible) && !strings.Contains(rep.Err, "not reversible") {
+			if rep.Err != ErrReopenNotReversible.Error() {
 				return tearhost.Assert("reopen-refuses-merge-target", fmt.Sprintf("err=%v status=%s", rep.Err, a.txStatus(rep.Tx)))
 			}
 			if a.txStatus(rep.Tx) != "CONFIRMED" {
 				return tearhost.Assert("reopen-refuses-merge-target", "target tx left CONFIRMED on refused reopen")
+			}
+		}
+		if act.Op == "reopen" && rep.Err != "" && act.WasTarget && !act.Foreign && prev == "CONFIRMED" {
+			if rep.Err != ErrReopenNotReversible.Error() {
+				return tearhost.Assert("reopen-refuses-merge-target", fmt.Sprintf("err=%v want=%v", rep.Err, ErrReopenNotReversible))
+			}
+			if a.txStatus(rep.Tx) != "CONFIRMED" {
+				return tearhost.Assert("reopen-refuses-merge-target", "merge-target tx left CONFIRMED on refused reopen")
 			}
 		}
 		if act.Op == "reopen" && rep.Err != "" && act.Salary && prev == "CONFIRMED" {
