@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -69,43 +70,57 @@ type eiPureAction struct {
 	URL        string `json:"url"`
 	Code       string `json:"code"`
 	HTMLLink   int    `json:"htmlLink"`
+	Parts      int    `json:"parts"`
+	AuthCount  int    `json:"authCount"`
+	ArcOnly    int    `json:"arcOnly"`
+	NoAuth     int    `json:"noAuth"`
+	Future     int    `json:"future"`
+	InbKind    int    `json:"inbKind"`
 }
 
 type eiPureReply struct {
-	Op          string `json:"op"`
-	Variant     int    `json:"variant"`
-	Recipient   string `json:"recipient"`
-	Envelope    string `json:"envelope"`
-	Domain      string `json:"domain"`
-	HashStr     string `json:"hashStr"`
-	SigStr      string `json:"sigStr"`
-	ObjectKey   string `json:"objectKey"`
-	Kind        int    `json:"kind"`
-	FromCount   int    `json:"fromCount"`
-	Depth       int    `json:"depth"`
-	ParseOK     bool   `json:"parseOK"`
-	SigOK       bool   `json:"sigOK"`
-	SigStaleOK  bool   `json:"sigStaleOK"`
-	ContentOK   bool   `json:"contentOK"`
-	Sender      string `json:"sender"`
-	SubjectLen  int    `json:"subjectLen"`
-	TextBody    string `json:"textBody"`
-	HTMLVisible string `json:"htmlVisible"`
-	HasAttach   bool   `json:"hasAttach"`
-	Trusted     bool   `json:"trusted"`
-	Authserv    string `json:"authserv"`
-	Dkim        string `json:"dkim"`
-	Dmarc       string `json:"dmarc"`
-	Aligned     int    `json:"aligned"`
-	Comment     int    `json:"comment"`
-	Recognized  bool   `json:"recognized"`
-	ActionURL   string `json:"actionURL"`
-	ActionCode  string `json:"actionCode"`
-	CodeEcho    string `json:"codeEcho"`
-	URL         string `json:"url"`
-	SubjectTCP  int    `json:"subjectTCP"`
-	LocalOK     bool   `json:"localOK"`
-	LocalUnique bool   `json:"localUnique"`
+	Op          string   `json:"op"`
+	Variant     int      `json:"variant"`
+	Recipient   string   `json:"recipient"`
+	Envelope    string   `json:"envelope"`
+	Domain      string   `json:"domain"`
+	HashStr     string   `json:"hashStr"`
+	SigStr      string   `json:"sigStr"`
+	ObjectKey   string   `json:"objectKey"`
+	Kind        int      `json:"kind"`
+	FromCount   int      `json:"fromCount"`
+	Depth       int      `json:"depth"`
+	ParseOK     bool     `json:"parseOK"`
+	SigOK       bool     `json:"sigOK"`
+	SigStaleOK  bool     `json:"sigStaleOK"`
+	SigFutureOK bool     `json:"sigFutureOK"`
+	ContentOK   bool     `json:"contentOK"`
+	Sender      string   `json:"sender"`
+	SubjectLen  int      `json:"subjectLen"`
+	TextBody    string   `json:"textBody"`
+	HTMLVisible string   `json:"htmlVisible"`
+	HasAttach   bool     `json:"hasAttach"`
+	Trusted     bool     `json:"trusted"`
+	Authserv    string   `json:"authserv"`
+	Dkim        string   `json:"dkim"`
+	Dmarc       string   `json:"dmarc"`
+	Aligned     int      `json:"aligned"`
+	Comment     int      `json:"comment"`
+	ArcOnly     int      `json:"arcOnly"`
+	NoAuth      int      `json:"noAuth"`
+	Recognized  bool     `json:"recognized"`
+	ActionURL   string   `json:"actionURL"`
+	ActionCode  string   `json:"actionCode"`
+	CodeEcho    string   `json:"codeEcho"`
+	URL         string   `json:"url"`
+	SubjectTCP  int      `json:"subjectTCP"`
+	LocalOK     bool     `json:"localOK"`
+	LocalUnique bool     `json:"localUnique"`
+	Parts       int      `json:"parts"`
+	AuthHdrs    []string `json:"authHdrs"`
+	InbKind     int      `json:"inbKind"`
+	InbStatus   int      `json:"inbStatus"`
+	BodyRead    bool     `json:"bodyRead"`
 }
 
 func eiPurePropsDef() tearhost.TestDef {
@@ -127,7 +142,8 @@ func eiPurePropsDef() tearhost.TestDef {
 			return []tearhost.Choice{
 				tearhost.Generated("signed", tearhost.GObject(
 					tearhost.GenField{Name: "op", Gen: tearhost.GConst("signed")},
-					tearhost.GenField{Name: "variant", Gen: tearhost.GInt(0, 4)},
+					tearhost.GenField{Name: "variant", Gen: tearhost.GInt(0, 5)},
+					tearhost.GenField{Name: "future", Gen: tearhost.GInt(0, 1)},
 					tearhost.GenField{Name: "recipient", Gen: tearhost.GElement(eiGoodRecipient, eiOtherRecip)},
 					tearhost.GenField{Name: "envelope", Gen: tearhost.GElement("forwarder@test.invalid", "other@test.invalid")},
 					tearhost.GenField{Name: "objectKey", Gen: tearhost.GElement("raw/key.eml", "raw/x.eml")},
@@ -143,11 +159,13 @@ func eiPurePropsDef() tearhost.TestDef {
 				), 3),
 				tearhost.Generated("mime", tearhost.GObject(
 					tearhost.GenField{Name: "op", Gen: tearhost.GConst("mime")},
-					tearhost.GenField{Name: "kind", Gen: tearhost.GInt(0, 3)},
+					tearhost.GenField{Name: "kind", Gen: tearhost.GInt(0, 5)},
 					tearhost.GenField{Name: "sender", Gen: tearhost.GElement("Bank <alerts@example.test>", "alerts@example.test")},
 					tearhost.GenField{Name: "fromCount", Gen: tearhost.GInt(1, 2)},
 					tearhost.GenField{Name: "depth", Gen: tearhost.GInt(0, 12)},
 					tearhost.GenField{Name: "subjectLen", Gen: tearhost.GElement(10, 1024, 5000)},
+					tearhost.GenField{Name: "parts", Gen: tearhost.GElement(1, 64, 65, 69)},
+					tearhost.GenField{Name: "authCount", Gen: tearhost.GElement(1, 2, 16, 17, 20)},
 				), 3),
 				tearhost.Generated("auth", tearhost.GObject(
 					tearhost.GenField{Name: "op", Gen: tearhost.GConst("auth")},
@@ -157,7 +175,13 @@ func eiPurePropsDef() tearhost.TestDef {
 					tearhost.GenField{Name: "aligned", Gen: tearhost.GInt(0, 2)},
 					tearhost.GenField{Name: "comment", Gen: tearhost.GInt(0, 1)},
 					tearhost.GenField{Name: "second", Gen: tearhost.GInt(0, 1)},
+					tearhost.GenField{Name: "arcOnly", Gen: tearhost.GInt(0, 1)},
+					tearhost.GenField{Name: "noAuth", Gen: tearhost.GInt(0, 1)},
 				), 3),
+				tearhost.Generated("inbound", tearhost.GObject(
+					tearhost.GenField{Name: "op", Gen: tearhost.GConst("inbound")},
+					tearhost.GenField{Name: "inbKind", Gen: tearhost.GInt(0, 5)},
+				), 2),
 				tearhost.Generated("control", tearhost.GObject(
 					tearhost.GenField{Name: "op", Gen: tearhost.GConst("control")},
 					tearhost.GenField{Name: "sender", Gen: tearhost.GElement("forwarding-noreply@google.com", "alerts@google.com", "forwarding-noreply@google.com.evil.test")},
@@ -185,7 +209,7 @@ func eiPurePropsDef() tearhost.TestDef {
 			if err := json.Unmarshal(raw, &in); err != nil {
 				return nil, err
 			}
-			out := eiPureReply{Op: in.Op, Variant: in.Variant, Recipient: in.Recipient, Envelope: in.Envelope, Domain: in.Domain, HashStr: in.HashStr, SigStr: in.SigStr, ObjectKey: in.ObjectKey, Kind: in.Kind, FromCount: in.FromCount, Depth: in.Depth, Authserv: in.Authserv, Dkim: in.Dkim, Dmarc: in.Dmarc, Aligned: in.Aligned, Comment: in.Comment, CodeEcho: in.Code}
+			out := eiPureReply{Op: in.Op, Variant: in.Variant, Recipient: in.Recipient, Envelope: in.Envelope, Domain: in.Domain, HashStr: in.HashStr, SigStr: in.SigStr, ObjectKey: in.ObjectKey, Kind: in.Kind, FromCount: in.FromCount, Depth: in.Depth, Authserv: in.Authserv, Dkim: in.Dkim, Dmarc: in.Dmarc, Aligned: in.Aligned, Comment: in.Comment, ArcOnly: in.ArcOnly, NoAuth: in.NoAuth, CodeEcho: in.Code, Parts: in.Parts, InbKind: in.InbKind}
 			switch in.Op {
 			case "signed":
 				body := []byte("From: Bank <alerts@example.test>\r\n\r\namount 100")
@@ -216,11 +240,15 @@ func eiPurePropsDef() tearhost.TestDef {
 				out.ParseOK = true
 				out.SigOK = signed.verifySignature(eiSecret, time.Unix(ts, 0)) == nil
 				out.SigStaleOK = signed.verifySignature(eiSecret, time.Unix(ts+400, 0)) == nil
+				out.SigFutureOK = signed.verifySignature(eiSecret, time.Unix(ts-400, 0)) == nil
 				out.ContentOK = signed.verifyContent(body) == nil
 			case "headers":
 				_, err := parseSignedHeaders(in.Recipient, in.Envelope, "1700000000", in.HashStr, in.SigStr, in.ObjectKey, in.Domain)
 				out.ParseOK = err == nil
 			case "mime":
+				if in.Kind == 5 {
+					out.Parts = in.AuthCount
+				}
 				rawEmail := eiPureMIME(in)
 				parsed, err := parseMIME(rawEmail)
 				if err != nil {
@@ -232,6 +260,7 @@ func eiPurePropsDef() tearhost.TestDef {
 				out.TextBody = parsed.TextBody
 				out.HTMLVisible = visibleHTML(parsed.HTMLBody)
 				out.HasAttach = strings.Contains(parsed.TextBody+parsed.HTMLBody, "not parsed")
+				out.AuthHdrs = parsed.AuthenticationResultsHeaders
 			case "auth":
 				header := in.Authserv + "; dkim=" + in.Dkim + " header.d=bank.test"
 				none := ""
@@ -248,8 +277,18 @@ func eiPurePropsDef() tearhost.TestDef {
 				if in.Second == 1 {
 					headers = append(headers, "mx.example; dkim=pass; dmarc=pass")
 				}
-				out.Trusted = authTrusted(ParsedEmail{Sender: "alerts@bank.test", AuthenticationResultsHeaders: headers}, []string{"mx.example"})
+				email := ParsedEmail{Sender: "alerts@bank.test", AuthenticationResultsHeaders: headers}
+				if in.ArcOnly == 1 {
+					email.AuthenticationResultsHeaders = nil
+					email.ARCAuthenticationResults = header
+				}
+				if in.NoAuth == 1 {
+					email.AuthenticationResultsHeaders = nil
+				}
+				out.Trusted = authTrusted(email, []string{"mx.example"})
 				out.ParseOK = true
+			case "inbound":
+				out.InbStatus, out.BodyRead = eiPureInbound(in.InbKind)
 			case "control":
 				subject := "Gmail Forwarding Confirmation - Receive Mail from owner@example.com"
 				if in.SubjectTCP == 1 {
@@ -301,13 +340,20 @@ func eiPurePropsDef() tearhost.TestDef {
 					return tearhost.Assert("content-hash-binds", "untampered body failed content verification")
 				}
 				if r.SigStaleOK {
-					return tearhost.Assert("freshness-window", "stale or future timestamp accepted")
+					return tearhost.Assert("freshness-window", "stale timestamp accepted")
+				}
+				if r.SigFutureOK {
+					return tearhost.Assert("freshness-window", "future timestamp accepted")
 				}
 				if r.Variant == 4 && !r.SigOK {
 					return tearhost.Assert("freshness-window", "fresh timestamp rejected")
 				}
 			case "headers":
-				want := r.Recipient == eiGoodRecipient && r.Envelope != "" && r.Domain == eiDomain && r.HashStr == eiGoodHash && r.SigStr == eiGoodSig && r.ObjectKey == "raw/key.eml"
+				localPart := r.Recipient
+				if at := strings.LastIndex(r.Recipient, "@"); at >= 0 {
+					localPart = r.Recipient[:at]
+				}
+				want := eiLocalPattern.MatchString(localPart) && strings.HasSuffix(r.Recipient, "@"+r.Domain) && r.Envelope != "" && r.HashStr == eiGoodHash && r.SigStr == eiGoodSig && r.ObjectKey == "raw/key.eml"
 				if r.ParseOK != want {
 					return tearhost.Assert("signed-headers-validated", fmt.Sprintf("parseOK=%v want=%v recipient=%q domain=%q hash=%q sig=%q key=%q envelope=%q", r.ParseOK, want, r.Recipient, r.Domain, r.HashStr, r.SigStr, r.ObjectKey, r.Envelope))
 				}
@@ -361,9 +407,46 @@ func eiPurePropsDef() tearhost.TestDef {
 					if r.ParseOK && r.SubjectLen > 1024 {
 						return tearhost.Assert("mime-subject-bounded", fmt.Sprintf("subject %d bytes kept", r.SubjectLen))
 					}
+				case 4:
+					if r.Parts > 63 && r.ParseOK {
+						return tearhost.Assert("mime-parts-bounded", fmt.Sprintf("%d extra parts accepted", r.Parts))
+					}
+					if r.Parts <= 63 && !r.ParseOK {
+						return tearhost.Assert("mime-parts-bounded", fmt.Sprintf("%d extra parts rejected", r.Parts))
+					}
+				case 5:
+					if r.HTMLVisible != "Amount 100" {
+						return tearhost.Assert("html-hidden-content-dropped", "visible = "+r.HTMLVisible)
+					}
+					want := r.Parts
+					if want < 1 {
+						want = 1
+					}
+					if want > 16 {
+						want = 16
+					}
+					if len(r.AuthHdrs) != want {
+						return tearhost.Assert("auth-headers-bounded-ordered", fmt.Sprintf("kept %d headers want %d", len(r.AuthHdrs), want))
+					}
+					for i, h := range r.AuthHdrs {
+						if !strings.Contains(h, fmt.Sprintf("hdr-%d", i)) {
+							return tearhost.Assert("auth-headers-bounded-ordered", fmt.Sprintf("header %d = %q", i, h))
+						}
+					}
+				}
+			case "inbound":
+				wants := []int{http.StatusUnauthorized, http.StatusBadRequest, http.StatusBadRequest, http.StatusBadRequest, http.StatusServiceUnavailable, http.StatusUnauthorized}
+				if r.InbKind < 0 || r.InbKind >= len(wants) {
+					return tearhost.Assert("inbound-status-class", "unknown kind")
+				}
+				if r.InbStatus != wants[r.InbKind] {
+					return tearhost.Assert("inbound-status-class", fmt.Sprintf("kind %d got %d want %d", r.InbKind, r.InbStatus, wants[r.InbKind]))
+				}
+				if r.InbKind == 0 && r.BodyRead {
+					return tearhost.Assert("inbound-bad-sig-before-body", "body read before signature rejection")
 				}
 			case "auth":
-				want := r.Authserv == "mx.example" && r.Comment == 0 && r.Dkim == "pass" && r.Dmarc == "pass" && r.Aligned != 2
+				want := r.Authserv == "mx.example" && r.Comment == 0 && r.Dkim == "pass" && r.Dmarc == "pass" && r.Aligned != 2 && r.ArcOnly == 0 && r.NoAuth == 0
 				if r.Trusted != want {
 					return tearhost.Assert("auth-trusted-first-header", fmt.Sprintf("trusted=%v want=%v authserv=%s dkim=%s dmarc=%s aligned=%d comment=%d", r.Trusted, want, r.Authserv, r.Dkim, r.Dmarc, r.Aligned, r.Comment))
 				}
@@ -424,9 +507,90 @@ func eiPureMIME(in eiPureAction) []byte {
 			sb.WriteString(fmt.Sprintf("--b%d--\r\n", d))
 		}
 		return []byte(sb.String())
+	case 4:
+		var sb strings.Builder
+		sb.WriteString("From: Alerts <alerts@example.test>\r\nContent-Type: multipart/mixed; boundary=w\r\n\r\n--w\r\nContent-Type: text/plain\r\n\r\nAmount 100\r\n")
+		for i := 0; i < in.Parts; i++ {
+			sb.WriteString("--w\r\nContent-Type: application/octet-stream\r\n\r\nx\r\n")
+		}
+		sb.WriteString("--w--\r\n")
+		return []byte(sb.String())
+	case 5:
+		var sb strings.Builder
+		sb.WriteString("From: Alerts <alerts@example.test>\r\n")
+		for i := 0; i < in.AuthCount; i++ {
+			sb.WriteString(fmt.Sprintf("Authentication-Results: hdr-%d; dkim=fail\r\n", i))
+		}
+		sb.WriteString("Content-Type: text/html\r\n\r\n<html><head><style>.a{color:red}</style></head><body><script>alert(1)</script><template>hidden</template><noscript>no</noscript><p>Amount 100</p></body></html>")
+		return []byte(sb.String())
 	default:
 		return []byte("From: Alerts <alerts@example.test>\r\nSubject: " + strings.Repeat("s", in.SubjectLen) + "\r\nContent-Type: text/plain\r\n\r\nAmount 100")
 	}
+}
+
+type eiGuardBody struct{ read *bool }
+
+func (g eiGuardBody) Read([]byte) (int, error) {
+	*g.read = true
+	return 0, io.EOF
+}
+
+func (eiGuardBody) Close() error { return nil }
+
+func eiPureInbound(kind int) (int, bool) {
+	body := []byte("From: Bank <alerts@example.test>\r\n\r\nAmount 100")
+	svc := &Service{domain: eiDomain, trustedAuthservs: []string{eiTrustedID}, now: time.Now}
+	secret := eiSecret
+	if kind == 4 {
+		secret = ""
+	}
+	h := NewHandler(svc, secret)
+	read := false
+	var reqBody io.Reader = eiGuardBody{&read}
+	if kind != 0 && kind != 4 {
+		reqBody = strings.NewReader(string(body))
+	}
+	req := httptest.NewRequest(http.MethodPost, "/finance/v1/email/inbond", reqBody)
+	ct := "message/rfc822"
+	if kind == 1 {
+		ct = "text/plain"
+	}
+	req.Header.Set("Content-Type", ct)
+	req.Header.Set("X-Richmod-Recipient", eiGoodRecipient)
+	req.Header.Set("X-Richmod-Envelope-From", "forwarder@test.invalid")
+	ts := strconv.FormatInt(time.Now().Unix(), 10)
+	req.Header.Set("X-Richmod-Timestamp", ts)
+	digest := sha256.Sum256(body)
+	hashHex := hex.EncodeToString(digest[:])
+	if kind == 2 {
+		hashHex = eiSwapHash
+	}
+	sigSecret := secret
+	if kind == 0 || kind == 5 {
+		sigSecret = "wrong-secret"
+	}
+	mac := hmac.New(sha256.New, []byte(sigSecret))
+	canonical := ts + "\n" + eiGoodRecipient + "\nforwarder@test.invalid\n" + hashHex
+	_, _ = mac.Write([]byte(canonical))
+	req.Header.Set("X-Richmod-Content-SHA256", hashHex)
+	req.Header.Set("X-Richmod-Signature", hex.EncodeToString(mac.Sum(nil)))
+	req.Header.Set("X-Richmod-Object-Key", "raw/key.eml")
+	if kind == 3 {
+		req.Body = io.NopCloser(strings.NewReader("not a mime message at all"))
+		bad := sha256.Sum256([]byte("not a mime message at all"))
+		req.Header.Set("X-Richmod-Content-SHA256", hex.EncodeToString(bad[:]))
+		m2 := hmac.New(sha256.New, []byte(secret))
+		canon2 := req.Header.Get("X-Richmod-Timestamp") + "\n" + eiGoodRecipient + "\nforwarder@test.invalid\n" + hex.EncodeToString(bad[:])
+		_, _ = m2.Write([]byte(canon2))
+		req.Header.Set("X-Richmod-Signature", hex.EncodeToString(m2.Sum(nil)))
+		req.ContentLength = int64(len("not a mime message at all"))
+	}
+	rec := httptest.NewRecorder()
+	h.Inbound(rec, req)
+	if kind == 0 || kind == 4 {
+		return rec.Code, read
+	}
+	return rec.Code, read
 }
 
 type eiContentExpect struct {
@@ -440,16 +604,25 @@ type eiState struct {
 	IngestedMsgKeys  map[string]bool            `json:"ingestedMsgKeys"`
 	ProvMsgKeys      map[string]bool            `json:"provMsgKeys"`
 	DisabledLocals   []string                   `json:"disabledLocals"`
-	UnknownKeys      []string                   `json:"unknownKeys"`
+	UnknownKeys      []eiUnknownRec             `json:"unknownKeys"`
 	ControlAttempts  map[string]int             `json:"controlAttempts"`
+	ControlDedupe    map[string]bool            `json:"controlDedupe"`
 	AcceptedCurrMain bool                       `json:"acceptedCurrMain"`
 	AcceptedCurrOth  bool                       `json:"acceptedCurrOth"`
+	NoTrustMain      bool                       `json:"noTrustMain"`
+}
+
+type eiUnknownRec struct {
+	ObjectKey string `json:"objectKey"`
+	MsgKey    string `json:"msgKey"`
 }
 
 type eiApp struct {
 	pool       *pgxpool.Pool
 	svc        *Service
+	svcNoTrust *Service
 	h          *Handler
+	hNoTrust   *Handler
 	mu         sync.Mutex
 	household  string
 	user       string
@@ -471,6 +644,8 @@ type eiAction struct {
 	ContentIdx   int    `json:"contentIdx"`
 	AuthKind     int    `json:"authKind"`
 	CursorKind   int    `json:"cursorKind"`
+	Variant      int    `json:"variant"`
+	NoTrust      int    `json:"noTrust"`
 }
 
 type eiReply struct {
@@ -498,6 +673,8 @@ type eiReply struct {
 	FwdCode       string    `json:"fwdCode,omitempty"`
 	FwdURL        string    `json:"fwdURL,omitempty"`
 	Leak          bool      `json:"leak"`
+	Variant       int       `json:"variant"`
+	NoTrust       int       `json:"noTrust"`
 }
 
 type eiSnap struct {
@@ -508,6 +685,8 @@ type eiSnap struct {
 	OtherLocal    string
 	SendersOn     bool
 	Disabled      []string
+	OpenMain      int
+	OpenOth       int
 }
 
 func eiModelDef() tearhost.TestDef {
@@ -526,6 +705,7 @@ func eiModelDef() tearhost.TestDef {
 				IngestedMsgKeys: map[string]bool{},
 				ProvMsgKeys:     map[string]bool{},
 				ControlAttempts: map[string]int{},
+				ControlDedupe:   map[string]bool{},
 			}
 		},
 		Open: eiOpenModel,
@@ -551,9 +731,18 @@ func eiModelDef() tearhost.TestDef {
 				tearhost.Generated("deliver", tearhost.GObject(
 					tearhost.GenField{Name: "op", Gen: tearhost.GConst("deliver")},
 					tearhost.GenField{Name: "recipientIdx", Gen: tearhost.GInt(0, 3)},
-					tearhost.GenField{Name: "senderKind", Gen: tearhost.GInt(0, 5)},
+					tearhost.GenField{Name: "senderKind", Gen: tearhost.GFrequency(
+						tearhost.GenWeighted{Weight: 1, Gen: tearhost.GConst(0)},
+						tearhost.GenWeighted{Weight: 1, Gen: tearhost.GConst(1)},
+						tearhost.GenWeighted{Weight: 1, Gen: tearhost.GConst(2)},
+						tearhost.GenWeighted{Weight: 1, Gen: tearhost.GConst(3)},
+						tearhost.GenWeighted{Weight: 1, Gen: tearhost.GConst(4)},
+						tearhost.GenWeighted{Weight: 4, Gen: tearhost.GConst(5)},
+					)},
 					tearhost.GenField{Name: "contentIdx", Gen: tearhost.GInt(0, 2)},
 					tearhost.GenField{Name: "authKind", Gen: tearhost.GInt(0, 2)},
+					tearhost.GenField{Name: "variant", Gen: tearhost.GInt(0, 1)},
+					tearhost.GenField{Name: "noTrust", Gen: tearhost.GInt(0, 1)},
 				), 5),
 				tearhost.Generated("provision", tearhost.GObject(
 					tearhost.GenField{Name: "op", Gen: tearhost.GConst("provision")},
@@ -566,7 +755,7 @@ func eiModelDef() tearhost.TestDef {
 				tearhost.Generated("rotate", tearhost.GObject(
 					tearhost.GenField{Name: "op", Gen: tearhost.GConst("rotate")},
 					tearhost.GenField{Name: "role", Gen: role},
-				), 2),
+				), 3),
 				tearhost.Generated("toggle-senders", tearhost.GObject(
 					tearhost.GenField{Name: "op", Gen: tearhost.GConst("toggle-senders")},
 				), 1),
@@ -659,6 +848,7 @@ func eiOpenModel(ctx tearhost.Ctx) (any, error) {
 		return nil, err
 	}
 	svc := NewService(pool, eiDomain, []string{eiTrustedID})
+	svcNoTrust := NewService(pool, eiDomain, nil)
 	otherAddr, err := svc.Provision(bg, otherHH, otherUser)
 	if err != nil {
 		pool.Close()
@@ -670,7 +860,7 @@ func eiOpenModel(ctx tearhost.Ctx) (any, error) {
 	}
 	otherLocal := strings.Split(otherAddr.Address, "@")[0]
 	return &eiApp{
-		pool: pool, svc: svc, h: NewHandler(svc, eiSecret),
+		pool: pool, svc: svc, svcNoTrust: svcNoTrust, h: NewHandler(svc, eiSecret), hNoTrust: NewHandler(svcNoTrust, eiSecret),
 		household: household, user: user, otherHH: otherHH, otherUser: otherUser,
 		mainMarker: household[:8], othMarker: otherHH[:8],
 		otherLocal: otherLocal, otherAddr: otherAddr.ID,
@@ -702,12 +892,6 @@ func (a *eiApp) principal(role, hh int) auth.Principal {
 func (a *eiApp) syncDB() eiSnap {
 	ctx := context.Background()
 	snap := eiSnap{StatusByLocal: map[string]string{eiUnknownLocal: ""}}
-	rows, err := a.pool.Query(ctx, `SELECT local_part,status FROM email_ingress_address WHERE household_id IN ($1,$2) ORDER BY created_at ASC,id ASC`, a.household, a.otherHH)
-	if err == nil {
-		defer rows.Close()
-		type row struct{ local, status, hh string }
-		_ = rows
-	}
 	rows2, err := a.pool.Query(ctx, `SELECT household_id::text,local_part,status FROM email_ingress_address WHERE household_id IN ($1,$2) ORDER BY created_at ASC,id ASC`, a.household, a.otherHH)
 	if err != nil {
 		return snap
@@ -730,12 +914,11 @@ func (a *eiApp) syncDB() eiSnap {
 			}
 		} else {
 			snap.OtherLocal = local
-			if status != "DISABLED" {
-				snap.OtherLocal = local
-			}
 		}
 	}
 	snap.OldLocal = lastDisabledMain
+	_ = a.pool.QueryRow(ctx, `SELECT count(*) FROM integration_action WHERE household_id=$1 AND status='OPEN'`, a.household).Scan(&snap.OpenMain)
+	_ = a.pool.QueryRow(ctx, `SELECT count(*) FROM integration_action WHERE household_id=$1 AND status='OPEN'`, a.otherHH).Scan(&snap.OpenOth)
 	var on bool
 	_ = a.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM bank_email_listener WHERE household_id=$1 AND sender_address='alerts@test.invalid' AND active)`, a.household).Scan(&on)
 	snap.SendersOn = on
@@ -770,7 +953,7 @@ func eiSenderAddr(kind int) string {
 	}
 }
 
-func eiRaw(senderKind, contentIdx, authKind int, marker string) []byte {
+func eiRaw(senderKind, contentIdx, authKind, variant int, marker string) []byte {
 	sender := eiSenderAddr(senderKind)
 	domain := sender[strings.LastIndex(sender, "@")+1:]
 	authLine := ""
@@ -781,10 +964,14 @@ func eiRaw(senderKind, contentIdx, authKind int, marker string) []byte {
 		authLine = "Authentication-Results: attacker.test; dkim=pass; dmarc=pass header.from=" + domain + "\r\n"
 	}
 	msgID := fmt.Sprintf("<ei-%s-s%dc%da%d@test.invalid>", marker, senderKind, contentIdx, authKind)
+	body := "Amount IDR 100"
+	if variant == 1 {
+		body = "Amount IDR 200"
+	}
 	if senderKind == 5 {
 		return []byte("From: Gmail Team <forwarding-noreply@google.com>\r\nSubject: (Gmail Forwarding Confirmation - Receive Mail from owner@example.com\r\nMessage-ID: " + msgID + "\r\n" + authLine + "Content-Type: text/html\r\n\r\n<a href=\"https://mail-settings.google.com/mail/vf-abc123\">Confirm</a> Confirmation code: 123456789")
 	}
-	return []byte("From: Bank <" + sender + ">\r\nSubject: Payment " + strconv.Itoa(contentIdx) + "\r\nMessage-ID: " + msgID + "\r\n" + authLine + "Content-Type: text/plain\r\n\r\nAmount IDR 100")
+	return []byte("From: Bank <" + sender + ">\r\nSubject: Payment " + strconv.Itoa(contentIdx) + "\r\nMessage-ID: " + msgID + "\r\n" + authLine + "Content-Type: text/plain\r\n\r\n" + body)
 }
 
 func eiMsgKey(marker string, act eiAction) string {
@@ -811,7 +998,7 @@ func eiRound(w *tearhost.World, raws []tearhost.Raw) ([]tearhost.Raw, error) {
 			if other {
 				marker = a.othMarker
 			}
-			raw := eiRaw(act.SenderKind, act.ContentIdx, act.AuthKind, marker)
+			raw := eiRaw(act.SenderKind, act.ContentIdx, act.AuthKind, act.Variant, marker)
 			digest := sha256.Sum256(raw)
 			hashHex := hex.EncodeToString(digest[:])
 			for _, local := range []string{pre.MainLocal, pre.OldLocal, pre.OtherLocal} {
@@ -896,10 +1083,8 @@ func eiDo(a *eiApp, act eiAction) eiReply {
 		_, _ = a.pool.Exec(ctx, `UPDATE email_sender_route SET active=$2 WHERE household_id=$1 AND sender_address='provider@test.invalid'`, a.household, next)
 		reply.Status = http.StatusOK
 	case "deliver":
-		a.mu.Lock()
-		snapLocal := map[string]string{}
-		_ = snapLocal
-		a.mu.Unlock()
+		reply.Variant = act.Variant
+		reply.NoTrust = act.NoTrust
 		pre := a.syncDBLite()
 		var local string
 		marker := a.mainMarker
@@ -923,13 +1108,13 @@ func eiDo(a *eiApp, act eiAction) eiReply {
 		default:
 			local = eiUnknownLocal
 		}
-		raw := eiRaw(act.SenderKind, act.ContentIdx, act.AuthKind, marker)
+		raw := eiRaw(act.SenderKind, act.ContentIdx, act.AuthKind, act.Variant, marker)
 		digest := sha256.Sum256(raw)
 		ts := time.Now().UTC().Unix()
 		canonical := strconv.FormatInt(ts, 10) + "\n" + local + "@" + eiDomain + "\nforwarder@test.invalid\n" + hex.EncodeToString(digest[:])
 		mac := hmac.New(sha256.New, []byte(eiSecret))
 		_, _ = mac.Write([]byte(canonical))
-		objectKey := fmt.Sprintf("ei/%s/%s-s%dc%da%d.eml", marker, local, act.SenderKind, act.ContentIdx, act.AuthKind)
+		objectKey := fmt.Sprintf("ei/%s/%s-s%dc%da%dv%d.eml", marker, local, act.SenderKind, act.ContentIdx, act.AuthKind, act.Variant)
 		req := httptest.NewRequest(http.MethodPost, "/finance/v1/email/inbond", strings.NewReader(string(raw)))
 		req.Header.Set("Content-Type", "message/rfc822")
 		req.Header.Set("X-Richmod-Timestamp", strconv.FormatInt(ts, 10))
@@ -939,7 +1124,11 @@ func eiDo(a *eiApp, act eiAction) eiReply {
 		req.Header.Set("X-Richmod-Signature", hex.EncodeToString(mac.Sum(nil)))
 		req.Header.Set("X-Richmod-Object-Key", objectKey)
 		rec := httptest.NewRecorder()
-		a.h.Inbound(rec, req)
+		if act.NoTrust == 1 {
+			a.hNoTrust.Inbound(rec, req)
+		} else {
+			a.h.Inbound(rec, req)
+		}
 		reply.Status = rec.Code
 		if rec.Code >= 400 {
 			reply.Code = rec.Body.String()
@@ -955,15 +1144,15 @@ func eiDo(a *eiApp, act eiAction) eiReply {
 		if rec.Code == http.StatusOK {
 			var body map[string]any
 			_ = json.Unmarshal(rec.Body.Bytes(), &body)
-			if addr, ok := body["address"].(map[string]any); ok && addr != nil {
+			if addrStr, ok := body["address"].(string); ok && addrStr != "" {
 				reply.HasAddress = true
-				reply.AddrStatus, _ = addr["status"].(string)
-				if steps, ok := addr["steps"].(map[string]any); ok {
+				reply.AddrStatus, _ = body["status"].(string)
+				if steps, ok := body["steps"].(map[string]any); ok {
 					for i, k := range []string{"address", "sender", "forwarding", "activated"} {
 						reply.Steps[i], _ = steps[k].(string)
 					}
 				}
-				if fa, ok := addr["forwardingAction"].(map[string]any); ok && fa != nil {
+				if fa, ok := body["forwardingAction"].(map[string]any); ok && fa != nil {
 					reply.FwdPresent = true
 					reply.FwdCode, _ = fa["actionCode"].(string)
 					if u, ok := fa["actionUrl"].(string); ok {
@@ -1039,47 +1228,17 @@ func (a *eiApp) syncDBLite() eiLite {
 
 var eiAllAllowed = []string{"", "PROVISIONED_RECEIVED", "INGESTED", "IGNORED_UNMATCHED", "IGNORED_AUTH", "DUPLICATE"}
 
-func eiExpect(st *eiState, snap eiSnap, status string, existed string, act eiAction) []string {
-	if status == "DISABLED" {
-		return []string{existed}
-	}
-	if existed != "" && !(existed == "PROVISIONED_RECEIVED" && status == "ACTIVE") {
-		return []string{existed}
-	}
-	if status == "PROVISIONED" {
-		return []string{"PROVISIONED_RECEIVED"}
-	}
-	if status == "ACTIVE" {
-		if act.AuthKind != 0 {
-			return []string{"IGNORED_AUTH"}
-		}
-		wouldIngest := (act.SenderKind == 0 || act.SenderKind == 3) && snap.SendersOn
-		if act.RecipientIdx == 2 {
-			wouldIngest = act.SenderKind == 0 || act.SenderKind == 1
-		}
-		if !wouldIngest {
-			return []string{"IGNORED_UNMATCHED"}
-		}
-		if existed == "" && (st.IngestedMsgKeys[eiMsgKey("", act)] || st.ProvMsgKeys[eiMsgKey("", act)]) {
-			return []string{"DUPLICATE"}
-		}
-		if existed == "" && st.IngestedMsgKeys[actMsgKeyFor(act, st)] {
-			return []string{"DUPLICATE"}
-		}
-		return []string{"INGESTED"}
-	}
-	return append([]string{}, eiAllAllowed...)
-}
-
-func actMsgKeyFor(act eiAction, st *eiState) string { return "" }
-
 func eiJudge(a *eiApp, st *eiState, pre eiSnap, preExisted map[string]string, post eiSnap, acts []eiAction, replies []eiReply) error {
 	mixed := false
 	roundHasToggle := false
+	roundHasDeliver := false
 	roundActivates := 0
 	for _, act := range acts {
 		if act.Op == "provision" || act.Op == "activate" || act.Op == "rotate" || act.Op == "toggle-senders" {
 			mixed = true
+		}
+		if act.Op == "deliver" {
+			roundHasDeliver = true
 		}
 		if act.Op == "toggle-senders" {
 			roundHasToggle = true
@@ -1189,7 +1348,7 @@ func eiJudge(a *eiApp, st *eiState, pre eiSnap, preExisted map[string]string, po
 			if r.Role == 1 && r.FwdPresent {
 				return tearhost.Assert("forwarding-action-owner-only", "member saw the forwarding action")
 			}
-			if r.Role == 0 {
+			if r.Role == 0 && !roundHasDeliver {
 				hh := a.household
 				if r.HH == 1 {
 					hh = a.otherHH
@@ -1206,7 +1365,7 @@ func eiJudge(a *eiApp, st *eiState, pre eiSnap, preExisted map[string]string, po
 					return tearhost.Assert("forwarding-action-matches-open", fmt.Sprintf("payload code/url %q %q db %q %q", r.FwdCode, r.FwdURL, dbCode, dbURL))
 				}
 			}
-			if !mixed && r.HH == 0 {
+			if !mixed && !roundHasDeliver && r.HH == 0 {
 				if pre.MainStatus == "" {
 					want := [4]string{StepCurrent, StepBlocked, StepBlocked, StepBlocked}
 					if r.Steps != want {
@@ -1240,7 +1399,7 @@ func eiJudge(a *eiApp, st *eiState, pre eiSnap, preExisted map[string]string, po
 					}
 				}
 			}
-			if !mixed && r.HH == 1 && r.HasAddress {
+			if !mixed && !roundHasDeliver && r.HH == 1 && r.HasAddress {
 				if r.Steps[0] != StepDone || r.Steps[1] != StepDone || r.Steps[3] != StepDone {
 					return tearhost.Assert("checklist-other-household", fmt.Sprintf("steps=%v", r.Steps))
 				}
@@ -1275,11 +1434,81 @@ func eiJudge(a *eiApp, st *eiState, pre eiSnap, preExisted map[string]string, po
 			}
 		}
 	}
-	ingestedBefore := map[string]bool{}
-	for k := range st.IngestedMsgKeys {
-		ingestedBefore[k] = true
+	deliverCount, rotateCount := 0, 0
+	for _, a2 := range acts {
+		if a2.Op == "deliver" {
+			deliverCount++
+		}
+		if a2.Op == "rotate" {
+			rotateCount++
+		}
 	}
-	_ = ingestedBefore
+	lifecycleRound := (deliverCount == 1 && !mixed) || (rotateCount == 1 && deliverCount == 0 && !roundHasToggle)
+	if lifecycleRound {
+		idx := 0
+		for i, a2 := range acts {
+			if a2.Op == "deliver" || a2.Op == "rotate" {
+				idx = i
+			}
+		}
+		act := acts[idx]
+		r := replies[idx]
+		preOpen, postOpen := pre.OpenMain, post.OpenMain
+		hh := a.household
+		if act.Op == "deliver" && act.RecipientIdx == 2 {
+			hh = a.otherHH
+			preOpen, postOpen = pre.OpenOth, post.OpenOth
+		}
+		auditReason := func(reason string) bool {
+			var ok bool
+			_ = a.pool.QueryRow(context.Background(), `SELECT EXISTS(SELECT 1 FROM audit_log WHERE household_id=$1 AND action='AUTO_RESOLVE_INTEGRATION_ACTION' AND after_json->>'reason'=$2)`, hh, reason).Scan(&ok)
+			return ok
+		}
+		switch {
+		case act.Op == "deliver" && r.ResolvedLocal != eiUnknownLocal && act.SenderKind == 5 && act.AuthKind == 0 && act.NoTrust == 0 && pre.StatusByLocal[r.ResolvedLocal] == "PROVISIONED":
+			if postOpen != preOpen && postOpen != preOpen+1 {
+				return tearhost.Assert("control-action-created", fmt.Sprintf("open %d->%d", preOpen, postOpen))
+			}
+			if postOpen == preOpen {
+				marker := a.mainMarker
+				if act.RecipientIdx == 2 {
+					marker = a.othMarker
+				}
+				msgID := fmt.Sprintf("<ei-%s-s5c%da0@test.invalid>", marker, act.ContentIdx)
+				sum := sha256.Sum256([]byte("gmail-forwarding-confirmation\n" + msgID))
+				var exists bool
+				_ = a.pool.QueryRow(context.Background(), `SELECT EXISTS(SELECT 1 FROM integration_action WHERE household_id=$1 AND dedupe_key=$2)`, hh, hex.EncodeToString(sum[:])).Scan(&exists)
+				if !exists {
+					return tearhost.Assert("control-action-created", "no forwarding action for dedupe key")
+				}
+			}
+		case act.Op == "deliver" && act.SenderKind == 5 && r.ResolvedLocal != eiUnknownLocal:
+			if postOpen != preOpen {
+				return tearhost.Assert("control-action-not-created", fmt.Sprintf("open %d->%d senderKind=%d auth=%d noTrust=%d preStatus=%s", preOpen, postOpen, act.SenderKind, act.AuthKind, act.NoTrust, pre.StatusByLocal[r.ResolvedLocal]))
+			}
+		case act.Op == "deliver" && act.SenderKind != 5 && r.ResolvedLocal != eiUnknownLocal && preOpen > 0:
+			actual := a.existedStatus(r.ResolvedLocal, r.HashHex)
+			if actual == "PROVISIONED_RECEIVED" || actual == "INGESTED" || actual == "DUPLICATE" {
+				if postOpen != 0 {
+					return tearhost.Assert("forwarding-auto-resolved", fmt.Sprintf("actual=%s open=%d", actual, postOpen))
+				}
+				if !auditReason("FORWARDING_DELIVERY_RECEIVED") {
+					return tearhost.Assert("forwarding-auto-resolved", "missing FORWARDING_DELIVERY_RECEIVED audit")
+				}
+			} else if actual == "IGNORED_AUTH" || actual == "IGNORED_UNMATCHED" {
+				if postOpen != preOpen {
+					return tearhost.Assert("rejected-keeps-forwarding-action", fmt.Sprintf("actual=%s open %d->%d", actual, preOpen, postOpen))
+				}
+			}
+		case act.Op == "rotate" && r.Role == 0 && preOpen > 0:
+			if postOpen != 0 {
+				return tearhost.Assert("rotate-resolves-forwarding-action", fmt.Sprintf("open=%d", postOpen))
+			}
+			if !auditReason("ADDRESS_ROTATED") {
+				return tearhost.Assert("rotate-resolves-forwarding-action", "missing ADDRESS_ROTATED audit")
+			}
+		}
+	}
 	for _, p := range pend {
 		st.Contents[p.key] = eiContentExpect{Allowed: p.allowed}
 	}
@@ -1288,7 +1517,7 @@ func eiJudge(a *eiApp, st *eiState, pre eiSnap, preExisted map[string]string, po
 			continue
 		}
 		if r.ResolvedLocal == eiUnknownLocal {
-			st.UnknownKeys = append(st.UnknownKeys, r.ObjectKey)
+			st.UnknownKeys = append(st.UnknownKeys, eiUnknownRec{ObjectKey: r.ObjectKey, MsgKey: r.MsgKey})
 			continue
 		}
 		actual := a.existedStatus(r.ResolvedLocal, r.HashHex)
@@ -1298,12 +1527,23 @@ func eiJudge(a *eiApp, st *eiState, pre eiSnap, preExisted map[string]string, po
 		if actual == "PROVISIONED_RECEIVED" {
 			st.ProvMsgKeys[r.MsgKey] = true
 		}
-		if r.SenderKind == 5 && r.AuthKind == 0 {
+		if r.SenderKind == 5 && r.AuthKind == 0 && r.NoTrust == 0 {
 			hhKey := a.household
 			if r.RecipientIdx == 2 {
 				hhKey = a.otherHH
 			}
 			st.ControlAttempts[hhKey]++
+		}
+		if r.SenderKind == 5 && r.AuthKind == 0 && r.NoTrust == 0 && actual == "PROVISIONED_RECEIVED" {
+			hhKey := a.household
+			marker := a.mainMarker
+			if r.RecipientIdx == 2 {
+				hhKey = a.otherHH
+				marker = a.othMarker
+			}
+			msgID := fmt.Sprintf("<ei-%s-s5c%da0@test.invalid>", marker, r.ContentIdx)
+			sum := sha256.Sum256([]byte("gmail-forwarding-confirmation\n" + msgID))
+			st.ControlDedupe[hhKey+"|"+hex.EncodeToString(sum[:])] = true
 		}
 	}
 	st.MainStatus = post.MainStatus
@@ -1336,7 +1576,7 @@ func eiExpectFor(a *eiApp, st *eiState, snap eiSnap, status string, existed stri
 		return []string{"PROVISIONED_RECEIVED"}
 	}
 	if status == "ACTIVE" {
-		if act.AuthKind != 0 {
+		if act.AuthKind != 0 || act.NoTrust == 1 {
 			return []string{"IGNORED_AUTH"}
 		}
 		wouldIngest := false
@@ -1523,6 +1763,16 @@ func eiCheck(w *tearhost.World) error {
 			return tearhost.Assert("actions-bounded-by-control-mail", fmt.Sprintf("actions=%d control-attempts=%d", actions, st.ControlAttempts[hh]))
 		}
 	}
+	for key := range st.ControlDedupe {
+		parts := strings.SplitN(key, "|", 2)
+		var exists bool
+		if err := a.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM integration_action WHERE household_id=$1 AND dedupe_key=$2)`, parts[0], parts[1]).Scan(&exists); err != nil {
+			return err
+		}
+		if !exists {
+			return tearhost.Assert("control-action-created", key+" missing forwarding action")
+		}
+	}
 	var openDisabled int
 	if err := a.pool.QueryRow(ctx, `SELECT count(*) FROM integration_action ia JOIN email_ingress_delivery d ON d.id=ia.source_delivery_id JOIN email_ingress_address ad ON ad.id=d.address_id WHERE ia.status='OPEN' AND ad.status='DISABLED' AND d.household_id IN ($1,$2)`, a.household, a.otherHH).Scan(&openDisabled); err != nil {
 		return err
@@ -1537,21 +1787,13 @@ func eiCheck(w *tearhost.World) error {
 	if noLastReceived != 0 {
 		return tearhost.Assert("last-received-tracked", fmt.Sprintf("%d delivered addresses without last_received_at", noLastReceived))
 	}
-	for _, key := range st.UnknownKeys {
-		known := false
-		for contentKey := range st.Contents {
-			_ = contentKey
-			known = true
-		}
-		if known {
-			continue
-		}
-		var count int
-		if err := a.pool.QueryRow(ctx, `SELECT count(*) FROM email_ingress_delivery WHERE object_key=$1`, key).Scan(&count); err != nil {
+	for _, unk := range st.UnknownKeys {
+		var deliveries, events int
+		if err := a.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM email_ingress_delivery WHERE object_key=$1),(SELECT count(*) FROM source_event WHERE raw_payload_ref='r2://richmod-email-raw/'||$1)`, unk.ObjectKey).Scan(&deliveries, &events); err != nil {
 			return err
 		}
-		if count != 0 {
-			return tearhost.Assert("unknown-recipient-no-mutation", key+" created a delivery")
+		if deliveries != 0 || events != 0 {
+			return tearhost.Assert("unknown-recipient-no-mutation", fmt.Sprintf("%s deliveries=%d events=%d", unk.ObjectKey, deliveries, events))
 		}
 	}
 	return nil
