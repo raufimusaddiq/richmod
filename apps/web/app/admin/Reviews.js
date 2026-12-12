@@ -123,11 +123,8 @@ export default function Reviews({ setError }) {
         </div>
       </details>
       <article className="surface admin-panel">
-        <div className="section-title">
-          <h2>Per jenis tinjauan</h2>
-        </div>
         <details className="admin-disclosure">
-          <summary>Lihat rincian per jenis</summary>
+          <summary><h2>Per jenis tinjauan</h2></summary>
           <Table
             headers={[
               "Jenis",

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { cycleLabel, inclusiveEnd, isBlockingQuality, measuredLabel, ratioLabel, readReviewSelection, selectionHref, signedMoney, splitDataQuality, transactionHref } from "../app/lib/cycleReview.js";
 import { money } from "../app/lib/format.js";
+import { reportMoney } from "../app/lib/reportMoney.js";
 import { addMonths } from "../app/lib/calendarReview.js";
 
 test("cycle labels use inclusive Jakarta dates and explicit state", () => {
@@ -28,6 +29,23 @@ test("currency and ratio formatting never invent a value for null", () => {
   assert.equal(ratioLabel(null), "—");
   assert.equal(ratioLabel("0.75"), "75%");
   assert.equal(ratioLabel("0.755"), "75,5%");
+});
+
+test("report money only abbreviates amounts that stay exact to the rupiah", () => {
+  assert.equal(reportMoney(null), "—");
+  assert.equal(reportMoney(""), "—");
+  assert.equal(reportMoney("0"), "Rp0");
+  assert.equal(reportMoney("675000"), "Rp675.000");
+  assert.equal(reportMoney("4880000"), "Rp4,88 juta");
+  assert.equal(reportMoney("18500000"), "Rp18,5 juta");
+  assert.equal(reportMoney("5000000"), "Rp5 juta");
+  assert.equal(reportMoney("-4880000"), "−Rp4,88 juta");
+  assert.equal(reportMoney("3895000"), "Rp3.895.000");
+  assert.equal(reportMoney("999999999"), "Rp999.999.999");
+  assert.equal(reportMoney("9007199254740993"), "Rp9.007.199.254.740.993");
+  assert.equal(reportMoney("1500000000"), "Rp1,5 miliar");
+  assert.equal(reportMoney("1250000000000"), "Rp1,25 triliun");
+  assert.equal(reportMoney(4880000n), "Rp4,88 juta");
 });
 
 test("data quality notices split into blocking banner items and advisory wealth reminders", () => {

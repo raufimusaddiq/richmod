@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { DashboardDailySpendingChart } from "./Charts";
 import { dayLabel } from "../lib/chartData";
 import { money } from "../lib/format";
@@ -9,6 +9,7 @@ const heightForWidth = width => (width < 420 ? 176 : 205);
 
 export default function HomeChart({ items = [], overview, failed = false, summaryOnly = false }) {
   const reduced = usePrefersReducedMotion();
+  const fillId = useId();
   const wrapRef = useRef(null);
   const [focus, setFocus] = useState(null);
   const [view, setView] = useState("sisa");
@@ -116,11 +117,11 @@ export default function HomeChart({ items = [], overview, failed = false, summar
   }
 
   return <div>
-    {summaryOnly ? <p className="dash-caption">Sisa sebelum tabungan per hari</p> : <div className="home-chart-toggle" role="group" aria-label="Lihat grafik">
+    {summaryOnly ? <div className="home-chart-key"><span>Periode ini</span>{comparisonLine && <span>Periode sebelumnya</span>}<small>Sebelum tabungan</small></div> : <div className="home-chart-toggle" role="group" aria-label="Lihat grafik">
       <button type="button" aria-pressed={true} className="active" onClick={() => setView("sisa")}>Sisa sebelum tabungan</button>
       <button type="button" aria-pressed={false} onClick={() => setView("pengeluaran")}>Pengeluaran harian</button>
     </div>}
-    {comparisonLine && <div className="home-chart-key"><span>Siklus ini</span><span>Siklus lalu · hari yang sama</span></div>}
+    {!summaryOnly && comparisonLine && <div className="home-chart-key"><span>Siklus ini</span><span>Siklus lalu · hari yang sama</span></div>}
     <div ref={wrapRef} className="home-chart-focus" tabIndex={0} role="img" aria-label={`Sisa sebelum tabungan per hari. ${dayLabel(active.period)}, ${money(active.remaining)}. ${comparison} Gunakan tombol panah kiri dan kanan untuk berpindah hari.`}
       onPointerMove={event => { if (event.pointerType !== "touch") pick(event.clientX); }}
       onPointerDown={event => pick(event.clientX)}
@@ -132,10 +133,10 @@ export default function HomeChart({ items = [], overview, failed = false, summar
         if (event.key === "ArrowLeft") { event.preventDefault(); setFocus(index => Math.max(0, (index ?? points.length - 1) - 1)); }
       }}>
       <svg className="home-chart-svg" viewBox={`0 0 ${W} ${H}`} width={W} height={H} aria-hidden="true">
-        <defs><linearGradient id="home-chart-fill" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="var(--accent)" stopOpacity=".18"/><stop offset="1" stopColor="var(--accent)" stopOpacity=".02"/></linearGradient></defs>
+        <defs><linearGradient id={fillId} x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="var(--accent)" stopOpacity=".18"/><stop offset="1" stopColor="var(--accent)" stopOpacity=".02"/></linearGradient></defs>
         {gridRounded.map(value => <g key={value}><line x1={LEFT} x2={W - RIGHT} y1={yOf(value)} y2={yOf(value)} stroke="var(--line)" strokeWidth="1"/><text x={LEFT - 8} y={yOf(value) + 4} textAnchor="end">{formatDailyTick(value)}</text></g>)}
         {xTicks.map(period => <text key={period} x={xOf(period)} y={H - 10} textAnchor={period === lastPeriod && period !== first ? "end" : period === first ? "start" : "middle"}>{dayLabel(period).replace(/\s\d{4}$/, "")}</text>)}
-        <path className={reduced ? undefined : "home-area-path"} d={area} fill="url(#home-chart-fill)"/>
+        <path className={reduced ? undefined : "home-area-path"} d={area} fill={`url(#${fillId})`}/>
         {comparisonLine && <path d={`M${comparisonLine}`} fill="none" stroke="var(--chart-reference)" strokeDasharray="4 5" strokeWidth="1.5"/>}
         <path className={reduced ? undefined : "home-area-path"} d={`M${line}`} fill="none" stroke="var(--accent)" strokeWidth="2.5" strokeLinejoin="round" strokeLinecap="round"/>
         <circle cx={activeX} cy={activeY} r="9" fill="var(--accent)" opacity=".22"/>

@@ -238,28 +238,9 @@
   padding: 0;
 }
 
-.pola-flow .wealth-disclosure > summary {
-  display: flex;
-  align-items: center;
-  gap: 18px;
-  padding: 22px 0;
-  cursor: pointer;
-  list-style: none;
-}
-
-.pola-flow .wealth-disclosure > summary::-webkit-details-marker {
-  display: none;
-}
-
 .pola-flow .wealth-disclosure > summary > div {
   flex: 1;
   min-width: 0;
-}
-
-.pola-flow .wealth-disclosure > summary h2 {
-  margin: 3px 0 0;
-  font-size: var(--text-lg);
-  letter-spacing: -.025em;
 }
 
 .pola-flow .wealth-disclosure > summary .header-meta,
@@ -274,27 +255,6 @@
   color: var(--ink);
   font-size: var(--text-lg);
   font-weight: var(--weight-semibold);
-}
-
-.pola-flow .wealth-disclosure > summary::after {
-  content: "";
-  flex: none;
-  width: 8px;
-  height: 8px;
-  margin-left: 4px;
-  border-right: 1.5px solid currentColor;
-  border-bottom: 1.5px solid currentColor;
-  transform: rotate(45deg);
-  transition: transform 160ms ease;
-}
-
-.pola-flow .wealth-disclosure[open] > summary::after {
-  transform: rotate(-135deg);
-}
-
-.pola-flow .wealth-disclosure > summary:focus-visible {
-  outline: 3px solid var(--accent);
-  outline-offset: 4px;
 }
 
 .pola-flow .wealth-disclosure-body {

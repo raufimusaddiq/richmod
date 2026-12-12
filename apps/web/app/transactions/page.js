@@ -256,18 +256,19 @@ export default function TransactionsPage() {
   const voidedShown = !hidesVoided(`?${query}`) && !query.get("status");
   const size = pageSize(typeof window === "undefined" ? "" : window.location.search, PAGE_SIZE);
   const categoryColors = palette;
-  return <AppShell user={user} eyebrow="" title="Catatan" actions={<><button aria-label="Tambah transaksi" onClick={() => openCreate()}>Catat</button><span className="header-meta">{PAGE_SIZE} per halaman · WIB</span></>}>
+  return <AppShell user={user} title="Catatan" actions={<button aria-label="Tambah transaksi" onClick={() => openCreate()}>Catat</button>}>
     <LedgerTabs active="transactions"/>
     {query.get("cycle") && <p className="notice"><a href={selectionHref({ view: "cycle", cycle: query.get("cycle"), category: query.get("categoryId") || "", step: query.get("review") || "" })}>Kembali ke tinjauan siklus</a> · {query.get("from")} sampai {query.get("to")}</p>}
     {query.get("merchantId") && <div className="notice feedback"><span>Filter merchant terpilih dari tinjauan siklus.</span><button className="secondary" type="button" onClick={() => { const next = new URLSearchParams(window.location.search); next.delete("merchantId"); next.delete("cursor"); window.history.replaceState({ ...window.history.state, cursorHistory: [] }, "", `/transactions?${next}`); setCursorHistory([]); load(`?${next}`); }}>Hapus filter merchant</button></div>}
     <form id="transaction-filters" key={filterKey} className="ledger-search" onSubmit={filter} inert={loading}>
       <div className="ledger-search-row">
-        <label className="filter-search"><span className="visually-hidden">Cari transaksi</span><input name="q" type="search" enterKeyHint="search" placeholder="Cari tempat atau catatan" defaultValue={query.get("q") || ""}/></label>
-        <label className="filter-chip filter-type"><span>Jenis</span><select name="type" aria-label="Jenis" value={query.get("type") || ""} onChange={event => event.currentTarget.form.requestSubmit()}><option value="">Semua jenis</option><option value="SPENDING">Pengeluaran & refund</option>{Object.entries(typeLabel).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+        <label className="ledger-query">Cari transaksi<input name="q" type="search" enterKeyHint="search" placeholder="Contoh: Pasar Santa" defaultValue={query.get("q") || ""}/></label>
+        <label className="filter-type">Jenis transaksi<select name="type" value={query.get("type") || ""} onChange={event => event.currentTarget.form.requestSubmit()}><option value="">Semua jenis</option><option value="SPENDING">Pengeluaran & refund</option>{Object.entries(typeLabel).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
         <button type="button" className="secondary filter-toggle" aria-expanded={filtersOpen} aria-controls="transaction-filters-more" onClick={() => setFiltersOpen(open => !open)}>Filter{moreCount ? ` (${moreCount})` : ""}</button>
         {hasActiveFilters(`?${query}`) && <button type="button" className="secondary" onClick={resetFilters}>Hapus filter</button>}
       </div>
       <div id="transaction-filters-more" className="ledger-advanced" hidden={!filtersOpen}>
+        <span className="muted">{size} per halaman · WIB</span>
         <div className="filter-primary">
           <label className="filter-chip"><span>Periode</span><select value={period} onChange={event => applyPeriod(event.target.value)}><option value="all">Semua waktu</option><option value="cycle" disabled={!cycleWindow}>{cycleWindow ? "Siklus ini" : "Siklus ini (belum diatur)"}</option><option value="7d">7 hari terakhir</option><option value="30d">30 hari terakhir</option>{period === "custom" && <option value="custom">Rentang kustom</option>}</select></label>
           <label className="filter-chip"><span>Kategori</span><select name="categoryId" defaultValue={query.get("categoryId") || ""} onChange={event => event.currentTarget.form.requestSubmit()}><option value="">Semua</option><option value="uncategorized">Belum dikategorikan</option>{categories.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>

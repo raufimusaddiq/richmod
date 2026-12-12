@@ -10,7 +10,10 @@ import (
 	"github.com/raufimusaddiq/richmod/apps/reviewdomain/analyticscore"
 )
 
-type cycleReview = analyticscore.Facts
+type cycleReview struct {
+	analyticscore.Facts
+	PreviousCycleCashflow []string `json:"previousCycleCashflow"`
+}
 
 func (h *Handler) CycleReview(w http.ResponseWriter, r *http.Request) {
 	household, ok := analyticsHousehold(w, r)
@@ -44,5 +47,5 @@ func (h *Handler) CycleReview(w http.ResponseWriter, r *http.Request) {
 	}
 	slog.InfoContext(r.Context(), "CYCLE_REVIEW_OPENED", "version", facts.Version, "period_kind", facts.Period.Kind, "period_state", facts.Period.State)
 	w.Header().Set("Cache-Control", "private, no-store")
-	writeJSON(w, 200, facts)
+	writeJSON(w, 200, cycleReview{Facts: facts, PreviousCycleCashflow: facts.PreviousCashflow})
 }

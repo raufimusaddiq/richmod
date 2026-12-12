@@ -87,7 +87,6 @@ export function CalendarRangeControls({ selection, navigate }) {
     <div ref={anchorRef} className="calendar-range-anchor">
       <button ref={triggerRef} type="button" className={custom ? "active calendar-period-button" : "secondary calendar-period-button"} aria-expanded={popoverOpen} aria-haspopup="dialog" aria-controls="calendar-custom-popover" onClick={() => { if (popoverOpen) { setOpen(false); setRangeError(""); triggerRef.current?.focus(); } else setOpen(true); }}>
         <span>{periodLabel}</span>
-        <span className="calendar-period-caret" aria-hidden="true">▾</span>
       </button>
       {popoverOpen && <div id="calendar-custom-popover" className="calendar-range-popover" role="dialog" aria-label="Rentang bulan kustom">
         <form className="custom-range" aria-label="Rentang bulan kustom" onSubmit={submitRange} noValidate>

@@ -1,4 +1,5 @@
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { CalendarBlank, CaretDown } from "@phosphor-icons/react";
 import { usePathname, useSearchParams } from "../router";
 import AppShell from "../components/AppShell";
 import { useCategoryPalette } from "../components/CategoryPaletteProvider";
@@ -15,13 +16,13 @@ import { categoryKey } from "../lib/cycleWhere";
 import { pollInsight, selectCycleInsight } from "../lib/insightData";
 import { MeetingActions, MeetingNav, HouseholdSection, MerchantCard } from "./CycleSections";
 import { CategoryDrawer, DailyCard, HistoryCard } from "./CycleWhere";
-import CategoryTable from "./CategoryTable";
+import CategoryTable, { CategoryComparison } from "./CategoryTable";
 import { KpiStrip, LastCycleCard, MoneyCell, MoneyBreakdown, NoticeStrip, PaceCard, QualityFooter } from "./CycleDashboard";
 import { money } from "../lib/format";
 import WealthWorkspace from "../wealth/WealthWorkspace";
 import { CalendarRangeControls, CalendarReview } from "./CalendarReview";
 
-const reportTabs = [["cycle", "Siklus gaji"], ["calendar", "Kalender"], ["review", "Tinjau bersama"]];
+const reportTabs = [["cycle", "Periode gaji"], ["calendar", "Kalender"], ["review", "Tinjau bersama"]];
 
 function ReportSwitch({ selection, meeting, reviewOpen, choose }) {
   const refs = useRef({});
@@ -50,19 +51,28 @@ function cycleOptionLabel(period) {
   return fromYear === toYear ? `${from.replace(/\s+\d{4}$/, "")} – ${to}` : `${from} – ${to}`;
 }
 
+const periodDate = new Intl.DateTimeFormat("id-ID", { day: "numeric", month: "long", year: "numeric", timeZone: "Asia/Jakarta" });
+
+function periodLabel(period) {
+  if (!period?.start) return "Siklus berjalan";
+  const start = periodDate.format(new Date(period.start));
+  const last = inclusiveEnd(period.state === "ACTIVE" ? period.measuredUntil : period.end);
+  if (!last) return `Sejak ${start}`;
+  if (period.start === last) return start;
+  return `${period.start.slice(0, 4) === last.slice(0, 4) ? start.slice(0, -5) : start} sampai ${periodDate.format(new Date(last))}`;
+}
+
 function CyclePicker({ selection, facts, navigate }) {
-  const adjacent = adjacentCycles(facts?.cycles, facts?.period?.start);
   const choose = cycle => navigate({ cycle, category: "", step: "" });
   return <div className="cycle-picker">
-    <button type="button" className="secondary cycle-step-button" disabled={!adjacent.older} aria-label="Siklus sebelumnya" onClick={() => choose(adjacent.older)}>‹</button>
     <label className="cycle-selector"><span className="visually-hidden">Siklus yang ditinjau</span>
+      <span className="period-display" aria-hidden="true"><CalendarBlank size={17}/><span>{periodLabel(facts?.period)}</span><CaretDown size={14}/></span>
       <select value={selection.cycle} onChange={event => choose(event.target.value)}>
         <option value="">Siklus berjalan</option>
         {selection.cycle && !facts?.cycles?.some(item => item.start === selection.cycle) && <option value={selection.cycle}>{dayLabel(selection.cycle)}</option>}
         {(facts?.cycles || []).map(period => <option key={period.start} value={period.start}>{cycleOptionLabel(period)}</option>)}
       </select>
     </label>
-    <button type="button" className="secondary cycle-step-button" disabled={!adjacent.newer} aria-label="Siklus berikutnya" onClick={() => choose(adjacent.newer)}>›</button>
   </div>;
 }
 
@@ -166,7 +176,7 @@ function AnalyticsReview() {
           const base = readReviewSelection(searchParams.toString());
           const href = selectionHref({ ...base, cycle: result.period.start });
           const keepReview = searchParams.get("tab") === "review";
-          window.history.replaceState(null, "", keepReview ? `${href}&tab=review` : href);
+          window.history.replaceState(null, "", `${href}${keepReview ? "&tab=review" : ""}${window.location.hash}`);
         }
       })
       .catch(err => { if (err.name !== "AbortError") { setFacts(null); setError(err.message || "Koneksi terputus saat memuat tinjauan."); } })
@@ -231,6 +241,7 @@ function AnalyticsReview() {
       const target = document.getElementById(window.location.hash.slice(1));
       if (!target || !reportMore.current?.contains(target)) return;
       reportMore.current.open = true;
+      if (target.matches("details")) target.open = true;
       target.scrollIntoView({ block: "start" });
     };
     reveal();
@@ -269,6 +280,7 @@ function AnalyticsReview() {
   const wealthView = selection.view === "wealth";
   const { advisory: wealthNotices } = splitDataQuality(facts?.dataQuality);
   const days = facts?.spendingShape?.days ?? null;
+  const adjacent = adjacentCycles(facts?.cycles, facts?.period?.start);
   const plannedDays = days && facts?.period?.state === "ACTIVE" ? provisionalDays(facts.period) : 0;
   const statusLine = facts
     ? facts.period.state === "ACTIVE"
@@ -282,6 +294,7 @@ function AnalyticsReview() {
       navigate({ step: "quality" });
       return;
     }
+    if (reportMore.current) reportMore.current.open = true;
     setQualityOpenTrigger(count => count + 1);
   };
 
@@ -296,9 +309,9 @@ function AnalyticsReview() {
       {wealthView ? <div className="analytics-panel" id="laporan-panel"><WealthWorkspace user={user} updateSignal={updateSignal}/></div> :
       <div id="laporan-panel" role="tabpanel" aria-labelledby={`laporan-tab-${meeting || reviewOpen ? "review" : selection.view === "calendar" ? "calendar" : "cycle"}`} className="cycle-review" data-meeting-step={step || undefined} data-stale={refreshing ? "true" : undefined} aria-busy={refreshing || undefined}>
       <ReportSwitch selection={selection} meeting={meeting} reviewOpen={reviewOpen} choose={chooseReport}/>
-      {!pickerOnly && <div className="range-controls">
+      {!pickerOnly && (meeting || selection.view === "calendar" || wealthNotices.length > 0) && <div className="range-controls">
         {selection.view === "cycle" && visibleFacts && !error && <div className="cycle-status" aria-live="polite">
-          <strong>{statusLine}</strong>
+          {meeting && <strong>{statusLine}</strong>}
           {wealthNotices.length > 0 && <a className="quality-chip" href={meeting ? selectionHref({ ...selection, step: "quality" }) : "#quality"} onClick={jumpToQuality}>{wealthNotices.length} perlu dilengkapi</a>}
         </div>}
         {selection.view === "calendar" && <CalendarRangeControls selection={selection} navigate={navigate}/>}
@@ -320,7 +333,8 @@ function AnalyticsReview() {
             <MoneyCell facts={facts} meeting={meeting}/>
             <MoneyBreakdown facts={facts} meeting={meeting} onOpenCategory={chooseCategory}/>
           </div>}
-          {(!meeting || step === "drivers" || step === "changes") && <CategoryTable facts={facts} step={step} selected={selection.category} select={chooseCategory} palette={palette}/>}
+          {!meeting && <CategoryComparison facts={facts} selected={selection.category} select={chooseCategory} palette={palette}/>}
+          {(step === "drivers" || step === "changes") && <CategoryTable facts={facts} step={step} selected={selection.category} select={chooseCategory} palette={palette}/>}
           {step === "drivers" && <MerchantCard facts={facts}/>}
           {step === "spending-shape" && <><DailyCard facts={facts} step={step}/><PaceCard facts={facts} step={step}/></>}
           {(!meeting || ["quality", "discussion", "decisions"].includes(step)) && <div className="review-stack surface card">
@@ -328,7 +342,7 @@ function AnalyticsReview() {
             <details className="report-disclosure" open={step === "discussion" || step === "decisions" || Boolean(drafts[cycleStart]) || undefined}>
               <summary>
                 <h2 id="family-talk-title" tabIndex={-1}>Keputusan keluarga</h2>
-                <span>{[
+                <span className={meeting || drafts[cycleStart] ? undefined : "visually-hidden"}>{[
                   facts.memberAttribution.length ? `catatan ${facts.memberAttribution.length} pencatat` : "belum ada pencatat",
                   insightError ? "bahan pembahasan belum tersedia" : insightLoading || insight?.status === "PENDING" ? "bahan pembahasan diproses" : insight?.status === "SUCCEEDED" ? "bahan pembahasan tersedia" : "bahan pembahasan",
                   drafts[cycleStart] ? "draf keputusan belum disimpan" : !cycleStart ? "keputusan" : decisionMeta.status === "ready" ? `${decisionMeta.count} keputusan` : decisionMeta.status === "error" ? "keputusan belum tersedia" : "keputusan",
@@ -350,12 +364,19 @@ function AnalyticsReview() {
             </details>
             {!meeting && reviewCycle && <button type="button" className="review-start" onClick={() => startReview(reviewCycle)}>{cycleState === "CLOSED" ? "Tinjau periode ini" : "Tinjau periode terakhir"}</button>}
           </section>}
-          {(!meeting || step === "quality") && <QualityFooter facts={facts} step={step} openTrigger={qualityOpenTrigger}/>}
+          {step === "quality" && <QualityFooter facts={facts} step={step} openTrigger={qualityOpenTrigger}/>}
           </div>}
           {meeting ? <MeetingActions step={step} navigate={navigate}/> : <>
-            <LastCycleCard facts={facts} meeting={false} onReviewPrevious={startReview}/>
             <details className="report-more" ref={reportMore}>
               <summary>Rincian siklus</summary>
+              <div className="cycle-status" aria-live="polite">
+                <button type="button" className="secondary cycle-step-button" disabled={!adjacent.older} aria-label="Siklus sebelumnya" onClick={() => navigate({ cycle: adjacent.older, category: "", step: "" })}>‹</button>
+                <strong>{statusLine}</strong>
+                <button type="button" className="secondary cycle-step-button" disabled={!adjacent.newer} aria-label="Siklus berikutnya" onClick={() => navigate({ cycle: adjacent.newer, category: "", step: "" })}>›</button>
+              </div>
+              <QualityFooter facts={facts} step={step} openTrigger={qualityOpenTrigger}/>
+              <LastCycleCard facts={facts} meeting={false} onReviewPrevious={startReview}/>
+              <CategoryTable facts={facts} step={step} selected={selection.category} select={chooseCategory} palette={palette}/>
               <KpiStrip facts={facts} updated={valueUpdated}/>
               <PaceCard facts={facts} step={step}/>
               <div className="dash-row dash-row-split">

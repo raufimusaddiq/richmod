@@ -238,14 +238,26 @@ test.describe("the session", () => {
     const tour = page.locator(".landing-tour");
     const modes = tour.getByRole("group", { name: "Tampilan demo Richmod" });
     await page.getByRole("button", { name: "Coba dengan data contoh" }).click();
-    await expect(tour.getByRole("heading", { name: "Jelajahi Richmod" })).toBeInViewport();
+    const sample = page.getByRole("dialog", { name: "Dasbor contoh keluarga Putra" });
+    await expect(sample.getByRole("heading", { name: "Sabtu, 12 Desember 2026" })).toBeVisible();
+    await expect(sample.locator(".home-chart-svg text").last()).toHaveText("12 Des");
+    await expect(sample.getByText("Sisa uang setelah menabung")).toBeVisible();
+    await sample.getByRole("button", { name: "+ Catat" }).click();
+    await sample.getByLabel("Nama pengeluaran").fill("Ongkos");
+    await sample.getByLabel("Jumlah (Rp)").fill("10000");
+    await sample.getByRole("button", { name: "Simpan di contoh" }).click();
+    await expect(sample.getByText("Rp4,87 juta")).toBeVisible();
+    await sample.getByRole("button", { name: "Semua transaksi" }).click();
+    await expect(sample.getByText("Ongkos")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(sample).toBeHidden();
     const check = modes.getByRole("button", { name: "Periksa" });
     await check.hover();
     await expect(check).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
     await expect(check).toHaveCSS("color", "rgb(250, 248, 244)");
     await expect(tour.getByRole("heading", { name: "Jelajahi Richmod" })).toBeVisible();
     await expect(modes.getByRole("button", { name: "Hari ini" })).toHaveAttribute("aria-pressed", "true");
-    await expect(tour.locator(".landing-tour-copy")).toHaveText("Sisa uang sampai gajian, grafik belanja minggu ini, dan rincian per kategori.");
+    await expect(tour.locator(".landing-tour-copy")).toHaveText("Sisa uang sampai gajian, catatan terbaru, dan rincian per kategori.");
     for (const [name, copy] of [["Catatan", "Semua catatan keluarga dalam satu daftar. Coba cari “pasar”."], ["Periksa", "Catatan yang belum jelas menunggu keputusanmu di Kotak Tinjauan."], ["Pola", "Bandingkan belanja dua periode untuk melihat perubahan."], ["Kekayaan", "Total aset dikurangi sisa pinjaman menjadi kekayaan bersih."]]) {
       await modes.getByRole("button", { name }).click();
       await expect(modes.getByRole("button", { name })).toHaveAttribute("aria-pressed", "true");
@@ -254,7 +266,7 @@ test.describe("the session", () => {
     }
     await modes.getByRole("button", { name: "Hari ini" }).click();
     await expect(modes.getByRole("button", { name: "Hari ini" })).toHaveAttribute("aria-pressed", "true");
-    await expect(tour.locator(".landing-tour-copy")).toHaveText("Sisa uang sampai gajian, grafik belanja minggu ini, dan rincian per kategori.");
+    await expect(tour.locator(".landing-tour-copy")).toHaveText("Sisa uang sampai gajian, catatan terbaru, dan rincian per kategori.");
     expectNoMutations(api, since);
     const footer = page.getByRole("navigation", { name: "Tautan publik" });
     await expect(footer.getByRole("link")).toHaveText(["Undangan", "Privasi", "Ketentuan"]);

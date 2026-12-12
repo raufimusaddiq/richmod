@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { ArrowRight, ArrowUpRight, CaretDown, MagnifyingGlass, WarningCircle } from "@phosphor-icons/react";
+import HomeChart from "./HomeChart";
 import { Link } from "../router";
+import { reportMoney } from "../lib/reportMoney";
 import { money } from "../lib/format.js";
 import { usePrefersReducedMotion } from "../lib/useMotion.js";
 
@@ -99,22 +101,19 @@ function TrendBeat() {
   </article>;
 }
 
-export default function LandingDemo({ sceneRef }) {
+export default function LandingDemo({ sceneRef, openSample }) {
   const reduced = usePrefersReducedMotion();
   const [days, setDays] = useState(12);
   const skip = () => {
     const target = sceneRef.current?.querySelectorAll(".landing-beat")[1];
     target?.scrollIntoView({ behavior: reduced ? "instant" : "smooth", block: "center" });
   };
-  const jumpTour = () => {
-    document.getElementById("jelajahi")?.scrollIntoView({ behavior: reduced ? "instant" : "smooth", block: "start" });
-  };
   return <>
     <article className="landing-beat landing-beat-hero" data-reveal>
       <div>
         <h1 id="landing-title">Uang belanja<br />sampai gajian</h1>
         <p>Richmod membantu keluarga mencatat pengeluaran dan menghitung berapa yang bisa kamu belanjakan tiap hari.</p>
-        <button type="button" className="landing-light" onClick={jumpTour}>Coba dengan data contoh <ArrowUpRight aria-hidden="true" /></button>
+        <button type="button" className="landing-light" onClick={openSample}>Coba dengan data contoh <ArrowUpRight aria-hidden="true" /></button>
         <button type="button" className="landing-skip" onClick={skip}>Gulir untuk membuka buku <CaretDown aria-hidden="true" /></button>
       </div>
     </article>
@@ -127,58 +126,21 @@ export default function LandingDemo({ sceneRef }) {
 
 
 
+const demoToday = new Date("2026-12-12T00:00:00Z");
+const demoHeading = demoToday.toLocaleDateString("id-ID", { dateStyle: "full", timeZone: "Asia/Jakarta" });
 const demoTransactions = [
-  ["Pasar Santa", "Belanja harian", "12 Des · 10.24", -185000],
-  ["Gaji keluarga", "Pemasukan", "25 Nov · 08.00", 18500000],
-  ["Listrik rumah", "Rumah dan tagihan", "8 Des · 19.10", -320000],
-  ["Transfer ke tabungan", "Tabungan", "28 Nov · 21.05", -5000000],
-  ["Bensin motor", "Transportasi", "10 Des · 07.40", -75000],
+  ["Pasar Santa", "Belanja harian", "12 Des · 10.24", -185000, "market"],
+  ["Gaji keluarga", "Pemasukan", "25 Nov · 08.00", 18500000, "salary"],
+  ["Listrik rumah", "Rumah dan tagihan", "8 Des · 19.10", -320000, "electricity"],
+  ["Transfer ke tabungan", "Tabungan", "28 Nov · 21.05", -5000000, "savings"],
+  ["Bensin motor", "Transportasi", "10 Des · 07.40", -75000, "fuel"],
 ];
 
-const homeBars = [
-  ["Sen", 120000],
-  ["Sel", 85000],
-  ["Rab", 210000],
-  ["Kam", 60000],
-  ["Jum", 185000],
-  ["Sab", 340000],
-  ["Min", 150000],
-];
-
-function TourHome() {
-  const max = Math.max(...homeBars.map(([, value]) => value));
-  const total = homeBars.reduce((sum, [, value]) => sum + value, 0);
-  const breakdown = [
-    ["Belanja harian", 620000],
-    ["Makan di luar", 310000],
-    ["Transportasi", 220000],
-  ];
-  const breakMax = Math.max(...breakdown.map(([, value]) => value));
-  return <div data-tour-screen="home">
-    <div className="landing-tour-figure">
-      <div><small>Sisa uang belanja</small><strong>{money(4880000)}</strong><span>sampai gajian 25 Desember · 12 hari lagi</span></div>
-      <div><small>Belanja minggu ini</small><strong>{money(total)}</strong><span>7 hari terakhir</span></div>
-    </div>
-    <div className="landing-tour-chart" role="img" aria-label={`Grafik belanja minggu ini, total ${money(total)}. Tertinggi hari Sabtu ${money(340000)}.`}>
-      {homeBars.map(([day, value]) => <div key={day} className="landing-tour-bar">
-        <i style={{ height: `${Math.round(value / max * 100)}%` }} />
-        <small>{day}</small>
-      </div>)}
-    </div>
-    <ul className="landing-tour-breakdown">
-      {breakdown.map(([name, value]) => <li key={name}>
-        <span>{name}</span>
-        <span className="landing-tour-track"><i style={{ width: `${Math.round(value / breakMax * 100)}%` }} /></span>
-        <b>{money(value)}</b>
-      </li>)}
-    </ul>
-  </div>;
-}
-
-function TourBook() {
+function TourBook({ entries = [] }) {
   const [query, setQuery] = useState("");
   const needle = query.trim().toLowerCase();
-  const visible = demoTransactions.filter(([title, category]) => !needle || `${title} ${category}`.toLowerCase().includes(needle));
+  const rows = [...entries, ...demoTransactions];
+  const visible = rows.filter(([title, category]) => !needle || `${title} ${category}`.toLowerCase().includes(needle));
   return <div data-tour-screen="book">
     <label className="landing-tour-search">
       <MagnifyingGlass aria-hidden="true" />
@@ -186,12 +148,12 @@ function TourBook() {
       <input type="search" placeholder="Cari catatan, misalnya pasar" value={query} onChange={event => setQuery(event.target.value)} aria-label="Cari catatan" />
     </label>
     {visible.length ? <ul className="landing-tour-list">
-      {visible.map(([title, category, when, amount]) => <li key={title}>
+      {visible.map(([title, category, when, amount, id]) => <li key={id}>
         <span><b>{title}</b><small>{category} · {when}</small></span>
         <strong className={amount > 0 ? "is-positive" : ""}>{money(amount)}</strong>
       </li>)}
     </ul> : <p className="landing-tour-empty" role="status">Tidak ada catatan yang cocok. Coba kata lain, misalnya “pasar”.</p>}
-    <small className="landing-tour-meta">{visible.length} dari {demoTransactions.length} catatan contoh</small>
+    <small className="landing-tour-meta">{visible.length} dari {rows.length} catatan contoh</small>
   </div>;
 }
 
@@ -230,9 +192,10 @@ function TourCheck() {
   </div>;
 }
 
-function TourReport() {
+function TourReport({ entries = [] }) {
   const [category, setCategory] = useState("Belanja harian");
-  const [previous, current] = trendPairs[category];
+  const [previous, base] = trendPairs[category];
+  const current = entries.reduce((sum, row) => row[1] === category ? sum - row[3] : sum, base);
   const max = Math.max(previous, current);
   const diff = current - previous;
   return <div data-tour-screen="report">
@@ -285,17 +248,69 @@ function TourAssets() {
 }
 
 const tourScreens = [
-  { id: "home", label: "Hari ini", copy: "Sisa uang sampai gajian, grafik belanja minggu ini, dan rincian per kategori.", Component: TourHome },
+  { id: "home", label: "Hari ini", copy: "Sisa uang sampai gajian, catatan terbaru, dan rincian per kategori." },
   { id: "book", label: "Catatan", copy: "Semua catatan keluarga dalam satu daftar. Coba cari “pasar”.", Component: TourBook },
   { id: "check", label: "Periksa", copy: "Catatan yang belum jelas menunggu keputusanmu di Kotak Tinjauan.", Component: TourCheck },
   { id: "report", label: "Pola", copy: "Bandingkan belanja dua periode untuk melihat perubahan.", Component: TourReport },
   { id: "assets", label: "Kekayaan", copy: "Total aset dikurangi sisa pinjaman menjadi kekayaan bersih.", Component: TourAssets },
 ];
 
-export function LandingTour() {
-  const [active, setActive] = useState(0);
-  const screen = tourScreens[active];
-  const ActiveScreen = screen.Component;
+export function SampleDashboard({ close, active, setActive, entries, setEntries }) {
+  const [recording, setRecording] = useState(false);
+  const screen = tourScreens.find(item => item.id === active);
+  const totals = Object.entries(trendPairs).map(([name, [, amount]]) => [name, entries.reduce((sum, row) => row[1] === name ? sum - row[3] : sum, amount)]);
+  const spent = totals.reduce((sum, [, amount]) => sum + amount, 0);
+  const remaining = 18500000 - 5000000 - spent;
+  const expenses = [200000, 280000, 3580000, 85000, 60000, 135000, 260000, 70000, 140000, 185000, 540000, 175000, 225000, 320000, 190000, 75000, 435000];
+  const last = spent - expenses.reduce((sum, value) => sum + value, 0);
+  const days = [...expenses, last].map((expense, i) => ({
+    period: new Date(demoToday.getTime() - (expenses.length - i) * 86400000).toISOString().slice(0, 10),
+    netCashflow: String((i === 0 ? 18500000 : 0) - expense),
+  }));
+  const save = event => {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    const name = data.get("name").trim();
+    if (!name) return;
+    setEntries([[name, data.get("category"), "12 Des · contoh", -Number(data.get("amount")), crypto.randomUUID()], ...entries]);
+    event.currentTarget.reset();
+    setRecording(false);
+    setActive("home");
+  };
+  return <div className="sample-app">
+    {close && <><header><b>Richmod · Keluarga Putra</b><button type="button" onClick={close}>Tutup contoh</button></header>
+    <nav className="landing-modes" aria-label="Dasbor contoh">{tourScreens.map(item => <button key={item.id} type="button" aria-pressed={active === item.id} onClick={() => setActive(item.id)}>{item.label}</button>)}</nav></>}
+    <div className="landing-spread"><h2>{active === "home" ? demoHeading : screen.label}</h2><button className="landing-tour-primary" type="button" aria-expanded={recording} onClick={() => setRecording(!recording)}>{recording ? "Batal" : "+ Catat"}</button></div>
+    {recording && <form className="sample-form" onSubmit={save}>
+      <label>Nama pengeluaran<input name="name" required pattern=".*\S.*" maxLength={80}/></label>
+      <label>Jumlah (Rp)<input name="amount" type="number" min="1" max="999999999" required/></label>
+      <label>Kategori<select name="category">{totals.map(([name]) => <option key={name}>{name}</option>)}</select></label>
+      <button type="submit">Simpan di contoh</button>
+    </form>}
+    {active === "home" ? <div className="sample-grid">
+      <section>
+        <div className="landing-spread"><h3>Sisa uang setelah menabung</h3></div>
+        <strong title={money(remaining)}>{reportMoney(remaining)}</strong>
+        <p>{remaining >= 0 ? `Sekitar ${money(Math.round(remaining / 12))} per hari · 12 hari sampai gajian` : "Pengeluaran melebihi sisa setelah menabung."}</p>
+        <details><summary>Cara menghitung</summary>Pemasukan Rp18,5 juta dikurangi tabungan Rp5 juta dan pengeluaran {money(spent)}.</details>
+        <HomeChart items={days} summaryOnly/>
+      </section>
+      <section><h3>Pengeluaran</h3><strong>{reportMoney(spent)}</strong>
+        <div className="sample-stack" aria-hidden="true">{totals.map(([name, amount]) => <i key={name} style={{ flex: amount }}/>)}</div>
+        {totals.map(([name, amount]) => <div className="landing-spread" key={name}>{name}<b>{money(amount)}</b></div>)}
+        <button onClick={() => setActive("report")}>Rincian belanja →</button>
+      </section>
+      <section><h3>Catatan terbaru</h3>{[...entries, ...demoTransactions].slice(0, 4).map(([name,,, amount, id]) => <div key={id} className="landing-spread">{name}<b>{money(amount)}</b></div>)}<button onClick={() => setActive("book")}>Semua transaksi →</button></section>
+      <section><h3>Perlu diperiksa</h3><p>Pastikan jumlah dan kategori pada struk Pasar Santa.</p><button onClick={() => setActive("check")}>Periksa struk →</button></section>
+    </div> : <screen.Component entries={entries}/>}
+    <p>Data contoh · Perubahan hanya berlaku di halaman ini.</p>
+  </div>;
+}
+
+export function LandingTour({ openSample, entries, setEntries }) {
+  const [active, setActive] = useState("home");
+  const screen = tourScreens.find(item => item.id === active);
+
   const name = screen.label;
   const copy = screen.copy;
   return <section className="landing-tour" id="jelajahi" aria-labelledby="landing-tour-title" data-reveal>
@@ -304,20 +319,16 @@ export function LandingTour() {
         <h2 id="landing-tour-title">Jelajahi Richmod</h2>
         <p>Coba catatan keluarga Putra. Perubahan di sini tidak memengaruhi akunmu.</p>
       </div>
-      <Link className="landing-light" href="/login">Masuk ke dasbor <ArrowUpRight aria-hidden="true" /></Link>
+      <button type="button" className="landing-light" onClick={() => openSample(active)}>Buka dasbor <ArrowUpRight aria-hidden="true" /></button>
     </div>
     <div className="landing-modes" role="group" aria-label="Tampilan demo Richmod">
-      {tourScreens.map((item, index) => <button key={item.id} type="button" aria-pressed={active === index} onClick={() => setActive(index)}>{item.label}</button>)}
+      {tourScreens.map(item => <button key={item.id} type="button" aria-pressed={active === item.id} onClick={() => setActive(item.id)}>{item.label}</button>)}
     </div>
     <div className="landing-tour-copy" aria-live="polite">{copy}</div>
     <div className="landing-demo-frame" data-landing-demo-frame>
       <div className="landing-demo-bar" aria-hidden="true"><span /><span /><span /><small>Richmod · Keluarga Putra</small></div>
       <div className="landing-dashboard" aria-label={`Contoh tampilan ${name} keluarga Putra`}>
-        <div className="landing-dashboard-head">
-          <div><small>Keluarga Putra</small><h3>{name}</h3></div>
-          <span className="landing-tour-badge">Contoh</span>
-        </div>
-        <ActiveScreen />
+        <SampleDashboard active={active} setActive={setActive} entries={entries} setEntries={setEntries}/>
       </div>
     </div>
     <p className="landing-demo-note" id="kepercayaan">Struk, email bank, dan pesan Telegram tetap terhubung ke catatan. Jika ada yang belum jelas, kamu yang memutuskan di Kotak Tinjauan.</p>

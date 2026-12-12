@@ -13,15 +13,10 @@
 .home-head-link:hover { color: var(--accent); }
 .home-head-link svg { width: 15px; height: 15px; }
 .home-balance-details { margin: 0 0 8px; }
-.home-balance-details > .home-balance-summary { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; width: 100%; min-height: 44px; cursor: pointer; list-style: none; }
-.home-balance-summary::before { content: none !important; display: none !important; }
-.home-balance-summary::-webkit-details-marker { display: none; }
-.home-balance-summary::marker { content: ""; }
+.home-balance-details > .home-balance-summary { flex-wrap: wrap; padding: 0; }
 .home-balance-details:not([open]) .home-balance-summary { margin-bottom: 6px; }
 .home-balance-title { flex: 0 1 auto; min-width: 0; font-size: 15px; font-weight: var(--weight-semibold); letter-spacing: -.015em; overflow-wrap: anywhere; text-wrap: pretty; }
 .home-balance-calc-label { display: inline-flex; flex: 0 0 auto; margin-left: auto; align-items: center; gap: 5px; min-height: 44px; color: var(--muted); font-size: 13px; font-weight: var(--weight-semibold); white-space: nowrap; text-align: right; justify-content: flex-end; padding-left: 12px; }
-.home-balance-calc-label svg { width: 14px; height: 14px; transition: transform var(--motion-fast) var(--ease-standard); }
-.home-balance-details[open] .home-balance-calc-label svg { transform: rotate(180deg); }
 .home-open-balance { font-size: clamp(38px, 3.6vw, 52px); font-weight: 540; line-height: 1.05; letter-spacing: -.055em; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .home-open-balance .count-up { font-variant-numeric: tabular-nums; }
 .home-open-below { margin: 8px 0 0; color: var(--muted); font-size: 13px; }
@@ -46,10 +41,10 @@
 .cat-stack { min-width: 0; }
 .home-empty { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.6; }
 .home-daily-table { margin-top: 10px; }
-.home-daily-table > summary { flex-wrap: wrap; row-gap: 2px; }
 .home-wealth-open { display: block; background: transparent; color: var(--ink); text-decoration: none; padding: 20px 0 4px; }
 .home-wealth-open:hover { background: transparent; }
-.home-wealth-open:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
+.home-wealth-open:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.home-wealth-disclosure .home-wealth-open { padding-top: 0; }
 .home-wealth-total { font-size: clamp(24px, 2vw, 32px); font-weight: 590; letter-spacing: -.04em; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .home-wealth-rows { margin-top: 14px; border-top: 1px solid var(--line); }
 .home-wealth-open > small { display: block; }
@@ -117,7 +112,7 @@
   .home-period-chip span { max-width: 20ch; }
   .home-open-balance { font-size: clamp(30px, 8.7vw, 42px); }
   .home-balance-title { font-size: 14px; }
-  .home-balance-calc-label { font-size: 12px; padding-left: 0; }
+  .home-balance-calc-label { padding-left: 0; }
   .home-cell-head h2 { font-size: 18px; }
   .home-chart-toggle { gap: 14px; }
   .home-chart-toggle button { min-width: 0; gap: 5px; font-size: 12px; }
@@ -125,6 +120,5 @@
 }
 @media (max-width: 359px) {
   .home-balance-title { font-size: 13px; }
-  .home-balance-calc-label svg { display: none; }
   .home-head-link { font-size: 12px; }
 }

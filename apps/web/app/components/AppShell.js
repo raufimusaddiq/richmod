@@ -10,7 +10,7 @@ import useRouteReveal from "./useRouteReveal";
 import useDrawerA11y from "./useDrawerA11y";
 import { ThemeToggle } from "./ThemeToggle.js";
 import { trackScreenView } from "../lib/telemetry";
-import { ArrowsLeftRight, Bank, CaretDown, ChartLine, House, ListChecks, Plus, ShieldChevron, SignOut, UsersThree, X } from "@phosphor-icons/react";
+import { ArrowsLeftRight, Bank, ChartLine, House, ListChecks, Plus, ShieldChevron, SignOut, UsersThree, X } from "@phosphor-icons/react";
 
 const nav = [
   ["/", "Hari ini", House],
@@ -55,6 +55,7 @@ export default function AppShell({ user, title, eyebrow, actions, headerAside, c
   if (user && !user.household && !pathname.startsWith("/admin")) return <NoHouseholdIntro user={user}/>;
 
   const householdName = (family && family.id === user?.household?.id && family.name) || user?.household?.name || user?.householdName || "Keuangan keluarga";
+  const showRecord = pathname === "/" || pathname === "/documents";
   const record = <button type="button" className="top-cta" onClick={() => open()}><Plus aria-hidden="true" weight="bold"/><span>Catat</span></button>;
   const initials = (user?.displayName || "U").trim().split(/\s+/).slice(0, 2).map(part => part[0]).join("").toUpperCase() || "U";
   const [homeLink, notesLink, , polaLink, wealthLink] = nav;
@@ -70,13 +71,11 @@ export default function AppShell({ user, title, eyebrow, actions, headerAside, c
         {nav.map(item => <NavLink key={item[0]} item={item} active={isActive(item[0])} inboxCount={reviewCount}/>)}
       </nav>
       <div className="top-actions">
-        {pathname !== "/" && pathname !== "/transactions" && record}
         <Link className="mobile-review" href="/inbox" aria-current={isActive("/inbox") ? "page" : undefined} aria-label={reviewCount > 0 ? `Periksa, ${reviewCount} menunggu` : "Periksa"}><ListChecks aria-hidden="true"/>{reviewCount > 0 && <span className="nav-badge" aria-hidden="true">{reviewCount}</span>}</Link>
         <ThemeToggle/>
         <button type="button" className="profile-button" aria-haspopup="dialog" aria-label="Menu profil" aria-expanded={menuOpen} aria-controls={menuRefId} onClick={() => setMenuOpen(value => !value)}>
           <span className="avatar" aria-hidden="true">{initials}</span>
           <span className="profile-name">{householdName}</span>
-          <CaretDown aria-hidden="true"/>
         </button>
       </div>
     </header>
@@ -89,7 +88,7 @@ export default function AppShell({ user, title, eyebrow, actions, headerAside, c
               {eyebrow && <span className="eyebrow">{eyebrow}</span>}
               <h1 title={title} className={pathname === "/" ? "page-title-home" : undefined}>{title}</h1>
             </div>
-            {(headerAside || actions || pathname === "/") && <div className="page-actions">{headerAside}{actions}{pathname === "/" && record}</div>}
+            {(headerAside || actions || showRecord) && <div className="page-actions">{headerAside}{actions}{showRecord && record}</div>}
           </header>
           {children}
         </div>

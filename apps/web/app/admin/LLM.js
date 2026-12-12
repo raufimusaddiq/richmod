@@ -49,11 +49,8 @@ export default function LLM({ setError }) {
         />
       </div>
       <article className="surface admin-panel">
-        <div className="section-title">
-          <h2>Rincian tugas</h2>
-        </div>
         <details className="admin-disclosure">
-          <summary>Lihat rincian per tugas</summary>
+          <summary><h2>Rincian tugas</h2></summary>
           <Table
             headers={["Tugas", "Panggilan", "Gagal", "P50", "P95", "Token"]}
           >

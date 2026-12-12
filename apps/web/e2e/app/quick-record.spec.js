@@ -41,7 +41,7 @@ test("the sheet opens on the manual form with no chooser, an example amount and 
   await expect(amount).toHaveValue("");
   await expect(dialog.getByRole("group", { name: "Ulangi cepat" })).toBeVisible();
   await expect(dialog.getByRole("group", { name: "Kategori" })).toBeVisible();
-  await expect(dialog.getByRole("button", { name: "Lainnya…" })).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Lainnya", exact: true })).toBeVisible();
   await expect(dialog.getByText("Berbayar"), "no badges").toHaveCount(0);
   await expect(dialog.getByRole("button", { name: "Foto bukti" }), "Foto bukti sits beside Catat").toBeVisible();
   const chip = dialog.getByRole("group", { name: "Ulangi cepat" }).getByRole("button").nth(1);

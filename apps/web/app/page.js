@@ -185,6 +185,7 @@ export default function Home() {
           <HomeWelcome onRecord={() => openQuickRecord()} onPhoto={() => openQuickRecord({ mode: "photo" })}/>
         </section>
         <section className="home-open-cell" aria-labelledby="home-wealth-title">
+          <div className="home-cell-head no-link"><h2 id="home-wealth-title">Posisi kekayaan</h2></div>
           <HomeWealth latestWealth={latestWealth}/>
         </section>
       </div>}
@@ -204,7 +205,7 @@ export default function Home() {
           </section>
         </div>
         <details className="home-wealth-disclosure">
-          <summary>Posisi kekayaan</summary>
+          <summary id="home-wealth-title">Posisi kekayaan</summary>
           <HomeWealth latestWealth={latestWealth}/>
         </details>
       </>}

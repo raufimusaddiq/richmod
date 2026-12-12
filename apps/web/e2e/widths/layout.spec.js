@@ -141,7 +141,7 @@ for (const width of [320, 360, 390, 1366]) {
       await expectNoHorizontalOverflow(page, `${width}px / expanded daily table`);
     });
 
-    test("Laporan: shared category colours, neutral swatch on non-palette rows, chart polish and uniform disclosure rows", async ({ page }) => {
+    test("Laporan: shared category colours, neutral swatch, chart labels and paired comparison tracks", async ({ page }) => {
       await page.goto("/", { waitUntil: "networkidle" });
       const home = await homeCategoryColours(page);
       await page.goto("/analytics", { waitUntil: "networkidle" });
@@ -211,30 +211,12 @@ for (const width of [320, 360, 390, 1366]) {
         }
       }
 
-      const stackRows = await page.evaluate(() => [...document.querySelectorAll(".review-stack .report-disclosure > summary")].map(summary => {
-        const style = getComputedStyle(summary);
-        const h2 = summary.querySelector("h2");
-        const h2Style = getComputedStyle(h2);
-        const h2Rect = h2.getBoundingClientRect();
-        const span = summary.querySelector(":scope > span");
-        return {
-          title: h2.textContent,
-          pad: `${style.paddingTop} ${style.paddingRight} ${style.paddingBottom} ${style.paddingLeft}`,
-          titleSize: h2Style.fontSize,
-          titleColor: h2Style.color,
-          summarySize: getComputedStyle(span).fontSize,
-          summaryBelow: span.getBoundingClientRect().top >= h2Rect.bottom - 1,
-        };
-      }));
-      expect(stackRows.length, "Laporan bottom list has uniform rows").toBeGreaterThanOrEqual(2);
-      const ink = await page.evaluate(() => getComputedStyle(document.body).color);
-      for (const row of stackRows) {
-        expect(row.pad, `${row.title} equal padding`).toBe("14px 16px 14px 16px");
-        expect(row.titleSize, `${row.title} title 17px`).toBe("17px");
-        expect(row.titleColor, `${row.title} title colour matches ink`).toBe(ink);
-        expect(row.summarySize, `${row.title} summary 13px`).toBe("13px");
-        expect(row.summaryBelow, `${row.title} summary sits on its own line below title`).toBe(true);
-      }
+      const tracks = page.locator(".report-comparison-tracks").first();
+      await expect(tracks.locator("i")).toHaveCount(2);
+      const trackBox = await tracks.boundingBox();
+      const valueBox = await page.locator(".report-comparison-value").first().boundingBox();
+      if (width <= 760) expect(trackBox.y + trackBox.height).toBeLessThanOrEqual(valueBox.y);
+      else expect(trackBox.x + trackBox.width).toBeLessThanOrEqual(valueBox.x);
 
       await page.evaluate(() => document.querySelectorAll("details").forEach(details => { details.open = true; }));
       await page.waitForTimeout(100);

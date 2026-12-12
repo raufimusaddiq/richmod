@@ -46,7 +46,7 @@ test("an expense card renders ready answers, a Kategori lain disclosure and Inga
   assert.match(html, /Masuk kategori apa\?/);
   assert.match(html, /<button[^>]*class="answer top"[^>]*>Transport<small>sering dipakai<\/small>/);
   assert.match(html, />Makan<\/button>/);
-  assert.match(html, /Kategori lain…/);
+  assert.match(html, /aria-expanded="false"[^>]*>Kategori lain<\/button>/);
   assert.match(html, /Ingat untuk Grab/);
   assert.doesNotMatch(html, /<select name="categoryId"/, "the top answers never force a native select");
 });
@@ -57,7 +57,7 @@ test("a card with no suggestions still offers Kategori lain, and no memory optio
     items: [{ id: "t2", type: "EXPENSE", amount: "1000", transactionAt: "2026-11-20T07:20:00Z", description: "Warung", missingFacts: ["category"], allowedActions: ["CONFIRM_REVIEW", "IGNORE"], presentation: "DECISION" }],
     categories, accounts: [], wealthAccounts: [], busy: {}, action() {},
   }));
-  assert.match(html, /Kategori lain…/);
+  assert.ok(html.includes(">Kategori lain</button>"));
   assert.doesNotMatch(html, /sering dipakai/);
 });
 
