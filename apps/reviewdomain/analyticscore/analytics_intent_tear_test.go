@@ -27,6 +27,8 @@ type acIntentOp struct {
 	DeltaSign int64  `json:"deltaSign"`
 	N         int64  `json:"n"`
 	M         int64  `json:"m"`
+	Corrupt   string `json:"corrupt"`
+	WantErr   bool   `json:"wantErr"`
 }
 
 func acAmt(name string) tearhost.GenField {

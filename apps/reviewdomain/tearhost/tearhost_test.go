@@ -10,7 +10,7 @@ import (
 	"github.com/raufimusaddiq/richmod/apps/reviewdomain/tearhost"
 )
 
-func thLines(t *testing.T, defs []tearhost.TestDef, lines ...string) []string {
+func serveLines(t *testing.T, defs []tearhost.TestDef, lines ...string) []string {
 	t.Helper()
 	in := strings.Join(lines, "\n") + "\n"
 	var out bytes.Buffer
@@ -24,8 +24,8 @@ func thLines(t *testing.T, defs []tearhost.TestDef, lines ...string) []string {
 	return strings.Split(s, "\n")
 }
 
-func TestTearHostProtocolIntent(t *testing.T) {
-	lines := thLines(t, []tearhost.TestDef{counterDef()},
+func TestGoldenCounter(t *testing.T) {
+	lines := serveLines(t, []tearhost.TestDef{counterDef()},
 		`{"v":4,"id":1,"op":"describe"}`,
 		`{"v":4,"id":1,"op":"open","seed":"12905205531164239171","nowNs":"1767225600000000000","nodes":["app"],"urls":{},"dataDir":"/tmp/x","test":"counter","bug":null,"restart":false}`,
 		`{"v":4,"id":2,"op":"settle","node":"app","nowNs":"1767225600000000000"}`,
@@ -41,14 +41,26 @@ func TestTearHostProtocolIntent(t *testing.T) {
 	if len(lines) != 11 {
 		t.Fatalf("got %d replies: %v", len(lines), lines)
 	}
-	if !strings.Contains(lines[0], `"id":"counter"`) {
-		t.Fatalf("describe: %s", lines[0])
+	if !strings.Contains(lines[0], `"tests":[{`) || !strings.Contains(lines[0], `"id":"counter"`) {
+		t.Fatalf("describe reply: %s", lines[0])
 	}
 	if !strings.Contains(lines[1], `"state":{"promised":0}`) {
-		t.Fatalf("open: %s", lines[1])
+		t.Fatalf("open reply: %s", lines[1])
+	}
+	if !strings.Contains(lines[2], `"result":{"total":0}`) {
+		t.Fatalf("settle reply: %s", lines[2])
+	}
+	if !strings.Contains(lines[3], `"ok":true`) {
+		t.Fatalf("check reply: %s", lines[3])
+	}
+	if !strings.Contains(lines[4], `"gen":{"kind":"object"`) {
+		t.Fatalf("choices reply: %s", lines[4])
 	}
 	if !strings.Contains(lines[5], `"result":{"total":2}`) {
-		t.Fatalf("act: %s", lines[5])
+		t.Fatalf("act reply: %s", lines[5])
+	}
+	if !strings.Contains(lines[5], `"state":{"promised":2}`) {
+		t.Fatalf("act state: %s", lines[5])
 	}
 	for _, idx := range []int{0, 1, 5, 9} {
 		for _, field := range []string{`"idle":true`, `"nextTimerNs":null`, `"timers":`, `"decisions":`, `"nodes":[]`} {
@@ -59,8 +71,8 @@ func TestTearHostProtocolIntent(t *testing.T) {
 	}
 }
 
-func TestTearHostOpenSelectionIntent(t *testing.T) {
-	lines := thLines(t, []tearhost.TestDef{counterDef(), concDef()},
+func TestOpenTestSelectionAndNotOpen(t *testing.T) {
+	lines := serveLines(t, []tearhost.TestDef{counterDef(), concDef()},
 		`{"v":4,"id":1,"op":"open","seed":"1","nowNs":"1767225600000000000","nodes":["app"],"urls":{},"dataDir":"/tmp/x","bug":null,"restart":false}`,
 		`{"v":4,"id":2,"op":"check","nowNs":"1767225600000000000","calls":[]}`,
 		`{"v":4,"id":3,"op":"close"}`,
@@ -74,7 +86,7 @@ func TestTearHostOpenSelectionIntent(t *testing.T) {
 	if !strings.Contains(lines[1], `"kind":"not-open"`) {
 		t.Fatalf("check outside trial: %s", lines[1])
 	}
-	lines = thLines(t, []tearhost.TestDef{counterDef(), concDef()},
+	lines = serveLines(t, []tearhost.TestDef{counterDef(), concDef()},
 		`{"v":4,"id":1,"op":"open","seed":"1","nowNs":"1767225600000000000","nodes":["app"],"urls":{},"dataDir":"/tmp/x","test":"conc-counter","bug":"race-inc","restart":false}`,
 		`{"v":4,"id":2,"op":"close"}`,
 	)
@@ -83,8 +95,28 @@ func TestTearHostOpenSelectionIntent(t *testing.T) {
 	}
 }
 
-func TestTearHostDefectIntent(t *testing.T) {
-	lines := thLines(t, []tearhost.TestDef{counterDef()},
+func TestRoundsBufferAndReplyOrder(t *testing.T) {
+	lines := serveLines(t, []tearhost.TestDef{concDef()},
+		`{"v":4,"id":1,"op":"open","seed":"7","nowNs":"1767225600000000000","nodes":["app"],"urls":{},"dataDir":"/tmp/x","test":"conc-counter","bug":null,"restart":false}`,
+		`{"v":4,"id":5,"op":"act","node":"app","nowNs":"1767225600000000000","action":{"op":"Add","n":1},"schedules":{"runtime":{"replay":[],"calls":2},"db":{"replay":[],"calls":2}}}`,
+		`{"v":4,"id":6,"op":"act","node":"app","nowNs":"1767225600000000000","action":{"op":"Add","n":2},"schedules":{}}`,
+		`{"v":4,"id":7,"op":"turn","node":"app","nowNs":"1767225600000000000","timers":true,"schedules":{}}`,
+		`{"v":4,"id":8,"op":"check","nowNs":"1767225600000000000","calls":[]}`,
+		`{"v":4,"id":9,"op":"close"}`,
+	)
+	if len(lines) != 6 {
+		t.Fatalf("replies: %v", lines)
+	}
+	if !strings.Contains(lines[1], `"id":5`) || !strings.Contains(lines[2], `"id":6`) {
+		t.Fatalf("round reply order: %s | %s", lines[1], lines[2])
+	}
+	if !strings.Contains(lines[4], `"ok":true`) {
+		t.Fatalf("check after round: %s", lines[4])
+	}
+}
+
+func TestFailureEncodingAndDefect(t *testing.T) {
+	lines := serveLines(t, []tearhost.TestDef{counterDef()},
 		`{"v":4,"id":1,"op":"open","seed":"1","nowNs":"1767225600000000000","nodes":["app"],"urls":{},"dataDir":"/tmp/x","test":"counter","bug":"double-inc","restart":false}`,
 		`{"v":4,"id":2,"op":"act","node":"app","nowNs":"1767225600000000000","action":{"op":"Add","n":2},"schedules":{}}`,
 		`{"v":4,"id":3,"op":"reply","node":"app","nowNs":"1767225600000000000","calls":[]}`,
@@ -94,7 +126,7 @@ func TestTearHostDefectIntent(t *testing.T) {
 		t.Fatalf("reply failure kind: %s", lines[2])
 	}
 	if !strings.Contains(lines[2], `"expected":2`) || !strings.Contains(lines[2], `"observed":4`) {
-		t.Fatalf("reply values: %s", lines[2])
+		t.Fatalf("reply failure values: %s", lines[2])
 	}
 	if !strings.Contains(lines[2], "reply to app/Add (sent in step 1):") {
 		t.Fatalf("reply prefix: %s", lines[2])
@@ -107,7 +139,7 @@ func TestTearHostDefectIntent(t *testing.T) {
 			panic("boom-act")
 		},
 	}
-	lines = thLines(t, []tearhost.TestDef{panicky},
+	lines = serveLines(t, []tearhost.TestDef{panicky},
 		`{"v":4,"id":1,"op":"open","seed":"1","nowNs":"1767225600000000000","nodes":["app"],"urls":{},"dataDir":"/tmp/x","bug":null,"restart":false}`,
 		`{"v":4,"id":2,"op":"act","node":"app","nowNs":"1767225600000000000","action":{"op":"Add","n":1},"schedules":{}}`,
 		`{"v":4,"id":3,"op":"close"}`,
@@ -120,7 +152,7 @@ func TestTearHostDefectIntent(t *testing.T) {
 	}
 }
 
-func TestTearHostStrictIntent(t *testing.T) {
+func TestStrictInboundOps(t *testing.T) {
 	cases := []struct {
 		name string
 		line string
@@ -147,7 +179,7 @@ func TestTearHostStrictIntent(t *testing.T) {
 	}
 }
 
-func TestTearHostChunkedIntent(t *testing.T) {
+func TestChunkedRoundTrip(t *testing.T) {
 	big := strings.Repeat("x", 1<<20+5000)
 	frame, _ := json.Marshal(map[string]any{"v": 4, "id": 5, "op": "act", "node": "app", "nowNs": "1767225600000000000", "action": map[string]any{"op": "Note", "s": big}, "schedules": map[string]any{}})
 	rawPerChunk := ((1<<20 - 128) / 4) * 3
@@ -177,7 +209,7 @@ func TestTearHostChunkedIntent(t *testing.T) {
 	}
 	var last map[string]any
 	if err := json.Unmarshal([]byte(replies[1]), &last); err != nil {
-		t.Fatalf("chunked act reply parse: %v", err)
+		t.Fatalf("act reply parse: %v %s", err, replies[1][:min(len(replies[1]), 200)])
 	}
 	if last["ok"] != true || last["id"].(float64) != 5 {
 		t.Fatalf("chunked act reply: %v", last)
@@ -196,7 +228,7 @@ func TestTearHostChunkedIntent(t *testing.T) {
 		Act:   func(*tearhost.World, tearhost.Raw) (tearhost.Raw, error) { return tearhost.Raw(`{"ok":true}`), nil },
 		Check: func(*tearhost.World) error { return nil },
 	}
-	lines := thLines(t, []tearhost.TestDef{bigReplyDef},
+	lines := serveLines(t, []tearhost.TestDef{bigReplyDef},
 		`{"v":4,"id":1,"op":"open","seed":"1","nowNs":"1767225600000000000","nodes":["app"],"urls":{},"dataDir":"/tmp/x","bug":null,"restart":false}`,
 		`{"v":4,"id":2,"op":"settle","node":"app","nowNs":"1767225600000000000"}`,
 		`{"v":4,"id":3,"op":"close"}`,
@@ -206,7 +238,12 @@ func TestTearHostChunkedIntent(t *testing.T) {
 	}
 }
 
-func TestTearHostGenBuildersIntent(t *testing.T) {
+func jsonNumber(n int) string {
+	b, _ := json.Marshal(n)
+	return string(b)
+}
+
+func TestGenBuilders(t *testing.T) {
 	cases := []struct {
 		name string
 		raw  tearhost.Raw
@@ -230,9 +267,4 @@ func TestTearHostGenBuildersIntent(t *testing.T) {
 			}
 		})
 	}
-}
-
-func jsonNumber(n int) string {
-	b, _ := json.Marshal(n)
-	return string(b)
 }

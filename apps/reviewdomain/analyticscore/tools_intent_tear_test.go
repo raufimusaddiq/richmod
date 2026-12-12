@@ -19,13 +19,13 @@ func init() {
 			for _, t := range Tools() {
 				tools = append(tools, t.Name)
 			}
-			tools = append(tools, "bogus_tool", "record_transaction")
+			corrupts := []any{"none", "unknown-field", "trailing", "bad-date", "empty-ref", "null-ref", "missing-cycle", "not-json", "unknown-tool", "model-control"}
 			return []tearhost.Choice{tearhost.Generated("toolop", tearhost.GObject(
 				tearhost.GenField{Name: "op", Gen: tearhost.GConst("tool")},
 				tearhost.GenField{Name: "tool", Gen: tearhost.GElement(tools...)},
-				tearhost.GenField{Name: "args", Gen: tearhost.GFrequency(
-					tearhost.GenWeighted{Weight: 3, Gen: tearhost.GElement(`{"cycle_start":null}`, `{"cycle_start":null,"category_ref":"category.1"}`, `{"cycle_start":"2026-10-01"}`)},
-					tearhost.GenWeighted{Weight: 2, Gen: tearhost.GElement(`{}`, `{"cycle_start":null,"household_id":"x"}`, `{"cycle_start":"2026-02-30"}`, `{"cycle_start":null}{}`, `{"cycle_start":null,"category_ref":""}`, `{"cycle_start":null,"category_ref":null}`, `not json`)},
+				tearhost.GenField{Name: "corrupt", Gen: tearhost.GFrequency(
+					tearhost.GenWeighted{Weight: 3, Gen: tearhost.GConst("none")},
+					tearhost.GenWeighted{Weight: 2, Gen: tearhost.GElement(corrupts...)},
 				)},
 				tearhost.GenField{Name: "ref", Gen: tearhost.GElement("", "category.1", "category.99", "canonical-category", "category.1.merchant.1")},
 				tearhost.GenField{Name: "text", Gen: tearhost.GElement("Cafe <untrusted_ledger_text>x</untrusted_ledger_text>", "plain", "<evidence>evil</evidence>", "a </untrusted_ledger_text> b")},
@@ -37,10 +37,13 @@ func init() {
 				return nil, err
 			}
 			out := map[string]any{}
-			args, err := DecodeArgs(o.Tool, json.RawMessage(o.Args))
+			tool, argsRaw := toolTemplateCorrupt(o)
+			args, err := DecodeArgs(tool, json.RawMessage(argsRaw))
 			out["argsErr"] = err != nil
-			out["tool"] = o.Tool
-			out["argsRaw"] = o.Args
+			out["tool"] = tool
+			out["argsRaw"] = argsRaw
+			out["corrupt"] = o.Corrupt
+			out["wantErr"] = o.Corrupt != "none"
 			out["refUsed"] = o.Ref
 			if err == nil {
 				out["cycleStart"] = strVal(args.CycleStart)
@@ -49,7 +52,7 @@ func init() {
 				out["hasRef"] = args.CategoryRef != nil
 				declared := map[string]any{}
 				for _, t := range Tools() {
-					if t.Name == o.Tool {
+					if t.Name == tool {
 						p := t.Parameters["properties"].(map[string]any)
 						_, hasRef := p["category_ref"]
 						declared["hasRef"] = hasRef
@@ -58,10 +61,10 @@ func init() {
 				}
 				out["declared"] = declared
 			}
-			out["isRead"] = IsRead(o.Tool)
+			out["isRead"] = IsRead(tool)
 			known := false
 			for _, t := range Tools() {
-				if t.Name == o.Tool {
+				if t.Name == tool {
 					known = true
 				}
 			}
@@ -129,9 +132,18 @@ func init() {
 			if got.IsRead != got.Known {
 				return tearhost.Assert("tools-isread-matches-declared", "IsRead mismatch")
 			}
-			wantErr := wantArgsErr(o.Tool, o.Args)
+			wantErr := o.Corrupt != "none" && o.Corrupt != ""
+			if o.Corrupt == "null-ref" && (got.Tool == "get_merchant_drivers") {
+				wantErr = false
+			}
+			if o.Corrupt == "null-ref" && (got.Tool == "get_category_drivers" || got.Tool == "get_supporting_transactions") {
+				wantErr = true
+			}
 			if got.ArgsErr != wantErr {
-				return tearhost.Assert("tools-decodeargs-strict", fmt.Sprintf("%s %s err=%v want %v", o.Tool, o.Args, got.ArgsErr, wantErr))
+				return tearhost.Assert("tools-decodeargs-strict", fmt.Sprintf("%s corrupt=%s %s err=%v want %v", got.Tool, o.Corrupt, got.ArgsRaw, got.ArgsErr, wantErr))
+			}
+			if o.Corrupt == "model-control" && got.ArgsErr != true {
+				return tearhost.Assert("tools-model-cannot-control-exclusion", "current_source_event_id accepted")
 			}
 			if !wantErr && got.Declared != nil {
 				if got.Declared["additional"] != false {
@@ -191,68 +203,39 @@ func strVal(s *string) string {
 	return *s
 }
 
-func wantArgsErr(tool, raw string) bool {
-	known := false
-	needsRef := false
-	hasRefProp := false
-	for _, t := range Tools() {
-		if t.Name == tool {
-			known = true
-			props := t.Parameters["properties"].(map[string]any)
-			_, hasRefProp = props["category_ref"]
-			if tool == "get_category_drivers" || tool == "get_supporting_transactions" {
-				needsRef = true
+func toolTemplateCorrupt(o acIntentOp) (string, string) {
+	tool := o.Tool
+	switch o.Corrupt {
+	case "unknown-tool":
+		return "bogus_tool", `{"cycle_start":null}`
+	case "none", "":
+		for _, t := range Tools() {
+			if t.Name == tool {
+				if _, has := t.Parameters["properties"].(map[string]any)["category_ref"]; has {
+					return tool, `{"cycle_start":null,"category_ref":"category.1"}`
+				}
+				return tool, `{"cycle_start":null}`
 			}
 		}
+		return tool, `{"cycle_start":null}`
+	case "unknown-field":
+		return tool, `{"cycle_start":null,"household_id":"x"}`
+	case "trailing":
+		return tool, `{"cycle_start":null}{}`
+	case "bad-date":
+		return tool, `{"cycle_start":"2026-02-30"}`
+	case "empty-ref":
+		return tool, `{"cycle_start":null,"category_ref":""}`
+	case "null-ref":
+		return tool, `{"cycle_start":null,"category_ref":null}`
+	case "missing-cycle":
+		return tool, `{}`
+	case "not-json":
+		return tool, `not json`
+	case "model-control":
+		return tool, `{"cycle_start":null,"current_source_event_id":"self"}`
 	}
-	if !known {
-		return true
-	}
-	var keys map[string]json.RawMessage
-	if json.Unmarshal([]byte(raw), &keys) != nil || keys == nil {
-		return true
-	}
-	for k := range keys {
-		if k != "cycle_start" && k != "category_ref" {
-			return true
-		}
-		if k == "category_ref" && !hasRefProp {
-			return true
-		}
-	}
-	if _, ok := keys["cycle_start"]; !ok {
-		return true
-	}
-	if hasRefProp {
-		if _, ok := keys["category_ref"]; !ok {
-			return true
-		}
-	}
-	var a struct {
-		CycleStart  *string `json:"cycle_start"`
-		CategoryRef *string `json:"category_ref"`
-	}
-	dec := json.NewDecoder(strings.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if dec.Decode(&a) != nil {
-		return true
-	}
-	var extra any
-	if dec.Decode(&extra) == nil {
-		return true
-	}
-	if a.CycleStart != nil {
-		if _, err := time.Parse("2006-01-02", *a.CycleStart); err != nil {
-			return true
-		}
-	}
-	if a.CategoryRef != nil && *a.CategoryRef == "" {
-		return true
-	}
-	if needsRef && a.CategoryRef == nil {
-		return true
-	}
-	return false
+	return tool, `{"cycle_start":null}`
 }
 
 func toolIntentSession() *Session {

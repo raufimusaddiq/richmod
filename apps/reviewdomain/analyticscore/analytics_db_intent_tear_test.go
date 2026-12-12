@@ -27,6 +27,7 @@ type acdbApp struct {
 	now       time.Time
 	seeded    bool
 	wealth    string
+	catID     string
 	seedB     int64
 	seedC     int64
 	seedD     int64
@@ -44,6 +45,10 @@ type acdbWant struct {
 	Wealth    string `json:"wealth"`
 	PrevNW    string `json:"prevNW"`
 	CurrNW    string `json:"currNW"`
+	PrevExp   string `json:"prevExp"`
+	PrevFull  string `json:"prevFull"`
+	CatNet    string `json:"catNet"`
+	CatID     string `json:"catID"`
 }
 
 var acdbCounter atomic.Uint64
@@ -98,14 +103,12 @@ func init() {
 				return nil, err
 			}
 			bg := context.Background()
-			want, serr := app.seedCase(bg, o.A, o.B, o.C, o.D, o.Flag)
+			want, serr := app.seedCase(bg, o.A, o.B, o.C, o.D)
 			if serr != nil {
 				out, _ := json.Marshal(map[string]any{"seedErr": serr.Error()})
 				w.Send("app", raw)
 				return out, nil
 			}
-			bb, _ := json.Marshal(want)
-			_ = bb
 			out := map[string]any{"mode": o.A, "want": want}
 			switch o.A {
 			case 3:
@@ -161,6 +164,29 @@ func init() {
 				}
 				out["uncatAmt"] = uncatAmt
 				out["qualityKinds"] = qualityKinds(facts.Quality)
+				if facts.Comparison.Previous != nil {
+					out["prevStart"] = facts.Comparison.Previous.Start
+					out["prevUntil"] = facts.Comparison.Previous.MeasuredUntil
+				}
+				out["prevExp"] = strPtr(facts.Comparison.Expense.Previous)
+				out["prevFull"] = strPtr(facts.Comparison.Expense.PreviousFull)
+				for _, c := range facts.Categories {
+					if c.ID == want.CatID {
+						out["catNet"] = c.Amount
+					}
+				}
+				if len(facts.Daily) > 0 {
+					out["finalCum"] = facts.Daily[len(facts.Daily)-1]["cumulativeExpense"]
+				}
+				prevFacts, perr := Load(bg, app.pool, app.household, "2026-08-01", app.now)
+				if perr == nil {
+					out["prevProcLoad"] = blockerCount(prevFacts.Quality, "PROCESSING_INCOMPLETE")
+					prevSess := NewSession(app.pool, app.household, app.now, app.selfEvent)
+					if payload, serr := prevSess.Read(bg, "get_cycle_data_quality", json.RawMessage(`{"cycle_start":"2026-08-01"}`)); serr == nil {
+						out["prevProcSess"] = blockerCountRaw(payload["blockers"], "PROCESSING_INCOMPLETE")
+						out["prevScope"] = payload["data_completeness_scope"]
+					}
+				}
 				if facts.Wealth.Change != nil {
 					out["wealthChange"] = *facts.Wealth.Change
 					out["wealthCF"] = *facts.Wealth.Cashflow
@@ -239,6 +265,30 @@ func init() {
 			if got["sessProc"] != float64(3) {
 				return tearhost.Assert("db-session-excludes-only-self", fmt.Sprint(got["sessProc"]))
 			}
+			if got["sessScope"] != "CASHFLOW" {
+				return tearhost.Assert("db-session-coverage-scope-cashflow", fmt.Sprint(got["sessScope"]))
+			}
+			if got["prevStart"] != "2026-08-01" || got["prevUntil"] != "2026-08-11" {
+				return tearhost.Assert("db-compare-prev-period", fmt.Sprint(got["prevStart"], got["prevUntil"]))
+			}
+			if fmt.Sprint(got["prevExp"]) != want.PrevExp {
+				return tearhost.Assert("db-compare-prev-exp-elapsed-prefix", fmt.Sprintf("prevExp=%v want %s (excludes 2026-08-15 9999999)", got["prevExp"], want.PrevExp))
+			}
+			if fmt.Sprint(got["prevFull"]) != want.PrevFull {
+				return tearhost.Assert("db-compare-prev-full-includes-late", fmt.Sprintf("prevFull=%v want %s (includes 9999999)", got["prevFull"], want.PrevFull))
+			}
+			if got["prevProcLoad"] != float64(1) || got["prevProcSess"] != float64(1) {
+				return tearhost.Assert("db-processing-scoped-by-cycle", fmt.Sprintf("prevLoad=%v prevSess=%v want 1/1", got["prevProcLoad"], got["prevProcSess"]))
+			}
+			if got["prevScope"] != nil && got["prevScope"] != "CASHFLOW" {
+				return tearhost.Assert("db-session-coverage-scope-cashflow", fmt.Sprint(got["prevScope"]))
+			}
+			if fmt.Sprint(got["catNet"]) != want.CatNet {
+				return tearhost.Assert("db-category-net-expense-minus-refund", fmt.Sprintf("catNet=%v want %s", got["catNet"], want.CatNet))
+			}
+			if fmt.Sprint(got["finalCum"]) != expense {
+				return tearhost.Assert("db-daily-cumulative-equals-expense", fmt.Sprintf("finalCum=%v want %s", got["finalCum"], expense))
+			}
 			if got["leakedSelf"] == true {
 				return tearhost.Assert("db-no-source-id-leak", "self event leaked")
 			}
@@ -311,7 +361,14 @@ func blockerCountRaw(v any, kind string) int {
 	return blockerCount(list, kind)
 }
 
-func (a *acdbApp) seedCase(ctx context.Context, mode, bAmt, cAmt, dAmt int64, flag bool) (acdbWant, error) {
+func strPtr(s *string) any {
+	if s == nil {
+		return nil
+	}
+	return *s
+}
+
+func (a *acdbApp) seedCase(ctx context.Context, mode, bAmt, cAmt, dAmt int64) (acdbWant, error) {
 	if a.seeded {
 		return a.storedWant(), nil
 	}
@@ -360,8 +417,7 @@ func (a *acdbApp) seedCase(ctx context.Context, mode, bAmt, cAmt, dAmt int64, fl
 			panic(err)
 		}
 	}
-	base := func() acdbWant { return a.wantFor(mode, bAmt, cAmt, dAmt, flag) }
-	_ = base
+	a.catID = cat
 	exp1 := bAmt
 	exp2 := cAmt
 	refund := dAmt / 2
@@ -389,6 +445,7 @@ func (a *acdbApp) seedCase(ctx context.Context, mode, bAmt, cAmt, dAmt int64, fl
 	for _, st := range []string{"RECEIVED", "PROCESSING", "FAILED"} {
 		_ = insert(`INSERT INTO source_event(household_id,source_type,external_id,received_at,payload_hash,processing_status) VALUES($1,'TELEGRAM_TEXT',$2,('2026-09-09'::date::timestamp AT TIME ZONE 'Asia/Jakarta'),decode(md5($2::text),'hex'),$3) RETURNING id`, a.household, ("other-"+st+"-"+extra), st)
 	}
+	_ = insert(`INSERT INTO source_event(household_id,source_type,external_id,received_at,payload_hash,processing_status) VALUES($1,'TELEGRAM_TEXT',$2,('2026-08-20'::date::timestamp AT TIME ZONE 'Asia/Jakarta'),decode(md5($2::text),'hex'),'FAILED') RETURNING id`, a.household, "previous-failure-"+extra)
 	prevNW := int64(20000000)
 	currNW := prevNW + (bAmt % 1000000) + 500000
 	if mode == 2 {
@@ -417,10 +474,10 @@ func (a *acdbApp) seedCase(ctx context.Context, mode, bAmt, cAmt, dAmt int64, fl
 }
 
 func (a *acdbApp) storedWant() acdbWant {
-	return a.wantFor(a.seedMode, a.seedB, a.seedC, a.seedD, false)
+	return a.wantFor(a.seedMode, a.seedB, a.seedC, a.seedD)
 }
 
-func (a *acdbApp) wantFor(mode, bAmt, cAmt, dAmt int64, flag bool) acdbWant {
+func (a *acdbApp) wantFor(mode, bAmt, cAmt, dAmt int64) acdbWant {
 	income := bAmt + 7000000
 	if income <= 0 {
 		income = 10000000
@@ -441,5 +498,7 @@ func (a *acdbApp) wantFor(mode, bAmt, cAmt, dAmt int64, flag bool) acdbWant {
 	return acdbWant{
 		Income: fmt.Sprint(income), Gross: fmt.Sprint(bAmt + cAmt), Refund: fmt.Sprint(refund), Allocated: fmt.Sprint(alloc),
 		Open: 1, UncatAmt: fmt.Sprint(cAmt), UncatN: 1, Wealth: wealth, PrevNW: prevNW, CurrNW: currNW,
+		PrevExp: "0", PrevFull: fmt.Sprint(9999999),
+		CatNet: fmt.Sprint(bAmt - refund), CatID: a.catID,
 	}
 }

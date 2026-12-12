@@ -139,6 +139,19 @@ type subRow struct {
 	Dead      int
 }
 
+func (a *subApp) armPending(ctx context.Context, ep string) error {
+	var subID string
+	if err := a.pool.QueryRow(ctx, `SELECT id FROM push_subscriptions WHERE endpoint=$1`, ep).Scan(&subID); err != nil {
+		return err
+	}
+	var outboxID int64
+	if err := a.pool.QueryRow(ctx, `INSERT INTO push_outbox(household_id,user_id,kind,payload) VALUES($1,$2,'REVIEW','{"reviewItemId":"test"}') RETURNING id`, a.household, a.user).Scan(&outboxID); err != nil {
+		return err
+	}
+	_, err := a.pool.Exec(ctx, `INSERT INTO push_outbox_delivery(outbox_id,subscription_id,status) VALUES($1,$2,'PENDING')`, outboxID, subID)
+	return err
+}
+
 func (a *subApp) row(ep string) (*subRow, error) {
 	var r subRow
 	err := a.pool.QueryRow(context.Background(), `SELECT s.id,s.user_id,s.household_id,s.p256dh,s.auth,s.disabled_at IS NOT NULL,s.failure_count,
@@ -208,16 +221,26 @@ func subRound(w *tearhost.World, raws []tearhost.Raw) ([]tearhost.Raw, error) {
 			switch op.Op {
 			case "disable":
 				if ep != "" {
-					_, _ = a.pool.Exec(bg, `UPDATE push_subscriptions SET disabled_at=now(),failure_count=3 WHERE endpoint=$1`, ep)
-					_, _ = a.pool.Exec(bg, `INSERT INTO push_outbox_delivery(subscription_id,status) SELECT id,'PENDING' FROM push_subscriptions WHERE endpoint=$1`, ep)
+					if _, err := a.pool.Exec(bg, `UPDATE push_subscriptions SET disabled_at=now(),failure_count=3 WHERE endpoint=$1`, ep); err != nil {
+						results[i] = res{err: "disable: " + err.Error()}
+						return
+					}
+					if err := a.armPending(bg, ep); err != nil {
+						results[i] = res{err: "arm-disable: " + err.Error()}
+						return
+					}
 				}
 			case "arm":
 				if ep != "" {
-					_, _ = a.pool.Exec(bg, `INSERT INTO push_outbox_delivery(subscription_id,status) SELECT id,'PENDING' FROM push_subscriptions WHERE endpoint=$1`, ep)
+					if err := a.armPending(bg, ep); err != nil {
+						results[i] = res{err: "arm: " + err.Error()}
+						return
+					}
 				}
 			default:
 				user, hh := a.who(op.Who)
-				key := fmt.Sprintf("key-%d", op.Who)
+				n := a.seq.Add(1)
+				key := fmt.Sprintf("key-%d-%d", op.Who, n/2)
 				id, err := UpsertSubscription(bg, a.pool, user, hh, ep, key, "auth-"+key, "ua-test")
 				if err == nil && id != "" && op.Who == 0 {
 					a.mu.Lock()
@@ -241,6 +264,11 @@ func subRound(w *tearhost.World, raws []tearhost.Raw) ([]tearhost.Raw, error) {
 		}(i)
 	}
 	wg.Wait()
+	for i, op := range ops {
+		if results[i].err != "" && (op.Op == "disable" || op.Op == "arm") {
+			return nil, tearhost.Assert("sub-arm-seed-succeeds", results[i].err)
+		}
+	}
 	for i, op := range ops {
 		if op.Op != "upsert" {
 			continue
@@ -281,8 +309,14 @@ func subRound(w *tearhost.World, raws []tearhost.Raw) ([]tearhost.Raw, error) {
 				if post.Disabled || post.Failures != 0 {
 					return nil, tearhost.Assert("sub-reenable-clears-disabled", fmt.Sprintf("%s disabled=%v failures=%d", ep, post.Disabled, post.Failures))
 				}
+				if before.Pending == 0 {
+					return nil, tearhost.Assert("sub-pending-exists-before-reenable", fmt.Sprintf("%s pending=%d", ep, before.Pending))
+				}
 				if post.Pending != 0 || post.Dead != before.Dead+before.Pending {
 					return nil, tearhost.Assert("sub-pending-becomes-dead", fmt.Sprintf("%s pending=%d dead=%d beforePending=%d beforeDead=%d", ep, post.Pending, post.Dead, before.Pending, before.Dead))
+				}
+				if post.P256dh == "" || post.Auth == "" {
+					return nil, tearhost.Assert("sub-keys-updated-on-reupsert", ep+" keys empty")
 				}
 			} else {
 				if post.Pending != before.Pending || post.Dead != before.Dead {
