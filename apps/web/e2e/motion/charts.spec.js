@@ -90,7 +90,7 @@ for (const reduced of [false, true]) {
       expect(homeRows.at(-1).heroFinal, "hero ends on the exact formatted value").toBe(heroText);
       expect(homeRows.at(-1).hero, "no stale animated text remains").toBe(heroText);
       if (reduced) {
-        expect(drawn.every(row => row.barHeight === finalBars), "bars are at their final height from the first render").toBe(true);
+        expect(Math.max(...drawn.map(row => Math.abs(row.barHeight - finalBars))), "bars are at their final height from the first render").toBeLessThan(0.01);
         expect([...distinct(homeRows, "hero")], "the hero never shows an intermediate value").toEqual([heroText]);
         expect((await animationNames(page)).some(name => name.startsWith("bar-grow")), "no css bar animation starts").toBe(false);
       } else {

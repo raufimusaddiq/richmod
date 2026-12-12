@@ -24,7 +24,7 @@ async function tallPage(page, url) {
   await page.evaluate(() => {
     const spacer = document.createElement("div");
     spacer.style.height = "3000px";
-    document.body.appendChild(spacer);
+    document.querySelector("#main-content").appendChild(spacer);
   });
 }
 

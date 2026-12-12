@@ -92,13 +92,9 @@ export function calendarPeriodLabel(from, to) {
 
 export function calendarVerdict(summary) {
   if (!summary || !(Number(summary.months) > 0)) return "";
-  const parts = [];
-  if (summary.averageMonthlyExpenseRounded != null) parts.push(`Rata-rata ${money(summary.averageMonthlyExpenseRounded)} per bulan`);
   const hasPeak = Boolean(summary.peakMonth) && summary.peakMonthExpense != null && String(summary.peakMonthExpense).trim() !== "" && !isZero(summary.peakMonthExpense);
-  if (hasPeak) {
-    parts.push(`${parts.length ? "tertinggi" : "Tertinggi"} ${monthName(summary.peakMonth)}, ${money(summary.peakMonthExpense)}`);
-  }
-  return parts.length ? `${parts.join("; ")}.` : "";
+  if (hasPeak) return `Pengeluaran tertinggi pada ${monthName(summary.peakMonth)}: ${money(summary.peakMonthExpense)}.`;
+  return summary.expense != null && isZero(summary.expense) ? "Pengeluaran bersih nol selama periode ini." : "";
 }
 
 export function calendarKpiCells(summary, periodText = "") {
@@ -117,7 +113,7 @@ export function calendarKpiCells(summary, periodText = "") {
     { key: "expense", lead: true, label: leadLabel, value: money(summary.expense), verdict: calendarVerdict(summary) },
     { key: "income", label: "Pemasukan", value: money(summary.income) },
     { key: "net", label: "Arus kas bersih", value: signedValue(summary.netCashflow) },
-    { key: "average", label: "Rata-rata / bulan", value: money(summary.averageMonthlyExpenseRounded), sub: `${activeMonths} bulan aktif` },
+    { key: "average", label: "Rata-rata pengeluaran", value: money(summary.averageMonthlyExpenseRounded), sub: `Per bulan · ${activeMonths} bulan aktif` },
   ];
 }
 
