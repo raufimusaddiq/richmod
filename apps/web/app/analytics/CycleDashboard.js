@@ -184,7 +184,7 @@ export function MoneyCell({ facts, meeting = false }) {
     <div className="money-cell-head">
       <h2 id={titleId} tabIndex={-1}>{meeting ? "Sisa uang" : "Sisa uang periode ini"}</h2>
       <details className="calc-disclosure">
-        <summary>Cara menghitung <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/></svg></summary>
+        <summary>Cara menghitung</summary>
         <dl className="calc-rows">{calcRows.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
         <p className="dash-caption">Sisa belum dialokasikan adalah pemasukan dikurangi pengeluaran bersih dan tabungan yang sudah dialokasikan. Transfer antar-akun tidak masuk pengeluaran.</p>
       </details>
@@ -263,7 +263,7 @@ export function PaceCard({ facts, step }) {
       </ul>
     </div>
     <CyclePaceChart items={facts.daily} references={paceReferences(facts)} pace={pace} period={period} height={210}/>
-    <details className="review-daily" open={step === "spending-shape" || undefined}><summary>Tabel laju › <small>kumulatif per hari</small></summary>
+    <details className="review-daily" open={step === "spending-shape" || undefined}><summary>Tabel laju <small>kumulatif per hari</small></summary>
       <p className="dash-caption">Total pengeluaran bersih kumulatif sejak awal siklus, setelah refund, dalam Rp juta; transfer tidak termasuk. Garis berhenti di data terakhir dan tidak ada proyeksi.{!comparison.median3Available && ` Median 3 siklus tampil setelah 3 siklus penuh (${comparison.eligibleCycles}/3).`}</p>
       <div className="review-table-wrap" tabIndex={0} role="region" aria-label="Nilai laju pengeluaran, geser untuk semua kolom"><table>
         <caption className="visually-hidden">Total pengeluaran bersih sampai setiap hari siklus</caption>

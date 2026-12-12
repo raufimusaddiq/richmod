@@ -38,10 +38,9 @@
 .cycle-review .review-stack { padding: 0; overflow: hidden; }
 .cycle-review .review-stack > .review-section { padding: 0; border-top: 1px solid var(--line); }
 .cycle-review .review-stack > .review-section:first-child { border-top: 0; }
-.cycle-review .review-stack .report-disclosure > summary { display: grid; grid-template-columns: 14px minmax(0, 1fr); align-items: baseline; gap: 4px 12px; min-height: 60px; padding: 14px 16px; color: var(--ink); }
-.cycle-review .review-stack .report-disclosure > summary::before { grid-column: 1; grid-row: 1; color: var(--accent); font-family: var(--font-body); font-size: 17px; font-weight: var(--weight-semibold); line-height: 1.25; }
-.cycle-review .review-stack .report-disclosure > summary h2 { grid-column: 2; grid-row: 1; margin: 0; color: var(--ink); font-family: var(--font-display); font-size: 17px; font-weight: var(--weight-semibold); line-height: 1.25; }
-.cycle-review .review-stack .report-disclosure > summary > span { grid-column: 2; grid-row: 2; color: var(--muted); font-size: var(--text-md); line-height: 1.4; }
+.cycle-review .review-stack .report-disclosure > summary { padding: 14px 16px; color: var(--ink); }
+.cycle-review .review-stack .report-disclosure > summary h2 { margin: 0; color: var(--ink); font-family: var(--font-display); font-size: 17px; font-weight: var(--weight-semibold); line-height: 1.25; }
+.cycle-review .review-stack .report-disclosure > summary > span { color: var(--muted); font-size: var(--text-md); line-height: 1.4; }
 .cycle-review .review-stack .report-disclosure[open] > summary { margin-bottom: 0; }
 .cycle-review .review-stack .report-disclosure-body { padding: 0 16px 16px; }
 .family-talk-sections { display: grid; gap: var(--space-5); }

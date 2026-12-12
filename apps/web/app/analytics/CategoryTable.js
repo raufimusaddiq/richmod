@@ -146,7 +146,7 @@ function RowCells({ row, hasBaseline = false, early = false, swatch = true, show
   return <>
     <span className="cat-name">
       {showSwatch ? <i className="cat-swatch" style={{ "--cat": row.color }} aria-hidden="true"/> : <span className="cat-swatch-gap" aria-hidden="true"/>}
-      <span className="cat-name-text">{row.name}{row.expandable && <span className="cat-expand-mark" aria-hidden="true"> ›</span>}</span>
+      <span className="cat-name-text">{row.name}</span>
     </span>
     <span className="cat-share-bar" aria-hidden="true"><i style={{ width: `${row.length * 100}%`, background: barColor }}/></span>
     {showDelta && <span className="cat-previous"><span>Sebelumnya </span>{hasBaseline && !early && row.baselineAmount != null ? money(row.baselineAmount) : "—"}</span>}
@@ -223,7 +223,7 @@ export default function CategoryTable({ facts, step, selected = "", select, pale
         {other && <li data-other="">
           {other.rows?.length > 0
             ? <details className="cat-other-details" open={otherSelected || undefined}>
-              <summary className="cat-row cat-other-summary"><RowCells row={{ ...other, name: `${other.name} · ${other.categoryCount || other.rows.length}`, expandable: true }} hasBaseline={changes.hasBaseline} early={early}/></summary>
+              <summary className="cat-row cat-other-summary"><RowCells row={{ ...other, name: `${other.name} · ${other.categoryCount || other.rows.length}` }} hasBaseline={changes.hasBaseline} early={early}/></summary>
               <ol className="cat-other-list" aria-label="Rincian kategori lain">
                 {other.rows.map(sub => <li key={sub.key}>
                   {sub.openable
@@ -241,7 +241,7 @@ export default function CategoryTable({ facts, step, selected = "", select, pale
       <p className="cat-total"><span>Total</span><strong>{money(facts.cashflow.expense)}</strong></p>
     </div>
     <details id="changes" className="review-daily" open={step === "changes" || undefined}>
-      <summary>Perbandingan kategori yang berubah › <small>median, persentase &amp; kontribusi</small></summary>
+      <summary>Perbandingan kategori yang berubah <small>median, persentase &amp; kontribusi</small></summary>
       <p className="dash-caption">▲ lebih tinggi · ▼ lebih rendah. Pembanding: {changes.baseline}.</p>
       <ComparisonContext comparison={facts.comparison} period={facts.period}/>
       <ChangesTable items={nonZeroCategoryChanges(facts)} comparison={facts.comparison} selected={selected} select={select} colors={colorMap.colors}/>

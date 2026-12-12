@@ -10,7 +10,7 @@ import useRouteReveal from "./useRouteReveal";
 import useDrawerA11y from "./useDrawerA11y";
 import { ThemeToggle } from "./ThemeToggle.js";
 import { trackScreenView } from "../lib/telemetry";
-import { ArrowsLeftRight, Bank, CaretDown, ChartLine, House, ListChecks, Plus, ShieldChevron, SignOut, UsersThree, X } from "@phosphor-icons/react";
+import { ArrowsLeftRight, Bank, ChartLine, House, ListChecks, Plus, ShieldChevron, SignOut, UsersThree, X } from "@phosphor-icons/react";
 
 const nav = [
   ["/", "Hari ini", House],
@@ -76,7 +76,6 @@ export default function AppShell({ user, title, eyebrow, actions, headerAside, c
         <button type="button" className="profile-button" aria-haspopup="dialog" aria-label="Menu profil" aria-expanded={menuOpen} aria-controls={menuRefId} onClick={() => setMenuOpen(value => !value)}>
           <span className="avatar" aria-hidden="true">{initials}</span>
           <span className="profile-name">{householdName}</span>
-          <CaretDown aria-hidden="true"/>
         </button>
       </div>
     </header>

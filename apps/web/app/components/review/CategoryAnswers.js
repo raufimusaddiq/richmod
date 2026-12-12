@@ -12,7 +12,7 @@ export default function CategoryAnswers({ item, categories, disabled, action }) 
     <p className="review-question" id={`ask-${item.id}`}>Masuk kategori apa?</p>
     <div className="answer-row" role="group" aria-labelledby={`ask-${item.id}`}>
       {answers.map((answer, index) => <button type="button" key={answer.id} className={index === 0 ? "answer top" : "answer"} disabled={disabled} onClick={() => choose(answer.id)}>{answer.name}{answer.often && <small>sering dipakai</small>}</button>)}
-      {others.length > 0 && <button type="button" className="answer more" aria-expanded={more} aria-controls={`more-${item.id}`} onClick={() => setMore(value => !value)}>Kategori lain…</button>}
+      {others.length > 0 && <button type="button" className="answer more" aria-expanded={more} aria-controls={`more-${item.id}`} onClick={() => setMore(value => !value)}>Kategori lain</button>}
     </div>
     {more && <div className="answer-row" id={`more-${item.id}`} role="group" aria-label="Kategori lain">{others.map(other => <button type="button" key={other.id} className="answer" disabled={disabled} onClick={() => choose(other.id)}>{other.name}</button>)}</div>}
     {canRemember && <label className="check review-check"><input type="checkbox" checked={remember} onChange={event => setRemember(event.target.checked)}/> Ingat untuk {place}</label>}

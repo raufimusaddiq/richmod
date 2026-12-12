@@ -1,4 +1,4 @@
-import { CaretDown, Plus } from "@phosphor-icons/react";
+import { Plus } from "@phosphor-icons/react";
 import CountUp from "./CountUp";
 import { money } from "../lib/format";
 import { toRupiahInt } from "../lib/home";
@@ -8,7 +8,7 @@ export default function HomeBalance({ overview, periodLabel, remaining, dailyEst
     <details className="home-balance-details">
       <summary className="home-balance-summary">
         <span id="home-balance-title" className="home-balance-title">Sisa uang setelah menabung</span>
-        {overview && <span className="home-balance-calc-label">Cara menghitung <CaretDown aria-hidden="true"/></span>}
+        {overview && <span className="home-balance-calc-label">Cara menghitung</span>}
       </summary>
       {overview && <>
         <p className="home-open-calc">Perkiraan per hari memakai sisa setelah tabungan dialokasikan dibagi hari tersisa. Grafik di bawah menunjukkan sisa pemasukan dan pengeluaran sebelum tabungan dialokasikan, karena tabungan tidak tercatat per hari. Sisa uang setelah menabung adalah pemasukan dikurangi tabungan dan pengeluaran {periodLabel}. Transfer biasa antar-akun tidak mengurangi sisa; pindah ke tabungan, kontribusi investasi, dan pembelian aset mengurangi sisa.</p>

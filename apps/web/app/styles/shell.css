@@ -17,7 +17,7 @@
 .top-nav svg { width: 17px; height: 17px; }
 .top-nav .nav-badge { display: inline-grid; min-width: 20px; height: 20px; place-items: center; padding: 0 6px; border-radius: 5px; background: var(--surface-muted); color: var(--ink); font-size: var(--text-xs); font-weight: 700; line-height: 1; }
 .top-actions { display: flex; align-items: center; gap: 12px; margin-left: auto; min-width: 0; }
-.top-actions > :not(.profile-button), .app-topbar > .brand, .profile-button > svg, .profile-button > .avatar { flex: none; }
+.top-actions > :not(.profile-button), .app-topbar > .brand, .profile-button > .avatar { flex: none; }
 .mobile-review { display: none; position: relative; width: 44px; height: 44px; place-items: center; border-radius: 50%; color: var(--ink); text-decoration: none; }
 .mobile-review svg { width: 20px; height: 20px; }
 .mobile-review[aria-current="page"] { color: var(--accent); }
@@ -25,7 +25,6 @@
 .mobile-review .nav-badge:empty { display: none; }
 .profile-button { display: inline-flex; min-height: 44px; align-items: center; gap: 8px; padding: 4px 8px 4px 4px; border: 0; border-radius: 999px; background: transparent; color: var(--ink); font-size: 14px; font-weight: 560; cursor: pointer; min-width: 0; }
 .profile-button:hover:not(:disabled) { background: var(--surface-muted); color: var(--ink); }
-.profile-button svg { width: 16px; height: 16px; color: var(--muted); }
 .top-cta { display: inline-flex; min-height: 44px; align-items: center; gap: 8px; padding: 0 16px; border: 0; border-radius: 10px; background: var(--accent); color: var(--on-accent, #000); font-size: 14px; font-weight: 600; cursor: pointer; transition: background var(--motion-fast) var(--ease-standard), transform var(--motion-fast) var(--ease-standard); }
 .top-cta:hover:not(:disabled) { filter: brightness(1.06); color: var(--on-accent, #000); }
 .top-cta:active:not(:disabled) { transform: scale(.97); }

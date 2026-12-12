@@ -131,7 +131,7 @@ export default function QuickRecordDialog({ request, onClose, onSaved }) {
               <div>
                 {chips.map(item => <button key={item.id} type="button" className="chip" aria-pressed={form.categoryId === item.id} onClick={() => { setCategoryTouched(true); set({ categoryId: form.categoryId === item.id ? "" : item.id }); }}>{item.name}</button>)}
                 {chosenOutsideChips && <button type="button" className="chip" aria-pressed="true" onClick={() => set({ categoryId: "" })}>{activeCategories.find(item => item.id === form.categoryId)?.name || "Kategori"}</button>}
-                <button type="button" className="chip chip-more" aria-expanded={moreCategories} onClick={() => setMoreCategories(open => !open)}>Lainnya…</button>
+                <button type="button" className="chip chip-more" aria-expanded={moreCategories} onClick={() => setMoreCategories(open => !open)}>Lainnya</button>
               </div>
               {suggested && !categoryTouched && <div className="quick-suggest" role="status"><span>Saran kategori:</span><button type="button" className="chip chip-suggest" onClick={() => { setCategoryTouched(true); set({ categoryId: suggested.id }); }}>{suggested.name}</button></div>}
               {moreCategories && <label className="quick-other"><span>Semua kategori</span><select name="categoryId" value={form.categoryId} onChange={event => { setCategoryTouched(true); set({ categoryId: event.target.value }); }}><option value="">Tanpa kategori</option>{activeCategories.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>}

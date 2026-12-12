@@ -34,7 +34,7 @@ export function DailyCard({ facts, step }) {
     </div>
     <CycleSpendingPatternChart items={facts.daily} period={{ ...facts.period, reviewStep: step }} average={average} partialDay={partial} peakDay={shape?.peakDay ?? ""} height={150}/>
     <details className="review-daily" open={step === "spending-shape" || undefined}>
-      <summary>Nilai harian › <small>pengeluaran, pengembalian dana, total sampai hari itu</small></summary>
+      <summary>Nilai harian <small>pengeluaran, pengembalian dana, total sampai hari itu</small></summary>
       <p className="dash-caption">Pengeluaran bersih per hari setelah pengembalian dana; transfer tidak termasuk. Hari berjalan belum penuh.</p>
       <div className="review-table-wrap" tabIndex={0} role="region" aria-label="Nilai pengeluaran harian, geser untuk semua kolom"><table>
         <caption className="visually-hidden">Pengeluaran bersih harian</caption>
@@ -112,7 +112,7 @@ export function HistoryCard({ facts, step, selectedCategory, onSelect, onSelectC
     </div>
     <p className="dash-caption">Pengeluaran bersih, Rp juta · warna kategori sama dengan Ke mana uangnya</p>
     <details className="review-daily" ref={detail} open={step === "position" || undefined}>
-      <summary>Angka per kategori › <small>kategori × siklus, Rp juta</small></summary>
+      <summary>Angka per kategori <small>kategori × siklus, Rp juta</small></summary>
       <div id="matrix" className="matrix-detail">
         <h3 id="matrix-title">Angka per kategori</h3>
         <p className="review-description">{facts.history.length} siklus · {facts.categoryHistory?.rows?.length || 0} kategori + kategori lain</p>
