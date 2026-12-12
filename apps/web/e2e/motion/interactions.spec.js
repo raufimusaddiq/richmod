@@ -176,12 +176,15 @@ test.describe("with reduced motion", () => {
   test("the pill, rows and filter panel are instant", async ({ page }) => {
     await page.goto("/inbox", { waitUntil: "networkidle" });
     await page.waitForSelector(".inbox-tabs[data-slide-ready]");
-    const calm = await frames(page, ".inbox-tabs > button:nth-child(2)", () => {
+    const calm = await frames(page, "#inbox-tab-history", () => {
       const container = document.querySelector(".inbox-tabs");
-      return { x: new DOMMatrix(getComputedStyle(container, "::before").transform).m41, goal: container.querySelector('[aria-selected="true"]').offsetLeft };
+      const history = container.querySelector("#inbox-tab-history");
+      const indicator = getComputedStyle(container, "::before");
+      return { selected: history.getAttribute("aria-selected") === "true", x: new DOMMatrix(indicator.transform).m41, goal: history.offsetLeft, width: parseFloat(indicator.width), targetWidth: history.offsetWidth };
     }, 300);
-    const settled = calm.filter(row => row.t > 40);
-    expect(settled.every(row => Math.abs(row.x - row.goal) <= 1), `reduced motion does not slide: ${calm.map(row => Math.round(row.x))}`).toBe(true);
+    const selected = calm.filter(row => row.selected);
+    expect(selected.length, "history became the selected tab").toBeGreaterThan(0);
+    expect(selected.every(row => Math.abs(row.x - row.goal) <= 1 && Math.abs(row.width - row.targetWidth) <= 1), `indicator fits history from its first selected frame: ${JSON.stringify(selected)}`).toBe(true);
     await page.goto("/transactions", { waitUntil: "networkidle" });
     await page.waitForSelector(".transaction-row");
     const animatedRows = await page.evaluate(() => [...document.querySelectorAll(".transaction-row")].filter(row => row.getAnimations().length).length);
