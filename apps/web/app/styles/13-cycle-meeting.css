@@ -106,7 +106,7 @@
 .decision-list p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .decision-list small { display: block; margin-top: var(--space-2); color: var(--muted); }
 .decision-list button.decision-revoke { min-height: 32px; margin-top: var(--space-2); padding: 0; border: 0; background: none; color: #a23b2c; font: inherit; font-size: var(--text-xs); font-weight: var(--weight-semibold); }
-.decision-list button.decision-revoke:hover:not(:disabled) { border: 0; background: none; text-decoration: underline; text-underline-offset: 3px; }
+.decision-list button.decision-revoke:hover:not(:disabled) { border: 0; background: none; color: var(--danger); text-decoration: underline; text-underline-offset: 3px; }
 @media (max-width: 680px) {
   .decision-columns { grid-template-columns: 1fr; gap: var(--space-4); }
 }

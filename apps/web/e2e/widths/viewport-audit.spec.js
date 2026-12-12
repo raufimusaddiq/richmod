@@ -403,6 +403,21 @@ test.describe("approved dark theme", () => {
   });
   for (const stored of ["dark", "light"]) {
     test.describe(`accent contrast in ${stored} theme`, () => {
+      test("hovering a spending category keeps its name and amount readable", async ({ page }) => {
+        await page.addInitScript(theme => localStorage.setItem("richmod:theme", theme), stored);
+        await page.goto("/analytics", { waitUntil: "networkidle" });
+        const row = page.locator("#where button.cat-row").first();
+        await row.hover();
+        await expect(row).toHaveCSS("background-color", stored === "dark" ? "rgb(23, 23, 25)" : "rgb(223, 236, 229)");
+        const [background, name, amount] = await row.evaluate(node => [
+          getComputedStyle(node).backgroundColor,
+          getComputedStyle(node.querySelector(".cat-name-text")).color,
+          getComputedStyle(node.querySelector(".cat-amount")).color,
+        ]);
+        expect(ratio(name, background), "category name on hover").toBeGreaterThanOrEqual(4.5);
+        expect(ratio(amount, background), "category amount on hover").toBeGreaterThanOrEqual(4.5);
+      });
+
       test(`on-accent clears AA on accent and accent-hover (${stored})`, async ({ page }) => {
         await page.addInitScript(value => { try { localStorage.setItem("richmod:theme", value); } catch {} }, stored);
         await page.goto("/", { waitUntil: "networkidle" });
