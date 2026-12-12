@@ -87,25 +87,25 @@ func (a *lpApp) uniq() string {
 }
 
 type lpAction struct {
-	Op      string      `json:"op"`
-	Status  string      `json:"status"`
-	Kind    string      `json:"kind"`
-	Wealth  bool        `json:"wealth"`
-	Salary  bool        `json:"salary"`
-	Merge   bool        `json:"merge"`
-	Ev      string      `json:"ev"`
-	Offset  int         `json:"offset"`
-	Limit   int         `json:"limit"`
-	Type    string      `json:"type"`
-	FromOff int         `json:"fromOff"`
-	ToOff   int         `json:"toOff"`
-	Merch   string      `json:"merch"`
-	Qlen    int         `json:"qlen"`
-	Cursor  string      `json:"cursor"`
-	Freq    []lpRowIn   `json:"freq"`
-	Hist    []lpRowIn   `json:"hist"`
-	Field   string      `json:"field"`
-	ValKind string      `json:"valKind"`
+	Op      string    `json:"op"`
+	Status  string    `json:"status"`
+	Kind    string    `json:"kind"`
+	Wealth  bool      `json:"wealth"`
+	Salary  bool      `json:"salary"`
+	Merge   bool      `json:"merge"`
+	Ev      string    `json:"ev"`
+	Offset  int       `json:"offset"`
+	Limit   int       `json:"limit"`
+	Type    string    `json:"type"`
+	FromOff int       `json:"fromOff"`
+	ToOff   int       `json:"toOff"`
+	Merch   string    `json:"merch"`
+	Qlen    int       `json:"qlen"`
+	Cursor  string    `json:"cursor"`
+	Freq    []lpRowIn `json:"freq"`
+	Hist    []lpRowIn `json:"hist"`
+	Field   string    `json:"field"`
+	ValKind string    `json:"valKind"`
 }
 
 type lpRowIn struct {
@@ -174,7 +174,7 @@ func ledgerRulesGenDef() tearhost.TestDef {
 				), 4),
 				tearhost.Generated("editparse", tearhost.GObject(
 					tearhost.GenField{Name: "op", Gen: tearhost.GConst("editparse")},
-					tearhost.GenField{Name: "field", Gen: tearhost.GElement("categoryId", "accountId", "description", "note", "merchantName", "amount", "transactionDate", "type", "merchantId", "colour")},
+					tearhost.GenField{Name: "field", Gen: tearhost.GElement("categoryId", "accountId", "description", "note", "merchantName", "amount", "transactionDate", "type", "merchantId", "status", "purpose", "currency", "evidence", "relatedWealthAccountId", "transactionAt", "colour")},
 					tearhost.GenField{Name: "valKind", Gen: tearhost.GElement("valid", "blank", "null", "number", "long", "uuid", "bad-uuid", "date-ok", "date-bad", "amount21", "empty-obj")},
 				), 3),
 			}, nil
@@ -271,9 +271,6 @@ func lpFactLock(a *lpApp, act lpAction) error {
 		if err != nil {
 			return err
 		}
-		subj, err := a.q(`INSERT INTO transaction(household_id,type,status,amount,transaction_at,confirmed_at,purpose) VALUES($1,'EXPENSE','VOIDED',5000,now(),now(),'GENERAL') RETURNING id`, a.household)
-		_ = subj
-		_ = err
 		conn, cerr := a.pool.Acquire(a.ctx)
 		if cerr != nil {
 			return cerr
@@ -580,7 +577,8 @@ func lpValidValue(a *lpApp, field string) string {
 }
 
 func lpWantEditCode(act lpAction) string {
-	if lockedEditFields[act.Field] {
+	switch act.Field {
+	case "transactionAt", "type", "currency", "status", "purpose", "relatedWealthAccountId", "merchantId", "evidence":
 		return codeLockedField
 	}
 	switch act.Field {
@@ -620,5 +618,3 @@ func lpWantEditCode(act lpAction) string {
 	}
 	return ""
 }
-
-var _ = http.MethodGet

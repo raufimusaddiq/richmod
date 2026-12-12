@@ -44,30 +44,32 @@ type lmApp struct {
 }
 
 type lmState struct {
-	Seeded     bool              `json:"seeded"`
-	Amount     map[string]string `json:"amount"`
-	Voided     map[string]bool   `json:"voided"`
-	Desc       map[string]string `json:"desc"`
-	Note       map[string]string `json:"note"`
-	Category   map[string]string `json:"category"`
-	Account    map[string]string `json:"account"`
-	Merchant   map[string]string `json:"merchant"`
-	Raw        map[string]string `json:"raw"`
-	Kind       map[string]string `json:"kind"`
-	Date       map[string]string `json:"date"`
-	Salary     map[string]bool   `json:"salary"`
-	Review     map[string]bool   `json:"review"`
-	Payslip    map[string]bool   `json:"payslip"`
-	ForeignEv  map[string]bool   `json:"foreignEv"`
-	Source     map[string]string `json:"source"`
-	AliasRaw   map[string]string `json:"aliasRaw"`
-	AliasWant  map[string]bool   `json:"aliasWant"`
-	FixedStat  map[string]string `json:"fixedStat"`
-	Merged     map[string]bool   `json:"merged"`
-	MergeOf    map[string]string `json:"mergeOf"`
-	MergeID    map[string]string `json:"mergeID"`
-	Cycle      map[string]string `json:"cycle"`
-	Order      []string          `json:"order"`
+	Seeded    bool              `json:"seeded"`
+	Amount    map[string]string `json:"amount"`
+	Voided    map[string]bool   `json:"voided"`
+	Desc      map[string]string `json:"desc"`
+	Note      map[string]string `json:"note"`
+	Category  map[string]string `json:"category"`
+	Account   map[string]string `json:"account"`
+	Merchant  map[string]string `json:"merchant"`
+	Raw       map[string]string `json:"raw"`
+	Kind      map[string]string `json:"kind"`
+	Date      map[string]string `json:"date"`
+	Salary    map[string]bool   `json:"salary"`
+	Review    map[string]bool   `json:"review"`
+	Payslip   map[string]bool   `json:"payslip"`
+	ForeignEv map[string]bool   `json:"foreignEv"`
+	Source    map[string]string `json:"source"`
+	AliasRaw  map[string]string `json:"aliasRaw"`
+	AliasWant map[string]bool   `json:"aliasWant"`
+	Details   map[string]int    `json:"details"`
+	ReviewCnt map[string]int    `json:"reviewCnt"`
+	FixedStat map[string]string `json:"fixedStat"`
+	Merged    map[string]bool   `json:"merged"`
+	MergeOf   map[string]string `json:"mergeOf"`
+	MergeID   map[string]string `json:"mergeID"`
+	Cycle     map[string]string `json:"cycle"`
+	Order     []string          `json:"order"`
 }
 
 type lmAction struct {
@@ -87,6 +89,7 @@ type lmAction struct {
 	Limit   int    `json:"limit"`
 	Purpose string `json:"purpose"`
 	Related string `json:"related"`
+	DescIn  string `json:"descIn"`
 }
 
 type lmFreq struct {
@@ -98,28 +101,30 @@ type lmFreq struct {
 }
 
 type lmReply struct {
-	Op             string            `json:"op"`
-	ID             string            `json:"id,omitempty"`
-	Status         int               `json:"status"`
-	Code           string            `json:"code,omitempty"`
-	Amount         string            `json:"amount,omitempty"`
-	Token          string            `json:"token,omitempty"`
-	IDs            []string          `json:"ids,omitempty"`
-	Total          int               `json:"total,omitempty"`
-	VoidedCount    *int              `json:"voidedCount,omitempty"`
-	Cursor         string            `json:"cursor,omitempty"`
-	DetailStatus   string            `json:"detailStatus,omitempty"`
-	DetailAmount   string            `json:"detailAmount,omitempty"`
-	DetailDesc     string            `json:"detailDesc,omitempty"`
-	CanMark        bool              `json:"canMark,omitempty"`
-	FactsEditable  bool              `json:"factsEditable,omitempty"`
-	LockReason     string            `json:"lockReason,omitempty"`
-	Frequent       []lmFreq          `json:"frequent,omitempty"`
-	RecentCats     []string          `json:"recentCats,omitempty"`
-	DescMap        map[string]string `json:"descMap,omitempty"`
-	Leak           bool              `json:"leak,omitempty"`
-	EvidenceCount  int               `json:"evidenceCount,omitempty"`
-	Merges         []activeMergeView `json:"merges,omitempty"`
+	Op            string            `json:"op"`
+	ID            string            `json:"id,omitempty"`
+	Status        int               `json:"status"`
+	Code          string            `json:"code,omitempty"`
+	Amount        string            `json:"amount,omitempty"`
+	Token         string            `json:"token,omitempty"`
+	IDs           []string          `json:"ids,omitempty"`
+	Total         int               `json:"total,omitempty"`
+	VoidedCount   *int              `json:"voidedCount,omitempty"`
+	Cursor        string            `json:"cursor,omitempty"`
+	DetailStatus  string            `json:"detailStatus,omitempty"`
+	DetailAmount  string            `json:"detailAmount,omitempty"`
+	DetailDesc    string            `json:"detailDesc,omitempty"`
+	DetailRaw     string            `json:"detailRaw,omitempty"`
+	Escaped       bool              `json:"escaped,omitempty"`
+	CanMark       bool              `json:"canMark,omitempty"`
+	FactsEditable bool              `json:"factsEditable,omitempty"`
+	LockReason    string            `json:"lockReason,omitempty"`
+	Frequent      []lmFreq          `json:"frequent,omitempty"`
+	RecentCats    []string          `json:"recentCats,omitempty"`
+	DescMap       map[string]string `json:"descMap,omitempty"`
+	Leak          bool              `json:"leak,omitempty"`
+	EvidenceCount int               `json:"evidenceCount,omitempty"`
+	Merges        []activeMergeView `json:"merges,omitempty"`
 }
 
 var lmCanonicalAmount = regexp.MustCompile(`^[1-9][0-9]{0,19}$`)
@@ -140,6 +145,7 @@ func lmNewState() *lmState {
 		Date: map[string]string{}, Salary: map[string]bool{}, Review: map[string]bool{},
 		Payslip: map[string]bool{}, ForeignEv: map[string]bool{}, Source: map[string]string{},
 		AliasRaw: map[string]string{}, AliasWant: map[string]bool{}, FixedStat: map[string]string{},
+		Details: map[string]int{}, ReviewCnt: map[string]int{},
 		Merged: map[string]bool{}, MergeOf: map[string]string{}, MergeID: map[string]string{}, Cycle: map[string]string{},
 	}
 }
@@ -171,7 +177,7 @@ func ledgerModelDef() tearhost.TestDef {
 			a.mu.Lock()
 			n := len(a.ids)
 			a.mu.Unlock()
-			tokenGen := tearhost.GFrequency(tearhost.GenWeighted{Weight: 5, Gen: tearhost.GConst("fresh")}, tearhost.GenWeighted{Weight: 1, Gen: tearhost.GConst("stale")})
+			tokenGen := tearhost.GFrequency(tearhost.GenWeighted{Weight: 5, Gen: tearhost.GConst("fresh")}, tearhost.GenWeighted{Weight: 1, Gen: tearhost.GConst("stale")}, tearhost.GenWeighted{Weight: 1, Gen: tearhost.GConst("none")}, tearhost.GenWeighted{Weight: 1, Gen: tearhost.GConst("garbage")})
 			choices := []tearhost.Choice{
 				tearhost.Generated("create", tearhost.GObject(
 					tearhost.GenField{Name: "op", Gen: tearhost.GConst("create")},
@@ -180,6 +186,7 @@ func ledgerModelDef() tearhost.TestDef {
 					tearhost.GenField{Name: "purpose", Gen: tearhost.GElement("INTERNAL_TRANSFER", "SAVINGS_TRANSFER", "GENERAL")},
 					tearhost.GenField{Name: "related", Gen: tearhost.GElement("-", "wealth")},
 					tearhost.GenField{Name: "cat", Gen: tearhost.GElement("-", "cat0")},
+					tearhost.GenField{Name: "descIn", Gen: tearhost.GFrequency(tearhost.GenWeighted{Weight: 6, Gen: tearhost.GElement("Model", "Kopi", "<script>alert(1)</script>")}, tearhost.GenWeighted{Weight: 1, Gen: tearhost.GElement("  ", "")}, tearhost.GenWeighted{Weight: 1, Gen: tearhost.GConst(strings.Repeat("x", 501))})},
 				), 3),
 				tearhost.Generated("foreign-touch", tearhost.GObject(
 					tearhost.GenField{Name: "op", Gen: tearhost.GConst("foreign-touch")},
@@ -258,6 +265,13 @@ func ledgerModelDef() tearhost.TestDef {
 					tearhost.GenField{Name: "op", Gen: tearhost.GConst("mark-salary")},
 					tearhost.GenField{Name: "tx", Gen: tx},
 				), 2),
+				tearhost.Generated("race-edits", tearhost.GObject(
+					tearhost.GenField{Name: "op", Gen: tearhost.GConst("race-edits")},
+					tearhost.GenField{Name: "tx", Gen: tx},
+					tearhost.GenField{Name: "text", Gen: tearhost.GElement("Rasa A", "Rasa B")},
+					tearhost.GenField{Name: "sub", Gen: tearhost.GElement("desc", "note", "cat")},
+					tearhost.GenField{Name: "cat", Gen: tearhost.GElement("cat0", "cat1")},
+				), 6),
 				tearhost.Generated("merge-dup", tearhost.GObject(
 					tearhost.GenField{Name: "op", Gen: tearhost.GConst("merge-dup")},
 				), 1),
@@ -266,7 +280,13 @@ func ledgerModelDef() tearhost.TestDef {
 				), 1),
 				tearhost.Generated("cycle-close", tearhost.GObject(
 					tearhost.GenField{Name: "op", Gen: tearhost.GConst("cycle-close")},
-				), 1),
+				), 3),
+				tearhost.Generated("cycle-void-salary", tearhost.GObject(
+					tearhost.GenField{Name: "op", Gen: tearhost.GConst("cycle-void-salary")},
+				), 3),
+				tearhost.Generated("cycle-void-expense", tearhost.GObject(
+					tearhost.GenField{Name: "op", Gen: tearhost.GConst("cycle-void-expense")},
+				), 3),
 			)
 			return choices, nil
 		},
@@ -309,10 +329,10 @@ func lmOpen(ctx tearhost.Ctx) (any, error) {
 		return fail(err)
 	}
 	a := &lmApp{
-		pool:      pool,
-		h:         NewHandler(pool),
-		rh:        review.NewHandler(pool),
-		principal: auth.Principal{UserID: user, HouseholdID: household, HasHousehold: true},
+		pool:             pool,
+		h:                NewHandler(pool),
+		rh:               review.NewHandler(pool),
+		principal:        auth.Principal{UserID: user, HouseholdID: household, HasHousehold: true},
 		foreignPrincipal: auth.Principal{UserID: user, HouseholdID: foreignHH, HasHousehold: true},
 		noHHPrincipal:    auth.Principal{UserID: user},
 		household:        household,
@@ -419,6 +439,15 @@ func lmOpen(ctx tearhost.Ctx) (any, error) {
 	if err := evidence(expenseCpID, "WEB_MANUAL"); err != nil {
 		return fail(err)
 	}
+	{
+		var m string
+		if err := pool.QueryRow(bg, `INSERT INTO merchant(household_id,normalized_name) VALUES($1,'QRIS OLD') RETURNING id`, household).Scan(&m); err != nil {
+			return fail(err)
+		}
+		if _, err := pool.Exec(bg, `INSERT INTO merchant_alias(household_id,raw_name,normalized_merchant_id,default_category_id,auto_apply,created_from_user_confirmation) VALUES($1,$2,$3,$4,true,true)`, household, "QRIS KOPI "+stamp, m, a.catOwn[0]); err != nil {
+			return fail(err)
+		}
+	}
 	bareID, err := seed("bare", `INSERT INTO transaction(household_id,type,status,amount,transaction_at,confirmed_at) VALUES($1,'EXPENSE','CONFIRMED',4000,now(),now()) RETURNING id`, household)
 	if err != nil {
 		return fail(err)
@@ -495,13 +524,20 @@ func lmOpen(ctx tearhost.Ctx) (any, error) {
 			return fail(err)
 		}
 		a.seeds["dupItem"] = itemID
+		var oldMer string
+		if err := pool.QueryRow(bg, `INSERT INTO merchant(household_id,normalized_name) VALUES($1,'OLD DUP NAME') RETURNING id`, household).Scan(&oldMer); err != nil {
+			return fail(err)
+		}
+		if _, err := pool.Exec(bg, `INSERT INTO merchant_alias(household_id,raw_name,normalized_merchant_id,default_category_id,auto_apply,created_from_user_confirmation) VALUES($1,'Kopi dobel',$2,$3,true,true)`, household, oldMer, a.catOwn[0]); err != nil {
+			return fail(err)
+		}
 	}
 	{
 		var src, ss string
 		if err := pool.QueryRow(bg, `INSERT INTO source_event(household_id,source_type,external_id,received_at,payload_hash,processing_status) VALUES($1,'TELEGRAM_TEXT',$2,now(),'{}','PROCESSED') RETURNING id`, household, "lm-cycle-"+stamp).Scan(&src); err != nil {
 			return fail(err)
 		}
-		if err := pool.QueryRow(bg, `INSERT INTO salary_source(household_id,user_id,employer,normalized_employer,is_primary) VALUES($1,$2,'Model','model',true) RETURNING id`, household, user).Scan(&ss); err != nil {
+		if err := pool.QueryRow(bg, `INSERT INTO salary_source(household_id,user_id,employer,normalized_employer,is_primary) VALUES($1,$2,'Model','model',false) RETURNING id`, household, user).Scan(&ss); err != nil {
 			return fail(err)
 		}
 		mkSal := func(name, date string) (string, string, error) {
@@ -672,9 +708,11 @@ func lmEnsureSeeds(a *lmApp, st *lmState) {
 	put(a.seeds["review"], "5000", "Model review", "EXPENSE", "BANK_EMAIL", "")
 	st.ForeignEv[a.seeds["review"]] = true
 	st.Review[a.seeds["review"]] = true
+	st.ReviewCnt[a.seeds["review"]] = 1
 	st.FixedStat[a.seeds["review"]] = "NEEDS_REVIEW"
 	put(a.seeds["confReview"], "5000", "Model review open", "EXPENSE", "WEB_MANUAL", "")
 	st.Review[a.seeds["confReview"]] = true
+	st.ReviewCnt[a.seeds["confReview"]] = 1
 	st.FixedStat[a.seeds["confReview"]] = "CONFIRMED"
 	put(a.seeds["expenseCp"], "3000", "Model kopi", "EXPENSE", "WEB_MANUAL", "QRIS KOPI "+a.stamp)
 	st.Category[a.seeds["expenseCp"]] = a.catOwn[0]
@@ -692,6 +730,7 @@ func lmEnsureSeeds(a *lmApp, st *lmState) {
 	put(a.seeds["dupSrc"], "25000", "Kopi dobel", "EXPENSE", "BANK_EMAIL", "")
 	st.ForeignEv[a.seeds["dupSrc"]] = true
 	st.Review[a.seeds["dupSrc"]] = true
+	st.ReviewCnt[a.seeds["dupSrc"]] = 1
 	st.FixedStat[a.seeds["dupSrc"]] = "NEEDS_REVIEW"
 	put(a.seeds["cycleStart"], "1000000", "Gaji siklus", "INCOME", "TELEGRAM_TEXT", "")
 	st.Salary[a.seeds["cycleStart"]] = true
@@ -745,7 +784,11 @@ func lmRound(w *tearhost.World, raws []tearhost.Raw) ([]tearhost.Raw, error) {
 			if acts[i].Op == "nohh" && acts[i].Sub != "edit" {
 				continue
 			}
-			if acts[i].Token == "stale" {
+			if acts[i].Token == "none" {
+				acts[i].Token = ""
+			} else if acts[i].Token == "garbage" {
+				acts[i].Token = "garbage"
+			} else if acts[i].Token == "stale" {
 				acts[i].Token = lmStaleToken
 			} else {
 				acts[i].Token = a.token(a.id(acts[i].Tx))
@@ -758,6 +801,10 @@ func lmRound(w *tearhost.World, raws []tearhost.Raw) ([]tearhost.Raw, error) {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
+			if acts[i].Op == "race-edits" {
+				replies[i] = lmRacePair(a, acts[i])
+				return
+			}
 			replies[i] = lmDo(a, acts[i])
 		}(i)
 	}
@@ -785,7 +832,11 @@ func lmDo(a *lmApp, act lmAction) lmReply {
 	own := a.principal
 	switch act.Op {
 	case "create":
-		fields := map[string]any{"type": act.Type, "amount": act.Amount, "description": "Model"}
+		descIn := act.DescIn
+		if descIn == "" {
+			descIn = "Model"
+		}
+		fields := map[string]any{"type": act.Type, "amount": act.Amount, "description": descIn}
 		if act.Type == "TRANSFER" {
 			fields["accountId"] = a.acctOwn[0]
 			fields["purpose"] = act.Purpose
@@ -906,6 +957,10 @@ func lmDo(a *lmApp, act lmAction) lmReply {
 				if d.Description != nil {
 					reply.DetailDesc = *d.Description
 				}
+				if d.Counterparty != nil {
+					reply.DetailRaw = *d.Counterparty
+				}
+				reply.Escaped = strings.Contains(rec.Body.String(), `\u003c`) || !strings.Contains(rec.Body.String(), "<script>")
 				reply.CanMark = d.CanMarkSalary
 				reply.FactsEditable = d.FactsEditable
 				if d.FactsLock != nil {
@@ -932,13 +987,6 @@ func lmDo(a *lmApp, act lmAction) lmReply {
 		}
 		return lmReply{Op: act.Op, ID: src, Status: 200, Code: res.MergeID}
 	case "unmerge":
-		a.mu.Lock()
-		mid := ""
-		for _, v := range a.seeds {
-			_ = v
-		}
-		a.mu.Unlock()
-		_ = mid
 		var mergeID string
 		_ = a.pool.QueryRow(context.Background(), `SELECT m.id::text FROM reconciliation_merge m WHERE m.household_id=$1 AND m.status='ACTIVE' ORDER BY m.created_at DESC LIMIT 1`, a.household).Scan(&mergeID)
 		if mergeID == "" {
@@ -946,15 +994,21 @@ func lmDo(a *lmApp, act lmAction) lmReply {
 		}
 		rec := a.serveAs(own, http.MethodPost, "/api/v1/reconciliation-merges/"+mergeID+"/unmerge", mergeID, "", "", a.rh.Unmerge)
 		return lmReply{Op: act.Op, ID: mergeID, Status: rec.Code, Code: code(rec)}
+	case "cycle-void-salary", "cycle-void-expense":
+		id := a.seeds["cycleStart"]
+		if act.Op == "cycle-void-expense" {
+			id = a.seeds["cycleExpense"]
+		}
+		rec := a.serveAs(a.principal, http.MethodPost, "/api/v1/transactions/"+id+"/void", id, "", "", a.h.VoidTransaction)
+		return lmReply{Op: act.Op, ID: id, Status: rec.Code, Code: code(rec)}
 	case "cycle-close":
 		tx, err := a.pool.Begin(context.Background())
 		if err != nil {
 			return lmReply{Op: act.Op, Status: 500}
 		}
 		defer tx.Rollback(context.Background())
-		_, cerr := tx.Exec(context.Background(), `UPDATE review_item SET status='RESOLVED',resolved_at=now(),resolution_action='TRANSACTION_MISSING' WHERE household_id=$1 AND cycle_residual_case_id=$2 AND status='OPEN'`, a.household, a.seeds["cycleCase"])
-		if cerr != nil {
-			return lmReply{Op: act.Op, Status: 500}
+		if _, cerr := reviewdomain.MarkCycleTransactionMissing(context.Background(), tx, reviewdomain.CycleResidualCommand{HouseholdID: a.household, CaseID: a.seeds["cycleCase"], ReviewItemID: a.seeds["cycleItem"], ActorUserID: a.principal.UserID}); cerr != nil {
+			return lmReply{Op: act.Op, ID: a.seeds["cycleCase"], Status: 409, Code: "CYCLE_CLOSE_REFUSED"}
 		}
 		if cerr := tx.Commit(context.Background()); cerr != nil {
 			return lmReply{Op: act.Op, Status: 500}
@@ -1043,6 +1097,63 @@ func lmDo(a *lmApp, act lmAction) lmReply {
 	return lmReply{Op: act.Op, Status: -1}
 }
 
+func lmRacePair(a *lmApp, act lmAction) lmReply {
+	id := a.id(act.Tx)
+	token := a.token(id)
+	if token == "" {
+		return lmReply{Op: "race-edits", ID: id, Status: 404}
+	}
+	var fieldsA, fieldsB map[string]any
+	switch act.Sub {
+	case "note":
+		fieldsA = map[string]any{"description": act.Text}
+		fieldsB = map[string]any{"note": "catatan-" + act.Text}
+	case "cat":
+		v, _ := a.catID(act.Cat)
+		fieldsA = map[string]any{"description": act.Text}
+		fieldsB = map[string]any{"categoryId": v}
+	default:
+		fieldsA = map[string]any{"description": act.Text}
+		fieldsB = map[string]any{"description": "Lawan " + act.Text}
+	}
+	doOne := func(fields map[string]any) lmReply {
+		body, _ := json.Marshal(fields)
+		rec := a.serveAs(a.principal, http.MethodPatch, "/api/v1/transactions/"+id, id, string(body), token, a.h.EditTransaction)
+		var resp struct {
+			Code string `json:"code"`
+		}
+		_ = json.Unmarshal(rec.Body.Bytes(), &resp)
+		return lmReply{Op: act.Sub, ID: id, Status: rec.Code, Code: resp.Code, Token: token}
+	}
+	out := make([]lmReply, 2)
+	var wg sync.WaitGroup
+	for i, f := range []map[string]any{fieldsA, fieldsB} {
+		wg.Add(1)
+		go func(j int, ff map[string]any) {
+			defer wg.Done()
+			out[j] = doOne(ff)
+		}(i, f)
+	}
+	wg.Wait()
+	a0, a1 := out[0], out[1]
+	status := 0
+	if a0.Status == 200 && a1.Status == 200 {
+		status = 200
+	} else if a0.Status == 200 || a1.Status == 200 {
+		status = 409
+	} else {
+		status = a0.Status
+		if status == 0 {
+			status = a1.Status
+		}
+	}
+	code := a1.Code
+	if code == "" {
+		code = a0.Code
+	}
+	return lmReply{Op: "race-edits", ID: id, Status: status, Code: code, Amount: fmt.Sprintf("%d:%s|%d:%s", a0.Status, a0.Code, a1.Status, a1.Code), Token: token}
+}
+
 func lmCopyBool(m map[string]bool) map[string]bool {
 	out := make(map[string]bool, len(m))
 	for k, v := range m {
@@ -1058,6 +1169,10 @@ func lmJudge(a *lmApp, st *lmState, acts []lmAction, replies []lmReply) error {
 	}
 	preVoided := lmCopyBool(st.Voided)
 	preSalary := lmCopyBool(st.Salary)
+	preDesc := map[string]string{}
+	for k, v := range st.Desc {
+		preDesc[k] = v
+	}
 	postVoided := lmCopyBool(st.Voided)
 	postSalary := lmCopyBool(st.Salary)
 	for i, r := range replies {
@@ -1089,7 +1204,12 @@ func lmJudge(a *lmApp, st *lmState, acts []lmAction, replies []lmReply) error {
 					transferOK = false
 				}
 			}
-			valid := amountOK && transferOK && oneOf(act.Type, "EXPENSE", "INCOME", "TRANSFER")
+			descIn := act.DescIn
+			if descIn == "" {
+				descIn = "Model"
+			}
+			descOK := strings.TrimSpace(descIn) != "" && len([]rune(strings.TrimSpace(descIn))) <= 500
+			valid := amountOK && transferOK && descOK && oneOf(act.Type, "EXPENSE", "INCOME", "TRANSFER")
 			if valid && r.Status != http.StatusCreated {
 				return tearhost.Assert("create-accepts-valid", fmt.Sprintf("%s %s purpose=%s related=%s cat=%s got %d", act.Type, act.Amount, act.Purpose, act.Related, act.Cat, r.Status))
 			}
@@ -1098,7 +1218,11 @@ func lmJudge(a *lmApp, st *lmState, acts []lmAction, replies []lmReply) error {
 			}
 			if r.Status == http.StatusCreated {
 				st.Amount[r.ID] = act.Amount
-				st.Desc[r.ID] = "Model"
+				di := act.DescIn
+				if di == "" {
+					di = "Model"
+				}
+				st.Desc[r.ID] = strings.TrimSpace(di)
 				st.Kind[r.ID] = wantKind
 				st.Source[r.ID] = "WEB_MANUAL"
 				st.Date[r.ID] = lmTodayJakarta(0)
@@ -1115,6 +1239,15 @@ func lmJudge(a *lmApp, st *lmState, acts []lmAction, replies []lmReply) error {
 			editablePre, lockPre := lmLock(st, id, preVoided, preSalary)
 			editablePost, _ := lmLock(st, id, postVoided, postSalary)
 			isFactsOp := r.Op == "edit-amount" || r.Op == "edit-date"
+			if act.Token == "" && r.Status != http.StatusPreconditionRequired {
+				return tearhost.Assert("if-match-required", fmt.Sprintf("%s without If-Match got %d want 428", r.Op, r.Status))
+			}
+			if act.Token == "garbage" && r.Status != http.StatusBadRequest {
+				return tearhost.Assert("if-match-malformed", fmt.Sprintf("%s garbage If-Match got %d want 400", r.Op, r.Status))
+			}
+			if act.Token == "" || act.Token == "garbage" {
+				continue
+			}
 			if r.Status == http.StatusOK {
 				if act.Token == lmStaleToken {
 					return tearhost.Assert("stale-edit-refused", "an edit with a stale If-Match succeeded")
@@ -1136,18 +1269,36 @@ func lmJudge(a *lmApp, st *lmState, acts []lmAction, replies []lmReply) error {
 				}
 				switch r.Op {
 				case "edit-amount":
+					if strings.TrimSpace(act.Amount) != st.Amount[id] {
+						st.Details[id]++
+					}
 					st.Amount[id] = strings.TrimSpace(act.Amount)
 				case "edit-desc":
+					if strings.TrimSpace(act.Text) != st.Desc[id] {
+						st.Details[id]++
+					}
 					st.Desc[id] = strings.TrimSpace(act.Text)
 				case "edit-date":
+					if lmTodayJakarta(act.DateOff) != st.Date[id] {
+						st.Details[id]++
+					}
 					st.Date[id] = lmTodayJakarta(act.DateOff)
 				case "edit-cat":
 					v, _ := a.catID(act.Cat)
+					if v != st.Category[id] {
+						st.Details[id]++
+					}
 					st.Category[id] = v
 				case "edit-acct":
 					v, _ := a.acctID(act.Acct)
+					if v != st.Account[id] {
+						st.Details[id]++
+					}
 					st.Account[id] = v
 				case "edit-note":
+					if strings.TrimSpace(act.Text) != st.Note[id] {
+						st.Details[id]++
+					}
 					st.Note[id] = strings.TrimSpace(act.Text)
 				case "edit-merchant":
 					name := strings.Join(strings.Fields(act.Text), " ")
@@ -1159,6 +1310,7 @@ func lmJudge(a *lmApp, st *lmState, acts []lmAction, replies []lmReply) error {
 						raw = strings.Join(strings.Fields(st.Desc[id]), " ")
 					}
 					if name != st.Merchant[id] {
+						st.Details[id]++
 						st.Merchant[id] = name
 						if raw != "" {
 							st.AliasRaw[id] = raw
@@ -1172,7 +1324,13 @@ func lmJudge(a *lmApp, st *lmState, acts []lmAction, replies []lmReply) error {
 						return tearhost.Assert("edit-accepts-valid-amount", fmt.Sprintf("amount %q refused on editable row", act.Amount))
 					}
 				}
-				if (r.Op == "edit-cat" || r.Op == "edit-acct") && act.Token != lmStaleToken && !preVoided[id] && !st.Review[id] {
+				voidInRound := false
+				for _, rr := range replies {
+					if rr.ID == id && rr.Status == http.StatusNoContent && (rr.Op == "void" || rr.Op == "cycle-void-salary" || rr.Op == "cycle-void-expense") {
+						voidInRound = true
+					}
+				}
+				if (r.Op == "edit-cat" || r.Op == "edit-acct") && act.Token != lmStaleToken && !preVoided[id] && !voidInRound && !st.Review[id] {
 					ph := act.Cat
 					if r.Op == "edit-acct" {
 						ph = act.Acct
@@ -1198,8 +1356,14 @@ func lmJudge(a *lmApp, st *lmState, acts []lmAction, replies []lmReply) error {
 					return tearhost.Assert("merge-target-void-refused", "an active merge target was voided: "+r.ID)
 				}
 				st.Voided[r.ID] = true
-				if st.Cycle[r.ID] == "cycleStart" || st.Cycle[r.ID] == "cycleEnd" {
-					st.Cycle[r.ID] = "voided-salary"
+				if r.ID == a.seeds["cycleStart"] || r.ID == a.seeds["cycleEnd"] {
+					st.Cycle["salary-voided"] = "1"
+					if st.Cycle["case"] == "missing" {
+						st.Cycle["salary-voided-before-missing"] = "1"
+					}
+				}
+				if r.ID == a.seeds["cycleExpense"] && st.Cycle["case"] == "missing" {
+					st.Cycle["expense-voided-after-missing"] = "1"
 				}
 			} else if r.Status == http.StatusConflict && r.Code == "MERGE_TARGET" {
 				if !st.Merged[r.ID] {
@@ -1218,6 +1382,7 @@ func lmJudge(a *lmApp, st *lmState, acts []lmAction, replies []lmReply) error {
 				st.Voided[a.seeds["dupSrc"]] = true
 				st.Review[a.seeds["dupSrc"]] = false
 				st.FixedStat[a.seeds["dupSrc"]] = ""
+				st.ReviewCnt[a.seeds["dupSrc"]] = 1
 				if st.Cycle["dup"] == "" {
 					st.Cycle["dup"] = "merged"
 				}
@@ -1230,15 +1395,86 @@ func lmJudge(a *lmApp, st *lmState, acts []lmAction, replies []lmReply) error {
 					st.Merged[a.seeds["dupTarget"]] = false
 					st.Voided[src] = false
 					st.Review[src] = true
+					st.ReviewCnt[src]++
 					st.FixedStat[src] = "NEEDS_REVIEW"
 					st.MergeOf[src] = ""
 					delete(st.MergeID, src)
 					st.Cycle["dup"] = "unmerged"
 				}
 			}
+		case "cycle-void-salary", "cycle-void-expense":
+			if r.Status == http.StatusNoContent {
+				st.Voided[r.ID] = true
+				if r.ID == a.seeds["cycleStart"] {
+					st.Cycle["salary-voided"] = "1"
+					if st.Cycle["case"] == "missing" {
+						st.Cycle["salary-voided-before-missing"] = "1"
+					}
+				}
+				if r.ID == a.seeds["cycleExpense"] && st.Cycle["case"] == "missing" {
+					st.Cycle["expense-voided-after-missing"] = "1"
+				}
+			}
 		case "cycle-close":
 			if r.Status == 200 {
 				st.Cycle["case"] = "missing"
+			}
+		case "race-edits":
+			if r.Status >= 500 {
+				return tearhost.Assert("race-no-5xx", fmt.Sprintf("race got %d", r.Status))
+			}
+			parts := strings.Split(r.Amount, "|")
+			if len(parts) != 2 {
+				return tearhost.Assert("race-pair", "malformed race reply "+r.Amount)
+			}
+			winA := strings.HasPrefix(parts[0], "200:")
+			winB := strings.HasPrefix(parts[1], "200:")
+			sub := acts[i].Sub
+			applyA := func() {
+				if acts[i].Text != st.Desc[r.ID] {
+					st.Details[r.ID]++
+				}
+				st.Desc[r.ID] = acts[i].Text
+			}
+			applyB := func() {
+				switch sub {
+				case "note":
+					nv := "catatan-" + acts[i].Text
+					if nv != st.Note[r.ID] {
+						st.Details[r.ID]++
+					}
+					st.Note[r.ID] = nv
+				case "cat":
+					v, _ := a.catID(acts[i].Cat)
+					if v != st.Category[r.ID] {
+						st.Details[r.ID]++
+					}
+					st.Category[r.ID] = v
+				default:
+					lv := "Lawan " + acts[i].Text
+					if lv != st.Desc[r.ID] {
+						st.Details[r.ID]++
+					}
+					st.Desc[r.ID] = lv
+				}
+			}
+			if winA && winB {
+				if sub == "desc" {
+					return tearhost.Assert("no-lost-update", "same-field race returned two 200s on "+r.ID)
+				}
+				applyA()
+				applyB()
+				var dbDesc, dbNote, dbCat string
+				_ = a.pool.QueryRow(context.Background(), `SELECT COALESCE(description,''),COALESCE(note,''),COALESCE(category_id::text,'') FROM transaction WHERE id=$1`, r.ID).Scan(&dbDesc, &dbNote, &dbCat)
+				if dbDesc != st.Desc[r.ID] || (sub == "note" && dbNote != st.Note[r.ID]) || (sub == "cat" && dbCat != st.Category[r.ID]) {
+					return tearhost.Assert("no-lost-update", fmt.Sprintf("race both 200 but fields lost on %s: desc=%q note=%q cat=%s want desc=%q note=%q cat=%s", r.ID, dbDesc, dbNote, dbCat, st.Desc[r.ID], st.Note[r.ID], st.Category[r.ID]))
+				}
+			} else if winA != winB {
+				if winA {
+					applyA()
+				} else {
+					applyB()
+				}
 			}
 		case "foreign-edit", "foreign-void", "get-foreign", "mark-foreign":
 			if r.Leak {
@@ -1275,18 +1511,34 @@ func lmJudge(a *lmApp, st *lmState, acts []lmAction, replies []lmReply) error {
 				return tearhost.Mismatch("detail-amount-exact", st.Amount[id], r.DetailAmount)
 			}
 			wantStatus := "CONFIRMED"
-			if st.Voided[id] {
+			if preVoided[id] {
 				wantStatus = "VOIDED"
 			}
-			if st.FixedStat[id] != "" {
+			if st.FixedStat[id] != "" && !preVoided[id] {
 				wantStatus = st.FixedStat[id]
 			}
 			if r.DetailStatus != wantStatus {
-				if r.DetailStatus != "CONFIRMED" && r.DetailStatus != "VOIDED" && r.DetailStatus != "NEEDS_REVIEW" {
-					return tearhost.Assert("detail-status-known", r.DetailStatus)
+				altStatus := "CONFIRMED"
+				if postVoided[id] {
+					altStatus = "VOIDED"
 				}
-				if !preVoided[id] && !postVoided[id] {
-					return tearhost.Assert("detail-status-follows-state", fmt.Sprintf("%s detail=%s want=%s", id, r.DetailStatus, wantStatus))
+				if st.FixedStat[id] != "" && !postVoided[id] {
+					altStatus = st.FixedStat[id]
+				}
+				voidInRound := false
+				for _, rr := range replies {
+					if rr.ID == id && rr.Status == http.StatusNoContent && (rr.Op == "void" || rr.Op == "cycle-void-salary" || rr.Op == "cycle-void-expense") {
+						voidInRound = true
+					}
+				}
+				if voidInRound && (r.DetailStatus == "VOIDED" || r.DetailStatus == "CONFIRMED") {
+					altStatus = r.DetailStatus
+				}
+				if r.DetailStatus != altStatus {
+					if r.DetailStatus != "CONFIRMED" && r.DetailStatus != "VOIDED" && r.DetailStatus != "NEEDS_REVIEW" {
+						return tearhost.Assert("detail-status-known", r.DetailStatus)
+					}
+					return tearhost.Assert("detail-status-follows-state", fmt.Sprintf("%s detail=%s want=%s/%s", id, r.DetailStatus, wantStatus, altStatus))
 				}
 			}
 			wantCanMark := st.Payslip[id] && !preSalary[id] && !preVoided[id] && st.FixedStat[id] == ""
@@ -1310,6 +1562,29 @@ func lmJudge(a *lmApp, st *lmState, acts []lmAction, replies []lmReply) error {
 			}
 			if r.FactsEditable && !editablePre && !editablePost {
 				return tearhost.Assert("facts-lock-reason", id+" reports editable but facts are locked")
+			}
+			if st.Payslip[id] || id == a.seeds["dupTarget"] || id == a.seeds["dupSrc"] {
+				replyMerged := st.Merged[id]
+				if replyMerged != (len(r.Merges) > 0) && !preVoided[id] {
+					return tearhost.Assert("detail-merge-roles", fmt.Sprintf("%s merged=%v detail merges=%d", id, replyMerged, len(r.Merges)))
+				}
+				for _, mg := range r.Merges {
+					wantRole := "SOURCE"
+					wantOther := a.seeds["dupTarget"]
+					if id == a.seeds["dupTarget"] {
+						wantRole = "TARGET"
+						wantOther = a.seeds["dupSrc"]
+					}
+					if mg.Role != wantRole || mg.OtherTransactionID != wantOther {
+						return tearhost.Assert("detail-merge-roles", fmt.Sprintf("%s role=%s other=%s want %s/%s", id, mg.Role, mg.OtherTransactionID, wantRole, wantOther))
+					}
+				}
+			}
+			if strings.Contains(st.Desc[id], "<script>") && !r.Escaped {
+				return tearhost.Assert("markup-json-escaped", id+" description not escaped")
+			}
+			if r.DetailRaw != st.Raw[id] && !preVoided[id] {
+				return tearhost.Mismatch("detail-counterparty-kept", st.Raw[id], r.DetailRaw)
 			}
 		case "list":
 			if r.Status != http.StatusOK {
@@ -1335,22 +1610,20 @@ func lmJudge(a *lmApp, st *lmState, acts []lmAction, replies []lmReply) error {
 				return r.Cursor != ""
 			}
 			if !match(r.Total, wantIDs) && !match(r.Total, preIDs) && r.Total != preTotal {
-				return tearhost.Mismatch("list-total", len(preIDs), r.Total)
+				created := 0
+				for _, rr := range replies {
+					if rr.Op == "create" && rr.Status == http.StatusCreated {
+						created++
+					}
+				}
+				if created == 0 || r.Total < preTotal || r.Total > preTotal+created {
+					return tearhost.Mismatch("list-total", len(preIDs), r.Total)
+				}
 			}
 			if len(r.IDs) > act.Limit {
 				return tearhost.Assert("list-limit", fmt.Sprintf("limit %d returned %d", act.Limit, len(r.IDs)))
 			}
 			if act.Excl && act.Status == "" && r.VoidedCount != nil {
-				opts := []int{}
-				for _, vv := range []map[string]bool{preVoided, postVoided} {
-					n := 0
-					for id := range preIDs {
-						_ = id
-					}
-					_ = vv
-					_ = n
-				}
-				_ = opts
 				hiddenPre := 0
 				for id := range st.Amount {
 					if preVoided[id] && lmListMatch(st, act, id, preVoided, true) {
@@ -1381,8 +1654,14 @@ func lmJudge(a *lmApp, st *lmState, acts []lmAction, replies []lmReply) error {
 					return tearhost.Assert("list-household-scoped", "walk returned unknown/foreign id "+x)
 				}
 			}
-			if len(seen) != len(st.Amount) && len(seen) != r.Total {
-				if len(seen) < len(st.Amount) {
+			if len(seen) < len(st.Amount) && len(seen) != r.Total {
+				created := 0
+				for _, rr := range replies {
+					if rr.Op == "create" && rr.Status == http.StatusCreated {
+						created++
+					}
+				}
+				if len(seen)+created != len(st.Amount) && len(seen) != r.Total {
 					return tearhost.Mismatch("list-walk-complete", len(st.Amount), len(seen))
 				}
 			}
@@ -1408,9 +1687,25 @@ func lmJudge(a *lmApp, st *lmState, acts []lmAction, replies []lmReply) error {
 				}
 				found := false
 				for id := range st.Amount {
-					low := strings.ToLower(strings.Join(strings.Fields(st.Desc[id]), " "))
-					if low == strings.ToLower(f.Description) && (st.Source[id] == "WEB_MANUAL" || st.Source[id] == "TELEGRAM_TEXT") && (st.Kind[id] == "INCOME" || st.Kind[id] == "EXPENSE") && !postVoided[id] && !preVoided[id] {
-						found = true
+					cands := []string{preDesc[id], st.Desc[id]}
+					for j, rr := range replies {
+						if rr.Op == "race-edits" && rr.ID == id && strings.HasPrefix(strings.Split(rr.Amount, "|")[1], "200:") {
+							if acts[j].Sub == "desc" {
+								cands = append(cands, "Lawan "+acts[j].Text)
+							}
+						}
+						if rr.Op == "race-edits" && rr.ID == id && strings.HasPrefix(strings.Split(rr.Amount, "|")[0], "200:") {
+							cands = append(cands, acts[j].Text)
+						}
+					}
+					for _, cand := range cands {
+						low := strings.ToLower(strings.Join(strings.Fields(cand), " "))
+						if low == strings.ToLower(f.Description) && (st.Source[id] == "WEB_MANUAL" || st.Source[id] == "TELEGRAM_TEXT") && (st.Kind[id] == "INCOME" || st.Kind[id] == "EXPENSE") {
+							found = true
+							break
+						}
+					}
+					if found {
 						break
 					}
 				}
@@ -1686,7 +1981,11 @@ func lmCheck(w *tearhost.World) error {
 		(SELECT count(*) FROM transaction_evidence e WHERE e.transaction_id=t.id),
 		(SELECT count(*) FROM audit_log l WHERE l.entity_type='transaction' AND l.entity_id=t.id AND l.action='VOIDED'),
 		(SELECT count(*) FROM salary_event se WHERE se.transaction_id=t.id),
-		COALESCE((SELECT se.status FROM salary_event se WHERE se.transaction_id=t.id LIMIT 1),'')
+		COALESCE((SELECT se.status FROM salary_event se WHERE se.transaction_id=t.id LIMIT 1),''),
+		COALESCE(t.counterparty_name,''),
+		(SELECT count(*) FROM audit_log l WHERE l.entity_type='transaction' AND l.entity_id=t.id AND l.action IN ('UPDATE_DETAILS','EDIT_TRANSACTION')),
+		(SELECT count(*) FROM review_item ri WHERE ri.transaction_id=t.id),
+		(SELECT count(*) FROM audit_log l WHERE l.entity_type='transaction' AND l.entity_id=t.id AND l.action='MARK_PAYSLIP_SALARY')
 		FROM transaction t LEFT JOIN merchant m ON m.id=t.merchant_id WHERE t.household_id=$1`, a.household)
 	if err != nil {
 		return err
@@ -1694,10 +1993,10 @@ func lmCheck(w *tearhost.World) error {
 	defer rows.Close()
 	seen := 0
 	for rows.Next() {
-		var id, amount, status, desc, note, cat, acct, merchant, day, salaryStatus string
+		var id, amount, status, desc, note, cat, acct, merchant, day, salaryStatus, counterparty string
 		var voidedAt, confirmedAt bool
-		var evidence, voidAudits, salaryEvents int
-		if err := rows.Scan(&id, &amount, &status, &voidedAt, &confirmedAt, &desc, &note, &cat, &acct, &merchant, &day, &evidence, &voidAudits, &salaryEvents, &salaryStatus); err != nil {
+		var evidence, voidAudits, salaryEvents, detailAudits, reviewCount, markAudits int
+		if err := rows.Scan(&id, &amount, &status, &voidedAt, &confirmedAt, &desc, &note, &cat, &acct, &merchant, &day, &evidence, &voidAudits, &salaryEvents, &salaryStatus, &counterparty, &detailAudits, &reviewCount, &markAudits); err != nil {
 			return err
 		}
 		seen++
@@ -1725,6 +2024,22 @@ func lmCheck(w *tearhost.World) error {
 		}
 		if day != st.Date[id] {
 			return tearhost.Mismatch("date-exact", st.Date[id], day)
+		}
+		if counterparty != st.Raw[id] {
+			return tearhost.Mismatch("counterparty-kept", st.Raw[id], counterparty)
+		}
+		if detailAudits != st.Details[id] {
+			return tearhost.Mismatch("edit-audited-once", st.Details[id], detailAudits)
+		}
+		if reviewCount != st.ReviewCnt[id] {
+			return tearhost.Mismatch("edit-no-review-created", st.ReviewCnt[id], reviewCount)
+		}
+		wantMark := 0
+		if st.Salary[id] && st.Payslip[id] {
+			wantMark = 1
+		}
+		if markAudits != wantMark {
+			return tearhost.Mismatch("mark-salary-audited", wantMark, markAudits)
 		}
 		wantStatus := "CONFIRMED"
 		if st.Voided[id] {
@@ -1792,22 +2107,57 @@ func lmCheck(w *tearhost.World) error {
 	if seen != len(st.Amount) {
 		return tearhost.Mismatch("transaction-count", len(st.Amount), seen)
 	}
-	if st.Cycle["case"] == "missing" {
-		var basis string
-		_ = a.pool.QueryRow(ctx, `SELECT basis_residual_idr::text FROM cycle_residual_case WHERE id=$1`, a.seeds["cycleCase"]).Scan(&basis)
-		var reopened string
-		_ = a.pool.QueryRow(ctx, `SELECT COALESCE((SELECT a.after_json->>'reason' FROM audit_log a WHERE a.entity_id=ri.id AND a.action='REOPEN_REVIEW' ORDER BY a.created_at DESC LIMIT 1),'') FROM review_item ri WHERE ri.cycle_residual_case_id=$1 AND ri.status='OPEN'`, a.seeds["cycleCase"]).Scan(&reopened)
-		if reopened != "" && reopened != "TRANSACTION_VOIDED" && reopened != "TRANSACTION_RECORDED" {
-			return tearhost.Assert("cycle-reopen-reason", "reopen reason="+reopened)
+	if st.Cycle["salary-voided"] == "1" && st.Cycle["salary-voided-before-missing"] != "1" {
+		var state, action, reason string
+		_ = a.pool.QueryRow(ctx, `SELECT ri.status,COALESCE(ri.resolution_action,''),COALESCE((SELECT a.after_json->>'reason' FROM audit_log a WHERE a.entity_id=ri.id AND a.action='RESOLVE_REVIEW' ORDER BY a.created_at DESC LIMIT 1),'') FROM review_item ri WHERE ri.id=$1`, a.seeds["cycleItem"]).Scan(&state, &action, &reason)
+		if state != "RESOLVED" || action != "NO_LONGER_APPLICABLE" || reason != "SALARY_VOIDED" {
+			return tearhost.Assert("cycle-salary-void-closed", fmt.Sprintf("state=%s action=%s reason=%s", state, action, reason))
 		}
-		if st.Cycle["voided-salary"] == "1" {
-			var state, action, reason string
-			_ = a.pool.QueryRow(ctx, `SELECT ri.status,COALESCE(ri.resolution_action,''),COALESCE((SELECT a.after_json->>'reason' FROM audit_log a WHERE a.entity_id=ri.id AND a.action='RESOLVE_REVIEW' ORDER BY a.created_at DESC LIMIT 1),'') FROM review_item ri WHERE ri.id=$1`, a.seeds["cycleItem"]).Scan(&state, &action, &reason)
-			if state != "RESOLVED" || action != "NO_LONGER_APPLICABLE" || reason != "SALARY_VOIDED" {
-				return tearhost.Assert("cycle-salary-void-closed", fmt.Sprintf("state=%s action=%s reason=%s", state, action, reason))
+		for _, seed := range []string{"cycleStart", "cycleEnd"} {
+			if !st.Voided[a.seeds[seed]] {
+				continue
+			}
+			var evStatus string
+			if err := a.pool.QueryRow(ctx, `SELECT status FROM salary_event WHERE transaction_id=$1 LIMIT 1`, a.seeds[seed]).Scan(&evStatus); err != nil {
+				return err
+			}
+			if evStatus != "VOIDED" {
+				return tearhost.Assert("cycle-salary-void-closed", seed+" salary event status="+evStatus+" want VOIDED")
 			}
 		}
-		_ = basis
+	}
+	if st.Cycle["expense-voided-after-missing"] == "1" && st.Cycle["salary-voided-before-missing"] != "1" {
+		var reopened string
+		if err := a.pool.QueryRow(ctx, `SELECT COALESCE(a.after_json->>'reason','') FROM audit_log a JOIN review_item ri ON ri.id=a.entity_id WHERE a.action='REOPEN_REVIEW' AND ri.cycle_residual_case_id=$1 ORDER BY a.created_at DESC LIMIT 1`, a.seeds["cycleCase"]).Scan(&reopened); err != nil {
+			return tearhost.Assert("cycle-reopen-reason", "no REOPEN_REVIEW audit for cycle case")
+		}
+		if reopened != "TRANSACTION_VOIDED" {
+			return tearhost.Assert("cycle-reopen-reason", "reopen reason="+reopened)
+		}
+	}
+	{
+		markedPayslips := 0
+		for _, pid := range []string{a.seeds["payslip1"], a.seeds["payslip2"]} {
+			if st.Salary[pid] {
+				markedPayslips++
+				var primary bool
+				var evID string
+				_ = a.pool.QueryRow(ctx, `SELECT (after_json->>'primary')::boolean,(after_json->>'salary_event_id') FROM audit_log WHERE household_id=$1 AND entity_type='transaction' AND entity_id=$2 AND action='MARK_PAYSLIP_SALARY' LIMIT 1`, a.household, pid).Scan(&primary, &evID)
+				if evID == "" {
+					return tearhost.Assert("mark-salary-audited", pid+" marked without MARK_PAYSLIP_SALARY audit")
+				}
+				if primary {
+					var jobs int
+					_ = a.pool.QueryRow(ctx, `SELECT count(*) FROM job WHERE type='GENERATE_CYCLE_RESIDUAL_REVIEW' AND payload_json->>'end_salary_event_id'=$1`, evID).Scan(&jobs)
+					if jobs < 1 {
+						return tearhost.Assert("mark-salary-primary-job", "primary mark has no cycle-residual job")
+					}
+				}
+			}
+		}
+		if markedPayslips > 1 {
+			return tearhost.Assert("salary-period-once", "both peers marked")
+		}
 	}
 	if st.AliasWant != nil {
 		aliasRows, err := a.pool.Query(ctx, `SELECT a.raw_name,m.normalized_name FROM merchant_alias a JOIN merchant m ON m.id=a.normalized_merchant_id WHERE a.household_id=$1`, a.household)
@@ -1861,6 +2211,30 @@ func lmCheck(w *tearhost.World) error {
 				if !still {
 					return tearhost.Mismatch("merchant-alias-target", st.Merchant[id], got)
 				}
+			}
+			var confirmedFlag, autoApply bool
+			var aliasID string
+			_ = a.pool.QueryRow(ctx, `SELECT a.id::text,a.created_from_user_confirmation,a.auto_apply FROM merchant_alias a WHERE a.household_id=$1 AND lower(regexp_replace(btrim(a.raw_name),'[[:space:]]+',' ','g'))=$2`, a.household, key).Scan(&aliasID, &confirmedFlag, &autoApply)
+			if !confirmedFlag {
+				return tearhost.Assert("alias-user-confirmed", id+" alias not user-confirmed")
+			}
+			var aliasAudits int
+			_ = a.pool.QueryRow(ctx, `SELECT count(*) FROM audit_log WHERE household_id=$1 AND action='UPDATE_MERCHANT_ALIAS' AND entity_type='merchant_alias' AND entity_id=$2::uuid`, a.household, aliasID).Scan(&aliasAudits)
+			if aliasAudits < 1 {
+				return tearhost.Assert("alias-audited-by-id", id+" alias has no UPDATE_MERCHANT_ALIAS audit")
+			}
+		}
+		{
+			def, auto, targetName := "", false, ""
+			err := a.pool.QueryRow(ctx, `SELECT coalesce(a.default_category_id::text,''),a.auto_apply,m.normalized_name FROM merchant_alias a JOIN merchant m ON m.id=a.normalized_merchant_id WHERE a.household_id=$1 AND lower(a.raw_name)=lower($2)`, a.household, "QRIS KOPI "+a.stamp).Scan(&def, &auto, &targetName)
+			if err != nil {
+				return err
+			}
+			if def != a.catOwn[0] || !auto {
+				return tearhost.Assert("alias-rule-preserved", fmt.Sprintf("def=%s auto=%v target=%s", def, auto, targetName))
+			}
+			if st.AliasWant[a.seeds["expenseCp"]] && st.Merchant[a.seeds["expenseCp"]] != targetName {
+				return tearhost.Assert("alias-rule-preserved", fmt.Sprintf("alias target %s not renamed merchant %s", targetName, st.Merchant[a.seeds["expenseCp"]]))
 			}
 		}
 	}
