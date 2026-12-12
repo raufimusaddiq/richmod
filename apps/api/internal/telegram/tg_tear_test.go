@@ -218,7 +218,7 @@ func tgOpen(ctx tearhost.Ctx) (any, error) {
 	trial := testsupport.NewTrial(ctx, "telegram-model")
 	stamp := fmt.Sprintf("%d", time.Now().UnixNano())
 	bg := context.Background()
-	a := &tgApp{pool: pool, stamp: stamp, tgID: int64(900000000 + time.Now().UnixNano()%100000000), chatID: 777001}
+	a := &tgApp{pool: pool, stamp: stamp, tgID: int64(900000000 + time.Now().UnixNano()%9000000000), chatID: 777001}
 	if err := pool.QueryRow(bg, `INSERT INTO household(name) VALUES($1) RETURNING id`, trial.Household).Scan(&a.hh); err != nil {
 		return fail(err)
 	}
@@ -552,7 +552,7 @@ func tgLinkLifecycle(a *tgApp, act tgAction) tgReply {
 		freshTG = a.tgID
 	}
 	var invitee string
-	if err := a.pool.QueryRow(ctx, `INSERT INTO "user"(email,display_name,password_hash) VALUES($1,'Inv','unused') RETURNING id`, fmt.Sprintf("tg-invitee-%d@example.test", uid)).Scan(&invitee); err != nil {
+	if err := a.pool.QueryRow(ctx, `INSERT INTO "user"(email,display_name,password_hash) VALUES($1,'Inv','unused') RETURNING id`, fmt.Sprintf("tg-invitee-%d-%d@example.test", uid, time.Now().UnixNano())).Scan(&invitee); err != nil {
 		return tgReply{Op: act.Op, Status: 500, Body: err.Error()}
 	}
 	if _, err := a.pool.Exec(ctx, `INSERT INTO household_member(household_id,user_id,role) VALUES($1,$2,'MEMBER')`, a.hh, invitee); err != nil {

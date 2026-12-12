@@ -425,21 +425,31 @@ func docReprocess(a *docApp, act docAction) docReply {
 		}
 		a.docs = append(a.docs, docID)
 		_, _ = a.pool.Exec(ctx, `INSERT INTO review_item(household_id,document_id,review_type,status,decision) VALUES($1,$2,'DOCUMENT_EXTRACTION_LOW_CONFIDENCE','OPEN','{"version":1,"reasonCode":"DOCUMENT_EXTRACTION_LOW_CONFIDENCE","allowedActions":["REPROCESS_DOCUMENT","IGNORE"]}'::jsonb)`, a.hh, docID)
+		codes := make([]int, 2)
+		var wg2 sync.WaitGroup
 		for rep := 0; rep < 2; rep++ {
-			req := httptest.NewRequest(http.MethodPost, "/api/v1/documents/"+docID+"/reprocess", nil)
-			req.SetPathValue("id", docID)
-			req = req.WithContext(auth.ContextWithPrincipal(req.Context(), a.prin(a.user, a.hh)))
-			rec := httptest.NewRecorder()
-			a.h.Reprocess(rec, req)
-			status = rec.Code
+			wg2.Add(1)
+			go func(rep int) {
+				defer wg2.Done()
+				req := httptest.NewRequest(http.MethodPost, "/api/v1/documents/"+docID+"/reprocess", nil)
+				req.SetPathValue("id", docID)
+				req = req.WithContext(auth.ContextWithPrincipal(req.Context(), a.prin(a.user, a.hh)))
+				rec := httptest.NewRecorder()
+				a.h.Reprocess(rec, req)
+				codes[rep] = rec.Code
+			}(rep)
 		}
-		var jobs, audits int
+		wg2.Wait()
+		status = codes[0]
+		var jobs, audits, resolved, openLeft int
 		_ = a.pool.QueryRow(ctx, `SELECT count(*) FROM job WHERE type='PROCESS_DOCUMENT' AND payload_json->>'document_id'=$1 AND status IN ('PENDING','RUNNING')`, docID).Scan(&jobs)
 		_ = a.pool.QueryRow(ctx, `SELECT count(*) FROM audit_log WHERE household_id=$1 AND action='REPROCESS_DOCUMENT' AND after_json->>'document_id'=$2`, a.hh, docID).Scan(&audits)
-		if status == http.StatusAccepted && jobs == 1 && audits == 1 {
-			return docReply{Op: act.Op, Status: 202, Kind: "once"}
+		_ = a.pool.QueryRow(ctx, `SELECT count(*) FROM review_item WHERE document_id=$1 AND status='RESOLVED' AND resolution_action='REPROCESS_DOCUMENT'`, docID).Scan(&resolved)
+		_ = a.pool.QueryRow(ctx, `SELECT count(*) FROM review_item WHERE document_id=$1 AND status IN ('OPEN','PENDING_SEND')`, docID).Scan(&openLeft)
+		if codes[0] == http.StatusAccepted && codes[1] == http.StatusAccepted && jobs == 1 && audits == 1 && resolved == 1 && openLeft == 0 {
+			return docReply{Op: act.Op, Status: 202, Kind: "once-resolved"}
 		}
-		return docReply{Op: act.Op, Status: status, Kind: fmt.Sprintf("jobs=%d audits=%d", jobs, audits)}
+		return docReply{Op: act.Op, Status: status, Kind: fmt.Sprintf("codes=%v jobs=%d audits=%d resolved=%d open=%d", codes, jobs, audits, resolved, openLeft)}
 	case "nonfailed":
 		docID = docSeedReceived(a)
 		if docID == "" {

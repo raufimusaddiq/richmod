@@ -183,12 +183,31 @@ func opStatus(a *opApp, act opAction) opReply {
 			DegradedSections []string `json:"degradedSections"`
 		}
 		_ = json.Unmarshal(rec.Body.Bytes(), &body)
-		kind := fmt.Sprintf("%s:%d:%v", body.Status, len(body.DegradedSections), elapsed > statusBudget+50*time.Millisecond)
+		secs := strings.Join(body.DegradedSections, ",")
+		kind := fmt.Sprintf("%s|%s|%v", body.Status, secs, elapsed > statusBudget+50*time.Millisecond)
 		return opReply{Op: act.Op, Status: rec.Code, Kind: kind}
 	}
 	if act.Kind == "own-jobs" {
+		var preOwn int
+		_ = a.pool.QueryRow(ctx, `SELECT count(*) FROM job WHERE household_id=$1 AND status='PENDING'`, a.hh).Scan(&preOwn)
 		_, _ = a.pool.Exec(ctx, `INSERT INTO job(type,household_id,status,payload_json,run_after,updated_at) VALUES ('GENERATE_INSIGHT',$1,'PENDING','{}',now()+interval '1 day',now())`, a.hh)
 		_, _ = a.pool.Exec(ctx, `INSERT INTO job(type,household_id,status,payload_json,run_after,updated_at) VALUES ('GENERATE_INSIGHT',$1,'PENDING','{}',now()+interval '1 day',now())`, a.fhh)
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/operations/status", nil)
+		if p := opPrin(a, act.Who); p != nil {
+			req = req.WithContext(auth.ContextWithPrincipal(req.Context(), *p))
+		}
+		rec := httptest.NewRecorder()
+		a.h.Status(rec, req)
+		if rec.Code != 200 {
+			return opReply{Op: act.Op, Status: rec.Code}
+		}
+		var body struct {
+			Jobs struct {
+				Pending int `json:"pending"`
+			} `json:"jobs"`
+		}
+		_ = json.Unmarshal(rec.Body.Bytes(), &body)
+		return opReply{Op: act.Op, Status: rec.Code, Kind: fmt.Sprintf("delta=%d", body.Jobs.Pending-preOwn)}
 	}
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/operations/status", nil)
 	if p := opPrin(a, act.Who); p != nil {
@@ -196,17 +215,7 @@ func opStatus(a *opApp, act opAction) opReply {
 	}
 	rec := httptest.NewRecorder()
 	a.h.Status(rec, req)
-	kind := ""
-	if rec.Code == 200 {
-		var body struct {
-			Jobs struct {
-				Pending int `json:"pending"`
-			} `json:"jobs"`
-		}
-		_ = json.Unmarshal(rec.Body.Bytes(), &body)
-		kind = fmt.Sprintf("pending=%d", body.Jobs.Pending)
-	}
-	return opReply{Op: act.Op, Status: rec.Code, Kind: kind}
+	return opReply{Op: act.Op, Status: rec.Code}
 }
 
 func opProduct(a *opApp, act opAction) opReply {
@@ -215,6 +224,7 @@ func opProduct(a *opApp, act opAction) opReply {
 	if err != nil {
 		return opReply{Op: act.Op, Status: 500, Kind: err.Error()}
 	}
+	delta := func(post productAggregate, f func(productAggregate) int) int { return f(post) - f(agg) }
 	switch act.Kind {
 	case "empty":
 		return opReply{Op: act.Op, Status: 200, Kind: fmt.Sprintf("src=%d canon=%d rhice=%f", agg.SourceEvents, agg.CanonicalEvents, agg.RHICE)}
@@ -223,7 +233,7 @@ func opProduct(a *opApp, act opAction) opReply {
 		_ = a.pool.QueryRow(ctx, `INSERT INTO source_event(household_id,source_type,external_id,received_at,payload_hash,processing_status) VALUES($1,'BANK_EMAIL',$2,now(),decode(md5($2),'hex'),'NEEDS_REVIEW') RETURNING id`, a.hh, fmt.Sprintf("pc-%s-%d", a.stamp, time.Now().UnixNano())).Scan(&srcID)
 		_, _ = a.pool.Exec(ctx, `INSERT INTO review_item(household_id,source_event_id,review_type,status,decision) VALUES($1,$2,'AMBIGUOUS_CATEGORY','OPEN','{"version":1,"reasonCode":"AMBIGUOUS_CATEGORY","allowedActions":["CONFIRM_REVIEW","IGNORE"]}'::jsonb)`, a.hh, srcID)
 		agg2, _ := a.h.loadProductAggregate(ctx, a.hh)
-		return opReply{Op: act.Op, Status: 200, Kind: fmt.Sprintf("src=%d reviewed=%d human=%f", agg2.SourceEvents, agg2.ReviewedEvents, agg2.HumanTouchRate)}
+		return opReply{Op: act.Op, Status: 200, Kind: fmt.Sprintf("dSrc=%d dRev=%d", delta(agg2, func(x productAggregate) int { return x.SourceEvents }), delta(agg2, func(x productAggregate) int { return x.ReviewedEvents }))}
 	case "knownfact":
 		var srcID string
 		n := time.Now().UnixNano()
@@ -235,23 +245,23 @@ func opProduct(a *opApp, act opAction) opReply {
 			_, _ = a.pool.Exec(ctx, `INSERT INTO review_item(household_id,source_event_id,review_type,status,resolved_at,decision) VALUES($1,$2,'AMBIGUOUS_CATEGORY','RESOLVED',now(),$3::jsonb)`, a.hh, srcID, dec)
 		}
 		agg2, _ := a.h.loadProductAggregate(ctx, a.hh)
-		return opReply{Op: act.Op, Status: 200, Kind: fmt.Sprintf("with=%d reask=%d rate=%f", agg2.ReviewsWithDecision, agg2.KnownFactReasks, agg2.KnownFactReaskRate)}
+		return opReply{Op: act.Op, Status: 200, Kind: fmt.Sprintf("dWith=%d dReask=%d", delta(agg2, func(x productAggregate) int { return x.ReviewsWithDecision }), delta(agg2, func(x productAggregate) int { return x.KnownFactReasks }))}
 	case "validator":
 		var srcID string
 		n := time.Now().UnixNano()
 		_ = a.pool.QueryRow(ctx, `INSERT INTO source_event(household_id,source_type,external_id,received_at,payload_hash,processing_status) VALUES($1,'TELEGRAM_TEXT',$2,now(),decode(md5($2),'hex'),'NEEDS_REVIEW') RETURNING id`, a.hh, fmt.Sprintf("val-%d", n)).Scan(&srcID)
-		_, _ = a.pool.Exec(ctx, `INSERT INTO review_item(household_id,source_event_id,review_type,status,decision) VALUES($1,$2,'AMBIGUOUS_CATEGORY','OPEN',$3::jsonb)`, a.hh, srcID, `{"decisionClass":"EVIDENCE_GAP","missingFacts":["category"],"affectedFacts":["category"],"validationConsequence":"BOUNDED_RESIDUAL","decisionProvenance":{"accepted_dimensions_at_validation":["category"]}}`)
+		_, _ = a.pool.Exec(ctx, `INSERT INTO review_item(household_id,source_event_id,review_type,status,decision) VALUES($1,$2,'AMBIGUOUS_CATEGORY','OPEN',$3::jsonb)`, a.hh, srcID, `{"reasonCode":"AMBIGUOUS_CATEGORY","allowedActions":["CONFIRM_REVIEW","IGNORE"],"decisionClass":"EVIDENCE_GAP","missingFacts":["category"],"affectedFacts":["category"],"validationConsequence":"BOUNDED_RESIDUAL","decisionProvenance":{"accepted_dimensions_at_validation":["category"]}}`)
 		agg2, _ := a.h.loadProductAggregate(ctx, a.hh)
-		return opReply{Op: act.Op, Status: 200, Kind: fmt.Sprintf("elig=%d induced=%d unknown=%d", agg2.ValidatorEligibleReviews, agg2.ValidatorInducedReviews, agg2.ValidatorUnknownReviews)}
+		return opReply{Op: act.Op, Status: 200, Kind: fmt.Sprintf("dElig=%d dInduced=%d dUnknown=%d", delta(agg2, func(x productAggregate) int { return x.ValidatorEligibleReviews }), delta(agg2, func(x productAggregate) int { return x.ValidatorInducedReviews }), delta(agg2, func(x productAggregate) int { return x.ValidatorUnknownReviews }))}
 	case "residual":
 		var srcID string
 		n := time.Now().UnixNano()
 		_ = a.pool.QueryRow(ctx, `INSERT INTO source_event(household_id,source_type,external_id,received_at,payload_hash,processing_status) VALUES($1,'TELEGRAM_TEXT',$2,now(),decode(md5($2),'hex'),'NEEDS_REVIEW') RETURNING id`, a.hh, fmt.Sprintf("res-%d", n)).Scan(&srcID)
 		var itemID string
-		_ = a.pool.QueryRow(ctx, `INSERT INTO review_item(household_id,source_event_id,review_type,status,decision) VALUES($1,$2,'AMBIGUOUS_CATEGORY','OPEN',$3::jsonb) RETURNING id`, a.hh, srcID, `{"reasonCode":"AMBIGUOUS_CATEGORY","decisionClass":"EVIDENCE_GAP","whyNotAutoConfirm":"x","knownFacts":{"category":"food"},"missingFacts":["category"]}`).Scan(&itemID)
+		_ = a.pool.QueryRow(ctx, `INSERT INTO review_item(household_id,source_event_id,review_type,status,decision) VALUES($1,$2,'AMBIGUOUS_CATEGORY','OPEN',$3::jsonb) RETURNING id`, a.hh, srcID, `{"reasonCode":"AMBIGUOUS_CATEGORY","allowedActions":["CONFIRM_REVIEW","IGNORE"],"decisionClass":"EVIDENCE_GAP","whyNotAutoConfirm":"x","knownFacts":{"category":"food"},"missingFacts":["category"]}`).Scan(&itemID)
 		_, _ = a.pool.Exec(ctx, `INSERT INTO product_telemetry_event(household_id,event_type,action,review_item_id,changed_fields) VALUES($1,'REVIEW_TURN','CONFIRM_REVIEW',$2,ARRAY['amount'])`, a.hh, itemID)
 		agg2, _ := a.h.loadProductAggregate(ctx, a.hh)
-		return opReply{Op: act.Op, Status: 200, Kind: fmt.Sprintf("elig=%d viol=%d unknown=%d", agg2.ResidualEligibleReviews, agg2.ResidualViolations, agg2.ResidualUnknownReviews)}
+		return opReply{Op: act.Op, Status: 200, Kind: fmt.Sprintf("dElig=%d dViol=%d dUnknown=%d", delta(agg2, func(x productAggregate) int { return x.ResidualEligibleReviews }), delta(agg2, func(x productAggregate) int { return x.ResidualViolations }), delta(agg2, func(x productAggregate) int { return x.ResidualUnknownReviews }))}
 	case "rhice":
 		var txID, srcID string
 		n := time.Now().UnixNano()
@@ -263,21 +273,17 @@ func opProduct(a *opApp, act opAction) opReply {
 		_ = a.pool.QueryRow(ctx, `SELECT id FROM review_item WHERE household_id=$1 AND source_event_id=$2 ORDER BY created_at DESC LIMIT 1`, a.hh, srcID).Scan(&itemID)
 		_, _ = a.pool.Exec(ctx, `INSERT INTO product_telemetry_event(household_id,event_type,action,review_item_id,changed_fields,bounded_choices,transaction_id) VALUES($1,'REVIEW_TURN','COMPLETE_BANK_FACTS',$2,ARRAY['amount','category'],0,$3)`, a.hh, itemID, txID)
 		agg2, _ := a.h.loadProductAggregate(ctx, a.hh)
-		return opReply{Op: act.Op, Status: 200, Kind: fmt.Sprintf("canon=%d inputs=%d rhice=%f", agg2.CanonicalEvents, agg2.ExplicitInputs, agg2.RHICE)}
+		return opReply{Op: act.Op, Status: 200, Kind: fmt.Sprintf("dCanon=%d dInputs=%d dTyped=%d", delta(agg2, func(x productAggregate) int { return x.CanonicalEvents }), delta(agg2, func(x productAggregate) int { return x.ExplicitInputs }), delta(agg2, func(x productAggregate) int { return x.TypedFields }))}
 	case "autoconfirm":
 		var txID string
 		_ = a.pool.QueryRow(ctx, `INSERT INTO transaction(household_id,type,status,amount,currency,transaction_at,description,confirmed_at,auto_confirmed_at) VALUES($1,'EXPENSE','CONFIRMED',1000,'IDR',now(),'ac',now(),now()) RETURNING id`, a.hh).Scan(&txID)
 		_, _ = a.pool.Exec(ctx, `INSERT INTO product_telemetry_event(household_id,event_type,action,transaction_id,changed_fields,source_type) VALUES($1,'AUTO_CONFIRM_CORRECTION','CORRECT',$2,ARRAY['amount'],'BANK_EMAIL')`, a.hh, txID)
 		agg2, _ := a.h.loadProductAggregate(ctx, a.hh)
-		return opReply{Op: act.Op, Status: 200, Kind: fmt.Sprintf("events=%d corr=%d rate=%f", agg2.AutoConfirmEvents, agg2.AutoConfirmCorrections, agg2.AutoConfirmCorrectionRate)}
+		return opReply{Op: act.Op, Status: 200, Kind: fmt.Sprintf("dEvents=%d dCorr=%d dAmt=%d", delta(agg2, func(x productAggregate) int { return x.AutoConfirmEvents }), delta(agg2, func(x productAggregate) int { return x.AutoConfirmCorrections }), agg2.AutoConfirmCorrectionFields["amount"]-agg.AutoConfirmCorrectionFields["amount"])}
 	case "ceu":
 		_, _ = a.pool.Exec(ctx, `INSERT INTO product_telemetry_event(household_id,event_type,action) VALUES($1,'CEU_BINDING','EXPENSE'),($1,'CEU_BINDING','EXPENSE'),($2,'CEU_BINDING','EXPENSE')`, a.hh, a.fhh)
 		agg2, _ := a.h.loadProductAggregate(ctx, a.hh)
-		v := 0
-		for _, c := range agg2.CEUBinding {
-			v += c
-		}
-		return opReply{Op: act.Op, Status: 200, Kind: fmt.Sprintf("ceu-total=%d mapnil=%v", v, agg2.CEUBinding == nil)}
+		return opReply{Op: act.Op, Status: 200, Kind: fmt.Sprintf("dCEU=%d nil=%v", agg2.CEUBinding["EXPENSE"]-agg.CEUBinding["EXPENSE"], agg2.CEUBinding == nil)}
 	case "history-flag":
 		_, _ = a.pool.Exec(ctx, `INSERT INTO product_telemetry_event(household_id,event_type,action,screen) VALUES($1,'UI_EVENT','SCREEN_VIEW','home')`, a.hh)
 		agg2, _ := a.h.loadProductAggregate(ctx, a.hh)
@@ -308,20 +314,22 @@ func opInteraction(a *opApp, act opAction) opReply {
 		}
 		return opReply{Op: act.Op, Status: 403, Kind: "owner-only"}
 	}
+	preW, _ := a.h.loadInteractionWeekly(ctx, a.hh, time.Now())
 	if act.Kind == "cards" {
 		var srcID, itemID, reqID string
 		n := time.Now().UnixNano()
 		_ = a.pool.QueryRow(ctx, `INSERT INTO source_event(household_id,source_type,external_id,received_at,payload_hash,processing_status) VALUES($1,'BANK_EMAIL',$2,now(),decode(md5($2),'hex'),'NEEDS_REVIEW') RETURNING id`, a.hh, fmt.Sprintf("iw-%d", n)).Scan(&srcID)
 		_ = a.pool.QueryRow(ctx, `INSERT INTO review_item(household_id,source_event_id,review_type,status,resolved_at,decision) VALUES($1,$2,'AMBIGUOUS_CATEGORY','RESOLVED',now(),'{"version":1,"reasonCode":"AMBIGUOUS_CATEGORY","allowedActions":["CONFIRM_REVIEW","IGNORE"]}'::jsonb) RETURNING id`, a.hh, srcID).Scan(&itemID)
-		_ = a.pool.QueryRow(ctx, `INSERT INTO review_request(review_item_id,household_id,review_type,status) VALUES($1,$2,'AMBIGUOUS_CATEGORY','RESOLVED') RETURNING id`, itemID, a.hh).Scan(&reqID)
+		_ = a.pool.QueryRow(ctx, `INSERT INTO review_request(review_item_id,household_id,review_type,status,resolved_at) VALUES($1,$2,'AMBIGUOUS_CATEGORY','RESOLVED',now()) RETURNING id`, itemID, a.hh).Scan(&reqID)
 		now := time.Now()
-		_, _ = a.pool.Exec(ctx, `INSERT INTO review_request_message(household_id,review_request_id,recipient_id,telegram_chat_id,telegram_message_id,created_at) SELECT $1,$2,id,1,1,$3 FROM review_request_recipient WHERE review_request_id=$2`, a.hh, reqID, now)
-		if _, err := a.pool.Exec(ctx, `INSERT INTO review_request_recipient(review_request_id,telegram_chat_id) VALUES($1,1)`, reqID); err == nil {
-			_, _ = a.pool.Exec(ctx, `INSERT INTO review_request_message(household_id,review_request_id,recipient_id,telegram_chat_id,telegram_message_id,created_at) SELECT $1,$2,id,1,1001,$3 FROM review_request_recipient WHERE review_request_id=$2 ORDER BY created_at DESC LIMIT 1`, a.hh, reqID, now)
-		}
+		var recipID string
+		chat := int64(700000000 + now.UnixNano()%90000000)
+		_ = a.pool.QueryRow(ctx, `INSERT INTO review_request_recipient(review_request_id,telegram_chat_id) VALUES($1,$2) RETURNING id`, reqID, chat).Scan(&recipID)
+		_, _ = a.pool.Exec(ctx, `INSERT INTO review_request_message(household_id,review_request_id,recipient_id,telegram_chat_id,telegram_message_id,created_at) VALUES($1,$2,$3,$4,$5,$6)`, a.hh, reqID, recipID, chat, chat+1, now)
 		_, _ = a.pool.Exec(ctx, `INSERT INTO product_telemetry_event(household_id,event_type,action,review_item_id) VALUES($1,'INTERACTION','ANSWERED',$2)`, a.hh, itemID)
-		_, _ = a.pool.Exec(ctx, `INSERT INTO product_telemetry_event(household_id,event_type,action,source_type) VALUES($1,'INTERACTION','ANSWERED','REPLY'),($1,'INTERACTION','UNMATCHED',''),($1,'INTERACTION','REPLY_REPAIRED','')`, a.hh)
-		_, _ = a.pool.Exec(ctx, `UPDATE product_telemetry_event SET decision_source='BROKEN_TEXT' WHERE household_id=$1 AND action='REPLY_REPAIRED'`, a.hh)
+		_, _ = a.pool.Exec(ctx, `INSERT INTO product_telemetry_event(household_id,event_type,action,source_type) VALUES($1,'INTERACTION','ANSWERED','REPLY')`, a.hh)
+		_, _ = a.pool.Exec(ctx, `INSERT INTO product_telemetry_event(household_id,event_type,action) VALUES($1,'INTERACTION','UNMATCHED')`, a.hh)
+		_, _ = a.pool.Exec(ctx, `INSERT INTO product_telemetry_event(household_id,event_type,action,decision_source) VALUES($1,'INTERACTION','REPLY_REPAIRED','BROKEN_TEXT')`, a.hh)
 	}
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/operations/interaction-weekly", nil)
 	req = req.WithContext(auth.ContextWithPrincipal(req.Context(), a.owner))
@@ -340,7 +348,7 @@ func opInteraction(a *opApp, act opAction) opReply {
 		} `json:"current"`
 	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &body)
-	kind := fmt.Sprintf("sent=%d finTG=%d ans=%d unusable=%d src=%d", body.Current.CardsSent, body.Current.FinishedTelegram, body.Current.Answers, body.Current.UnusableAnswers, len(body.Current.AnswerSources))
+	kind := fmt.Sprintf("dSent=%d dFin=%d dAns=%d dUnusable=%d keys=%d cur=%d", body.Current.CardsSent-preW.Current.CardsSent, body.Current.FinishedTelegram-preW.Current.FinishedTelegram, body.Current.Answers-preW.Current.Answers, body.Current.UnusableAnswers-preW.Current.UnusableAnswers, len(body.Current.AnswerSources), body.Current.CardsSent)
 	return opReply{Op: act.Op, Status: 200, Kind: kind}
 }
 
@@ -393,11 +401,14 @@ func opJudge(a *opApp, act opAction, r opReply) error {
 			}
 		case "owner":
 			if act.Kind == "slow" {
-				if r.Status != 200 || !strings.HasPrefix(r.Kind, "degraded:3:false") && !strings.Contains(r.Kind, "degraded") {
+				if r.Status != 200 || !strings.HasPrefix(r.Kind, "degraded|jobs,lanes,product|false") {
 					return tearhost.Assert("ops-status-degraded-budget", fmt.Sprintf("status=%d %s", r.Status, r.Kind))
 				}
-				if strings.HasSuffix(r.Kind, ":true") {
-					return tearhost.Assert("ops-status-degraded-budget", "slow status exceeded budget: "+r.Kind)
+				return nil
+			}
+			if act.Kind == "own-jobs" {
+				if r.Status != 200 || r.Kind != "delta=1" {
+					return tearhost.Assert("ops-status-household-scope", fmt.Sprintf("status=%d %s", r.Status, r.Kind))
 				}
 				return nil
 			}
@@ -410,9 +421,33 @@ func opJudge(a *opApp, act opAction, r opReply) error {
 			return tearhost.Assert("ops-product-aggregate", fmt.Sprintf("kind=%s status=%d %s", act.Kind, r.Status, r.Kind))
 		}
 		switch act.Kind {
+		case "counts":
+			if r.Kind != "dSrc=1 dRev=1" {
+				return tearhost.Assert("ops-product-counts-delta", r.Kind)
+			}
 		case "knownfact":
-			if !strings.Contains(r.Kind, "rate=0.5") {
+			if r.Kind != "dWith=2 dReask=1" {
 				return tearhost.Assert("ops-knownfact-reask", r.Kind)
+			}
+		case "validator":
+			if r.Kind != "dElig=1 dInduced=1 dUnknown=0" {
+				return tearhost.Assert("ops-validator-delta", r.Kind)
+			}
+		case "residual":
+			if r.Kind != "dElig=1 dViol=1 dUnknown=0" {
+				return tearhost.Assert("ops-residual-delta", r.Kind)
+			}
+		case "rhice":
+			if r.Kind != "dCanon=1 dInputs=2 dTyped=2" {
+				return tearhost.Assert("ops-rhice-delta", r.Kind)
+			}
+		case "autoconfirm":
+			if r.Kind != "dEvents=1 dCorr=1 dAmt=1" {
+				return tearhost.Assert("ops-autoconfirm-delta", r.Kind)
+			}
+		case "ceu":
+			if r.Kind != "dCEU=2 nil=false" {
+				return tearhost.Assert("ops-ceu-delta", r.Kind)
 			}
 		case "history-flag":
 			if !strings.Contains(r.Kind, "flag=true") {
@@ -428,6 +463,9 @@ func opJudge(a *opApp, act opAction, r opReply) error {
 		}
 		if r.Status != 200 {
 			return tearhost.Assert("ops-interaction", fmt.Sprintf("status=%d %s", r.Status, r.Kind))
+		}
+		if act.Kind == "cards" && !strings.HasPrefix(r.Kind, "dSent=1 dFin=1 dAns=2 dUnusable=1 keys=7") {
+			return tearhost.Assert("ops-interaction-delta", r.Kind)
 		}
 	case "stuck":
 		if r.Status != 200 {
