@@ -4,14 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/raufimusaddiq/richmod/apps/reviewdomain/testsupport"
 )
 
 type feBendFixture struct {
@@ -21,20 +20,11 @@ type feBendFixture struct {
 	household, user, account, wealth string
 }
 
-func newFEBendFixture(t *testing.T) *feBendFixture {
+func newFEBendFixture(t *testing.T, pool *pgxpool.Pool) *feBendFixture {
 	t.Helper()
-	url := os.Getenv("TEST_DATABASE_URL")
-	if url == "" {
-		t.Skip("TEST_DATABASE_URL is not configured")
-	}
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, url)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
 	f := &feBendFixture{t: t, ctx: ctx, pool: pool}
-	stamp := time.Now().UnixNano()
+	stamp := testsupport.UniqueStamp()
 	f.must(pool.QueryRow(ctx, `INSERT INTO household(name) VALUES($1) RETURNING id`, fmt.Sprintf("bend fe %d", stamp)).Scan(&f.household))
 	f.must(pool.QueryRow(ctx, `INSERT INTO "user"(email,display_name,password_hash) VALUES($1,'Owner','unused') RETURNING id`, fmt.Sprintf("bend-fe-%d@example.test", stamp)).Scan(&f.user))
 	f.must(pool.QueryRow(ctx, `INSERT INTO account(household_id,name,account_type,tracking_policy) VALUES($1,'Bend bank','BANK','FULL_LEDGER') RETURNING id`, f.household).Scan(&f.account))
@@ -75,11 +65,10 @@ func (f *feBendFixture) inTx(run func(pgx.Tx) error) {
 	f.must(tx.Commit(f.ctx))
 }
 
-func feFixtureRows(t *testing.T) [][3]string {
-	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("..", "..", "verify", "bend", "financial_email_observation", "fixture.txt"))
+func feFixtureRows() [][3]string {
+	raw, err := testsupport.ReadGolden("financial_email_observation", "fixture.txt")
 	if err != nil {
-		t.Fatal(err)
+		panic(err)
 	}
 	var rows [][3]string
 	for _, line := range strings.Split(string(raw), "\n") {
@@ -88,7 +77,7 @@ func feFixtureRows(t *testing.T) [][3]string {
 		}
 		parts := strings.Split(line, "|")
 		if len(parts) != 3 {
-			t.Fatalf("fixture row %q", line)
+			panic(fmt.Sprintf("fixture row %q", line))
 		}
 		rows = append(rows, [3]string{parts[0], parts[1], parts[2]})
 	}
@@ -105,7 +94,7 @@ func (f *feBendFixture) build(from feState, event string) (obsID, wealthID, item
 	if event == "trx_review" || event == "trx_apply" || event == "trx_ignore" {
 		kind = "CASH_MOVEMENT"
 	}
-	f.must(f.pool.QueryRow(f.ctx, `INSERT INTO source_event(household_id,source_type,external_id,received_at,payload_hash,processing_status) VALUES($1,'FINANCIAL_EMAIL',$2,now(),decode(md5($2),'hex'),'RECEIVED') RETURNING id`, f.household, fmt.Sprint(time.Now().UnixNano())).Scan(&sourceID))
+	f.must(f.pool.QueryRow(f.ctx, `INSERT INTO source_event(household_id,source_type,external_id,received_at,payload_hash,processing_status) VALUES($1,'FINANCIAL_EMAIL',$2,now(),decode(md5($2),'hex'),'RECEIVED') RETURNING id`, f.household, fmt.Sprint(testsupport.UniqueStamp())).Scan(&sourceID))
 	f.must(f.pool.QueryRow(f.ctx, `INSERT INTO financial_email_observation(household_id,source_event_id,ordinal,kind,facts_json,status) VALUES($1,$2,0,$3,'{"funding_account_hint":"Bend bank","provider_account_hint":"Bend wealth","amount_idr":"1000","occurred_at":"2026-03-02T10:00:00+07:00","movement_type":"WITHDRAWAL"}',$4) RETURNING id`, f.household, sourceID, kind, from.observation).Scan(&obsID))
 	if from.wealth != "NONE" {
 		f.must(f.pool.QueryRow(f.ctx, `INSERT INTO wealth_observation(household_id,resolved_wealth_account_id,institution,account_hint,observed_value_idr,observed_date,financial_email_observation_id,status) VALUES($1,$2,'Bend','Bend wealth',1000,'2026-03-02',$3,$4) RETURNING id`, f.household, f.wealth, obsID, from.wealth).Scan(&wealthID))
@@ -304,41 +293,24 @@ func (f *feBendFixture) apply(event, obsID, wealthID, itemID, sourceID string) {
 	}
 }
 
-func TestFinancialEmailObservationTransitionsMatchBendFixture(t *testing.T) {
-	f := newFEBendFixture(t)
-	seen := map[string]bool{}
-	skipped := 0
-	for _, row := range feFixtureRows(t) {
-		from := strings.Fields(row[0])
-		want := strings.Fields(row[2])
-		key := row[0] + "|" + row[1]
-		if seen[key] {
-			t.Fatalf("duplicate fixture row %q", key)
-		}
-		seen[key] = true
-		state := feState{from[0], from[1], from[2]}
-		if unreachableKindCoupling(row[1], state.wealth) {
-			skipped++
-			continue
-		}
-		t.Run(strings.NewReplacer(" ", "_", "|", "_").Replace(key), func(t *testing.T) {
-			f.use(t)
-			wantWealth := ""
-			if len(want) == 3 {
-				wantWealth = want[1]
-			}
-			obsID, wealthID, itemID, sourceID := f.build(state, row[1])
-			f.apply(row[1], obsID, wealthID, itemID, sourceID)
-			if got := f.observationOf(obsID); got != want[0] {
-				t.Fatalf("observation status = %s, want %s", got, want[0])
-			}
-			if gotWealth := f.wealthOf(obsID); gotWealth != wantWealth {
-				t.Fatalf("wealth observation = %s, want %s", gotWealth, wantWealth)
-			}
-		})
+func rdbFECase(t *testing.T, f *feBendFixture, row [3]string) {
+	from := strings.Fields(row[0])
+	want := strings.Fields(row[2])
+	state := feState{from[0], from[1], from[2]}
+	if unreachableKindCoupling(row[1], state.wealth) {
+		return
 	}
-	if skipped > 0 {
-		t.Logf("skipped %d reopen rows no pipeline can build: a financial review item exists only for CASH_MOVEMENT observations and a wealth observation only for WEALTH_VALUE ones", skipped)
+	wantWealth := ""
+	if len(want) == 3 {
+		wantWealth = want[1]
+	}
+	obsID, wealthID, itemID, sourceID := f.build(state, row[1])
+	f.apply(row[1], obsID, wealthID, itemID, sourceID)
+	if got := f.observationOf(obsID); got != want[0] {
+		t.Fatalf("observation status = %s, want %s", got, want[0])
+	}
+	if gotWealth := f.wealthOf(obsID); gotWealth != wantWealth {
+		t.Fatalf("wealth observation = %s, want %s", gotWealth, wantWealth)
 	}
 }
 

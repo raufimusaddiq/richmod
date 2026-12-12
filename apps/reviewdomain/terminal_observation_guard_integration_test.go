@@ -7,15 +7,16 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-func TestTerminalFinancialObservationIsNotRewritten(t *testing.T) {	f := newFEBendFixture(t)
+type rdbTerminalCase struct {
+	name  string
+	from  feState
+	event string
+	run   func(t *testing.T, obsID, wealthID, itemID string) error
+	want  string
+}
 
-	cases := []struct {
-		name  string
-		from  feState
-		event string
-		run   func(t *testing.T, obsID, wealthID, itemID string) error
-		want  string
-	}{
+func rdbTerminalCases(f *feBendFixture) []rdbTerminalCase {
+	cases := []rdbTerminalCase{
 		{
 			name:  "wealth resolve keeps an ignored observation",
 			from:  feState{"IGNORED", "PENDING", "NONE"},
@@ -78,18 +79,16 @@ func TestTerminalFinancialObservationIsNotRewritten(t *testing.T) {	f := newFEBe
 			want: "APPLIED",
 		},
 	}
+	return cases
+}
 
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			f.use(t)
-			obsID, wealthID, itemID, _ := f.build(c.from, c.event)
-			if err := c.run(t, obsID, wealthID, itemID); err != nil {
-				t.Fatal(err)
-			}
-			if got := f.observationOf(obsID); got != c.want {
-				t.Fatalf("observation status = %s, want %s", got, c.want)
-			}
-		})
+func rdbRunTerminalCase(t *testing.T, f *feBendFixture, c rdbTerminalCase) {
+	obsID, wealthID, itemID, _ := f.build(c.from, c.event)
+	if err := c.run(t, obsID, wealthID, itemID); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.observationOf(obsID); got != c.want {
+		t.Fatalf("observation status = %s, want %s", got, c.want)
 	}
 }
 
