@@ -1,0 +1,336 @@
+package analyticscore
+
+import (
+	"encoding/json"
+	"fmt"
+	"math/big"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/raufimusaddiq/richmod/apps/reviewdomain/tearhost"
+)
+
+type acIntentOp struct {
+	Op         string `json:"op"`
+	A          int64  `json:"a"`
+	B          int64  `json:"b"`
+	C          int64  `json:"c"`
+	D          int64  `json:"d"`
+	Flag       bool   `json:"flag"`
+	Tool       string `json:"tool"`
+	Args       string `json:"args"`
+	Ref        string `json:"ref"`
+	Text       string `json:"text"`
+	DeltaSign  int64  `json:"deltaSign"`
+}
+
+func acAmt(name string) tearhost.GenField {
+	return tearhost.GenField{Name: name, Gen: tearhost.GFrequency(
+		tearhost.GenWeighted{Weight: 3, Gen: tearhost.GInt(0, 20000000)},
+		tearhost.GenWeighted{Weight: 1, Gen: tearhost.GElement(int64(0), int64(1), int64(9223372036854775807))},
+	)}
+}
+
+func acDefIntent(id, desc string, gen tearhost.Raw, act func(acIntentOp) (map[string]any, acIntentOp), checkFn func(acIntentOp, map[string]any) error) tearhost.TestDef {
+	return tearhost.TestDef{
+		Info:    tearhost.TestInfo{ID: id, Description: desc, MaxSteps: 8, Hosts: []string{"app"}},
+		Choices: func(*tearhost.World) ([]tearhost.Choice, error) {
+			return []tearhost.Choice{tearhost.Generated(id, gen, 5)}, nil
+		},
+		Act: func(w *tearhost.World, raw tearhost.Raw) (tearhost.Raw, error) {
+			var o acIntentOp
+			if err := json.Unmarshal(raw, &o); err != nil {
+				return nil, err
+			}
+			out, sent := act(o)
+			bb, _ := json.Marshal(out)
+			w.Send("app", mustRawIntent(sent))
+			return bb, nil
+		},
+		Reply: func(w *tearhost.World, sent tearhost.Sent, reply tearhost.Raw) error {
+			var o acIntentOp
+			if err := json.Unmarshal(sent.Action, &o); err != nil {
+				return err
+			}
+			var got map[string]any
+			if err := json.Unmarshal(reply, &got); err != nil {
+				return err
+			}
+			return checkFn(o, got)
+		},
+	}
+}
+
+func mustRawIntent(o acIntentOp) tearhost.Raw {
+	b, _ := json.Marshal(o)
+	return b
+}
+
+func bi64(v int64) *big.Int { return big.NewInt(v) }
+
+func sp(s string) *string { return &s }
+
+func init() {
+	tearTests = append(tearTests,
+		acDefIntent("ac-intent-arith", "completeness, per-day rounding and provisional cycle days match independent arithmetic",
+			tearhost.GOneOf(
+				tearhost.GObject(
+					tearhost.GenField{Name: "op", Gen: tearhost.GConst("arith")},
+					acAmt("a"), acAmt("b"), tearhost.GenField{Name: "flag", Gen: tearhost.GBool()},
+					tearhost.GenField{Name: "d", Gen: tearhost.GInt(1, 40)},
+				),
+				tearhost.GObject(
+					tearhost.GenField{Name: "op", Gen: tearhost.GConst("provisional")},
+					tearhost.GenField{Name: "a", Gen: tearhost.GInt(20, 40)},
+					tearhost.GenField{Name: "b", Gen: tearhost.GInt(20, 40)},
+					tearhost.GenField{Name: "c", Gen: tearhost.GInt(1, 3)},
+					tearhost.GenField{Name: "d", Gen: tearhost.GInt(20, 40)},
+				),
+			),
+			func(o acIntentOp) (map[string]any, acIntentOp) {
+				if o.Op == "provisional" {
+					periods := []reviewPeriod{{Kind: "SALARY_CYCLE", State: "ACTIVE", Start: "2026-11-01"}}
+					lengths := []int64{o.A, o.B}
+					if o.C >= 3 {
+						lengths = append(lengths, o.D)
+					}
+					start := time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC)
+					for _, l := range lengths {
+						s := start.Format("2006-01-02")
+						start = start.AddDate(0, 0, int(l))
+						e := start.Format("2006-01-02")
+						periods = append(periods, reviewPeriod{Kind: "SALARY_CYCLE", State: "CLOSED", Start: s, End: &e})
+					}
+					return map[string]any{"days": provisionalCycleDays(periods, 0), "lens": lengths, "n": o.C}, o
+				}
+				gross := fmt.Sprint(o.A)
+				uncat := int64(0)
+				if o.A > 0 && o.A < 1<<62 {
+					uncat = o.B % (o.A + 1)
+				}
+				f := Facts{Cashflow: reviewCashflow{GrossExpense: gross}}
+				f.Quality = append(f.Quality, reviewBlocker{Kind: "UNCATEGORIZED_EXPENSE", Count: 1, Amount: sp(fmt.Sprint(uncat))})
+				reviews := 0
+				if o.Flag {
+					reviews = 1
+					f.Quality = append(f.Quality, reviewBlocker{Kind: "OPEN_REVIEWS", Count: 1})
+				}
+				return map[string]any{
+					"completeness": f.Completeness(), "gross": o.A, "uncat": uncat, "reviews": reviews,
+					"perday": roundedPerDay(fmt.Sprint(o.A), int(o.D)), "days": o.D,
+				}, o
+			},
+			func(o acIntentOp, got map[string]any) error {
+				if o.Op == "provisional" {
+					lens := []int64{o.A, o.B}
+					if o.C >= 3 {
+						lens = append(lens, o.D)
+					}
+					sorted := append([]int64(nil), lens...)
+					sort.Slice(sorted, func(i, j int) bool { return sorted[i] < sorted[j] })
+					want := sorted[len(sorted)/2]
+					if o.C < 3 {
+						want = lens[0]
+					}
+					if int64(got["days"].(float64)) != want {
+						return tearhost.Assert("provisional-days-median", fmt.Sprint(got["days"], want))
+					}
+					return nil
+				}
+				gross := bi64(o.A)
+				uncat := bi64(int64(got["uncat"].(float64)))
+				want := ""
+				if gross.Sign() <= 0 {
+					if o.Flag {
+						want = "0.5000"
+					} else {
+						want = "1.0000"
+					}
+				} else {
+					covered := new(big.Int).Sub(gross, uncat)
+					ratio := new(big.Rat).SetFrac(covered, gross)
+					if o.Flag {
+						ratio.Mul(ratio, big.NewRat(9, 10))
+					}
+					if ratio.Sign() < 0 {
+						ratio.SetInt64(0)
+					}
+					if ratio.Cmp(big.NewRat(1, 1)) > 0 {
+						ratio.SetInt64(1)
+					}
+					want = ratio.FloatString(4)
+				}
+				if got["completeness"] != want {
+					return tearhost.Assert("completeness-exact", fmt.Sprint(got["completeness"], want))
+				}
+				wantPerDay := "0"
+				if o.D > 0 {
+					q := new(big.Rat).SetFrac(gross, bi64(o.D))
+					neg := q.Sign() < 0
+					q.Abs(q)
+					q.Add(q, big.NewRat(1, 2))
+					r := new(big.Int).Quo(q.Num(), q.Denom())
+					if neg && r.Sign() != 0 {
+						r.Neg(r)
+					}
+					wantPerDay = r.String()
+				}
+				if got["perday"] != wantPerDay {
+					return tearhost.Assert("rounded-per-day-half-up", fmt.Sprint(got["perday"], wantPerDay))
+				}
+				return nil
+			}),
+		acDefIntent("ac-intent-ranking", "category ranking reconciles to expense and history matrices reconcile per column",
+			tearhost.GObject(
+				tearhost.GenField{Name: "op", Gen: tearhost.GConst("ranking")},
+				acAmt("a"), acAmt("b"), acAmt("c"), acAmt("d"),
+			),
+			func(o acIntentOp) (map[string]any, acIntentOp) {
+				mk := func(start string, amounts [3]int64) cycleMeasure {
+					m := newCycleMeasure(reviewPeriod{Kind: "SALARY_CYCLE", State: "CLOSED", Start: start})
+					names := [3]string{"Makan", "Bensin", "Kopi"}
+					total := int64(0)
+					for i, amt := range amounts {
+						m.categories[fmt.Sprint(i)] = reviewValue{ID: fmt.Sprint(i), Name: names[i], Amount: fmt.Sprint(amt), Count: 1}
+						total += amt
+					}
+					m.cash.Expense = fmt.Sprint(total)
+					return m
+				}
+				cur := mk("2026-10-01", [3]int64{o.A, o.B, o.C})
+				base := mk("2026-09-01", [3]int64{o.D, o.B, o.A})
+				rank := buildCategoryRanking(cur, &base, "FULL_CYCLE")
+				hist, matrix := buildHistory([]cycleMeasure{cur, base}, []int{1, 0}, nil, "2026-10-01")
+				return map[string]any{"rank": rank, "hist": hist, "matrix": matrix, "expense": cur.cash.Expense}, o
+			},
+			func(o acIntentOp, got map[string]any) error {
+				raw, _ := json.Marshal(got["rank"])
+				var rank categoryRanking
+				if err := json.Unmarshal(raw, &rank); err != nil {
+					return err
+				}
+				sum := big.NewInt(0)
+				prev := (*big.Int)(nil)
+				for _, r := range rank.Rows {
+					amt, _ := new(big.Int).SetString(r.Amount, 10)
+					sum.Add(sum, amt)
+					if prev != nil && prev.Cmp(amt) < 0 {
+						return tearhost.Assert("ranking-descending-numeric", r.Name)
+					}
+					prev = amt
+					if r.Baseline != nil && r.Delta != nil {
+						want := new(big.Int).Sub(amt, mustBI(*r.Baseline))
+						if *r.Delta != want.String() {
+							return tearhost.Assert("ranking-baseline-delta", r.Name)
+						}
+					}
+				}
+				other, _ := new(big.Int).SetString(rank.Other.Amount, 10)
+				if new(big.Int).Add(sum, other).String() != got["expense"] {
+					return tearhost.Assert("ranking-reconciles-to-expense", "rows+other != expense")
+				}
+				rawH, _ := json.Marshal(got["hist"])
+				var hist []historyCycle
+				_ = json.Unmarshal(rawH, &hist)
+				for i := 1; i < len(hist); i++ {
+					want := new(big.Int).Sub(mustBI(hist[i].Expense), mustBI(hist[i-1].Expense))
+					if hist[i].ExpenseDelta == nil || *hist[i].ExpenseDelta != want.String() {
+						return tearhost.Assert("history-expense-delta", "delta mismatch")
+					}
+				}
+				return nil
+			}),
+		acDefIntent("ac-intent-takeaways", "takeaways name the drivers and direction without judgmental copy",
+			tearhost.GObject(
+				tearhost.GenField{Name: "op", Gen: tearhost.GConst("takeaways")},
+				tearhost.GenField{Name: "a", Gen: tearhost.GInt(1, 50000000)},
+				tearhost.GenField{Name: "b", Gen: tearhost.GInt(1, 50000000)},
+				tearhost.GenField{Name: "deltaSign", Gen: tearhost.GInt(-1, 1)},
+			),
+			func(o acIntentOp) (map[string]any, acIntentOp) {
+				if o.A == 0 {
+					o.A = 1000000
+				}
+				if o.B == 0 {
+					o.B = 500000
+				}
+				expense := o.A + o.B
+				delta := o.DeltaSign * 100000
+				period := reviewPeriod{Kind: "SALARY_CYCLE", State: "ACTIVE", Start: "2026-10-01", MeasuredUntil: "2026-10-11"}
+				prev := reviewPeriod{Kind: "SALARY_CYCLE", State: "CLOSED", Start: "2026-09-01", MeasuredUntil: "2026-10-01"}
+				upName, downName := "Makan", "Bensin"
+				upDelta, downDelta := sp("100000"), sp("-50000")
+				f := Facts{
+					Period:   period,
+					Cashflow: reviewCashflow{Expense: fmt.Sprint(expense)},
+					CategoryRanking: categoryRanking{Rows: []rankedCategory{
+						{Name: "Makan", Amount: fmt.Sprint(o.A)},
+						{Name: "Bensin", Amount: fmt.Sprint(o.B)},
+					}},
+					Comparison: struct {
+						Mode              string        `json:"mode"`
+						Previous          *reviewPeriod `json:"previous"`
+						PreviousFullCycle *reviewPeriod `json:"previousFullCycle"`
+						EligibleCycles    int           `json:"eligibleCycles"`
+						Median3Available  bool          `json:"median3Available"`
+						Expense           reviewChange  `json:"expense"`
+						Income            reviewChange  `json:"income"`
+						NetCashflow       reviewChange  `json:"netCashflow"`
+					}{Previous: &prev, Expense: reviewChange{reviewValue: reviewValue{Amount: fmt.Sprint(expense)}, Previous: sp(fmt.Sprint(expense - delta)), Delta: sp(fmt.Sprint(delta))}},
+					Daily:         []map[string]string{{"cumulativeExpense": fmt.Sprint(expense)}},
+					SpendingShape: struct {
+						Days           int     `json:"days"`
+						Average        string  `json:"averageDailyExpense"`
+						AverageRounded string  `json:"averageDailyExpenseRounded"`
+						PeakDay        *string `json:"peakDay"`
+						PeakExpense    string  `json:"peakExpense"`
+						PeakShare      *string `json:"peakShareOfExpense"`
+						ZeroDays       int     `json:"zeroSpendDays"`
+					}{Days: 10},
+					Categories: []reviewCategory{
+						{reviewChange: reviewChange{reviewValue: reviewValue{ID: "1", Name: upName}, Delta: upDelta}},
+						{reviewChange: reviewChange{reviewValue: reviewValue{ID: "2", Name: downName}, Delta: downDelta}},
+					},
+				}
+				t := buildTakeaways(f)
+				return map[string]any{"where": t.Where, "changes": t.Changes, "pace": t.Pace, "verdict": t.Verdict, "delta": delta}, o
+			},
+			func(o acIntentOp, got map[string]any) error {
+				blob := fmt.Sprint(got["where"], got["changes"], got["pace"], got["verdict"])
+				for _, bad := range []string{"boros", "hemat", "buruk", "baik sekali", "gagal"} {
+					if strings.Contains(strings.ToLower(blob), bad) {
+						return tearhost.Assert("takeaways-not-judgmental", blob)
+					}
+				}
+				verdict := got["verdict"].(string)
+				delta := int64(got["delta"].(float64))
+				switch {
+				case delta < 0 && !strings.Contains(verdict, "lebih rendah"):
+					return tearhost.Assert("verdict-lower-means-less-spending", verdict)
+				case delta > 0 && !strings.Contains(verdict, "lebih tinggi"):
+					return tearhost.Assert("verdict-higher-means-more-spending", verdict)
+				case delta == 0 && !strings.Contains(verdict, "sama"):
+					return tearhost.Assert("verdict-same", verdict)
+				}
+				if !strings.Contains(got["changes"].(string), "Naik paling banyak Makan") {
+					return tearhost.Assert("changes-names-biggest-rise", got["changes"].(string))
+				}
+				if !strings.Contains(got["changes"].(string), "turun paling banyak Bensin") {
+					return tearhost.Assert("changes-names-biggest-fall", got["changes"].(string))
+				}
+				if !strings.Contains(got["where"].(string), "Makan") {
+					return tearhost.Assert("where-names-top-category", got["where"].(string))
+				}
+				return nil
+			}),
+	)
+}
+
+func mustBI(s string) *big.Int {
+	v, _ := new(big.Int).SetString(s, 10)
+	if v == nil {
+		return big.NewInt(0)
+	}
+	return v
+}
