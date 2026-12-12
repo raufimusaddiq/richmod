@@ -381,7 +381,7 @@ func smRound(w *tearhost.World, raws []tearhost.Raw) ([]tearhost.Raw, error) {
 		if replies[i].Status == 204 && single[k] && delta != 1 {
 			return nil, tearhost.Assert("settings-patch-audited-once", fmt.Sprintf("%s %s patch audits delta=%d want 1", replies[i].EntType, replies[i].ID, delta))
 		}
-		if (replies[i].Status == 400 || replies[i].Status == 403 || replies[i].Status == 404 || replies[i].Status == 409) && delta != 0 && single[k] && wantDelta[k] == 0 {
+		if (replies[i].Status == 400 || replies[i].Status == 403 || replies[i].Status == 404 || replies[i].Status == 409) && delta != 0 && wantDelta[k] == 0 {
 			return nil, tearhost.Assert("settings-failed-write-no-audit", fmt.Sprintf("%s %s failed patch (%d) audits delta=%d want 0", replies[i].EntType, replies[i].ID, replies[i].Status, delta))
 		}
 	}
