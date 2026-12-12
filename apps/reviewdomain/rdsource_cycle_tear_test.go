@@ -140,7 +140,7 @@ func rscSourceDef() tearhost.TestDef {
 			), 3))
 			out = append(out, tearhost.Generated("refresh-mode", tearhost.GObject(
 				tearhost.GenField{Name: "op", Gen: tearhost.GConst("refresh-mode")},
-				tearhost.GenField{Name: "kind", Gen: tearhost.GElement("foreign", "tx-active", "tx-inactive", "album", "mark-ignored")},
+				tearhost.GenField{Name: "kind", Gen: tearhost.GElement("foreign", "tx-active", "tx-inactive", "album", "mark-ignored", "concurrent-refresh")},
 			), 2))
 			if st.Swept {
 				out = append(out,
@@ -450,6 +450,39 @@ func rscRefreshMode(a *rscApp, kind string) {
 		if gotMain != "NEEDS_REVIEW" || gotSib != "NEEDS_REVIEW" {
 			panic(tearhost.Assert("album-fanout-settles-siblings", fmt.Sprintf("main=%s sib=%s", gotMain, gotSib)))
 		}
+	case "concurrent-refresh":
+		n := int(rscCounter.Add(1))
+		srcStatus := rscSrcStatuses[n%len(rscSrcStatuses)]
+		docStatus := rscDocStatuses[n%len(rscDocStatuses)]
+		pend := n%2 == 0
+		acc := n%3 == 0
+		srcID, docID := a.seedSourceDoc(srcStatus, docStatus, pend, acc, false, a.household)
+		var wg2 sync.WaitGroup
+		errs := make([]error, 2)
+		for i := 0; i < 2; i++ {
+			wg2.Add(1)
+			go func(i int) {
+				defer wg2.Done()
+				errs[i] = a.refreshInTx(a.household, srcID)
+			}(i)
+		}
+		wg2.Wait()
+		for _, e := range errs {
+			if e != nil {
+				panic(e)
+			}
+		}
+		gotSrc := a.query(`SELECT processing_status FROM source_event WHERE id=$1`, srcID)
+		gotDoc := a.query(`SELECT status FROM document WHERE id=$1`, docID)
+		rscAssertSettled(srcStatus, docStatus, gotSrc, gotDoc, pend, acc)
+		if err := a.refreshInTx(a.household, srcID); err != nil {
+			panic(err)
+		}
+		got2 := a.query(`SELECT processing_status FROM source_event WHERE id=$1`, srcID)
+		gotDoc2 := a.query(`SELECT status FROM document WHERE id=$1`, docID)
+		if got2 != gotSrc || gotDoc2 != gotDoc {
+			panic(tearhost.Assert("refresh-idempotent", fmt.Sprintf("concurrent %s/%s -> %s/%s", gotSrc, gotDoc, got2, gotDoc2)))
+		}
 	case "mark-ignored":
 		srcID, _ := a.seedSourceDoc("FAILED", "CLASSIFIED", false, true, false, a.household)
 		tx, err := a.pool.Begin(a.ctx)
@@ -522,24 +555,36 @@ func rscSourceCheck(w *tearhost.World) error {
 }
 
 type rscCycleState struct {
-	Seeded     bool     `json:"seeded"`
-	CaseID     string   `json:"caseID"`
-	ItemID     string   `json:"itemID"`
-	SourceID   string   `json:"sourceID"`
-	SalarySrc  string   `json:"salarySrc"`
-	StartEv    string   `json:"startEv"`
-	EndEv      string   `json:"endEv"`
-	WealthIDs  []string `json:"wealthIDs"`
-	ExpIncome  int64    `json:"expIncome"`
-	ExpExpense int64    `json:"expExpense"`
-	ExpSavings int64    `json:"expSavings"`
-	AccountID  string   `json:"accountID"`
-	WealthAcct string   `json:"wealthAcct"`
-	AllocDone  bool     `json:"allocDone"`
-	PayPropID  string   `json:"payPropID"`
-	PaySrcID   string   `json:"paySrcID"`
-	PayDocID   string   `json:"payDocID"`
-	PayCanonTx string   `json:"payCanonTx"`
+	Seeded          bool     `json:"seeded"`
+	CaseID          string   `json:"caseID"`
+	ItemID          string   `json:"itemID"`
+	SourceID        string   `json:"sourceID"`
+	SalarySrc       string   `json:"salarySrc"`
+	StartEv         string   `json:"startEv"`
+	EndEv           string   `json:"endEv"`
+	WealthIDs       []string `json:"wealthIDs"`
+	ExpIncome       int64    `json:"expIncome"`
+	ExpExpense      int64    `json:"expExpense"`
+	ExpSavings      int64    `json:"expSavings"`
+	AccountID       string   `json:"accountID"`
+	WealthAcct      string   `json:"wealthAcct"`
+	AllocDone       bool     `json:"allocDone"`
+	PayPropID       string   `json:"payPropID"`
+	PaySrcID        string   `json:"paySrcID"`
+	PayDocID        string   `json:"payDocID"`
+	PayCanonTx      string   `json:"payCanonTx"`
+	AllocResidual   string   `json:"allocResidual"`
+	SharedFEBuilt   bool     `json:"sharedFEBuilt"`
+	SharedObsID     string   `json:"sharedObsID"`
+	SharedWealthID  string   `json:"sharedWealthID"`
+	SharedItemID    string   `json:"sharedItemID"`
+	SharedWinnerObs string   `json:"sharedWinnerObs"`
+}
+
+type rscRoundFlags struct {
+	soloAlloc   bool
+	soloRecord  bool
+	soloMutator bool
 }
 
 type rscCycleAction struct {
@@ -561,6 +606,7 @@ type rscCycleAction struct {
 	When      string `json:"when"`
 	Event     string `json:"event"`
 	Choice    string `json:"choice"`
+	Shared    bool   `json:"shared"`
 	FEObs     string `json:"feObs"`
 	FEWealth  string `json:"feWealth"`
 }
@@ -620,6 +666,7 @@ func rscCycleDef() tearhost.TestDef {
 				), 1),
 				tearhost.Generated("fe-step", tearhost.GObject(
 					tearhost.GenField{Name: "op", Gen: tearhost.GConst("fe-step")},
+					tearhost.GenField{Name: "shared", Gen: tearhost.GBool()},
 					tearhost.GenField{Name: "event", Gen: tearhost.GElement("wealth-resolve", "wealth-dismiss", "fe-ignore", "fe-resolve-full", "fe-resolve-partial")},
 					tearhost.GenField{Name: "feObs", Gen: tearhost.GElement("PENDING", "REVIEW", "APPLIED", "IGNORED")},
 					tearhost.GenField{Name: "feWealth", Gen: tearhost.GElement("PENDING", "ACCEPTED", "DISMISSED", "NONE")},
@@ -658,13 +705,26 @@ func rscCycleRound(w *tearhost.World, raws []tearhost.Raw) ([]tearhost.Raw, erro
 			return nil, err
 		}
 	}
+	allocN, recN, mutN := 0, 0, 0
+	for _, act := range acts {
+		switch act.Op {
+		case "allocate":
+			allocN++
+			mutN++
+		case "record-salary":
+			recN++
+		case "void-close", "cycle-missing", "refresh-open":
+			mutN++
+		}
+	}
+	flags := rscRoundFlags{soloAlloc: allocN == 1, soloRecord: recN == 1, soloMutator: mutN == 1}
 	replies := make([]rscCycleReply, len(acts))
 	var wg sync.WaitGroup
 	for i := range acts {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			replies[i] = rscCycleDo(a, st, acts[i])
+			replies[i] = rscCycleDo(a, st, acts[i], flags)
 		}(i)
 	}
 	wg.Wait()
@@ -691,7 +751,7 @@ func rscPhaseTime(phase string) string {
 }
 func rscInWindow(phase string) bool { return phase == "start" || phase == "inside" }
 
-func rscCycleDo(a *rscApp, st *rscCycleState, act rscCycleAction) (rep rscCycleReply) {
+func rscCycleDo(a *rscApp, st *rscCycleState, act rscCycleAction, flags rscRoundFlags) (rep rscCycleReply) {
 	defer func() {
 		if r := recover(); r != nil {
 			if f, ok := r.(*tearhost.Failure); ok {
@@ -705,21 +765,21 @@ func rscCycleDo(a *rscApp, st *rscCycleState, act rscCycleAction) (rep rscCycleR
 		rscInsertBasisTx(a, st, act)
 		return rscCycleReply{Op: act.Op, Outcome: "inserted"}
 	case "allocate":
-		return rscAllocateStep(a, st, act)
+		return rscAllocateStep(a, st, act, flags.soloAlloc)
 	case "record-salary":
-		rscRecordSalaryStep(a, st, act)
+		rscRecordSalaryStep(a, st, act, flags.soloRecord)
 		return rscCycleReply{Op: act.Op, Outcome: "recorded"}
 	case "mark-salary":
 		rscMarkSalaryStep(a, st, act.Eligible)
 		return rscCycleReply{Op: act.Op, Outcome: "marked"}
 	case "void-close":
-		rscVoidCloseStep(a, st, act.Kind == "bound")
+		rscVoidCloseStep(a, st, act.Kind == "bound", flags.soloMutator)
 		return rscCycleReply{Op: act.Op, Outcome: "closed"}
 	case "cycle-missing":
-		rscCycleMissingStep(a, st)
+		rscCycleMissingStep(a, st, flags.soloMutator)
 		return rscCycleReply{Op: act.Op, Outcome: "missing"}
 	case "refresh-open":
-		rscRefreshOpenStep(a, st, act.When == "inside")
+		rscRefreshOpenStep(a, st, act.When == "inside", flags.soloMutator)
 		return rscCycleReply{Op: act.Op, Outcome: "refreshed"}
 	case "fe-step":
 		return rscFEStep(a, st, act)
@@ -812,9 +872,8 @@ func rscInsertBasisTx(a *rscApp, st *rscCycleState, act rscCycleAction) {
 	a.mu.Unlock()
 }
 
-func rscAllocateStep(a *rscApp, st *rscCycleState, act rscCycleAction) rscCycleReply {
+func rscAllocateStep(a *rscApp, st *rscCycleState, act rscCycleAction, solo bool) rscCycleReply {
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	if act.A0 == "EXACT" || act.A0 == "UNDER" {
 		var bi, be, bs, br string
 		if err := a.pool.QueryRow(a.ctx, cycleBasisSQL, st.CaseID, a.household).Scan(new(string), new(string), new(string), new(string), &bi, &be, &bs, &br); err != nil {
@@ -841,10 +900,13 @@ func rscAllocateStep(a *rscApp, st *rscCycleState, act rscCycleAction) rscCycleR
 		a.exec(`UPDATE cycle_residual_case SET basis_income_idr=$2,basis_expense_idr=$3,basis_savings_idr=$4,basis_residual_idr=$5 WHERE id=$1 AND $5::numeric>0`, st.CaseID, bi, be, bs, br)
 	}
 	allocs := []CycleAllocation{}
-	w0 := st.WealthIDs[0]
+	wealthIDs := append([]string(nil), st.WealthIDs...)
+	caseID, itemID := st.CaseID, st.ItemID
+	a.mu.Unlock()
+	w0 := wealthIDs[0]
 	w1 := w0
-	if !act.Same && len(st.WealthIDs) > 1 {
-		w1 = st.WealthIDs[1]
+	if !act.Same && len(wealthIDs) > 1 {
+		w1 = wealthIDs[1]
 	}
 	if act.A0 != "" {
 		allocs = append(allocs, CycleAllocation{WealthAccountID: w0, AmountIDR: act.A0})
@@ -856,19 +918,19 @@ func rscAllocateStep(a *rscApp, st *rscCycleState, act rscCycleAction) rscCycleR
 	if action == "" {
 		action = "ALLOCATE_RETAINED_BALANCE"
 	}
-	beforeRows := a.count(`SELECT count(*) FROM cycle_residual_allocation WHERE cycle_residual_case_id=$1`, st.CaseID)
-	beforeItem := a.query(`SELECT status FROM review_item WHERE id=$1`, st.ItemID)
+	beforeRows := a.count(`SELECT count(*) FROM cycle_residual_allocation WHERE cycle_residual_case_id=$1`, caseID)
+	beforeItem := a.query(`SELECT status FROM review_item WHERE id=$1`, itemID)
 	tx, err := a.pool.Begin(a.ctx)
 	if err != nil {
 		panic(err)
 	}
 	defer tx.Rollback(a.ctx)
-	res, err := ApplyCycleResidual(a.ctx, tx, CycleResidualCommand{HouseholdID: a.household, CaseID: st.CaseID, ReviewItemID: st.ItemID, ActorUserID: a.user, Action: action, Allocations: allocs})
+	res, err := ApplyCycleResidual(a.ctx, tx, CycleResidualCommand{HouseholdID: a.household, CaseID: caseID, ReviewItemID: itemID, ActorUserID: a.user, Action: action, Allocations: allocs})
 	if err != nil {
 		tx.Rollback(a.ctx)
-		afterRows := a.count(`SELECT count(*) FROM cycle_residual_allocation WHERE cycle_residual_case_id=$1`, st.CaseID)
-		afterItem := a.query(`SELECT status FROM review_item WHERE id=$1`, st.ItemID)
-		if afterRows != beforeRows {
+		afterRows := a.count(`SELECT count(*) FROM cycle_residual_allocation WHERE cycle_residual_case_id=$1`, caseID)
+		afterItem := a.query(`SELECT status FROM review_item WHERE id=$1`, itemID)
+		if solo && afterRows != beforeRows {
 			panic(tearhost.Assert("refused-allocate-writes-nothing", fmt.Sprintf("rows %d->%d err=%v", beforeRows, afterRows, err)))
 		}
 		validationErrs := []error{ErrCycleAllocationsRequired, ErrCycleAllocationInvalid, ErrCycleAllocationDuplicate, ErrCycleAllocationMismatch, ErrCycleWealthAccountInvalid}
@@ -878,7 +940,7 @@ func rscAllocateStep(a *rscApp, st *rscCycleState, act rscCycleAction) rscCycleR
 				isValidation = true
 			}
 		}
-		if isValidation && afterItem != beforeItem {
+		if solo && isValidation && afterItem != beforeItem {
 			panic(tearhost.Assert("refused-allocate-keeps-item-status", fmt.Sprintf("item %s->%s err=%v", beforeItem, afterItem, err)))
 		}
 		return rscCycleReply{Op: act.Op, Err: err.Error(), Outcome: string(res.Outcome)}
@@ -886,51 +948,55 @@ func rscAllocateStep(a *rscApp, st *rscCycleState, act rscCycleAction) rscCycleR
 	if err := tx.Commit(a.ctx); err != nil {
 		panic(err)
 	}
-	if res.Outcome == CycleStaleRefreshed {
-		rows := a.count(`SELECT count(*) FROM cycle_residual_allocation WHERE cycle_residual_case_id=$1`, st.CaseID)
+	if res.Outcome == CycleStaleRefreshed && solo {
+		rows := a.count(`SELECT count(*) FROM cycle_residual_allocation WHERE cycle_residual_case_id=$1`, caseID)
 		if rows != beforeRows {
 			panic(tearhost.Assert("stale-refreshed-writes-no-allocations", fmt.Sprintf("rows %d->%d", beforeRows, rows)))
 		}
-		item := a.query(`SELECT status FROM review_item WHERE id=$1`, st.ItemID)
+		item := a.query(`SELECT status FROM review_item WHERE id=$1`, itemID)
 		if beforeItem == "OPEN" && item != "OPEN" {
 			panic(tearhost.Assert("stale-refreshed-keeps-item-open", fmt.Sprintf("item=%s", item)))
 		}
-		stored := a.query(`SELECT basis_residual_idr::text FROM cycle_residual_case WHERE id=$1`, st.CaseID)
+		stored := a.query(`SELECT basis_residual_idr::text FROM cycle_residual_case WHERE id=$1`, caseID)
 		if stored != res.Residual {
 			panic(tearhost.Assert("stale-refreshed-updates-stored-basis", fmt.Sprintf("stored=%s residual=%s", stored, res.Residual)))
 		}
 		var factsResid string
-		if err := a.pool.QueryRow(a.ctx, `SELECT COALESCE(decision#>>'{knownFacts,residual_idr}','') FROM review_item WHERE id=$1`, st.ItemID).Scan(&factsResid); err != nil {
+		if err := a.pool.QueryRow(a.ctx, `SELECT COALESCE(decision#>>'{knownFacts,residual_idr}','') FROM review_item WHERE id=$1`, itemID).Scan(&factsResid); err != nil {
 			panic(err)
 		}
 		if beforeItem == "OPEN" && factsResid != res.Residual {
 			panic(tearhost.Assert("stale-refreshed-updates-known-facts", fmt.Sprintf("facts=%s residual=%s", factsResid, res.Residual)))
 		}
-		return rscCycleReply{Op: act.Op, Outcome: string(res.Outcome), Residual: res.Residual}
 	}
-	if res.Outcome == CycleStaleNotApplicable {
-		item := a.query(`SELECT status||'|'||COALESCE(resolution_action,'') FROM review_item WHERE id=$1`, st.ItemID)
+	if res.Outcome == CycleStaleNotApplicable && solo {
+		item := a.query(`SELECT status||'|'||COALESCE(resolution_action,'') FROM review_item WHERE id=$1`, itemID)
 		if beforeItem == "OPEN" && item != "RESOLVED|NO_LONGER_APPLICABLE" {
 			panic(tearhost.Assert("stale-not-applicable-resolves-item", item))
 		}
+	}
+	if res.Outcome == CycleStaleRefreshed || res.Outcome == CycleStaleNotApplicable {
 		return rscCycleReply{Op: act.Op, Outcome: string(res.Outcome), Residual: res.Residual}
 	}
 	if res.Outcome == CycleResolved && action == "ALLOCATE_RETAINED_BALANCE" {
-		sum := a.query(`SELECT COALESCE(sum(amount_idr),0)::text FROM cycle_residual_allocation WHERE cycle_residual_case_id=$1`, st.CaseID)
+		sum := a.query(`SELECT COALESCE(sum(amount_idr),0)::text FROM cycle_residual_allocation WHERE cycle_residual_case_id=$1`, caseID)
 		if sum != res.Residual {
 			panic(tearhost.Assert("allocate-sum-equals-residual", fmt.Sprintf("sum=%s residual=%s", sum, res.Residual)))
 		}
+		a.mu.Lock()
 		if st.AllocDone {
+			a.mu.Unlock()
 			panic(tearhost.Assert("allocate-exactly-once", "second successful allocate"))
 		}
 		st.AllocDone = true
+		st.AllocResidual = res.Residual
+		a.mu.Unlock()
 	}
+	_ = beforeRows
 	return rscCycleReply{Op: act.Op, Outcome: string(res.Outcome), Residual: res.Residual}
 }
 
-func rscRecordSalaryStep(a *rscApp, st *rscCycleState, act rscCycleAction) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
+func rscRecordSalaryStep(a *rscApp, st *rscCycleState, act rscCycleAction, solo bool) {
 	emp := act.Employer
 	if emp == "" {
 		emp = "Acme"
@@ -940,6 +1006,7 @@ func rscRecordSalaryStep(a *rscApp, st *rscCycleState, act rscCycleAction) {
 		per = "2026-04"
 	}
 	txID := a.qid(`INSERT INTO transaction(household_id,type,status,amount,currency,transaction_at,purpose,confirmed_at) VALUES($1,'INCOME','CONFIRMED',1000000,'IDR','2026-04-03','GENERAL',now()) RETURNING id`, a.household)
+	a.mu.Lock()
 	if act.VoidFirst {
 		a.exec(`UPDATE transaction SET status='VOIDED',voided_at=now(),confirmed_at=NULL WHERE id IN (SELECT se.transaction_id FROM salary_event se JOIN salary_source ss ON ss.id=se.salary_source_id WHERE se.household_id=$1 AND ss.normalized_employer=$2 AND se.payroll_period=to_date($3,'YYYY-MM'))`, a.household, strings.ToLower(strings.TrimSpace(emp)), per)
 		a.exec(`UPDATE salary_event SET status='VOIDED' WHERE household_id=$1 AND payroll_period=to_date($2,'YYYY-MM') AND salary_source_id IN (SELECT id FROM salary_source WHERE household_id=$1 AND normalized_employer=$3)`, a.household, per, strings.ToLower(strings.TrimSpace(emp)))
@@ -951,6 +1018,7 @@ func rscRecordSalaryStep(a *rscApp, st *rscCycleState, act rscCycleAction) {
 	if err := a.pool.QueryRow(a.ctx, `SELECT se.transaction_id::text,se.net_pay::text,se.revision FROM salary_event se JOIN salary_source ss ON ss.id=se.salary_source_id WHERE se.household_id=$1 AND ss.normalized_employer=$2 AND se.payroll_period=to_date($3,'YYYY-MM')`, a.household, strings.ToLower(strings.TrimSpace(emp)), per).Scan(&prevTx, &prevNet, &prevRevision); err == nil {
 		prevExists = true
 	}
+	a.mu.Unlock()
 	tx, err := a.pool.Begin(a.ctx)
 	if err != nil {
 		panic(err)
@@ -971,6 +1039,9 @@ func rscRecordSalaryStep(a *rscApp, st *rscCycleState, act rscCycleAction) {
 	cnt := a.count(`SELECT count(*) FROM salary_source WHERE household_id=$1 AND normalized_employer=$2 AND active`, a.household, norm)
 	if cnt != 1 {
 		panic(tearhost.Assert("one-source-per-normalized-employer", fmt.Sprintf("employer=%q norm=%q cnt=%d", emp, norm, cnt)))
+	}
+	if !solo {
+		return
 	}
 	if res.SalaryEventID != "" {
 		evCnt := a.count(`SELECT count(*) FROM salary_event WHERE salary_source_id=$1 AND payroll_period=to_date($2,'YYYY-MM')`, res.SalarySourceID, per)
@@ -1055,7 +1126,7 @@ func rscMarkSalaryStep(a *rscApp, st *rscCycleState, eligible bool) {
 	}
 }
 
-func rscVoidCloseStep(a *rscApp, st *rscCycleState, bound bool) {
+func rscVoidCloseStep(a *rscApp, st *rscCycleState, bound bool, solo bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	targetTx := ""
@@ -1077,6 +1148,9 @@ func rscVoidCloseStep(a *rscApp, st *rscCycleState, bound bool) {
 		panic(err)
 	}
 	after := a.query(`SELECT status||'|'||COALESCE(resolution_action,'') FROM review_item WHERE id=$1`, st.ItemID)
+	if !solo {
+		return
+	}
 	if bound && before == "OPEN|" {
 		if after != "RESOLVED|NO_LONGER_APPLICABLE" {
 			panic(tearhost.Assert("void-close-resolves-bound-item", fmt.Sprintf("after=%s", after)))
@@ -1090,7 +1164,7 @@ func rscVoidCloseStep(a *rscApp, st *rscCycleState, bound bool) {
 	}
 }
 
-func rscCycleMissingStep(a *rscApp, st *rscCycleState) {
+func rscCycleMissingStep(a *rscApp, st *rscCycleState, solo bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	before := a.query(`SELECT status FROM review_item WHERE id=$1`, st.ItemID)
@@ -1113,6 +1187,9 @@ func rscCycleMissingStep(a *rscApp, st *rscCycleState) {
 	if err := tx.Commit(a.ctx); err != nil {
 		panic(err)
 	}
+	if !solo {
+		return
+	}
 	if res.Outcome != CycleResolved {
 		panic(tearhost.Assert("mark-missing-resolves", string(res.Outcome)))
 	}
@@ -1122,7 +1199,7 @@ func rscCycleMissingStep(a *rscApp, st *rscCycleState) {
 	}
 }
 
-func rscRefreshOpenStep(a *rscApp, st *rscCycleState, inside bool) {
+func rscRefreshOpenStep(a *rscApp, st *rscCycleState, inside bool, _ bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	at := time.Date(2026, 1, 15, 12, 0, 0, 0, time.FixedZone("WIB", 7*3600))
@@ -1130,6 +1207,8 @@ func rscRefreshOpenStep(a *rscApp, st *rscCycleState, inside bool) {
 		at = time.Date(2026, 3, 1, 12, 0, 0, 0, time.FixedZone("WIB", 7*3600))
 	}
 	beforeOpen := a.count(`SELECT count(*) FROM review_item WHERE cycle_residual_case_id=$1 AND status IN ('OPEN','PENDING_SEND')`, st.CaseID)
+	beforeItem := a.query(`SELECT status||'|'||COALESCE(resolution_action,'') FROM review_item WHERE id=$1`, st.ItemID)
+	beforeBasis := a.query(`SELECT basis_residual_idr::text FROM cycle_residual_case WHERE id=$1`, st.CaseID)
 	tx, err := a.pool.Begin(a.ctx)
 	if err != nil {
 		panic(err)
@@ -1158,6 +1237,14 @@ func rscRefreshOpenStep(a *rscApp, st *rscCycleState, inside bool) {
 	if !inside {
 		if afterOpen != beforeOpen {
 			panic(tearhost.Assert("refresh-outside-window-changes-nothing", fmt.Sprintf("before=%d after=%d", beforeOpen, afterOpen)))
+		}
+		afterItem := a.query(`SELECT status||'|'||COALESCE(resolution_action,'') FROM review_item WHERE id=$1`, st.ItemID)
+		if afterItem != beforeItem {
+			panic(tearhost.Assert("refresh-outside-window-changes-nothing", fmt.Sprintf("item %s->%s", beforeItem, afterItem)))
+		}
+		afterBasis := a.query(`SELECT basis_residual_idr::text FROM cycle_residual_case WHERE id=$1`, st.CaseID)
+		if afterBasis != beforeBasis {
+			panic(tearhost.Assert("refresh-outside-window-changes-nothing", fmt.Sprintf("basis %s->%s", beforeBasis, afterBasis)))
 		}
 	}
 }
@@ -1192,7 +1279,24 @@ func rscFEStep(a *rscApp, st *rscCycleState, act rscCycleAction) rscCycleReply {
 	if wealthStatus == "" {
 		wealthStatus = "PENDING"
 	}
-	obsID, wealthID, itemID, srcID := rscBuildFE(a, st, obsStatus, wealthStatus)
+	shared := act.Shared
+	var obsID, wealthID, itemID, srcID string
+	if shared {
+		a.mu.Lock()
+		if !st.SharedFEBuilt {
+			o, w, it, s := rscBuildFE(a, st, "REVIEW", "PENDING")
+			st.SharedObsID, st.SharedWealthID, st.SharedItemID = o, w, it
+			_ = s
+			st.SharedFEBuilt = true
+		}
+		obsID, wealthID, itemID = st.SharedObsID, st.SharedWealthID, st.SharedItemID
+		a.mu.Unlock()
+		srcID = a.query(`SELECT source_event_id::text FROM financial_email_observation WHERE id=$1`, obsID)
+		obsStatus = a.query(`SELECT status FROM financial_email_observation WHERE id=$1`, obsID)
+		wealthStatus = a.query(`SELECT status FROM wealth_observation WHERE id=$1`, wealthID)
+	} else {
+		obsID, wealthID, itemID, srcID = rscBuildFE(a, st, obsStatus, wealthStatus)
+	}
 	tx, err := a.pool.Begin(a.ctx)
 	if err != nil {
 		panic(err)
@@ -1492,6 +1596,47 @@ func rscCycleCheck(w *tearhost.World) error {
 	reviewNoItem := a.count(`SELECT count(*) FROM financial_email_observation fe WHERE fe.household_id=$1 AND fe.status='REVIEW' AND NOT EXISTS(SELECT 1 FROM review_item ri WHERE ri.financial_email_observation_id=fe.id AND ri.status IN ('OPEN','PENDING_SEND'))`, a.household)
 	if reviewNoItem > 0 {
 		return tearhost.Assert("fe-review-has-live-item", fmt.Sprintf("reviewNoItem=%d", reviewNoItem))
+	}
+	if snap.AllocDone {
+		if allocCount == 0 {
+			return tearhost.Assert("allocation-only-when-resolved", "AllocDone but no allocation rows")
+		}
+		allocSum := a.query(`SELECT COALESCE(sum(amount_idr),0)::text FROM cycle_residual_allocation WHERE cycle_residual_case_id=$1`, snap.CaseID)
+		if allocSum != snap.AllocResidual {
+			return tearhost.Assert("allocate-sum-equals-residual", fmt.Sprintf("sum=%s want=%s", allocSum, snap.AllocResidual))
+		}
+	}
+	if n := a.count(`SELECT count(*) FROM (SELECT 1 FROM salary_event se JOIN salary_source ss ON ss.id=se.salary_source_id WHERE se.household_id=$1 GROUP BY se.salary_source_id,se.payroll_period HAVING count(*)>1) g`, a.household); n > 0 {
+		return tearhost.Assert("one-event-per-source-period", fmt.Sprintf("dup groups=%d", n))
+	}
+	if n := a.count(`SELECT count(*) FROM (SELECT 1 FROM salary_source WHERE household_id=$1 AND active GROUP BY normalized_employer HAVING count(*)>1) g`, a.household); n > 0 {
+		return tearhost.Assert("one-source-per-normalized-employer", fmt.Sprintf("dup groups=%d", n))
+	}
+	if snap.SharedFEBuilt {
+		obs := a.query(`SELECT status FROM financial_email_observation WHERE id=$1`, snap.SharedObsID)
+		wst := a.query(`SELECT status FROM wealth_observation WHERE id=$1`, snap.SharedWealthID)
+		if wst == "DISMISSED" && obs == "APPLIED" {
+			return tearhost.Assert("dismissed-wealth-never-applied", "shared DISMISSED+APPLIED")
+		}
+		if wst == "ACCEPTED" && obs == "IGNORED" {
+			itemStatus := a.query(`SELECT status FROM review_item WHERE id=$1`, snap.SharedItemID)
+			if itemStatus == "OPEN" {
+				return tearhost.Assert("shared-fe-terminal-winner", fmt.Sprintf("wealth=%s obs=%s FE item still OPEN (dismiss-origin IGNORED pairs with ACCEPTED)", wst, obs))
+			}
+		}
+		if obs == "APPLIED" || obs == "IGNORED" {
+			a.mu.Lock()
+			prev := st2.SharedWinnerObs
+			if prev == "" {
+				st2.SharedWinnerObs = obs
+				a.mu.Unlock()
+			} else {
+				a.mu.Unlock()
+				if prev != obs {
+					return tearhost.Assert("shared-fe-terminal-winner", fmt.Sprintf("winner changed %s->%s", prev, obs))
+				}
+			}
+		}
 	}
 	return nil
 }
