@@ -94,26 +94,42 @@ func financialPeriodDef() tearhost.TestDef {
 		},
 		Observe: func(any, tearhost.Ctx) tearhost.Raw { return tearhost.Raw(`{}`) },
 		Choices: func(*tearhost.World) ([]tearhost.Choice, error) {
+			instants := []any{
+				"2026-09-06T18:00:00+08:00",
+				"2026-09-30T23:30:00-05:00",
+				"2026-10-01T02:00:00Z",
+				"2026-12-31T20:00:00-05:00",
+				"2027-01-01T05:00:00+08:00",
+				"2026-08-25T00:30:00+07:00",
+				"2026-08-24T23:30:00+07:00",
+				"2026-02-28T12:00:00Z",
+			}
 			return []tearhost.Choice{
 				tearhost.Generated("seed-paydate", tearhost.GObject(
 					tearhost.GenField{Name: "op", Gen: tearhost.GConst("seed-paydate")},
 					tearhost.GenField{Name: "day", Gen: tearhost.GInt(-2, 2)},
+					tearhost.GenField{Name: "instant", Gen: tearhost.GElement(instants...)},
 				), 2),
-				tearhost.Generated("check-now", tearhost.GObject(
-					tearhost.GenField{Name: "op", Gen: tearhost.GConst("check-now")},
-					tearhost.GenField{Name: "day", Gen: tearhost.GInt(0, 2)},
-				), 1),
+				tearhost.Generated("check-instant", tearhost.GObject(
+					tearhost.GenField{Name: "op", Gen: tearhost.GConst("check-instant")},
+					tearhost.GenField{Name: "instant", Gen: tearhost.GElement(instants...)},
+				), 2),
 			}, nil
 		},
 		Act: func(w *tearhost.World, raw tearhost.Raw) (tearhost.Raw, error) {
 			app := w.App.(*fpApp)
 			st := w.State.(*fpState)
 			var in struct {
-				Op  string `json:"op"`
-				Day int    `json:"day"`
+				Op      string `json:"op"`
+				Day     int    `json:"day"`
+				Instant string `json:"instant"`
 			}
 			if err := json.Unmarshal(raw, &in); err != nil {
 				return nil, err
+			}
+			instant, ierr := time.Parse(time.RFC3339, in.Instant)
+			if ierr != nil {
+				return nil, tearhost.Assert("instant-parses", in.Instant)
 			}
 			bg := context.Background()
 			jkt := clock.HouseholdLocation()
@@ -136,12 +152,12 @@ func financialPeriodDef() tearhost.TestDef {
 					st.Seeded[key] = true
 				}
 			}
-			probe := today.AddDate(0, 0, in.Day)
+			probe := instant
 			period, err := Current(bg, app.pool, app.household, probe)
 			if err != nil {
 				return nil, tearhost.Assert("period-resolves", err.Error())
 			}
-			b, _ := json.Marshal(map[string]any{"op": in.Op, "kind": period.Kind, "configured": period.Configured, "start": period.Start.Format(time.RFC3339), "end": period.End.Format(time.RFC3339), "probe": probe.Format("2006-01-02")})
+			b, _ := json.Marshal(map[string]any{"op": in.Op, "kind": period.Kind, "configured": period.Configured, "start": period.Start.Format(time.RFC3339), "end": period.End.Format(time.RFC3339), "probe": instant.Format(time.RFC3339)})
 			return b, nil
 		},
 		Reply: func(_ *tearhost.World, _ tearhost.Sent, raw tearhost.Raw) error {
@@ -156,7 +172,12 @@ func financialPeriodDef() tearhost.TestDef {
 			if err := json.Unmarshal(raw, &r); err != nil {
 				return err
 			}
-			probe, _ := time.ParseInLocation("2006-01-02", r.Probe, clock.HouseholdLocation())
+			instant, perr := time.Parse(time.RFC3339, r.Probe)
+			if perr != nil {
+				return tearhost.Assert("probe-parses", r.Probe)
+			}
+			jktDate := instant.In(clock.HouseholdLocation())
+			probe := time.Date(jktDate.Year(), jktDate.Month(), jktDate.Day(), 0, 0, 0, 0, clock.HouseholdLocation())
 			start, err1 := time.Parse(time.RFC3339, r.Start)
 			end, err2 := time.Parse(time.RFC3339, r.End)
 			if err1 != nil || err2 != nil {
@@ -178,10 +199,12 @@ func financialPeriodDef() tearhost.TestDef {
 				return tearhost.Assert("period-contains-probe", fmt.Sprintf("probe %s outside %s..%s", r.Probe, r.Start, r.End))
 			}
 			if r.Kind == "CALENDAR_MONTH" {
-				if start.Day() != 1 || end.Day() != 1 || start.Month() != end.Month() && !(start.Month() == 12 && end.Month() == 1) {
-					if start.Day() != 1 {
-						return tearhost.Assert("calendar-month-start", r.Start)
-					}
+				wantStart := time.Date(probe.Year(), probe.Month(), 1, 0, 0, 0, 0, clock.HouseholdLocation())
+				if !start.Equal(wantStart) {
+					return tearhost.Mismatch("calendar-month-start", wantStart.Format("2006-01-02"), start.Format("2006-01-02"))
+				}
+				if !end.Equal(start.AddDate(0, 1, 0)) {
+					return tearhost.Mismatch("calendar-month-end", start.AddDate(0, 1, 0).Format("2006-01-02"), end.Format("2006-01-02"))
 				}
 				if r.Configured {
 					return tearhost.Assert("calendar-unconfigured", "calendar month returned although configured")
@@ -200,8 +223,9 @@ func financialPeriodDef() tearhost.TestDef {
 			app := w.App.(*fpApp)
 			bg := context.Background()
 			jkt := clock.HouseholdLocation()
-			now := time.Now().In(jkt)
-			period, err := Current(bg, app.pool, app.household, now)
+			instant, _ := time.Parse(time.RFC3339, "2026-09-06T18:00:00+08:00")
+			now := instant.In(jkt)
+			period, err := Current(bg, app.pool, app.household, instant)
 			if err != nil {
 				return err
 			}

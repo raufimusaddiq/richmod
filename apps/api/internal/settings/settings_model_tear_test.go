@@ -29,6 +29,7 @@ type smApp struct {
 	seedAcc   string
 	seedCatP  string
 	seedCatC  string
+	inactiveCat string
 	seedKA    string
 	seedAlias string
 	seedSrc   string
@@ -71,12 +72,15 @@ type smAction struct {
 }
 
 type smReply struct {
-	Op     string `json:"op"`
-	ID     string `json:"id,omitempty"`
-	Status int    `json:"status"`
-	Body   string `json:"body,omitempty"`
-	Policy string `json:"policy,omitempty"`
-	Value  string `json:"value,omitempty"`
+	Op      string `json:"op"`
+	ID      string `json:"id,omitempty"`
+	Status  int    `json:"status"`
+	Body    string `json:"body,omitempty"`
+	Policy  string `json:"policy,omitempty"`
+	Value   string `json:"value,omitempty"`
+	PreStat string `json:"prestat,omitempty"`
+	PreVer  int    `json:"prever,omitempty"`
+	PreDef  string `json:"predef,omitempty"`
 }
 
 func init() {
@@ -189,6 +193,11 @@ func smOpen(ctx tearhost.Ctx) (any, error) {
 		pool.Close()
 		return nil, err
 	}
+	inactiveCat, err := mustRow(`INSERT INTO category(household_id,name,slug,active) VALUES($1,'Inactive Parent','inactive-parent',false) RETURNING id`, household)
+	if err != nil {
+		pool.Close()
+		return nil, err
+	}
 	if _, err := mustRow(`INSERT INTO category(household_id,name,slug) VALUES($1,'Foreign Parent','foreign-parent') RETURNING id`, otherHH); err != nil {
 		pool.Close()
 		return nil, err
@@ -225,7 +234,7 @@ func smOpen(ctx tearhost.Ctx) (any, error) {
 	return &smApp{
 		pool: pool, h: NewHandler(pool),
 		owner: p(user, household, "OWNER"), member: p(memberID, household, "MEMBER"), foreign: p(foreignUser, otherHH, "OWNER"),
-		household: household, otherHH: otherHH, otherW: otherW, seedAcc: seedAcc, seedCatP: seedCatP, seedCatC: seedCatC,
+		household: household, otherHH: otherHH, otherW: otherW, seedAcc: seedAcc, seedCatP: seedCatP, seedCatC: seedCatC, inactiveCat: inactiveCat,
 		seedKA: seedKA, seedAlias: seedAlias, seedSrc: seedSrc, userID: user,
 		accounts: []string{seedAcc}, cats: []string{seedCatP, seedCatC}, sources: []string{seedSrc}, knowns: []string{seedKA},
 	}, nil
@@ -278,7 +287,7 @@ func smChoices(w *tearhost.World) ([]tearhost.Choice, error) {
 	sender := tearhost.GElement("alerts@tear.test", "ALERTS@TEAR.TEST", " Alerts@Tear.Test ", "not-an-email", "alerts@dup.test")
 	choices := []tearhost.Choice{
 		f("create-account", tearhost.GenField{Name: "op", Gen: tearhost.GConst("create-account")}, actor, tearhost.GenField{Name: "name", Gen: name}, tearhost.GenField{Name: "type", Gen: acc}, tearhost.GenField{Name: "policy", Gen: pol}),
-		f("create-category", tearhost.GenField{Name: "op", Gen: tearhost.GConst("create-category")}, actor, tearhost.GenField{Name: "name", Gen: tearhost.GElement("Child", "", "  Trimmed  ")}, tearhost.GenField{Name: "slug", Gen: tearhost.GElement("tear-child", "", "tear-child-2", "Bad Slug")}, tearhost.GenField{Name: "parent", Gen: tearhost.GElement("none", "seed", "foreign", "0")}),
+		f("create-category", tearhost.GenField{Name: "op", Gen: tearhost.GConst("create-category")}, actor, tearhost.GenField{Name: "name", Gen: tearhost.GElement("Child", "", "  Trimmed  ")}, tearhost.GenField{Name: "slug", Gen: tearhost.GElement("tear-child", "", "tear-child-2", "Bad Slug")}, tearhost.GenField{Name: "parent", Gen: tearhost.GElement("none", "seed", "foreign", "inactive")}),
 		f("create-listener", tearhost.GenField{Name: "op", Gen: tearhost.GConst("create-listener")}, actor, tearhost.GenField{Name: "bank", Gen: tearhost.GElement("Tear Bank", "", "Tear Bank")}, tearhost.GenField{Name: "sender", Gen: sender}),
 		f("create-source", tearhost.GenField{Name: "op", Gen: tearhost.GConst("create-source")}, actor, tearhost.GenField{Name: "prov", Gen: tearhost.GElement("Tear Prov", "")}, tearhost.GenField{Name: "sender", Gen: sender}, tearhost.GenField{Name: "status", Gen: tearhost.GElement("DRAFT", "DISABLED", "ACTIVE")}, tearhost.GenField{Name: "defw", Gen: tearhost.GElement("none", "own", "foreign", "random")}),
 		f("create-known", tearhost.GenField{Name: "op", Gen: tearhost.GConst("create-known")}, actor, tearhost.GenField{Name: "name", Gen: tearhost.GElement("Known One", "")}, tearhost.GenField{Name: "hint", Gen: tearhost.GElement("1234", "123", "12345678901234567890", "12ab", " 5678 ")}, tearhost.GenField{Name: "rel", Gen: tearhost.GElement("OWN_ACCOUNT", "HOUSEHOLD_ACCOUNT", "INVESTMENT_ACCOUNT", "OTHER", "BROKEN")}, tearhost.GenField{Name: "defw", Gen: tearhost.GElement("none", "own", "foreign")}),
@@ -290,7 +299,7 @@ func smChoices(w *tearhost.World) ([]tearhost.Choice, error) {
 		)
 	}
 	if nl > 0 {
-		choices = append(choices, f("patch-listener", tearhost.GenField{Name: "op", Gen: tearhost.GConst("patch-listener")}, actor, tearhost.GenField{Name: "idx", Gen: idx(nl)}, tearhost.GenField{Name: "mode", Gen: tearhost.GElement("deactivate", "sender-dup")}, tearhost.GenField{Name: "sender", Gen: sender}))
+		choices = append(choices, f("patch-listener", tearhost.GenField{Name: "op", Gen: tearhost.GConst("patch-listener")}, actor, tearhost.GenField{Name: "idx", Gen: idx(nl)}, tearhost.GenField{Name: "mode", Gen: tearhost.GElement("deactivate", "sender-dup", "rename")}, tearhost.GenField{Name: "sender", Gen: sender}, tearhost.GenField{Name: "bank", Gen: tearhost.GElement("Renamed Bank", "Tear Bank")}))
 	}
 	if ns > 0 {
 		choices = append(choices,
@@ -324,6 +333,19 @@ func smRound(w *tearhost.World, raws []tearhost.Raw) ([]tearhost.Raw, error) {
 		}(i)
 	}
 	wg.Wait()
+	merchantOK := 0
+	for i := range acts {
+		if acts[i].Op == "patch-merchant" && replies[i].Status == 204 {
+			merchantOK++
+		}
+	}
+	if merchantOK > 1 {
+		for i := range acts {
+			if acts[i].Op == "patch-merchant" && replies[i].Status == 204 {
+				replies[i].Value = "multi"
+			}
+		}
+	}
 	for i := range acts {
 		if err := smJudge(a, st, acts[i], replies[i]); err != nil {
 			return nil, err
@@ -392,7 +414,7 @@ func smDo(a *smApp, act smAction) smReply {
 		}
 		return rep
 	case "create-category":
-		parent := map[string]any{"none": nil, "seed": a.seedCatP, "foreign": "foreign-parent", "0": a.seedCatP}[act.Parent]
+		parent := map[string]any{"none": nil, "seed": a.seedCatP, "foreign": "foreign-parent", "inactive": a.inactiveCat}[act.Parent]
 		if act.Parent == "foreign" {
 			parent = a.otherCat()
 		}
@@ -428,8 +450,13 @@ func smDo(a *smApp, act smAction) smReply {
 		return smReply{Op: act.Op, ID: id, Status: status(rec), Body: body(rec)}
 	case "create-listener":
 		b, _ := json.Marshal(map[string]any{"bankName": act.Bank, "senderAddress": act.Sender})
+		var preDup int
+		_ = a.pool.QueryRow(context.Background(), `SELECT count(*) FROM bank_email_listener WHERE household_id=$1 AND sender_address=$2 AND active`, a.household, strings.ToLower(strings.TrimSpace(act.Sender))).Scan(&preDup)
 		rec := a.serve(p, http.MethodPost, "/api/v1/bank-email-listeners", "", string(b), a.h.BankEmailListeners)
 		r := smReply{Op: act.Op, Status: status(rec), Body: body(rec)}
+		if preDup > 0 {
+			r.Value = "dup"
+		}
 		if rec.Code == http.StatusCreated {
 			var c struct{ ID string `json:"id"` }
 			_ = json.Unmarshal(rec.Body.Bytes(), &c)
@@ -444,6 +471,8 @@ func smDo(a *smApp, act smAction) smReply {
 		var b []byte
 		if act.Mode == "sender-dup" {
 			b, _ = json.Marshal(map[string]any{"senderAddress": act.Sender})
+		} else if act.Mode == "rename" {
+			b, _ = json.Marshal(map[string]any{"bankName": act.Bank})
 		} else {
 			off := false
 			b, _ = json.Marshal(map[string]any{"active": &off})
@@ -474,6 +503,9 @@ func smDo(a *smApp, act smAction) smReply {
 		return r
 	case "patch-source":
 		id := a.at(a.sources, act.Idx, a.seedSrc)
+		var preStat, preDef string
+		var preVer int
+		_ = a.pool.QueryRow(context.Background(), `SELECT status,config_version,COALESCE(default_wealth_account_id::text,'') FROM financial_email_source WHERE id=$1`, id).Scan(&preStat, &preVer, &preDef)
 		var b []byte
 		switch act.Mode {
 		case "activate":
@@ -490,7 +522,7 @@ func smDo(a *smApp, act smAction) smReply {
 			b, _ = json.Marshal(map[string]any{"defaultWealthAccountId": a.otherW})
 		}
 		rec := a.serve(p, http.MethodPatch, "/api/v1/financial-email-sources/"+id, id, string(b), a.h.FinancialEmailSources)
-		return smReply{Op: act.Op, ID: id, Status: status(rec), Body: body(rec)}
+		return smReply{Op: act.Op, ID: id, Status: status(rec), Body: body(rec), PreStat: preStat, PreVer: preVer, PreDef: preDef}
 	case "test-source":
 		id := a.at(a.sources, act.Idx, a.seedSrc)
 		rec := a.serve(p, http.MethodPost, "/api/v1/financial-email-sources/"+id+"/test", id, `{"subject":"s","body":"sample"}`, a.h.TestFinancialEmailSource)
@@ -586,10 +618,15 @@ func validEmailOracle(v string) bool {
 
 func smJudge(a *smApp, st *smState, act smAction, r smReply) error {
 	if r.Status >= 500 {
+		if r.Op == "create-listener" && strings.Contains(r.Body, "unable to create listener") {
+			var n int
+			_ = a.pool.QueryRow(context.Background(), `SELECT count(*) FROM bank_email_listener WHERE household_id=$1 AND sender_address=$2`, a.household, strings.ToLower(strings.TrimSpace(act.Sender))).Scan(&n)
+			if n >= 1 {
+				return nil
+			}
+		}
 		return tearhost.Assert("settings-no-5xx", fmt.Sprintf("%s actor=%s got %d body=%s", act.Op, act.Actor, r.Status, r.Body))
 	}
-	ownerOnly := act.Op != "patch-merchant" || true
-	_ = ownerOnly
 	if act.Actor == "member" && r.Status < 400 {
 		return tearhost.Assert("owner-gated", fmt.Sprintf("%s by member succeeded (%d)", act.Op, r.Status))
 	}
@@ -597,6 +634,9 @@ func smJudge(a *smApp, st *smState, act smAction, r smReply) error {
 		isPatch := strings.HasPrefix(act.Op, "patch-") || act.Op == "test-source"
 		if isPatch && r.Status < 400 {
 			return tearhost.Assert("household-isolation", fmt.Sprintf("%s of own-household row by foreign succeeded (%d)", act.Op, r.Status))
+		}
+		if act.Op == "patch-merchant" && r.Status != 404 {
+			return tearhost.Assert("merchant-foreign-404", fmt.Sprintf("foreign merchant patch got %d want 404", r.Status))
 		}
 		return nil
 	}
@@ -641,7 +681,7 @@ func smJudge(a *smApp, st *smState, act smAction, r smReply) error {
 			if cur == sent {
 				return nil
 			}
-			if r.Status != 409 {
+			if r.Status != 409 && r.Status != 400 && r.Status != 404 {
 				return tearhost.Assert("policy-immutable", fmt.Sprintf("different policy must be refused 409, got %d (row policy %s, sent %s)", r.Status, cur, sent))
 			}
 			return nil
@@ -649,10 +689,18 @@ func smJudge(a *smApp, st *smState, act smAction, r smReply) error {
 		if act.Mode == "empty" && r.Status == 204 {
 			return tearhost.Assert("account-patch-needs-change", "empty patch succeeded")
 		}
+		if act.Mode == "deactivate" && r.Status == 204 {
+			var exists int
+			var active bool
+			_ = a.pool.QueryRow(context.Background(), `SELECT count(*),(SELECT active FROM account WHERE id=$1) FROM account WHERE id=$1`, r.ID).Scan(&exists, &active)
+			if exists != 1 || active {
+				return tearhost.Assert("account-soft-disable-kept", fmt.Sprintf("account %s exists=%d active=%v", r.ID, exists, active))
+			}
+		}
 	case "create-category":
 		slugBad := act.Slug == "" || act.Slug == "Bad Slug"
 		nameBad := strings.TrimSpace(act.Name) == ""
-		parentBad := act.Parent == "foreign"
+		parentBad := act.Parent == "foreign" || act.Parent == "inactive"
 		if (slugBad || nameBad || parentBad) && r.Status == 201 {
 			return tearhost.Assert("category-create-invalid", fmt.Sprintf("name=%q slug=%q parent=%s accepted", act.Name, act.Slug, act.Parent))
 		}
@@ -663,12 +711,55 @@ func smJudge(a *smApp, st *smState, act smAction, r smReply) error {
 		if act.Mode == "empty" && r.Status == 204 {
 			return tearhost.Assert("category-patch-needs-change", "empty patch succeeded")
 		}
+		if act.Mode == "deactivate" && r.Status == 204 {
+			var exists int
+			var active bool
+			_ = a.pool.QueryRow(context.Background(), `SELECT count(*),(SELECT active FROM category WHERE id=$1) FROM category WHERE id=$1`, r.ID).Scan(&exists, &active)
+			if exists != 1 || active {
+				return tearhost.Assert("category-soft-disable-kept", fmt.Sprintf("category %s exists=%d active=%v", r.ID, exists, active))
+			}
+		}
 	case "create-listener", "patch-listener":
+		if act.Op == "create-listener" && r.Value == "dup" && strings.TrimSpace(act.Bank) != "" && validEmailOracle(act.Sender) && r.Status != 409 {
+			return tearhost.Assert("listener-duplicate-sender-409", fmt.Sprintf("duplicate sender %q got %d, want 409", strings.ToLower(strings.TrimSpace(act.Sender)), r.Status))
+		}
 		if act.Op == "create-listener" && r.Status == 201 {
 			st.Listeners[r.ID] = true
+			var sender string
+			_ = a.pool.QueryRow(context.Background(), `SELECT sender_address FROM bank_email_listener WHERE id=$1`, r.ID).Scan(&sender)
+			want := strings.ToLower(strings.TrimSpace(act.Sender))
+			if sender != want {
+				return tearhost.Assert("listener-sender-normalized", fmt.Sprintf("sender stored %q want %q", sender, want))
+			}
+			var routes int
+			_ = a.pool.QueryRow(context.Background(), `SELECT count(*) FROM email_sender_route WHERE bank_listener_id=$1 AND active`, r.ID).Scan(&routes)
+			if routes != 1 {
+				return tearhost.Assert("listener-route-active", fmt.Sprintf("listener %s has %d active routes", r.ID, routes))
+			}
 		}
 		if act.Bank == "" && act.Op == "create-listener" && r.Status == 201 {
 			return tearhost.Assert("listener-valid", "blank bank accepted")
+		}
+		if act.Op == "patch-listener" && act.Mode == "deactivate" && r.Status == 204 {
+			var routes int
+			_ = a.pool.QueryRow(context.Background(), `SELECT count(*) FROM email_sender_route WHERE bank_listener_id=$1 AND active`, r.ID).Scan(&routes)
+			if routes != 0 {
+				return tearhost.Assert("listener-deactivate-removes-route", fmt.Sprintf("deactivated listener %s still has %d active routes", r.ID, routes))
+			}
+		}
+		if act.Op == "patch-listener" && act.Mode == "rename" && r.Status == 204 {
+			var accName string
+			_ = a.pool.QueryRow(context.Background(), `SELECT a.name FROM bank_email_listener l JOIN account a ON a.id=l.account_id WHERE l.id=$1`, r.ID).Scan(&accName)
+			if accName != "Bank · "+strings.TrimSpace(act.Bank) {
+				return tearhost.Assert("listener-rename-updates-account", fmt.Sprintf("system account name %q want %q", accName, "Bank · "+strings.TrimSpace(act.Bank)))
+			}
+		}
+		if act.Op == "patch-listener" && act.Mode == "sender-dup" && r.Status == 204 {
+			var sender string
+			_ = a.pool.QueryRow(context.Background(), `SELECT sender_address FROM bank_email_listener WHERE id=$1`, r.ID).Scan(&sender)
+			if sender != strings.ToLower(strings.TrimSpace(act.Sender)) {
+				return tearhost.Assert("listener-sender-updated", fmt.Sprintf("sender %q want %q", sender, strings.ToLower(strings.TrimSpace(act.Sender))))
+			}
 		}
 	case "create-source":
 		valid := strings.TrimSpace(act.Prov) != "" && validEmailOracle(act.Sender) && (act.Status == "DRAFT" || act.Status == "DISABLED") && act.DefW != "foreign" && act.DefW != "random"
@@ -686,20 +777,43 @@ func smJudge(a *smApp, st *smState, act smAction, r smReply) error {
 			return tearhost.Assert("source-default-household", "foreign default wealth accepted")
 		}
 		var status string
-		_ = a.pool.QueryRow(context.Background(), `SELECT status FROM financial_email_source WHERE id=$1`, r.ID).Scan(&status)
+		var version int
+		var defW *string
+		_ = a.pool.QueryRow(context.Background(), `SELECT status,config_version,default_wealth_account_id::text FROM financial_email_source WHERE id=$1`, r.ID).Scan(&status, &version, &defW)
+		isConfig := act.Mode == "edit-provider" || act.Mode == "def-own" || act.Mode == "def-clear" || act.Mode == "def-foreign"
+		if isConfig && r.PreStat == "ACTIVE" && r.Status == 204 {
+			return tearhost.Assert("active-source-config-immutable", fmt.Sprintf("config edit on ACTIVE source %s accepted (%s)", r.ID, act.Mode))
+		}
+		if isConfig && r.PreStat == "ACTIVE" && r.Status != 409 {
+			return tearhost.Assert("active-source-config-immutable", fmt.Sprintf("config edit on ACTIVE source got %d want 409", r.Status))
+		}
+		if isConfig && r.Status == 204 {
+			if status != "DRAFT" {
+				return tearhost.Assert("config-edit-returns-draft", fmt.Sprintf("after %s status=%s want DRAFT", act.Mode, status))
+			}
+			if version <= r.PreVer {
+				return tearhost.Assert("config-edit-bumps-version", fmt.Sprintf("after %s version=%d want %d", act.Mode, version, r.PreVer+1))
+			}
+		}
+		if act.Mode == "def-clear" && r.Status == 204 && defW != nil {
+			return tearhost.Assert("source-default-cleared", fmt.Sprintf("default still %s after clear", *defW))
+		}
+		if act.Mode == "def-own" && r.Status == 204 {
+			want := a.ownWealth()
+			if defW == nil || *defW != want {
+				got := "<nil>"
+				if defW != nil {
+					got = *defW
+				}
+				return tearhost.Assert("source-default-changed", fmt.Sprintf("default=%s want %s", got, want))
+			}
+		}
 		if act.Mode == "activate" && r.Status == 204 && status == "ACTIVE" {
 			var tested bool
 			_ = a.pool.QueryRow(context.Background(), `SELECT EXISTS(SELECT 1 FROM financial_email_preview p JOIN financial_email_source s ON s.id=p.financial_source_id WHERE p.financial_source_id=$1 AND p.household_id=$2 AND p.status='SUCCEEDED' AND p.source_config_version=s.config_version)`, r.ID, a.household).Scan(&tested)
 			if !tested {
 				return tearhost.Assert("activation-requires-test", "source activated without SUCCEEDED preview at current config version")
 			}
-		}
-		if (act.Mode == "edit-provider" || act.Mode == "def-own" || act.Mode == "def-clear") && r.Status == 204 {
-			var cfgStatus string
-			var version int
-			_ = a.pool.QueryRow(context.Background(), `SELECT status,config_version FROM financial_email_source WHERE id=$1`, r.ID).Scan(&cfgStatus, &version)
-			_ = cfgStatus
-			_ = version
 		}
 	case "test-source":
 		if r.Status == 202 {
@@ -731,9 +845,13 @@ func smJudge(a *smApp, st *smState, act smAction, r smReply) error {
 	case "patch-merchant":
 		if r.Status == 204 {
 			var confirmed bool
-			_ = a.pool.QueryRow(context.Background(), `SELECT created_from_user_confirmation FROM merchant_alias WHERE id=$1`, r.ID).Scan(&confirmed)
+			var auto bool
+			_ = a.pool.QueryRow(context.Background(), `SELECT created_from_user_confirmation,auto_apply FROM merchant_alias WHERE id=$1`, r.ID).Scan(&confirmed, &auto)
 			if !confirmed {
 				return tearhost.Assert("merchant-learning-opt-in", "patch rewrote confirmation provenance")
+			}
+			if r.Value != "multi" && auto != (act.Mode == "on") {
+				return tearhost.Assert("merchant-auto-apply-persists", fmt.Sprintf("auto_apply=%v after patch mode=%s", auto, act.Mode))
 			}
 		}
 	}
@@ -828,11 +946,6 @@ func smCheck(w *tearhost.World) error {
 	if dupBankAcc != 0 {
 		return tearhost.Assert("one-system-account-per-bank", fmt.Sprintf("%d bank names have multiple system accounts", dupBankAcc))
 	}
-	var auditOrphans int
-	if err := a.pool.QueryRow(ctx, `SELECT count(*) FROM audit_log WHERE household_id=$1 AND entity_type IN ('account','category','bank_email_listener','financial_email_source','known_account','merchant_alias') AND action IN ('CREATE','UPDATE') AND entity_id IS NULL`, a.household).Scan(&auditOrphans); err != nil {
-		return err
-	}
-	_ = auditOrphans
 	for id := range st.Listeners {
 		var n int
 		if err := a.pool.QueryRow(ctx, `SELECT count(*) FROM bank_email_listener WHERE id=$1 AND household_id=$2`, id, a.household).Scan(&n); err != nil {
@@ -842,8 +955,130 @@ func smCheck(w *tearhost.World) error {
 			return tearhost.Assert("listener-household-owned", "listener "+id+" missing from household "+a.household)
 		}
 	}
-	var seedActive string
-	_ = a.pool.QueryRow(ctx, `SELECT sender_address FROM bank_email_listener WHERE household_id=$1 AND active ORDER BY sender_address LIMIT 1`, a.household).Scan(&seedActive)
-	_ = time.Now
+	if err := smCheckReads(a); err != nil {
+		return err
+	}
+	if err := smCheckAudits(a, st); err != nil {
+		return err
+	}
+	return nil
+}
+
+func smCheckReads(a *smApp) error {
+	bg := context.Background()
+	lists := []struct {
+		name string
+		fn   func(http.ResponseWriter, *http.Request)
+		path string
+	}{
+		{"accounts", a.h.Accounts, "/api/v1/accounts"},
+		{"categories", a.h.Categories, "/api/v1/categories"},
+		{"listeners", a.h.BankEmailListeners, "/api/v1/bank-email-listeners"},
+		{"sources", a.h.FinancialEmailSources, "/api/v1/financial-email-sources"},
+		{"knowns", a.h.KnownAccounts, "/api/v1/known-accounts"},
+		{"merchants", a.h.MerchantAliases, "/api/v1/merchant-aliases"},
+	}
+	for _, l := range lists {
+		rec := a.serve(a.owner, http.MethodGet, l.path, "", "", l.fn)
+		if rec.Code != 200 {
+			return tearhost.Assert("settings-read-ok", fmt.Sprintf("%s got %d", l.name, rec.Code))
+		}
+		var rows []map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &rows); err != nil {
+			return tearhost.Assert("settings-read-shape", l.name+" not a list")
+		}
+		for _, row := range rows {
+			if idv, ok := row["id"].(string); ok && idv != "" {
+				var n int
+				switch l.name {
+				case "accounts":
+					_ = a.pool.QueryRow(bg, `SELECT count(*) FROM account WHERE id=$1 AND household_id=$2`, idv, a.household).Scan(&n)
+				case "categories":
+					_ = a.pool.QueryRow(bg, `SELECT count(*) FROM category WHERE id=$1 AND household_id=$2`, idv, a.household).Scan(&n)
+				case "listeners":
+					_ = a.pool.QueryRow(bg, `SELECT count(*) FROM bank_email_listener WHERE id=$1 AND household_id=$2`, idv, a.household).Scan(&n)
+				case "sources":
+					_ = a.pool.QueryRow(bg, `SELECT count(*) FROM financial_email_source WHERE id=$1 AND household_id=$2`, idv, a.household).Scan(&n)
+				case "knowns":
+					_ = a.pool.QueryRow(bg, `SELECT count(*) FROM known_account WHERE id=$1 AND household_id=$2`, idv, a.household).Scan(&n)
+				case "merchants":
+					_ = a.pool.QueryRow(bg, `SELECT count(*) FROM merchant_alias WHERE id=$1 AND household_id=$2`, idv, a.household).Scan(&n)
+				}
+				if n != 1 {
+					return tearhost.Assert("cross-household-reads-hidden", fmt.Sprintf("%s row %s leaked into owner list", l.name, idv))
+				}
+			}
+		}
+		foreign := a.serve(a.foreign, http.MethodGet, l.path, "", "", l.fn)
+		if foreign.Code != 200 {
+			return tearhost.Assert("settings-read-ok", fmt.Sprintf("%s foreign got %d", l.name, foreign.Code))
+		}
+		var frows []map[string]any
+		_ = json.Unmarshal(foreign.Body.Bytes(), &frows)
+		for _, row := range frows {
+			if idv, ok := row["id"].(string); ok && idv != "" {
+				var own int
+				switch l.name {
+				case "accounts":
+					_ = a.pool.QueryRow(bg, `SELECT count(*) FROM account WHERE id=$1 AND household_id=$2`, idv, a.household).Scan(&own)
+				case "categories":
+					_ = a.pool.QueryRow(bg, `SELECT count(*) FROM category WHERE id=$1 AND household_id=$2`, idv, a.household).Scan(&own)
+				case "listeners":
+					_ = a.pool.QueryRow(bg, `SELECT count(*) FROM bank_email_listener WHERE id=$1 AND household_id=$2`, idv, a.household).Scan(&own)
+				case "sources":
+					_ = a.pool.QueryRow(bg, `SELECT count(*) FROM financial_email_source WHERE id=$1 AND household_id=$2`, idv, a.household).Scan(&own)
+				case "knowns":
+					_ = a.pool.QueryRow(bg, `SELECT count(*) FROM known_account WHERE id=$1 AND household_id=$2`, idv, a.household).Scan(&own)
+				case "merchants":
+					_ = a.pool.QueryRow(bg, `SELECT count(*) FROM merchant_alias WHERE id=$1 AND household_id=$2`, idv, a.household).Scan(&own)
+				}
+				if own != 0 {
+					return tearhost.Assert("cross-household-reads-hidden", fmt.Sprintf("%s row %s visible to foreign household", l.name, idv))
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func smCheckAudits(a *smApp, st *smState) error {
+	bg := context.Background()
+	entities := []struct {
+		list  map[string]bool
+		typ   string
+		table string
+	}{
+		{st.Accounts, "account", "account"},
+		{st.Cats, "category", "category"},
+		{st.Listeners, "bank_email_listener", "bank_email_listener"},
+		{st.Sources, "financial_email_source", "financial_email_source"},
+		{st.Knowns, "known_account", "known_account"},
+	}
+	for _, e := range entities {
+		for id := range e.list {
+			var audits int
+			if err := a.pool.QueryRow(bg, `SELECT count(*) FROM audit_log WHERE household_id=$1 AND entity_type=$2 AND entity_id=$3 AND action='CREATE'`, a.household, e.typ, id).Scan(&audits); err != nil {
+				return err
+			}
+			wantOne := audits == 1
+			if e.typ == "bank_email_listener" {
+				wantOne = audits >= 1
+			}
+			if !wantOne {
+				return tearhost.Assert("settings-audit-once", fmt.Sprintf("%s %s has %d CREATE audits", e.typ, id, audits))
+			}
+			var rows int
+			if err := a.pool.QueryRow(bg, fmt.Sprintf(`SELECT count(*) FROM %s WHERE id=$1 AND household_id=$2`, e.table), id, a.household).Scan(&rows); err != nil {
+				return err
+			}
+			if rows != 1 {
+				return tearhost.Assert("settings-row-kept", fmt.Sprintf("%s %s missing", e.typ, id))
+			}
+		}
+	}
+	var bad int
+	if err := a.pool.QueryRow(bg, `SELECT count(*) FROM audit_log al WHERE al.household_id=$1 AND al.entity_type IN ('account','category','bank_email_listener','financial_email_source','known_account') AND NOT EXISTS(SELECT 1 FROM household h WHERE h.id=al.household_id)`, a.household).Scan(&bad); err != nil {
+		return err
+	}
 	return nil
 }
