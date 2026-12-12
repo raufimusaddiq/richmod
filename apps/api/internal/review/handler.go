@@ -578,6 +578,13 @@ func (h *Handler) ClassifyTransfer(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 500, map[string]string{"error": "unable to classify transfer"})
 		return
 	}
+	if protected, err := reviewdomain.ActiveMergeTarget(r.Context(), tx, household, id); err != nil {
+		writeJSON(w, 500, map[string]string{"error": "unable to classify transfer"})
+		return
+	} else if protected {
+		httpx.WriteMergeTargetRefusal(w)
+		return
+	}
 	if rememberAccount {
 		if input.DisplayName == "" && transfer.Counterparty != nil {
 			input.DisplayName = clean(transfer.Counterparty, 160)
