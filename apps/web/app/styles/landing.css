@@ -153,8 +153,6 @@
 .landing-tour-verdict { display: flex; align-items: center; gap: 8px; margin: 18px 0 0; color: #f5f5f5; font-weight: 600; font-variant-numeric: tabular-nums; }
 .landing-tour-verdict.is-down { color: #9ebcf2; background: #151e30; padding: 8px 12px; border-radius: 10px; }
 .landing-tour-verdict.is-up { color: #ffad86; }
-.landing-dashboard .landing-tour-verdict.is-down { color: #9ebcf2; background: #151e30; }
-.landing-dashboard .landing-tour-verdict.is-up { color: #ffad86; }
 .landing-tour-net { margin-bottom: 20px; }
 .landing-tour-net small, .landing-tour-net span { display: block; color: #adadb3; }
 .landing-tour-net strong { display: block; margin: 6px 0; color: #f5f5f5; font-size: clamp(32px, 4vw, 52px); letter-spacing: -.04em; font-variant-numeric: tabular-nums; }

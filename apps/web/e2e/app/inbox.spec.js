@@ -76,7 +76,11 @@ test("an empty list says everything is recorded and links on, and history lists 
   await expect(page.getByRole("heading", { name: "Semua sudah tercatat rapi" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Ke Beranda" })).toHaveAttribute("href", "/");
   await expect(page.getByRole("link", { name: "Lihat Transaksi" })).toHaveAttribute("href", "/transactions");
+  await expect(page.getByRole("link", { name: "Lihat Bukti" })).toHaveAttribute("href", "/documents");
   await expect(page.getByRole("tab", { name: /^Menunggu \(0\)/ })).toBeVisible();
+  await page.getByRole("link", { name: "Lihat Bukti" }).click();
+  await expect(page.getByRole("navigation", { name: "Bagian Catatan" }).getByRole("link", { name: "Bukti" })).toHaveAttribute("aria-current", "page");
+  await page.goBack();
   await page.getByRole("tab", { name: "Riwayat 30 hari" }).click();
   await expect(page.getByRole("tab", { name: "Riwayat 30 hari" })).toHaveAttribute("aria-selected", "true");
 });
@@ -103,15 +107,6 @@ test("Periksa opens on Menunggu and the linked transaction opens its Catatan dra
   await drawer.waitFor({ state: "detached" });
   await expect(page.getByRole("heading", { name: "Periksa" })).toBeVisible();
   await expect(page.getByText("Warung Bu Tini").first()).toBeVisible();
-});
-
-test("the empty Periksa state links on to Transaksi and Bukti in Catatan", { tag: "@desktop-only" }, async ({ page, api }) => {
-  api.on("/api/v1/reviews", () => []);
-  await page.goto("/inbox", { waitUntil: "networkidle" });
-  await expect(page.getByRole("link", { name: "Lihat Transaksi" })).toHaveAttribute("href", "/transactions");
-  await expect(page.getByRole("link", { name: "Lihat Bukti" })).toHaveAttribute("href", "/documents");
-  await page.getByRole("link", { name: "Lihat Bukti" }).click();
-  await expect(page.getByRole("navigation", { name: "Bagian Catatan" }).getByRole("link", { name: "Bukti" })).toHaveAttribute("aria-current", "page");
 });
 
 test("a card with a missing transaction date asks for one native date", { tag: "@desktop-only" }, async ({ page, api }) => {

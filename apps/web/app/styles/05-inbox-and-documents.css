@@ -95,7 +95,6 @@ input[type="file"]::file-selector-button:hover { background: var(--accent-soft);
 .history-amount { color: var(--ink); white-space: nowrap; }
 .history-list .compact { padding: 6px 10px; font-size: var(--text-xs); white-space: nowrap; }
 .review-history .link-button { margin-top: 8px; padding: 0; border: 0; background: none; color: inherit; font: inherit; font-weight: 700; text-decoration: underline; cursor: pointer; }
-.email-deliveries { color: var(--muted); font-size: var(--text-sm); }
 .delivery-list { max-height: min(60vh, 480px); margin: 0; padding: 0 12px 0 0; overflow-y: auto; list-style: none; overscroll-behavior: contain; }
 .delivery-list li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; gap: 4px 16px; padding: 12px 0; border-bottom: 1px solid var(--line); }
 .delivery-main { min-width: 0; }

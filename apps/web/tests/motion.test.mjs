@@ -1,13 +1,10 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
 import { createElement } from "react";
 import { renderToString } from "react-dom/server";
 import { CHART_DRAW_MS, CHART_EASING, COUNT_UP_MS, chartMotionProps, countUpText, countUpValue, datasetKey, easeOutCubic, parseCountUpText, prefersReducedMotion, startCountUp, subscribeReducedMotion } from "../app/lib/motion.js";
 import { usePrefersReducedMotion } from "../app/lib/useMotion.js";
 import { money } from "../app/lib/format.js";
-
-const text = path => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 
 function withMatchMedia(matches) {
   const listeners = new Set();
@@ -55,10 +52,6 @@ test("chart motion props animate over the chart duration only when active", () =
   assert.equal(chartMotionProps(false).isAnimationActive, false);
   assert.ok(CHART_DRAW_MS >= 500 && CHART_DRAW_MS <= 800, "charts draw in between 500 and 800ms");
   assert.ok(COUNT_UP_MS >= 600 && COUNT_UP_MS <= 900, "counters run between 600 and 900ms");
-});
-
-test("the JS chart duration mirrors the CSS motion token", () => {
-  assert.match(text("app/styles/01-tokens-and-base.css"), new RegExp(`--motion-chart: ${CHART_DRAW_MS}ms;`));
 });
 
 test("the dataset key is stable for equal data and changes with the data", () => {

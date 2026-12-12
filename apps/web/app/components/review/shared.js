@@ -25,7 +25,6 @@ export const reviewTypeCopy = {
 };
 
 export const reviewTypes = Object.fromEntries(Object.entries(reviewTypeCopy).map(([key, [label]]) => [key, label]));
-export const reasons = reviewTypes;
 
 export function reviewLabel(type) { return reviewTypes[type] || "Perlu ditinjau"; }
 export function reviewExplanation(type) { return reviewTypeCopy[type]?.[1] || "Richmod membutuhkan konfirmasi untuk bukti ini."; }

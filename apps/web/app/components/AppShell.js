@@ -54,7 +54,7 @@ export default function AppShell({ user, title, eyebrow, actions, headerAside, c
 
   const householdName = user?.householdName || "Keuangan keluarga";
   const initials = (user?.displayName || "U").trim().split(/\s+/).slice(0, 2).map(part => part[0]).join("").toUpperCase() || "U";
-  const [homeLink, notesLink, reviewLink, polaLink, wealthLink] = nav;
+  const [homeLink, notesLink, , polaLink, wealthLink] = nav;
 
   return <div className="app-frame">
     <a className="skip-link" href="#main-content">Lewati ke konten</a>

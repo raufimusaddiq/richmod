@@ -22,8 +22,7 @@
 
 @keyframes value-updated { from { background-color: var(--butter); box-shadow: 0 0 0 4px var(--butter); } }
 .wealth-position-primary > strong[data-updated],
-.wealth-balance-summary strong[data-updated],
-[data-updated] .cycle-outcome dd { animation: value-updated var(--motion-slow) var(--ease-out); }
+.wealth-balance-summary strong[data-updated] { animation: value-updated var(--motion-slow) var(--ease-out); }
 
 @keyframes drawer-in { from { opacity: 0; transform: translateX(56px); } }
 @keyframes drawer-out { to { opacity: 0; transform: translateX(56px); } }
@@ -95,7 +94,6 @@ dialog[open]::backdrop { opacity: 1; transition-duration: var(--motion-emphasis)
 [data-slide][data-slide-ready] > button { position: relative; z-index: 1; }
 [data-slide][data-slide-ready] > button:is(.active, [aria-selected="true"], [aria-pressed="true"]) { border-color: transparent; background: transparent; box-shadow: none; }
 .inbox-tabs, .admin-tabs, .range-control-group { --slide-border: 2px solid var(--line); }
-.report-switch { --slide-bg: var(--ink); --slide-border: 0; --slide-shadow: none; --slide-radius: var(--radius-xs); }
 .settings-tabs { --slide-bg: var(--ink); --slide-border: 2px solid var(--ink); --slide-shadow: none; }
 .filter-chips { --slide-bg: var(--ink); --slide-border: 2px solid var(--ink); --slide-shadow: none; }
 .segmented { --slide-bg: var(--surface); --slide-border: 1px solid var(--line-strong); --slide-shadow: none; --slide-radius: calc(var(--radius-sm) - 2px); }
@@ -132,7 +130,7 @@ dialog[open]::backdrop { opacity: 1; transition-duration: var(--motion-emphasis)
 @keyframes bar-grow-y { from { transform: scaleY(0); } }
 .count-up { font-variant-numeric: tabular-nums; }
 @media (prefers-reduced-motion: no-preference) {
-  .home-share > span, .cat-stack { animation: bar-grow-x var(--motion-chart) var(--ease-chart) backwards; }
+  .cat-stack { animation: bar-grow-x var(--motion-chart) var(--ease-chart) backwards; }
   .category-bars-track > span { animation: bar-grow-x var(--motion-chart) var(--ease-chart) backwards; animation-delay: calc(var(--bar-index, 0) * var(--motion-chart-stagger)); }
   .history-bar { transform-origin: bottom; animation: bar-grow-y var(--motion-chart) var(--ease-chart) backwards; }
 }

@@ -26,7 +26,7 @@ dialog::backdrop, .drawer-backdrop { background: rgb(0 0 0 / .56); }
 .app-main .eyebrow { text-transform: none; letter-spacing: normal; }
 .build-update, .empty-state > span, .chart-tooltip, .filter-chip select, .document-card,
 .file-picker-button, .transaction-icon, .answer, .category-bars-name i, .quick-record.create-dialog,
-.cycle-outcome, .calendar-range-popover, .cat-stack, .kpi-strip dl, .cat-swatch, .history-bar {
+.calendar-range-popover, .cat-stack, .kpi-strip dl, .cat-swatch, .history-bar {
   border-color: var(--line);
   border-width: 1px;
   box-shadow: none;
@@ -51,7 +51,6 @@ dialog::backdrop, .drawer-backdrop { background: rgb(0 0 0 / .56); }
   color-scheme: dark;
   --font-display: "Archivo", var(--font-body);
   --canvas: #0e0d0b;
-  --canvas-deep: #0a0908;
   --surface: #0e0d0b;
   --surface-strong: #191814;
   --surface-muted: #26231e;
@@ -69,7 +68,6 @@ dialog::backdrop, .drawer-backdrop { background: rgb(0 0 0 / .56); }
   --pastel-peach: #241e1a;
   --pastel-mint: #23211e;
   --butter: #2e2a24;
-  --coral: #ff9c72;
   --income: #9ebcf2;
   --income-soft: #151e30;
   --expense: #ff9393;
@@ -117,7 +115,7 @@ dialog::backdrop, .drawer-backdrop { background: rgb(0 0 0 / .56); }
 .auth-page .public-nav-wrap { width: 100%; padding: 0; }
 .login-shell .login-back { margin-bottom: 0; }
 .login-shell .login-context h1 { font-size: clamp(40px, 5vw, 76px); line-height: 1; letter-spacing: -.05em; }
-.login-shell .login-card form label { margin-top: 0; color: var(--ink-soft); font-size: var(--text-xs); font-weight: 600; }
+.login-shell .login-card form label { color: var(--ink-soft); font-size: var(--text-xs); font-weight: 600; }
 .auth-card form label { margin-top: 0; color: var(--ink-soft); font-size: var(--text-xs); font-weight: 600; }
 .auth-card button[type="submit"] { width: 100%; margin-top: 4px; background: var(--accent); color: var(--on-accent); border-color: transparent; }
 .auth-card button[type="submit"]:hover:not(:disabled) { background: var(--accent-hover); color: var(--on-accent); }

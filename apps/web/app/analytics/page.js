@@ -226,7 +226,6 @@ function AnalyticsReview() {
     else navigate({ category: "" }, { replace: true });
   };
   const refreshing = selection.view === "cycle" && loading && Boolean(facts);
-  const stale = refreshing && staleCycle;
   const chooseReport = id => {
     if (id === "review") {
       if (meeting) return;
@@ -293,7 +292,7 @@ function AnalyticsReview() {
         {loading && !facts && <Skeleton cards={3} rows={4}/>}
         {refreshing && <p className="ledger-loading" role="status">Memuat siklus…</p>}
         {facts && !error && <div inert={staleCycle}>
-          {meeting && <MeetingNav step={step} selection={selection} navigate={navigate}/>}
+          {meeting && <MeetingNav step={step} navigate={navigate}/>}
           <NoticeStrip facts={{ ...facts, period: { ...facts.period, reviewStep: step } }}/>
           <LastCycleCard facts={facts} meeting={meeting} onReviewPrevious={startReview}/>
           {!meeting && <div className="money-grid"><MoneyCell facts={facts} onOpenCategory={chooseCategory}/><PaceCard facts={facts} step={step}/></div>}

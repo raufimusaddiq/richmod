@@ -67,10 +67,6 @@ export function hasActivity(item) {
   return ["income", "expense", "refund"].some(key => item?.[key] != null && Number(item[key]) !== 0);
 }
 
-export function firstActiveMonth(items = []) {
-  return items.findIndex(hasActivity);
-}
-
 export function hasRefunds(items = []) {
   return items.some(item => item?.refund != null && Number(item.refund) !== 0);
 }

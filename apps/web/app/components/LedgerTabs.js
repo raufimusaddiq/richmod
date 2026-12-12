@@ -5,10 +5,6 @@ export const LEDGER_TABS = [
   ["documents", "Bukti", "/documents"],
 ];
 
-export function ledgerTabForPathname(pathname) {
-  return pathname === "/documents" ? "documents" : "transactions";
-}
-
 const SIMPLE_ID = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 
 export function safePathId(value) {

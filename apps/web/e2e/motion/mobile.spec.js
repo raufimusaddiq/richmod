@@ -205,6 +205,7 @@ test("a phone drawer stays opaque while its dim fades in", async ({ page }) => {
   });
   await page.locator(".ledger-panel button").first().tap();
   await page.waitForSelector(".detail-drawer");
+  await page.waitForFunction(() => window.__drawer?.frozen, null, { timeout: 3000 });
   const record = await page.evaluate(() => window.__drawer);
   expect(record.names).toContain("backdrop-in");
   expect(record.frozen.backdropOpacity, "the backdrop element itself is never faded").toBe("1");

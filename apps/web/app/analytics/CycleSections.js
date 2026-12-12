@@ -20,7 +20,7 @@ function Delta({ value, label }) {
   </span>;
 }
 
-export function MeetingNav({ step, selection, navigate }) {
+export function MeetingNav({ step, navigate }) {
   const index = reviewSteps.findIndex(([id]) => id === step);
   const listRef = useRef(null);
   useEffect(() => {

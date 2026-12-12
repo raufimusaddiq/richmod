@@ -15,7 +15,7 @@ export function transactionsErrorMessage(status, body = {}) {
   return "Transaksi belum dapat dimuat. Coba lagi.";
 }
 
-export function createErrorMessage(status, body = {}) {
+export function createErrorMessage(status) {
   if (status >= 500) return "Transaksi belum dapat disimpan. Coba lagi.";
   if (status === 401 || status === 403) return "Sesi berakhir atau akses ditolak. Masuk kembali.";
   return "Transaksi belum dapat disimpan. Periksa isian lalu coba lagi.";
@@ -32,7 +32,7 @@ export function isScopedToTransaction(search) {
   return Boolean(new URLSearchParams(search).get("id"));
 }
 
-export function normalizeAmount(value) {
+function normalizeAmount(value) {
   const text = String(value || "").trim();
   return /^[1-9]\d{0,2}(\.\d{3})+$/.test(text) ? text.replace(/\./g, "") : text;
 }
@@ -42,11 +42,6 @@ const FILTER_KEYS = ["q", "from", "to", "type", "categoryId", "memberId", "statu
 export function hasActiveFilters(search) {
   const query = new URLSearchParams(search);
   return FILTER_KEYS.some(key => query.get(key));
-}
-
-export function activeFilterCount(search) {
-  const query = new URLSearchParams(search);
-  return FILTER_KEYS.filter(key => query.get(key)).length;
 }
 
 export function pageSize(search, fallback = 50) {
@@ -62,16 +57,6 @@ export function resultCountLabel(total, shown, offset = 0) {
 
 export function pageLabel(offset, shown, size) {
   return shown ? `Halaman ${Math.floor(offset / size) + 1} · ${offset + 1}–${offset + shown}` : "";
-}
-
-export function createFormErrors(values, { cycle = false } = {}) {
-  const errors = {};
-  if (!/^[1-9][0-9]*$/.test(normalizeAmount(values.amount))) errors.amount = "Isi jumlah dengan angka bulat lebih dari 0.";
-  if (!String(values.description || "").trim()) errors.description = "Deskripsi wajib diisi.";
-  if (values.type === "TRANSFER" && !values.accountId) errors.accountId = "Pilih akun sumber.";
-  if (values.type === "TRANSFER" && values.purpose && values.purpose !== "INTERNAL_TRANSFER" && !values.relatedWealthAccountId) errors.relatedWealthAccountId = "Pilih akun kekayaan.";
-  if (cycle && !values.transactionAt) errors.transactionAt = "Waktu wajib diisi.";
-  return errors;
 }
 
 export function trapTarget(items, active, shift, container = null) {

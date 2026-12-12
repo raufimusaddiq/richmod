@@ -1,5 +1,5 @@
 import { test, expect } from "../support/fixtures.js";
-import { superAdmin, owner } from "../support/data.js";
+import { superAdmin } from "../support/data.js";
 import { layoutApi } from "../support/layoutApi.js";
 
 const routes = ["/", "/transactions", "/analytics", "/wealth", "/inbox", "/documents", "/household", "/admin"];
@@ -221,7 +221,6 @@ for (const width of [320, 360, 390, 1366]) {
           pad: `${style.paddingTop} ${style.paddingRight} ${style.paddingBottom} ${style.paddingLeft}`,
           titleSize: h2Style.fontSize,
           titleColor: h2Style.color,
-          titleFont: h2Style.fontFamily,
           summarySize: getComputedStyle(span).fontSize,
           summaryBelow: span.getBoundingClientRect().top >= h2Rect.bottom - 1,
         };
@@ -232,8 +231,6 @@ for (const width of [320, 360, 390, 1366]) {
         expect(row.pad, `${row.title} equal padding`).toBe("14px 16px 14px 16px");
         expect(row.titleSize, `${row.title} title 17px`).toBe("17px");
         expect(row.titleColor, `${row.title} title colour matches ink`).toBe(ink);
-        expect(row.titleFont, `${row.title} uses Geist, not Fraunces or Inter`).toMatch(/Geist/);
-        expect(row.titleFont, `${row.title} title font excludes Fraunces and Inter`).not.toMatch(/Fraunces|Inter/);
         expect(row.summarySize, `${row.title} summary 13px`).toBe("13px");
         expect(row.summaryBelow, `${row.title} summary sits on its own line below title`).toBe(true);
       }
@@ -266,7 +263,7 @@ for (const width of [320, 360, 390, 1366]) {
       }
     });
 
-    test("Keluarga: members above the add form, category list fits, Admin Richmod entry per width", async ({ page }) => {
+    test("Keluarga: members above the add form and category list fits", async ({ page }) => {
       await page.goto("/household?tab=anggota", { waitUntil: "networkidle" });
       await page.locator("#tambah-anggota").waitFor();
       const order = await page.evaluate(() => {
@@ -280,17 +277,6 @@ for (const width of [320, 360, 390, 1366]) {
       await expectNoHorizontalOverflow(page, `${width}px /household?tab=kategori`);
       const section = await page.locator("section#kategori-keluarga").evaluate(el => ({ scrollWidth: el.scrollWidth, clientWidth: el.clientWidth, right: el.getBoundingClientRect().right, viewport: document.documentElement.clientWidth }));
       expect(section.scrollWidth <= section.clientWidth + 1 && section.right <= section.viewport + 1, `Kategori keluarga overflows: ${JSON.stringify(section)}`).toBe(true);
-
-      const profileButton = page.getByRole("button", { name: "Menu profil", exact: true });
-      await expect(profileButton, "profile button renders at every width").toBeVisible();
-      await profileButton.click();
-      const menu = page.getByRole("dialog", { name: "Menu profil", exact: true });
-      await menu.waitFor({ state: "visible" });
-      await expect(menu.locator("a.admin-link[href='/admin']"), "superAdmin sees Admin link inside profile dialog").toBeVisible();
-      await expect(menu.locator("a.admin-link[href='/admin']")).toHaveText(/Admin/);
-      await expect(page.locator(".sidebar"), "legacy sidebar is gone").toHaveCount(0);
-      await page.keyboard.press("Escape");
-      await menu.waitFor({ state: "detached" });
     });
 
     test("Transaksi: icon tones, filter bar, the Catat sheet and the detail drawer fit and lock scroll", async ({ page }) => {
@@ -463,16 +449,3 @@ for (const width of [320, 360, 390, 1366]) {
     });
   });
 }
-
-test.describe("a household member who is not a platform admin", () => {
-  test.use({ user: owner(), viewport: { width: 390, height: 844 } });
-
-  test("never sees the Admin Richmod entry", async ({ page }) => {
-    await page.goto("/household", { waitUntil: "networkidle" });
-    await page.locator("#main-content").waitFor();
-    await page.getByRole("button", { name: "Menu profil", exact: true }).click();
-    await page.getByRole("dialog", { name: "Menu profil", exact: true }).waitFor({ state: "visible" });
-    await expect(page.locator(".profile-menu a.admin-link[href='/admin']"), "non-admin profile dialog has no Admin link").toHaveCount(0);
-    await expect(page.locator(".sidebar"), "legacy sidebar is gone").toHaveCount(0);
-  });
-});

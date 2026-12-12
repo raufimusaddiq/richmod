@@ -1,13 +1,7 @@
-.auth-page, .login, .loading { min-height: 100dvh; }
-.login { display: grid; place-items: center; padding: 24px; background: var(--canvas); }
-.login > section, .auth-card { width: min(440px, 100%); padding: clamp(28px, 6vw, 48px); border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); box-shadow: var(--shadow); }
+.auth-page, .loading { min-height: 100dvh; }
+.auth-card { width: min(440px, 100%); padding: clamp(28px, 6vw, 48px); border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); box-shadow: var(--shadow); }
 .auth-page { display: grid; place-items: center; padding: 24px 16px; }
 .auth-card form { display: grid; gap: 12px; margin-top: 20px; }
-.login h1 { margin: 8px 0 14px; font-size: clamp(34px, 7vw, 50px); line-height: 1.04; letter-spacing: -.055em; }
-.login p { color: var(--muted); line-height: 1.7; }
-.login form { display: grid; gap: 13px; margin: 26px 0 20px; }
-.login form button { margin-top: 5px; }
-.login > section > small { color: var(--faint); font-size: var(--text-xs); }
 .loading { display: grid; place-items: center; align-content: center; gap: 12px; color: var(--muted); }
 .spinner { width: 26px; height: 26px; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: spin .75s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
@@ -81,9 +75,6 @@ dialog::backdrop { background: rgba(0, 0, 0, .42); backdrop-filter: blur(2px); }
   dialog:not(.create-dialog) .dialog-actions button { flex: 1 1 0; }
   html.kb-open dialog:not(.create-dialog) { padding-bottom: 12px; }
 }
-
-.mobile-nav { display: none; }
-
 
 .not-found-card { max-width: 560px; text-align: left; }
 .not-found-card .button { display: inline-flex; width: fit-content; }

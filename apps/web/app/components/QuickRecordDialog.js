@@ -96,7 +96,7 @@ export default function QuickRecordDialog({ request, onClose, onSaved }) {
     try {
       const response = await fetch("/api/v1/transactions", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(buildQuickPayload(values)) });
       const body = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(createErrorMessage(response.status, body));
+      if (!response.ok) throw new Error(createErrorMessage(response.status));
       if (missingWindow) { const next = new URLSearchParams(window.location.search); next.delete("record"); window.history.replaceState(window.history.state, "", `${window.location.pathname}${next.size ? `?${next}` : ""}`); }
       onSaved(body);
     } catch (failure) {

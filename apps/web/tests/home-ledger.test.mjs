@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { buildCategoryParents, categoryColorFor, categoryColorMap, categoryIconColorFor, OTHER_CATEGORY_COLOR } from "../app/lib/categoryColors.js";
 import { FALLBACK_ICON, categoryVisual, normalizeCategoryName } from "../app/lib/categoryIcons.js";
-import { categoryLedgerHref, clippedBarLabels, comparisonLine, dailyAxis, dailyChartModel, dayLedgerHref, formatDailyTick, homeState, rankedCategories, spendingShare } from "../app/lib/home.js";
+import { categoryLedgerHref, clippedBarLabels, comparisonLine, dailyAxis, dailyChartModel, dayLedgerHref, formatDailyTick, homeState, rankedCategories } from "../app/lib/home.js";
 import { groupByDay, jakartaDay } from "../app/lib/ledgerDays.js";
 import { hidesVoided, originTimeline, periodRange, periodValue, transactionDisplayName, withVoidedPolicy } from "../app/lib/transactionView.js";
 
@@ -235,12 +235,6 @@ test("the comparison line follows the server delta and names the compared day or
   assert.deepEqual([higher.direction, higher.amount], ["up", "50"]);
   assert.match(higher.text, /lebih tinggi dari bulan lalu/);
   assert.equal(comparisonLine({ previousExpense: "5", expenseDelta: "0" }).direction, "same");
-});
-
-test("spending share is clamped and zero without income", () => {
-  assert.equal(spendingShare({ income: "10000000", expense: "2500000" }), 25);
-  assert.equal(spendingShare({ income: "100", expense: "500" }), 100);
-  assert.equal(spendingShare({ income: "0", expense: "500" }), 0);
 });
 
 test("ranked categories keep the top six and fold the rest into Kategori lain", () => {

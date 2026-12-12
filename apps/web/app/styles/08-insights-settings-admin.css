@@ -82,7 +82,6 @@
 .admin-table tbody tr:hover { background: var(--surface-muted); }
 .admin-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .admin-actions button { min-height: var(--control-height-compact); padding: 0 9px; font-size: var(--control-font-compact); }
-.admin-id { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: var(--text-xs); word-break: break-all; }
 .admin-link { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
 button.admin-link { display: inline; width: auto; min-width: 0; min-height: 0; padding: 0; border: 0; border-radius: 0; background: transparent; color: var(--accent); font: inherit; font-size: var(--text-xs); font-weight: inherit; line-height: inherit; text-align: left; vertical-align: baseline; }
 button.admin-link:hover:not(:disabled) { border: 0; background: transparent; color: var(--accent-hover); text-decoration-thickness: 2px; }

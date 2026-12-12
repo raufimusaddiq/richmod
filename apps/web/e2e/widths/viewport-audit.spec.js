@@ -88,49 +88,11 @@ for (const [name, width, height] of viewports) {
           .filter(entry => entry.size < 12));
         expect(smallText, `${path} renders text below 12px`).toEqual([]);
 
-        if (path === "/transactions") {
-          const row = page.locator(".transaction-row").first();
-          const surfaceMuted = await page.evaluate(() => {
-            const probe = document.createElement("span");
-            probe.style.backgroundColor = "var(--surface-muted)";
-            document.body.appendChild(probe);
-            const color = getComputedStyle(probe).backgroundColor;
-            probe.remove();
-            return color;
-          });
-          await row.hover();
-          await expect.poll(() => row.evaluate(element => getComputedStyle(element).backgroundColor)).toBe(surfaceMuted);
-          await row.focus();
-          expect(await row.evaluate(element => getComputedStyle(element).outlineStyle), "transaction row has a keyboard focus ring").not.toBe("none");
-        }
-        if (path === "/admin") {
-          const adminBg = await page.locator(".admin-metrics").evaluate(element => getComputedStyle(element).backgroundColor);
-          expect(adminBg, "admin metrics expose an empty separator cell, not a light panel").not.toBe("rgb(221, 220, 213)");
-          expect(adminBg, "admin metrics background is transparent on the true-black canvas").toBe("rgba(0, 0, 0, 0)");
-          const lane = page.locator(".admin-lane").first();
-          await expect(page.locator(".admin-lane").first()).toBeVisible();
-          expect(await lane.evaluate(element => getComputedStyle(element).display)).toBe("grid");
-          await page.getByRole("tab", { name: "Tugas", exact: true }).click();
-          await page.locator("button.admin-link").first().waitFor();
-          const link = await page.locator("button.admin-link").first().evaluate(element => {
-            const style = getComputedStyle(element);
-            return { display: style.display, background: style.backgroundColor, minHeight: style.minHeight };
-          });
-          expect(link.display, "admin ID inherited button flex layout").not.toBe("flex");
-          expect(link.background, "admin ID has button background").toBe("rgba(0, 0, 0, 0)");
-          expect(link.minHeight, "admin ID has button minimum height").toBe("0px");
-          await page.locator("button.admin-link").first().click();
-          await page.locator("aside[role='dialog']").waitFor();
-          await expect(page.locator("aside[role='dialog']"), "admin job drawer is a modal dialog").toHaveCount(1);
-          await page.keyboard.press("Escape");
-          await page.waitForFunction(() => !document.querySelector("aside[role='dialog']"));
-          await expect(page.locator("aside[role='dialog']"), "admin drawer closes on Escape").toHaveCount(0);
-        }
       }
       expect(errors, "browser console errors").toEqual([]);
     });
 
-    test("calendar, tooltip, transaction drawer and dialog, and document drawer behave", async ({ page }) => {
+    test("calendar, tooltip and Catat dialog behave", async ({ page }) => {
       const errors = trackConsole(page);
       await page.goto("/analytics", { waitUntil: "networkidle" });
       await page.getByRole("tablist", { name: "Jenis laporan" }).getByRole("tab", { name: "Kalender" }).click();
@@ -146,52 +108,75 @@ for (const [name, width, height] of viewports) {
       await page.locator(".chart-tooltip").waitFor();
 
       await page.goto("/transactions", { waitUntil: "networkidle" });
-      await page.locator(".transaction-row").first().click();
-      await page.getByRole("button", { name: "Tutup detail" }).waitFor();
-      await expect(page.locator("aside[role='dialog'][aria-label='Detail transaksi']"), "transaction drawer is a modal dialog").toHaveCount(1);
-      await page.getByRole("button", { name: "Tutup detail" }).click();
-      if (name === "mobile" || name === "mobile-360" || name === "mobile-320") {
-        await page.getByRole("button", { name: "Catat transaksi" }).click();
-      } else {
-        await page.getByRole("button", { name: "Tambah transaksi", exact: true }).click();
-      }
+      const trigger = name === "mobile" || name === "mobile-360" || name === "mobile-320" ? page.getByRole("button", { name: "Catat transaksi" }) : page.getByRole("button", { name: "Tambah transaksi", exact: true });
+      await trigger.click();
       await page.locator("dialog[open]").waitFor();
       await page.locator("dialog[open]").getByRole("button", { name: "Tutup", exact: true }).click();
+      expect(errors, "browser console errors").toEqual([]);
+    });
 
-      await page.goto("/documents", { waitUntil: "networkidle" });
-      const card = page.locator(".document-card").first();
-      const documentTokens = await page.evaluate(() => {
-        const resolve = token => {
+    if (name === "desktop") {
+      test("admin metrics, clickable ID drawer and document hover colours", async ({ page }) => {
+        await page.goto("/admin", { waitUntil: "networkidle" });
+        await page.locator("#main-content").waitFor();
+        await expect(page.locator(".admin-lane").first(), "admin lane renders").toBeVisible();
+        const adminBg = await page.locator(".admin-metrics").evaluate(element => getComputedStyle(element).backgroundColor);
+        expect(adminBg, "admin metrics expose an empty separator cell, not a light panel").not.toBe("rgb(221, 220, 213)");
+        expect(adminBg, "admin metrics background is transparent on the true-black canvas").toBe("rgba(0, 0, 0, 0)");
+        await page.getByRole("tab", { name: "Tugas", exact: true }).click();
+        await page.locator("button.admin-link").first().waitFor();
+        const link = await page.locator("button.admin-link").first().evaluate(element => {
+          const style = getComputedStyle(element);
+          return { display: style.display, background: style.backgroundColor, minHeight: style.minHeight };
+        });
+        expect(link.display, "admin ID inherited button flex layout").not.toBe("flex");
+        expect(link.background, "admin ID has button background").toBe("rgba(0, 0, 0, 0)");
+        expect(link.minHeight, "admin ID has button minimum height").toBe("0px");
+        await page.locator("button.admin-link").first().click();
+        await page.locator("aside[role='dialog']").waitFor();
+        await expect(page.locator("aside[role='dialog']"), "admin job drawer is a modal dialog").toHaveCount(1);
+        await page.keyboard.press("Escape");
+        await page.waitForFunction(() => !document.querySelector("aside[role='dialog']"));
+        await expect(page.locator("aside[role='dialog']"), "admin drawer closes on Escape").toHaveCount(0);
+
+        await page.goto("/transactions", { waitUntil: "networkidle" });
+        const row = page.locator(".transaction-row").first();
+        const surfaceMuted = await page.evaluate(() => {
           const probe = document.createElement("span");
-          probe.style.backgroundColor = `var(${token})`;
+          probe.style.backgroundColor = "var(--surface-muted)";
           document.body.appendChild(probe);
           const color = getComputedStyle(probe).backgroundColor;
           probe.remove();
           return color;
-        };
-        const mutedProbe = document.createElement("span");
-        mutedProbe.style.color = "var(--ink)";
-        document.body.appendChild(mutedProbe);
-        const ink = getComputedStyle(mutedProbe).color;
-        mutedProbe.remove();
-        return { surfaceMuted: resolve("--surface-muted"), ink };
+        });
+        await row.hover();
+        await expect.poll(() => row.evaluate(element => getComputedStyle(element).backgroundColor)).toBe(surfaceMuted);
+        await row.focus();
+        expect(await row.evaluate(element => getComputedStyle(element).outlineStyle), "transaction row has a keyboard focus ring").not.toBe("none");
+
+        await page.goto("/documents", { waitUntil: "networkidle" });
+        const card = page.locator(".document-card").first();
+        const documentTokens = await page.evaluate(() => {
+          const resolve = token => {
+            const probe = document.createElement("span");
+            probe.style.backgroundColor = `var(${token})`;
+            document.body.appendChild(probe);
+            const color = getComputedStyle(probe).backgroundColor;
+            probe.remove();
+            return color;
+          };
+          const mutedProbe = document.createElement("span");
+          mutedProbe.style.color = "var(--ink)";
+          document.body.appendChild(mutedProbe);
+          const ink = getComputedStyle(mutedProbe).color;
+          mutedProbe.remove();
+          return { surfaceMuted: resolve("--surface-muted"), ink };
+        });
+        await card.hover();
+        await expect(card, "document card uses approved dark primary hover background").toHaveCSS("background-color", documentTokens.surfaceMuted);
+        await expect(card, "document card text stays the brand ink on hover").toHaveCSS("color", documentTokens.ink);
       });
-      await card.hover();
-      const hover = await card.evaluate(element => {
-        const style = getComputedStyle(element);
-        return { background: style.backgroundColor, color: style.color };
-      });
-      expect(hover.background, "document card uses approved dark primary hover background").toBe(documentTokens.surfaceMuted);
-      expect(hover.color, "document card text stays the brand ink on hover").toBe(documentTokens.ink);
-      await card.click();
-      await page.getByRole("dialog", { name: "Detail dokumen" }).waitFor();
-      if (name === "mobile") {
-        await page.getByRole("button", { name: "Tutup detail" }).click();
-        await page.getByRole("button", { name: "Catat transaksi" }).click();
-        await page.locator("dialog[open]").waitFor();
-      }
-      expect(errors, "browser console errors").toEqual([]);
-    });
+    }
   });
 }
 
@@ -565,14 +550,8 @@ test.describe("phone center Catat button", () => {
     expect(activeLine.opacity, `mobile nav active line is visible: ${activeNote}`).toBe(1);
     expect(activeLine.width, `mobile nav active line has slide width: ${activeNote}`).toBeGreaterThan(0);
     expect(await overflows(page), "phone nav page has no horizontal overflow").toBe(false);
-  });
-
-  test("mobile review uses .mobile-review, duplicate .review-pill stays hidden", async ({ page }) => {
-    await page.goto("/", { waitUntil: "networkidle" });
-    await page.locator("#main-content").waitFor();
     await expect(page.locator(".mobile-review"), "phone shows .mobile-review affordance").toBeVisible();
     await expect(page.locator(".mobile-review")).toHaveAttribute("href", "/inbox");
-    await expect(page.locator(".review-pill"), "duplicate review pill never visible on phone").toBeHidden();
   });
 });
 

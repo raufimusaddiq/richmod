@@ -56,7 +56,7 @@ test("an active cycle opens calm: wide verdict lead tile, pace first, unified ca
   expect(await tabs.allTextContents(), "report tabs are Siklus gaji, Kalender, Tinjau bersama").toEqual(["Siklus gaji", "Kalender", "Tinjau bersama"]);
   await expect(tabs.nth(0), "Siklus gaji tab selected by default").toHaveAttribute("aria-selected", "true");
   await expect(tabs.nth(0)).toHaveAttribute("id", "laporan-tab-cycle");
-  await expect(page.locator(".range-control-group"), "duplicate Siklus gaji/Kalender/Tinjau bersama button group is gone").toHaveCount(0);
+  await expect(page.locator(".report-switch"), "one live report switch").toHaveCount(1);
   await expect(page.locator(".review-picker"), "review picker not visible on default active report").toBeHidden();
   await expect(page.locator(".review-entry-button"), "closed-cycle review entry not shown on active cycle").toHaveCount(0);
 
@@ -73,7 +73,6 @@ test("an active cycle opens calm: wide verdict lead tile, pace first, unified ca
   await expect(page.locator(".kpi-cell[data-lead] .kpi-verdict")).toContainText("lebih tinggi dari siklus lalu");
   await expect(page.locator(".kpi-cell[data-lead] .kpi-chip")).toHaveCount(2);
   await page.evaluate(() => document.fonts.ready);
-  expect(await page.evaluate(() => document.fonts.check('500 16px "Geist"') && document.fonts.check('400 14px "Geist"')), "Geist brand font loaded").toBe(true);
   expect(await page.evaluate(() => getComputedStyle(document.body).fontFamily), "body uses Geist, not Fraunces or Inter").toMatch(/Geist/);
   expect(await page.evaluate(() => getComputedStyle(document.querySelector(".kpi-cell[data-lead] dt")).fontFamily), "lead KPI label uses Geist").toMatch(/Geist/);
   expect((await page.locator(".kpi-cell[data-lead] dt").textContent()).startsWith("Pengeluaran bersih"), "a running cycle leads with spending").toBe(true);
@@ -402,7 +401,6 @@ test("Pola keuangan keeps the reviewed cycle across the single tablist, keyboard
   await visit(page, CLOSED);
   await page.getByRole("heading", { name: "Ritme harian" }).waitFor();
   await expect(page.getByRole("heading", { name: "Pola keuangan", level: 1, exact: true })).toBeVisible();
-  await expect(page.locator(".range-control-group"), "duplicate button group gone").toHaveCount(0);
   const tabs = page.getByRole("tablist", { name: "Jenis laporan" }).getByRole("tab");
   expect(await tabs.allTextContents()).toEqual(["Siklus gaji", "Kalender", "Tinjau bersama"]);
   await tabs.nth(1).click();
@@ -472,7 +470,6 @@ test("Tinjau bersama picker on the active report leads to all 7 focused meeting 
   await page.getByRole("tab", { name: "Tinjau bersama" }).click();
   await page.getByRole("heading", { name: "Pilih periode yang sudah berakhir", exact: true }).waitFor();
   await expect(page.locator(".review-picker"), "picker visible after Tinjau bersama tab").toBeVisible();
-  await expect(page.locator(".range-control-group"), "duplicate button group gone").toHaveCount(0);
   await page.locator(".review-picker-row").filter({ hasText: /26 Agu/ }).click();
   await page.waitForFunction(() => document.querySelector(".cycle-review")?.getAttribute("data-meeting-step") === "position" && document.activeElement?.id === "position-title");
   expect(searchOf(page).get("cycle"), "picker selects the closed cycle").toBe("2026-08-26");

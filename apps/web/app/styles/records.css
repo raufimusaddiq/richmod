@@ -28,7 +28,6 @@
 .proof-recovery[data-tone="failed"] { border-color: var(--danger); background: var(--danger-soft); color: var(--danger); }
 .proof-recovery[data-tone="processing"] { border-color: var(--line-strong); }
 .transaction-row { min-height: 56px; }
-.transaction-kind { display: inline-flex; align-items: center; margin-left: 8px; padding: 2px 7px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface-muted); color: var(--muted); font-size: var(--text-xs); font-weight: var(--weight-semibold); letter-spacing: .02em; vertical-align: 1px; }
 .transaction-row:focus-visible, .document-card:focus-visible, .ledger-tabs a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .detail-evidence { display: grid; gap: 8px; margin: 20px 0; }
 .detail-evidence > div { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; padding: 11px 0; border-top: 1px solid var(--line); font-size: var(--text-sm); }

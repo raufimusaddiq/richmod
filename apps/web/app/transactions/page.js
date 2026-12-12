@@ -17,7 +17,7 @@ import { cycleEntryWindow } from "../lib/missingTransaction";
 import { useQuickRecord } from "../components/QuickRecordProvider";
 import LedgerTabs, { documentHref } from "../components/LedgerTabs";
 import { evidenceTypeText } from "../lib/labels";
-import { MARK_SALARY_CONFIRM_MESSAGE, MARK_SALARY_SUCCESS_MESSAGE, VOID_CONFIRM_MESSAGE, canMarkSalary, markSalaryFailure, REVERSE_MERGE_SUCCESS_MESSAGE, VOID_SUCCESS_MESSAGE, canEditTransaction, canVoidTransaction, editErrorMessage, editFormErrors, editInitialValues, editOptionsReady, editPayload, editSelectOptions, editableFields, editDateBounds, factsEditNote, dateRangeError, hasActiveFilters, isScopedToTransaction, listSearch, normalizeAmount, mergeSummary, pageLabel, pageSize, resultCountLabel, reverseMergeConfirmMessage, reverseMergeFailure, transactionsErrorMessage, trapTarget, voidFailure } from "../lib/transactionForm";
+import { MARK_SALARY_CONFIRM_MESSAGE, MARK_SALARY_SUCCESS_MESSAGE, VOID_CONFIRM_MESSAGE, canMarkSalary, markSalaryFailure, REVERSE_MERGE_SUCCESS_MESSAGE, VOID_SUCCESS_MESSAGE, canEditTransaction, canVoidTransaction, editErrorMessage, editFormErrors, editInitialValues, editOptionsReady, editPayload, editSelectOptions, editableFields, editDateBounds, factsEditNote, dateRangeError, hasActiveFilters, isScopedToTransaction, listSearch, mergeSummary, pageLabel, pageSize, resultCountLabel, reverseMergeConfirmMessage, reverseMergeFailure, transactionsErrorMessage, trapTarget, voidFailure } from "../lib/transactionForm";
 
 const PAGE_SIZE = 50;
 const focusable = "a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])";
@@ -31,7 +31,6 @@ export default function TransactionsPage() {
   const [accounts, setAccounts] = useState([]);
   const [categoriesLoaded, setCategoriesLoaded] = useState(false);
   const [accountsLoaded, setAccountsLoaded] = useState(false);
-  const [wealthAccounts, setWealthAccounts] = useState([]);
   const [members, setMembers] = useState([]);
   const drawer = useDrawerRecord(async (id, signal) => {
     const [transaction, evidenceResponse, auditResponse] = await Promise.all([fetch(`/api/v1/transactions/${id}`, { signal }), fetch(`/api/v1/transactions/${id}/evidence`, { signal }), fetch(`/api/v1/transactions/${id}/audit`, { signal })]);
@@ -129,13 +128,12 @@ export default function TransactionsPage() {
 
   const loader = useGuardedLoad(async ({ signal, current }, search = window.location.search) => {
     const requestSearch = withVoidedPolicy(listSearch(search));
-    const [transactions, categoryResponse, accountResponse, wealthAccountResponse, memberResponse, cycleResponse] = await Promise.all([fetch(`/api/v1/transactions${requestSearch}`, { signal }), fetch("/api/v1/categories", { signal }), fetch("/api/v1/accounts", { signal }), fetch("/api/v1/wealth/accounts", { signal }), fetch("/api/v1/household/members", { signal }), fetch("/api/v1/analytics/cycle", { signal })]);
+    const [transactions, categoryResponse, accountResponse, memberResponse, cycleResponse] = await Promise.all([fetch(`/api/v1/transactions${requestSearch}`, { signal }), fetch("/api/v1/categories", { signal }), fetch("/api/v1/accounts", { signal }), fetch("/api/v1/household/members", { signal }), fetch("/api/v1/analytics/cycle", { signal })]);
     const optional = async response => (response.ok ? response.json().catch(() => null) : null);
-    const [categoryList, accountList, wealthList, memberList, cycleInfo] = [await optional(categoryResponse), await optional(accountResponse), await optional(wealthAccountResponse), await optional(memberResponse), await optional(cycleResponse)];
+    const [categoryList, accountList, memberList, cycleInfo] = [await optional(categoryResponse), await optional(accountResponse), await optional(memberResponse), await optional(cycleResponse)];
     if (current()) {
       if (Array.isArray(categoryList)) { setCategories(categoryList); setCategoriesLoaded(true); }
       if (Array.isArray(accountList)) { setAccounts(accountList); setAccountsLoaded(true); }
-      if (Array.isArray(wealthList)) setWealthAccounts(wealthList);
       if (Array.isArray(memberList)) setMembers(memberList);
     }
     if (!transactions.ok) { const body = await transactions.json().catch(() => ({})); throw new LoadError(transactionsErrorMessage(transactions.status, body)); }

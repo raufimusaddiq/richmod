@@ -1,8 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Bar, BarChart, CartesianGrid, Cell, LabelList, Legend, Line, LineChart, Pie, PieChart, Rectangle, ReferenceDot, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { compactCategories, dayLabel, mapDailySpending, mapMonthlyCashflow, netWorthHistoryRows, netWorthHistorySummary } from "../lib/chartData";
-import { OTHER_CATEGORY_COLOR, categoryColorFor, categoryColorMap, categoryKey } from "../lib/categoryColors";
-import { useCategoryPalette } from "./CategoryPaletteProvider";
+import { Bar, BarChart, CartesianGrid, LabelList, Line, LineChart, Rectangle, ReferenceDot, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { dayLabel, mapDailySpending } from "../lib/chartData";
 import { hasPace, mapPace, millionTickFormatter, paceAxis, paceCeiling, paceCurves, paceDateLabel, paceEndLabels, paceMarkerNote, paceTicks, provisionalDays } from "../lib/cycleLedger";
 import { money } from "../lib/format";
 import { clippedBarLabels, dailyChartModel, dayLedgerHref, formatDailyTick } from "../lib/home";
@@ -10,9 +8,7 @@ import { useRouter } from "../router";
 import { transactionHref } from "../lib/cycleReview";
 import { useChartMotion } from "../lib/useMotion";
 
-const defaultTooltipStyle = { border: "2px solid var(--ink)", borderRadius: 12, background: "var(--surface-strong)", boxShadow: "var(--shadow)", fontSize: 12 };
 const axisTick = { fontFamily: "var(--font-body)", fontSize: 12 };
-const bar = { stroke: "var(--ink)", strokeWidth: 2, radius: [4, 4, 0, 0], maxBarSize: 24 };
 const CYCLE_BAR_GAP = 0.1;
 
 function DailyTooltip({ active, payload, label }) {
@@ -20,15 +16,6 @@ function DailyTooltip({ active, payload, label }) {
   const item = payload[0].payload;
   if (item?.ghost) return null;
   return <div className="chart-tooltip"><b className="chart-tooltip-title">{dayLabel(item?.period) || label}</b><div className="chart-tooltip-row"><span>Pengeluaran bersih</span><strong>{money(item.expense)}</strong></div>{item.refund != null && <div className="chart-tooltip-row"><span>Refund</span><strong>{money(item.refund)}</strong></div>}</div>;
-}
-
-function MonthlyTooltip({ active, payload, label }) {
-  if (!active || !payload?.length) return null;
-  const item = payload[0]?.payload;
-  return <div className="chart-tooltip"><b className="chart-tooltip-title">{label}{item?.partial && " · berjalan"}</b>
-    <div className="chart-tooltip-row"><span>Pemasukan</span><strong>{money(item?.income)}</strong></div>
-    <div className="chart-tooltip-row"><span>Pengeluaran</span><strong>{money(item?.expense)}</strong></div>
-    <div className="chart-tooltip-row chart-tooltip-net"><span>Arus bersih</span><strong>{money(item?.netCashflow)}</strong></div></div>;
 }
 
 function DailyBarShape({ x, y, width, height, payload }) {
@@ -118,7 +105,7 @@ export function CycleSpendingPatternChart({ items, period, average: suppliedAver
   const slotWidth = data.length > 0 && plotWidth > 0 ? plotWidth / data.length : 0;
   const crowdedFirst = partialIndex > 0 && slotWidth > 0 && partialIndex * slotWidth < 24;
   const crowdedPartial = crowdedFirst && partialIndex === 1 && partialIndex !== lastIndex;
-  const ticks = data.filter((item, index) => {
+  const ticks = data.filter((_, index) => {
     if (index === 0) return true;
     if (partialIndex >= 0 && index === partialIndex) return true;
     if (index === lastIndex) return partialIndex < 0 || Math.abs(lastIndex - partialIndex) >= 3;
@@ -210,34 +197,5 @@ export function CyclePaceChart({ items, references = [], pace, period, height = 
     {references.length > 0 && <ul className="pace-notes visually-hidden" aria-label="Pembanding laju pengeluaran">{references.map(reference => <li key={reference.key}>{reference.label}: <strong>{money(reference.value)}</strong></li>)}</ul>}
   </div>;
 }
-
-export function MonthlyCashflowChart({ items, height = 340, partialPeriod = "" }) {
-  const motion = useChartMotion(items);
-  const data = mapMonthlyCashflow(items, partialPeriod);
-  if (!data.length) return <p className="empty compact">Belum ada data bulanan pada periode ini.</p>;
-  const max = Math.max(...data.flatMap(item => [item.incomeValue, item.expenseValue]), 0);
-  const legend = () => <ul className="dash-legend" data-shape="bar" aria-label="Keterangan grafik"><li data-series="income"><i aria-hidden="true"/>Pemasukan</li><li data-series="expense"><i aria-hidden="true"/>Pengeluaran</li></ul>;
-  return <div className="chart-wrap" role="img" aria-label="Perbandingan pemasukan dan pengeluaran bulanan, dalam jutaan rupiah" style={{ height }}><ResponsiveContainer width="100%" height="100%" minWidth={0}><BarChart accessibilityLayer={false} data={data} margin={{ top: 12, right: 12, left: 0, bottom: 0 }} barCategoryGap="24%"><CartesianGrid stroke="var(--chart-grid)" vertical={false}/><XAxis dataKey="label" axisLine={false} tickLine={false} tick={{ ...axisTick, fill: "var(--chart-axis)" }}/><YAxis width={52} axisLine={false} tickLine={false} tick={{ ...axisTick, fill: "var(--chart-axis)" }} tickFormatter={millionTickFormatter(max)} label={{ value: "Rp juta", angle: -90, position: "insideLeft", offset: 14, fill: "var(--chart-axis)", fontFamily: "var(--font-body)", fontSize: 12 }}/><Tooltip content={<MonthlyTooltip/>}/><Legend content={legend}/><Bar {...motion} dataKey="incomeValue" fill="var(--chart-income)" {...bar} maxBarSize={34}/><Bar {...motion} dataKey="expenseValue" fill="var(--chart-expense)" {...bar} maxBarSize={34}/></BarChart></ResponsiveContainer></div>;
-}
-
-export function CategoryDonutChart({ items, height = 260, palette = null }) {
-  const sharedPalette = useCategoryPalette();
-  const activePalette = palette || sharedPalette;
-  const data = compactCategories(items, 5).map(item => ({ ...item, value: Number(item.amount || 0) }));
-  if (!data.length) return <p className="empty compact">Belum ada pengeluaran terkonfirmasi pada periode ini.</p>;
-  const { colors } = categoryColorMap(items, activePalette);
-  const fillFor = item => (item.id === "other" || item.other || item.remainder ? OTHER_CATEGORY_COLOR : colors.get(categoryKey(item)) || categoryColorFor(item, activePalette));
-  return <div className="category-visual"><div className="chart-wrap" role="img" aria-label="Grafik distribusi kategori" style={{ height }}><ResponsiveContainer width="100%" height="100%" minWidth={0}><PieChart accessibilityLayer={false}><Pie data={data} dataKey="value" nameKey="name" innerRadius="58%" outerRadius="82%" paddingAngle={2} labelLine={false} label={false} isAnimationActive={false}>{data.map(item => <Cell key={item.id || item.name} fill={fillFor(item)} stroke="var(--ink)" strokeWidth={2}/>)}</Pie><Tooltip formatter={value => money(String(Math.round(value)))} contentStyle={defaultTooltipStyle}/></PieChart></ResponsiveContainer></div><div className="legend-list">{data.map(item => <div key={item.id || item.name}><i style={{ background: fillFor(item) }}/><span>{item.name}<small>{Math.round(Number(item.share || 0) * 100)}%</small></span><b>{money(item.amount)}</b></div>)}</div></div>;
-}
-
-export function NetWorthHistoryChart({ items, height = 260 }) {
-  const motion = useChartMotion(items);
-  const data = netWorthHistoryRows(items);
-  if (!data.length) return null;
-  const max = Math.max(...data.map(row => row.value), 0);
-  const summary = netWorthHistorySummary(data);
-  return <div className="chart-wrap" role="img" aria-label={summary} style={{ height }}><ResponsiveContainer width="100%" height="100%" minWidth={0}><LineChart accessibilityLayer={false} data={data} margin={{ top: 12, right: 12, left: 0, bottom: 0 }}><CartesianGrid stroke="var(--chart-grid)" vertical={false}/><XAxis dataKey="slot" tickFormatter={slot => data[slot]?.label ?? ""} axisLine={false} tickLine={false} tick={{ ...axisTick, fill: "var(--chart-axis)" }}/><YAxis width={40} axisLine={false} tickLine={false} tick={{ ...axisTick, fill: "var(--chart-axis)" }} tickFormatter={millionTickFormatter(max)}/><Tooltip labelFormatter={slot => data[slot]?.day ?? ""} formatter={(_, __, item) => [money(item.payload.raw), "Kekayaan bersih"]} contentStyle={defaultTooltipStyle}/><Line type="linear" dataKey="value" stroke="var(--chart-category-2)" strokeWidth={3} dot={{ r: 4, fill: "var(--butter)", strokeWidth: 2 }} {...motion}/></LineChart></ResponsiveContainer></div>;
-}
-
 
 

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { time, number, percent, ms, Badge, Metric, Empty, Pending, useLoad, useAdminList, Table } from "./shared";
+import { time, number, percent, Badge, Metric, Empty, Pending, useLoad, useAdminList, Table } from "./shared";
 
 export default function LLM({ setError }) {
   const [filters, setFilters] = useState({ range: "24h", task: "", status: "" });

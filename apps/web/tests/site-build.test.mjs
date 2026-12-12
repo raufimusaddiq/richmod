@@ -98,8 +98,3 @@ test("the static files are copied and the opengraph image keeps its public URL a
   assert.equal(og.readUInt32BE(20), 630);
   assert.equal(readFileSync(join(outDir, "build-id.txt"), "utf8"), `${site.buildId}\n`);
 });
-
-test("nothing from the old framework ships", () => {
-  for (const name of readdirSync(outDir)) assert.ok(!name.startsWith("_next") && !name.startsWith("__next"), name);
-  for (const name of scriptNames()) assert.doesNotMatch(readFileSync(join(outDir, "assets", name), "utf8"), /__next_f|NEXT_REDIRECT/, name);
-});

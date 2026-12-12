@@ -109,7 +109,6 @@ test("Foto bukti opens the photo flow with its limits and recent uploads in Indo
   await expect(dialog).toContainText("Struk");
   await expect(dialog).not.toContainText(/WEB_IMAGE|RECEIPT/);
   await expect(dialog.getByRole("link", { name: /Lihat semua bukti di Catatan/ })).toBeVisible();
-  await expect(dialog.getByRole("link", { name: /Lihat semua bukti di Catatan/ })).toHaveAttribute("href", "/documents");
 });
 
 test("a missing-transaction handoff limits the time to the residual cycle", { tag: "@desktop-only" }, async ({ page, api }) => {

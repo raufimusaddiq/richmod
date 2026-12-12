@@ -3,7 +3,7 @@ import { CycleSpendingPatternChart } from "../components/Charts";
 import { averageDailyText, baselineFor, isComparisonTooEarly } from "../lib/cycleKpi";
 import { buildLedger, compactMillions, signedMillions } from "../lib/cycleLedger";
 import { amountLabel, ratioLabel, transactionHref } from "../lib/cycleReview";
-import { categoryColorFor, categoryColorMap, categoryKey, OTHER_CATEGORY_COLOR, partialDay } from "../lib/cycleWhere";
+import { categoryColorFor, categoryColorMap, categoryKey, partialDay } from "../lib/cycleWhere";
 import { trapKeyDown } from "../lib/focusTrap";
 import { dayLabel } from "../lib/chartData";
 import { dateTime, money, typeLabel } from "../lib/format";

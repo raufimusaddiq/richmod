@@ -194,8 +194,6 @@ function documentTypeText(item) {
 }
 function stageLabel(stage) { return ({ CLASSIFICATION: "Klasifikasi", classification: "Klasifikasi", EXTRACTION: "Ekstraksi", extract: "Ekstraksi", RECEIPT: "Struk", PAYSLIP: "Slip gaji", TRANSACTION_SCREENSHOT: "Tangkapan layar transaksi", WEALTH_OBSERVATION: "Saldo kekayaan" }[stage]) || documentTypeLabel(stage) || "Ekstraksi"; }
 
-const AMOUNT_FIELDS = new Set(["total", "subtotal", "tax", "service_charge", "discount", "amount", "gross_pay", "net_pay", "observed_value_idr", "unit_price_idr"]);
-const DATE_FIELDS = new Set(["transaction_at", "pay_date", "observed_date", "due_date"]);
 const ENUM_FIELDS = new Map(Object.entries({
   payment_status: { PAID: "Lunas", UNPAID: "Belum lunas", UNKNOWN: "Belum jelas" },
   direction: { IN: "Masuk", OUT: "Keluar", CREDIT: "Masuk", DEBIT: "Keluar" },

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { capabilityLabel, financialSourceStatusLabel, label, labels, relationshipLabel, sideLabel, usageRoleLabel, wealthTypeLabel } from "../lib/labels";
 import useDialogs from "./useDialogs";
 import EmailDeliveries from "./EmailDeliveries";
@@ -27,7 +27,7 @@ const SECTION_ERROR_KEYS = new Set(["account-new", "wealth-new", "known-new", "l
 export default function SettingsPanels({ user, tab, anchor = "", onAnchorHandled }) {
   const { confirm, prompt, dialogs } = useDialogs();
   const [data, setData] = useState({ accounts: [], wealthAccounts: [], categories: [], aliases: [], known: [], members: [], operations: null, salarySources: [], listeners: [], financialSources: [], emailIngress: null });
-  const [error, setError] = useState(null), [loadNotice, setLoadNotice] = useState(""); const { busy, run: runBusy, isBusy } = useBusyMap(); const [financialPreview, setFinancialPreview] = useState(null); const [editingFinancialSource, setEditingFinancialSource] = useState(null);
+  const [error, setError] = useState(null), [loadNotice, setLoadNotice] = useState(""); const { run: runBusy, isBusy } = useBusyMap(); const [financialPreview, setFinancialPreview] = useState(null); const [editingFinancialSource, setEditingFinancialSource] = useState(null);
   const [toast, setToast] = useState(""), [highlight, setHighlight] = useState("");
   const closeToast = useCallback(() => setToast(""), []);
   useEffect(() => { if (!highlight) return undefined; const timer = window.setTimeout(() => setHighlight(""), 2000); return () => window.clearTimeout(timer); }, [highlight]);
