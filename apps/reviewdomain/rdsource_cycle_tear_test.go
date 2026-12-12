@@ -587,6 +587,7 @@ type rscRoundFlags struct {
 	soloAlloc   bool
 	soloRecord  bool
 	soloMutator bool
+	soloShared  bool
 }
 
 type rscCycleAction struct {
@@ -707,7 +708,7 @@ func rscCycleRound(w *tearhost.World, raws []tearhost.Raw) ([]tearhost.Raw, erro
 			return nil, err
 		}
 	}
-	allocN, recN, mutN := 0, 0, 0
+	allocN, recN, mutN, sharedN := 0, 0, 0, 0
 	for _, act := range acts {
 		switch act.Op {
 		case "allocate":
@@ -717,9 +718,13 @@ func rscCycleRound(w *tearhost.World, raws []tearhost.Raw) ([]tearhost.Raw, erro
 			recN++
 		case "void-close", "cycle-missing", "refresh-open":
 			mutN++
+		case "fe-step":
+			if act.Shared {
+				sharedN++
+			}
 		}
 	}
-	flags := rscRoundFlags{soloAlloc: allocN == 1, soloRecord: recN == 1, soloMutator: mutN == 1}
+	flags := rscRoundFlags{soloAlloc: allocN == 1, soloRecord: recN == 1, soloMutator: mutN == 1, soloShared: sharedN == 1}
 	replies := make([]rscCycleReply, len(acts))
 	var wg sync.WaitGroup
 	for i := range acts {
@@ -784,7 +789,7 @@ func rscCycleDo(a *rscApp, st *rscCycleState, act rscCycleAction, flags rscRound
 		rscRefreshOpenStep(a, st, act.When == "inside", flags.soloMutator)
 		return rscCycleReply{Op: act.Op, Outcome: "refreshed"}
 	case "fe-step":
-		return rscFEStep(a, st, act)
+		return rscFEStep(a, st, act, flags.soloShared)
 	case "payslip-finalize":
 		return rscPayslipStep(a, st, "ORDINARY_INCOME")
 	case "payslip-share":
@@ -1309,7 +1314,8 @@ func rscBuildFE(a *rscApp, st *rscCycleState, obsStatus, wealthStatus string) (o
 	return obsID, wealthID, itemID, srcID
 }
 
-func rscFEStep(a *rscApp, st *rscCycleState, act rscCycleAction) rscCycleReply {
+func rscFEStep(a *rscApp, st *rscCycleState, act rscCycleAction, soloShared bool) rscCycleReply {
+	strict := !act.Shared || soloShared
 	if act.FEWealth == "DISMISSED" && act.FEObs == "APPLIED" {
 		return rscCycleReply{Op: "fe-step", Outcome: "skipped-inconsistent-seed"}
 	}
@@ -1379,6 +1385,16 @@ func rscFEStep(a *rscApp, st *rscCycleState, act rscCycleAction) rscCycleReply {
 	terminal := obsStatus == "APPLIED" || obsStatus == "IGNORED"
 	if ferr != nil {
 		tx.Rollback(a.ctx)
+		if !strict {
+			got := a.query(`SELECT status FROM financial_email_observation WHERE id=$1`, obsID)
+			if got != obsStatus && got != "APPLIED" && got != "IGNORED" && got != "PENDING" {
+				panic(tearhost.Assert("shared-fe-loser-terminal-or-snapshot", fmt.Sprintf("event=%s %s->%s err=%v", event, obsStatus, got, ferr)))
+			}
+			if errors.Is(ferr, ErrFinancialObservationUnavailable) || errors.Is(ferr, ErrWealthObservationNotFound) {
+				return rscCycleReply{Op: "fe-step", Outcome: got, Err: ferr.Error()}
+			}
+			return rscCycleReply{Op: "fe-step", Err: ferr.Error()}
+		}
 		if terminal && (event == "fe-resolve-full" || event == "fe-ignore" || event == "fe-resolve-partial") {
 			if !errors.Is(ferr, ErrFinancialObservationUnavailable) {
 				panic(tearhost.Assert("fe-terminal-refused", fmt.Sprintf("event=%s err=%v", event, ferr)))
@@ -1427,8 +1443,24 @@ func rscFEStep(a *rscApp, st *rscCycleState, act rscCycleAction) rscCycleReply {
 		panic(err)
 	}
 	got := a.query(`SELECT status FROM financial_email_observation WHERE id=$1`, obsID)
-	if terminal && got != obsStatus {
+	if shared && (got == "APPLIED" || got == "IGNORED") {
+		a.mu.Lock()
+		if st.SharedWinnerObs == "" {
+			st.SharedWinnerObs = got
+			a.mu.Unlock()
+		} else {
+			prev := st.SharedWinnerObs
+			a.mu.Unlock()
+			if prev != got {
+				panic(tearhost.Assert("shared-fe-terminal-winner", fmt.Sprintf("winner %s then %s event=%s", prev, got, event)))
+			}
+		}
+	}
+	if terminal && strict && got != obsStatus {
 		panic(tearhost.Assert("fe-terminal-absorbing", fmt.Sprintf("event=%s %s->%s", event, obsStatus, got)))
+	}
+	if !strict {
+		return rscCycleReply{Op: "fe-step", Outcome: got}
 	}
 	switch event {
 	case "wealth-resolve":
