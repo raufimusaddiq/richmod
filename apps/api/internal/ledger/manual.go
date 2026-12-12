@@ -88,7 +88,7 @@ func (h *Handler) create(ctx context.Context, principal auth.Principal, input ma
 		return "", validationError{"income and expense must use GENERAL purpose without relatedWealthAccountId"}
 	}
 	amount, ok := new(big.Int).SetString(input.Amount, 10)
-	if !ok || amount.Sign() <= 0 || amount.String() != input.Amount {
+	if !ok || amount.Sign() <= 0 || amount.String() != input.Amount || len(input.Amount) > 20 {
 		return "", validationError{"amount must be a positive whole IDR amount"}
 	}
 	input.Description = strings.TrimSpace(input.Description)
