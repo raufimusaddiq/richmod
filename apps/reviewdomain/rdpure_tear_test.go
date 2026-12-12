@@ -271,7 +271,7 @@ func rdpDo(raw []byte) ([]byte, error) {
 		}
 	case "bank-values":
 		err := ValidateBankFactValues(act.Amount, act.Ts)
-		validAmt := ValidBankAmountIDR(act.Amount)
+		validAmt := bankAmountOracle(act.Amount)
 		tsOK := false
 		if _, e := time.Parse(time.RFC3339Nano, strings.TrimSpace(act.Ts)); e == nil {
 			tsOK = true
@@ -348,12 +348,9 @@ func rdpDo(raw []byte) ([]byte, error) {
 			return nil, tearhost.Assert("source-id-grammar", act.ID)
 		}
 	case "format-rupiah":
-		value := act.Value
-		if true {
-			value = fmt.Sprintf("%d", act.Ints)
-			if act.HasFrac {
-				value = fmt.Sprintf("%s.%02d", value, act.Frac)
-			}
+		value := fmt.Sprintf("%d", act.Ints)
+		if act.HasFrac {
+			value = fmt.Sprintf("%s.%02d", value, act.Frac)
 		}
 		got := FormatRupiah(value)
 		want := wantRupiah(value)
@@ -546,4 +543,13 @@ func wantRupiah(value string) string {
 		parts = append(parts, digits[i:i+3])
 	}
 	return sign + strings.Join(parts, ".")
+}
+
+var bankAmountRe = regexp.MustCompile(`^[0-9]{1,20}$`)
+
+func bankAmountOracle(amount string) bool {
+	if !bankAmountRe.MatchString(amount) {
+		return false
+	}
+	return strings.Trim(amount, "0") != ""
 }

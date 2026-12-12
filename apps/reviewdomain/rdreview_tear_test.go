@@ -27,6 +27,8 @@ type rdrAction struct {
 	DateKnown bool   `json:"dateKnown"`
 	At        string `json:"at,omitempty"`
 	Salary    bool   `json:"salary"`
+	IsTarget  bool   `json:"isTarget"`
+	TargetSt  string `json:"targetSt"`
 }
 
 type rdrReply struct {
@@ -66,9 +68,10 @@ func rdrDef() tearhost.TestDef {
 					tearhost.GenField{Name: "op", Gen: tearhost.GConst("seed-review")},
 					tearhost.GenField{Name: "kind", Gen: tearhost.GElement("EXPENSE", "INCOME", "UNCLASSIFIED")},
 					tearhost.GenField{Name: "amount", Gen: tearhost.GInt(1, 3)},
-					tearhost.GenField{Name: "offsetH", Gen: tearhost.GInt(0, 2)},
+					tearhost.GenField{Name: "offsetH", Gen: tearhost.GElement(0, 1, 71, 72, 73, 200)},
 					tearhost.GenField{Name: "merchant", Gen: tearhost.GElement("Toko A", "Toko B", "")},
 					tearhost.GenField{Name: "dateKnown", Gen: tearhost.GBool()},
+					tearhost.GenField{Name: "targetSt", Gen: tearhost.GElement("NEEDS_REVIEW", "CONFIRMED")},
 				), 3),
 			}
 			if n == 0 {
@@ -101,6 +104,7 @@ func rdrDef() tearhost.TestDef {
 					tearhost.GenField{Name: "subject", Gen: idx},
 					tearhost.GenField{Name: "foreign", Gen: tearhost.GBool()},
 					tearhost.GenField{Name: "salary", Gen: tearhost.GBool()},
+					tearhost.GenField{Name: "isTarget", Gen: tearhost.GBool()},
 				), 3),
 				tearhost.Generated("resolve-item", tearhost.GObject(
 					tearhost.GenField{Name: "op", Gen: tearhost.GConst("resolve-item")},
@@ -188,7 +192,15 @@ func rdrSeed(a *rdmApp, act rdrAction) string {
 	if !act.DateKnown {
 		meta = `{"date_known":false}`
 	}
-	return a.seedTx(hh, typ, "NEEDS_REVIEW", "NEEDS_REVIEW", amt, at, act.Merchant, "", meta, "", true)
+	st := act.TargetSt
+	if st != "CONFIRMED" {
+		st = "NEEDS_REVIEW"
+	}
+	propSt := "NEEDS_REVIEW"
+	if st == "CONFIRMED" {
+		propSt = "ACCEPTED"
+	}
+	return a.seedTx(hh, typ, st, propSt, amt, at, act.Merchant, "", meta, "", true)
 }
 
 func rdrDo(a *rdmApp, act rdrAction) (rdrReply, error) {
@@ -201,7 +213,7 @@ func rdrDo(a *rdmApp, act rdrAction) (rdrReply, error) {
 	switch act.Op {
 	case "seed-review":
 		id := rdrSeed(a, act)
-		return rdrReply{Op: act.Op, Status: "NEEDS_REVIEW", Tx: id}, nil
+		return rdrReply{Op: act.Op, Status: a.txStatus(id), Tx: id}, nil
 	case "confirm":
 		id := a.txAt(act.Subject)
 		if id == "" {
@@ -254,9 +266,23 @@ func rdrDo(a *rdmApp, act rdrAction) (rdrReply, error) {
 		var itemID string
 		_ = a.pool.QueryRow(a.ctx, `SELECT id::text FROM review_item WHERE transaction_id=$1 AND status IN ('OPEN','PENDING_SEND') ORDER BY created_at DESC LIMIT 1`, src).Scan(&itemID)
 		targetID := tgt
+		if act.Carried == "none" && !act.Foreign {
+			func() {
+				defer func() { _ = recover() }()
+				var styp, samt string
+				var sat time.Time
+				_ = a.pool.QueryRow(a.ctx, `SELECT type,amount::text,transaction_at FROM transaction WHERE id=$1`, src).Scan(&styp, &samt, &sat)
+				amt := int64(10000)
+				if samt == "10000" {
+					amt = 7500
+				}
+				driftTgt := a.seedTx(a.household, styp, "CONFIRMED", "ACCEPTED", amt, sat.Add(-200*time.Hour), "", "", `{"date_known":true}`, "", false)
+				a.mu.Lock()
+				targetID = driftTgt
+				a.mu.Unlock()
+			}()
+		}
 		if act.Carried == "foreign" {
-			targetID = a.foreignHH
-			_ = targetID
 			targetID = a.insertTx(a.foreignHH, "EXPENSE", "CONFIRMED", 10000, time.Now().UTC(), "Foreign shop", "")
 		}
 		err := a.inTx(func(tx pgx.Tx) error {
@@ -275,7 +301,20 @@ func rdrDo(a *rdmApp, act rdrAction) (rdrReply, error) {
 				a.insertSalaryEvent(a.household, id, "2026-03", "CONFIRMED")
 			}()
 		}
+		if act.IsTarget && a.txStatus(id) == "CONFIRMED" && act.Foreign == false {
+			func() {
+				defer func() { _ = recover() }()
+				srcTx := a.insertTx(a.household, "EXPENSE", "VOIDED", 10000, time.Now().UTC(), "Merge source", "")
+				a.exec(`INSERT INTO reconciliation_merge(household_id,source_transaction_id,target_transaction_id,status,created_by_user_id) VALUES($1,$2,$3,'ACTIVE',$4)`, a.household, srcTx, id, a.user)
+			}()
+		}
 		var itemID string
+		func() {
+			defer func() { _ = recover() }()
+			if a.txStatus(id) == "CONFIRMED" && act.Foreign == false {
+				a.exec(`UPDATE transaction SET category_id=$2 WHERE id=$1 AND category_id IS NULL`, id, a.category)
+			}
+		}()
 		func() {
 			defer func() { _ = recover() }()
 			if a.txStatus(id) == "CONFIRMED" && act.Foreign == false {
@@ -294,14 +333,11 @@ func rdrDo(a *rdmApp, act rdrAction) (rdrReply, error) {
 		if itemID == "" {
 			_ = a.pool.QueryRow(a.ctx, `SELECT id::text FROM review_item WHERE transaction_id=$1 ORDER BY created_at DESC LIMIT 1`, id).Scan(&itemID)
 		}
-		var newID string
 		err := a.inTx(func(tx pgx.Tx) error {
-			var err error
-			newID, err = ReopenReview(a.ctx, tx, ReopenCommand{HouseholdID: hh, ActorUserID: actor, ReviewItemID: itemID})
+			_, err := ReopenReview(a.ctx, tx, ReopenCommand{HouseholdID: hh, ActorUserID: actor, ReviewItemID: itemID})
 			return err
 		})
-		_ = newID
-		return rdrReply{Op: act.Op, Status: a.txStatus(id), Err: errString(err), Tx: id}, nil
+		return rdrReply{Op: act.Op, Status: a.txStatus(id), Err: errString(err), Tx: id, Item: itemID}, nil
 	case "resolve-item":
 		id := a.txAt(act.Subject)
 		if id == "" {
@@ -336,19 +372,33 @@ func rdrDo(a *rdmApp, act rdrAction) (rdrReply, error) {
 		if err := a.pool.QueryRow(a.ctx, `SELECT type,amount::text,COALESCE(counterparty_name,''),transaction_at FROM transaction WHERE id=$1`, id).Scan(&typ, &amt, &merch, &at); err != nil {
 			return rdrReply{Op: act.Op, Tx: id}, nil
 		}
-		_ = merch
 		matches, err := FindLedgerMatches(a.ctx, a.pool, LedgerMatchQuery{HouseholdID: a.household, Type: typ, AmountIDR: amt, At: at, Merchant: act.Merchant})
 		if err != nil {
 			return rdrReply{Op: act.Op, Err: errString(err), Tx: id}, nil
 		}
+		prevHours := -1.0
 		for _, m := range matches {
 			if m.ID == a.foreignHH {
 				return rdrReply{}, tearhost.Assert("ledger-household-scoped", "foreign match returned")
 			}
+			mtyp, mcur, mstatus, mamt, mat, _ := a.txFacts(m.ID)
 			var mhh string
 			if err := a.pool.QueryRow(a.ctx, `SELECT household_id::text FROM transaction WHERE id=$1`, m.ID).Scan(&mhh); err == nil && mhh != a.household {
 				return rdrReply{}, tearhost.Assert("ledger-household-scoped", "match from another household")
 			}
+			if mtyp != typ || mamt != amt || mcur != "IDR" || (mstatus != "CONFIRMED" && mstatus != "NEEDS_REVIEW") {
+				return rdrReply{}, tearhost.Assert("ledger-same-shape", fmt.Sprintf("match %s/%s/%s/%s query %s/%s", mtyp, mamt, mcur, mstatus, typ, amt))
+			}
+			if diffHours(at, mat) > 72 {
+				return rdrReply{}, tearhost.Assert("ledger-window", fmt.Sprintf("match dh=%.2f", diffHours(at, mat)))
+			}
+			if !m.MerchantMatch && m.Hours > 1 {
+				return rdrReply{}, tearhost.Assert("ledger-merchant-gate", fmt.Sprintf("incompatible merchant hours=%.2f", m.Hours))
+			}
+			if m.Hours < prevHours {
+				return rdrReply{}, tearhost.Assert("ledger-order", fmt.Sprintf("hours %.2f after %.2f", m.Hours, prevHours))
+			}
+			prevHours = m.Hours
 			if m.Score < 0 || m.Score > 0.95 {
 				return rdrReply{}, tearhost.Assert("ledger-score-range", fmt.Sprintf("score %v", m.Score))
 			}
@@ -388,6 +438,14 @@ func rdrDo(a *rdmApp, act rdrAction) (rdrReply, error) {
 		return rdrReply{Op: act.Op, Status: a.txStatus(id), Err: errString(err), Tx: id, Item: itemID}, nil
 	}
 	return rdrReply{Op: act.Op}, nil
+}
+
+func diffHours(a, b time.Time) float64 {
+	d := a.Sub(b).Hours()
+	if d < 0 {
+		return -d
+	}
+	return d
 }
 
 func (a *rdmApp) proposalStatusFor(txID string) string {
@@ -433,6 +491,38 @@ func (a *rdmApp) conversationStatesFor(txID string) []string {
 		out = append(out, st)
 	}
 	return out
+}
+
+func (a *rdmApp) txFacts(id string) (typ, currency, status, amount string, at time.Time, catID string) {
+	var cat *string
+	_ = a.pool.QueryRow(a.ctx, `SELECT type,currency,status,amount::text,transaction_at,category_id::text FROM transaction WHERE id=$1`, id).Scan(&typ, &currency, &status, &amount, &at, &cat)
+	if cat != nil {
+		catID = *cat
+	}
+	return
+}
+
+func (a *rdmApp) carriedInSourceReview(sourceID, targetID string) bool {
+	var ok bool
+	_ = a.pool.QueryRow(a.ctx, `SELECT EXISTS(SELECT 1 FROM review_item ri WHERE ri.household_id=(SELECT household_id FROM transaction WHERE id=$1) AND ri.transaction_id=$1 AND jsonb_typeof(ri.decision->'knownFacts'->'prior_match_transaction_ids')='array' AND ri.decision->'knownFacts'->'prior_match_transaction_ids' ? $2)`, sourceID, targetID).Scan(&ok)
+	return ok
+}
+
+func (a *rdmApp) resolvedDecision(itemID string) (kind string, missingCategory, hasCategoryFact bool) {
+	var dec []byte
+	_ = a.pool.QueryRow(a.ctx, `SELECT COALESCE(decision,'{}'::jsonb),review_type FROM review_item WHERE id=$1`, itemID).Scan(&dec, &kind)
+	var stored struct {
+		MissingFacts []string       `json:"missingFacts"`
+		KnownFacts   map[string]any `json:"knownFacts"`
+	}
+	_ = json.Unmarshal(dec, &stored)
+	for _, f := range stored.MissingFacts {
+		if f == "category" {
+			missingCategory = true
+		}
+	}
+	_, hasCategoryFact = stored.KnownFacts["category"]
+	return
 }
 
 func rdrCheckRound(a *rdmApp, acts []rdrAction, results []rdrResult, before map[string]string) error {
@@ -539,10 +629,10 @@ func rdrCheckRound(a *rdmApp, acts []rdrAction, results []rdrResult, before map[
 			if got := a.proposalStatusFor(rep.Tx); got != "MERGED" && got != "" {
 				return tearhost.Assert("merge-effects-proposal-merged", fmt.Sprintf("proposal=%s", got))
 			}
-			var mergedInto string
-			_ = a.pool.QueryRow(a.ctx, `SELECT COALESCE(p.metadata_json->>'merged_into','') FROM transaction_proposal p JOIN transaction_evidence e ON NULLIF(e.metadata_json->>'proposal_id','')::uuid=p.id WHERE e.transaction_id=$1 AND COALESCE(e.metadata_json->>'link_status','ACTIVE')='ACTIVE' ORDER BY p.created_at DESC LIMIT 1`, rep.Tx).Scan(&mergedInto)
-			if mergedInto != "" && mergedInto != rep.Target {
-				return tearhost.Assert("merge-effects-merged-into", fmt.Sprintf("merged_into=%s target=%s", mergedInto, rep.Target))
+			if n := a.countWhere(`SELECT count(*) FROM transaction_proposal p JOIN transaction_evidence e ON NULLIF(e.metadata_json->>'proposal_id','')::uuid=p.id WHERE e.transaction_id=$1 AND COALESCE(e.metadata_json->>'link_status','ACTIVE')='ACTIVE' AND p.metadata_json->>'merged_into'=$2`, rep.Tx, rep.Target); n == 0 {
+				if c := a.countWhere(`SELECT count(*) FROM transaction_proposal p JOIN transaction_evidence e ON NULLIF(e.metadata_json->>'proposal_id','')::uuid=p.id WHERE e.transaction_id=$1 AND p.proposal_status='MERGED'`, rep.Tx); c > 0 {
+					return tearhost.Assert("merge-effects-merged-into", fmt.Sprintf("no proposal merged_into %s", rep.Target))
+				}
 			}
 			if n := a.countWhere(`SELECT count(*) FROM transaction_evidence e JOIN reconciliation_merge_evidence m ON m.original_evidence_id=e.id WHERE e.transaction_id=$1`, rep.Tx); n == 0 {
 				if c := a.countWhere(`SELECT count(*) FROM transaction_evidence WHERE transaction_id=$1`, rep.Tx); c > 0 {
@@ -562,6 +652,25 @@ func rdrCheckRound(a *rdmApp, acts []rdrAction, results []rdrResult, before map[
 			if c := a.countWhere(`SELECT count(*) FROM transaction_evidence WHERE transaction_id=$1`, rep.Tx); c == 0 {
 				return tearhost.Assert("merge-evidence-preserved", "original evidence deleted by merge")
 			}
+			styp, scur, _, samt, sat, _ := a.txFacts(rep.Tx)
+			ttyp, tcur, tstatus, tamt, tat, _ := a.txFacts(rep.Target)
+			if styp != ttyp || scur != tcur {
+				return tearhost.Assert("merge-same-type-currency", fmt.Sprintf("src %s/%s tgt %s/%s", styp, scur, ttyp, tcur))
+			}
+			if samt != tamt || diffHours(sat, tat) > 72 {
+				if !a.carriedInSourceReview(rep.Tx, rep.Target) {
+					return tearhost.Assert("merge-drift-requires-carried", fmt.Sprintf("amt %s->%s dh=%.1f not carried", samt, tamt, diffHours(sat, tat)))
+				}
+			}
+			if tstatus != "CONFIRMED" && tstatus != "NEEDS_REVIEW" {
+				return tearhost.Assert("merge-target-eligible", fmt.Sprintf("target status=%s", tstatus))
+			}
+			if tstatus == "NEEDS_REVIEW" && !a.carriedInSourceReview(rep.Tx, rep.Target) {
+				return tearhost.Assert("merge-target-eligible", "NEEDS_REVIEW target not carried")
+			}
+			if tstatus == "VOIDED" {
+				return tearhost.Assert("merge-target-eligible", "voided target accepted")
+			}
 		}
 		if act.Op == "reopen" && rep.Err == "" {
 			if prev == "VOIDED" {
@@ -574,10 +683,33 @@ func rdrCheckRound(a *rdmApp, acts []rdrAction, results []rdrResult, before map[
 				if a.txStatus(rep.Tx) != "NEEDS_REVIEW" {
 					return tearhost.Assert("reopen-effects-review", fmt.Sprintf("status=%s", a.txStatus(rep.Tx)))
 				}
-				open := a.countWhere(`SELECT count(*) FROM review_item WHERE transaction_id=$1 AND status IN ('OPEN','PENDING_SEND')`, rep.Tx)
-				if open < 1 {
-					return tearhost.Assert("reopen-effects-new-open-item", fmt.Sprint(open))
+				openN := a.countWhere(`SELECT count(*) FROM review_item WHERE transaction_id=$1 AND status IN ('OPEN','PENDING_SEND')`, rep.Tx)
+				if openN < 1 {
+					return tearhost.Assert("reopen-effects-new-open-item", fmt.Sprint(openN))
 				}
+				if rep.Item != "" {
+					kind, missingCat, _ := a.resolvedDecision(rep.Item)
+					clear := kind == "AMBIGUOUS_CATEGORY" || kind == "UNKNOWN_MERCHANT" || kind == "TRANSACTION_FACTS_MISSING" || missingCat
+					_, _, _, _, _, catID := a.txFacts(rep.Tx)
+					if clear && catID != "" {
+						return tearhost.Assert("reopen-clears-category", fmt.Sprintf("kind=%s missingCat=%v cat=%s kept", kind, missingCat, catID))
+					}
+					if !clear && catID == "" {
+						if a.countWhere(`SELECT count(*) FROM transaction WHERE id=$1 AND category_id IS NOT NULL`, rep.Tx) == 0 {
+							if kind == "POSSIBLE_DUPLICATE" {
+								return tearhost.Assert("reopen-clears-category", fmt.Sprintf("kind=%s unexpectedly cleared", kind))
+							}
+						}
+					}
+				}
+			}
+		}
+		if act.Op == "reopen" && rep.Err != "" && act.IsTarget && act.Foreign == false && prev == "CONFIRMED" {
+			if !errors.Is(errors.New(rep.Err), ErrReopenNotReversible) && !strings.Contains(rep.Err, "not reversible") {
+				return tearhost.Assert("reopen-refuses-merge-target", fmt.Sprintf("err=%v status=%s", rep.Err, a.txStatus(rep.Tx)))
+			}
+			if a.txStatus(rep.Tx) != "CONFIRMED" {
+				return tearhost.Assert("reopen-refuses-merge-target", "target tx left CONFIRMED on refused reopen")
 			}
 		}
 		if act.Op == "reopen" && rep.Err != "" && act.Salary && prev == "CONFIRMED" {
@@ -655,11 +787,6 @@ func rdrCheck(w *tearhost.World) error {
 		if activeMerges > 0 && status != "VOIDED" {
 			return tearhost.Assert("merge-source-voided", fmt.Sprintf("active source %s status=%s", id, status))
 		}
-		var evCount int
-		if err := a.pool.QueryRow(a.ctx, `SELECT count(*) FROM transaction_evidence WHERE transaction_id=$1`, id).Scan(&evCount); err != nil {
-			return err
-		}
-		_ = evCount
 	}
 	var cyclic int
 	if err := a.pool.QueryRow(a.ctx, `SELECT count(*) FROM reconciliation_merge m1 JOIN reconciliation_merge m2 ON m1.source_transaction_id=m2.target_transaction_id AND m1.target_transaction_id=m2.source_transaction_id WHERE m1.household_id=$1 AND m1.status='ACTIVE' AND m2.status='ACTIVE'`, a.household).Scan(&cyclic); err != nil {
@@ -675,8 +802,25 @@ func rdrCheck(w *tearhost.World) error {
 	if dupSource > 0 {
 		return tearhost.Assert("merge-source-single-active", fmt.Sprintf("%d sources with two active merges", dupSource))
 	}
+	rows2, err := a.pool.Query(a.ctx, `SELECT source_transaction_id::text FROM reconciliation_merge WHERE household_id=$1 AND status='ACTIVE'`, a.household)
+	if err != nil {
+		return err
+	}
+	defer rows2.Close()
+	for rows2.Next() {
+		var srcID string
+		if err := rows2.Scan(&srcID); err != nil {
+			return err
+		}
+		var st string
+		_ = a.pool.QueryRow(a.ctx, `SELECT status FROM transaction WHERE id=$1`, srcID).Scan(&st)
+		if st != "VOIDED" {
+			return tearhost.Assert("merge-target-actions-keep-source", fmt.Sprintf("source %s status=%s", srcID, st))
+		}
+		ps := a.proposalStatusFor(srcID)
+		if ps != "" && ps != "MERGED" {
+			return tearhost.Assert("merge-target-actions-keep-source", fmt.Sprintf("source %s proposal=%s", srcID, ps))
+		}
+	}
 	return nil
 }
-
-var _ = errors.Is
-var _ = strings.Contains
