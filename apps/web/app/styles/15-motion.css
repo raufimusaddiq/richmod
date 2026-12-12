@@ -89,7 +89,7 @@ dialog[open]::backdrop { opacity: 1; transition-duration: var(--motion-emphasis)
 
 @supports (interpolate-size: allow-keywords) { :root { interpolate-size: allow-keywords; } }
 
-[data-slide] { position: relative; --slide-bg: var(--surface-strong); --slide-border: 1px solid var(--line); --slide-shadow: 0 1px 3px rgba(28, 33, 29, .06); --slide-radius: var(--radius-sm); }
+[data-slide] { position: relative; --slide-bg: var(--surface-strong); --slide-border: 1px solid var(--line); --slide-shadow: 0 1px 3px rgba(0, 0, 0, .06); --slide-radius: var(--radius-sm); }
 [data-slide]::before { box-sizing: border-box; content: ""; position: absolute; top: 0; left: 0; z-index: 0; width: var(--slide-w, 0); height: var(--slide-h, 0); transform: translate(var(--slide-x, 0), var(--slide-y, 0)); border: var(--slide-border); border-radius: var(--slide-radius); background: var(--slide-bg); box-shadow: var(--slide-shadow); opacity: 0; pointer-events: none; }
 [data-slide][data-slide-ready]:not([data-slide-none])::before { opacity: 1; }
 [data-slide][data-slide-ready] > button { position: relative; z-index: 1; }
@@ -114,13 +114,13 @@ dialog[open]::backdrop { opacity: 1; transition-duration: var(--motion-emphasis)
   [data-panel-enter] { animation: panel-in var(--motion-slide) var(--ease-out); }
   [data-stagger-item] { animation: stagger-in var(--motion-slide) var(--ease-out) backwards; animation-delay: calc(min(var(--stagger-i, 0), 7) * var(--motion-stagger)); }
   [data-reveal] [data-stagger-item], [data-stagger-item][data-reveal] { animation: none; }
-  .filter-more { overflow: clip; overflow-clip-margin: 8px; transition: opacity var(--motion-slide) var(--ease-standard), transform var(--motion-slide) var(--ease-glide), display var(--motion-slide) allow-discrete; }
-  .filter-more[hidden] { opacity: 0; transform: translateY(-8px); }
-  @starting-style { .filter-more:not([hidden]) { opacity: 0; transform: translateY(-8px); } }
+  .filter-more, .ledger-advanced { overflow: clip; overflow-clip-margin: 8px; transition: opacity var(--motion-slide) var(--ease-standard), transform var(--motion-slide) var(--ease-glide), display var(--motion-slide) allow-discrete; }
+  .filter-more[hidden], .ledger-advanced[hidden] { opacity: 0; transform: translateY(-8px); }
+  @starting-style { .filter-more:not([hidden]), .ledger-advanced:not([hidden]) { opacity: 0; transform: translateY(-8px); } }
   @supports (interpolate-size: allow-keywords) {
-    .filter-more { transition: height var(--motion-slide) var(--ease-glide), padding-block var(--motion-slide) var(--ease-glide), border-block-width var(--motion-slide) var(--ease-glide), opacity var(--motion-slide) var(--ease-standard), transform var(--motion-slide) var(--ease-glide), display var(--motion-slide) allow-discrete; }
-    .filter-more[hidden] { height: 0; padding-block: 0; border-block-width: 0; }
-    @starting-style { .filter-more:not([hidden]) { height: 0; padding-block: 0; border-block-width: 0; } }
+    .filter-more, .ledger-advanced { transition: height var(--motion-slide) var(--ease-glide), padding-block var(--motion-slide) var(--ease-glide), border-block-width var(--motion-slide) var(--ease-glide), opacity var(--motion-slide) var(--ease-standard), transform var(--motion-slide) var(--ease-glide), display var(--motion-slide) allow-discrete; }
+    .filter-more[hidden], .ledger-advanced[hidden] { height: 0; padding-block: 0; border-block-width: 0; }
+    @starting-style { .filter-more:not([hidden]), .ledger-advanced:not([hidden]) { height: 0; padding-block: 0; border-block-width: 0; } }
   }
   @supports (interpolate-size: allow-keywords) and selector(details::details-content) {
     details::details-content { block-size: 0; opacity: 0; overflow: clip; overflow-clip-margin: 8px; transition: block-size var(--motion-slide) var(--ease-glide), opacity var(--motion-slide) var(--ease-standard), content-visibility var(--motion-slide) allow-discrete; }

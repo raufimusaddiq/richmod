@@ -28,7 +28,7 @@ test("a card says what Richmod proposes, what is still unknown, and keeps eviden
   const card = page.locator("#inbox-panel article, #inbox-panel section").filter({ hasText: "Warung Bu Tini" }).first();
   await expect(card).toContainText("Richmod mengusulkan");
   await expect(card).toContainText("Yang belum pasti: Kategori");
-  await expect(card.getByRole("link", { name: "Bukti" }), "evidence is a secondary link, not part of the decision").toHaveAttribute("href", "/transactions?id=r1");
+  await expect(card.getByRole("link", { name: "Lihat transaksi" }), "the linked transaction is a secondary link, not part of the decision").toHaveAttribute("href", "/transactions?open=r1");
   await expect(card.getByRole("button", { name: "Ubah detail" })).toBeVisible();
   await expect(card.getByRole("button", { name: "Batal" }), "full editing is gated behind an explicit step").toHaveCount(0);
   await card.getByRole("button", { name: "Ubah detail" }).click();
@@ -79,6 +79,39 @@ test("an empty list says everything is recorded and links on, and history lists 
   await expect(page.getByRole("tab", { name: /^Menunggu \(0\)/ })).toBeVisible();
   await page.getByRole("tab", { name: "Riwayat 30 hari" }).click();
   await expect(page.getByRole("tab", { name: "Riwayat 30 hari" })).toHaveAttribute("aria-selected", "true");
+});
+
+test("Periksa opens on Menunggu and the linked transaction opens its Catatan drawer, with Back returning to the card", { tag: "@desktop-only" }, async ({ page, api }) => {
+  api.on("/api/v1/reviews", () => [review()]);
+  api.use(({ path }) => {
+    if (/\/api\/v1\/transactions\/r1\/evidence$/.test(path)) return [{ id: "ev-r1", evidenceType: "BANK_EMAIL", receivedAt: "2026-09-05T15:00:00+07:00" }];
+    if (/\/api\/v1\/transactions\/r1\/audit$/.test(path)) return [];
+    if (path === "/api/v1/transactions/r1") return { id: "r1", type: "EXPENSE", status: "NEEDS_REVIEW", amount: "750000", merchantName: "Warung Bu Tini", categoryName: "Belanja rumah", accountName: "Jago utama", memberName: "Rafi", sourceType: "BANK_EMAIL", transactionAt: "2026-09-05T15:00:00+07:00", updatedAt: "2026-09-06T10:00:00Z" };
+    return undefined;
+  });
+  await page.goto("/inbox", { waitUntil: "networkidle" });
+  await expect(page.getByRole("heading", { name: "Periksa" })).toBeVisible();
+  await expect(page.getByRole("tab", { name: /^Menunggu \(1\)/ })).toHaveAttribute("aria-selected", "true");
+  const card = page.locator("#inbox-panel article, #inbox-panel section").filter({ hasText: "Warung Bu Tini" }).first();
+  await card.getByRole("link", { name: "Lihat transaksi" }).click();
+  const drawer = page.getByRole("dialog", { name: "Detail transaksi" });
+  await drawer.waitFor();
+  await expect(drawer).toContainText("Warung Bu Tini");
+  await expect.poll(() => new URL(page.url()).pathname).toBe("/transactions");
+  await expect.poll(() => new URL(page.url()).searchParams.get("open")).toBe("r1");
+  await page.goBack();
+  await drawer.waitFor({ state: "detached" });
+  await expect(page.getByRole("heading", { name: "Periksa" })).toBeVisible();
+  await expect(page.getByText("Warung Bu Tini").first()).toBeVisible();
+});
+
+test("the empty Periksa state links on to Transaksi and Bukti in Catatan", { tag: "@desktop-only" }, async ({ page, api }) => {
+  api.on("/api/v1/reviews", () => []);
+  await page.goto("/inbox", { waitUntil: "networkidle" });
+  await expect(page.getByRole("link", { name: "Lihat Transaksi" })).toHaveAttribute("href", "/transactions");
+  await expect(page.getByRole("link", { name: "Lihat Bukti" })).toHaveAttribute("href", "/documents");
+  await page.getByRole("link", { name: "Lihat Bukti" }).click();
+  await expect(page.getByRole("navigation", { name: "Bagian Catatan" }).getByRole("link", { name: "Bukti" })).toHaveAttribute("aria-current", "page");
 });
 
 test("a card with a missing transaction date asks for one native date", { tag: "@desktop-only" }, async ({ page, api }) => {

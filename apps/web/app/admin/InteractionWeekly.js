@@ -96,7 +96,7 @@ export default function InteractionWeekly() {
       {!loading && !data && (
         <Empty>
           {status === 403
-            ? "Ringkasan interaksi hanya tersedia untuk pemilik rumah tangga."
+            ? "Ringkasan interaksi hanya tersedia untuk pemilik keluarga."
             : "Ringkasan interaksi belum dapat dimuat."}
         </Empty>
       )}

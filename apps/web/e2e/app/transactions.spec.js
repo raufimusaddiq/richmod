@@ -2,9 +2,11 @@ import { test, expect, reply } from "../support/fixtures.js";
 import { ledgerBasics, transaction } from "../support/data.js";
 
 const rows = count => Array.from({ length: count }, (_, index) => transaction(`tx-${index + 1}`, `Toko ${index + 1}`, { transactionAt: `2026-09-${String(20 - index).padStart(2, "0")}T09:20:00+07:00` }));
+const ledgerTabs = page => page.getByRole("navigation", { name: "Bagian Catatan" });
+const proofEvidence = [{ id: "ev-proof-1", evidenceType: "WEB_IMAGE", receivedAt: "2026-09-06T09:31:00+07:00", metadata: { document_id: "doc-1" } }];
 
-function ledgerApi(api, { items = rows(3), total, next = "" } = {}) {
-  const state = { items, voided: new Set(), marked: new Set(), edits: [] };
+function ledgerApi(api, { items = rows(3), total, next = "", evidence = [] } = {}) {
+  const state = { items, voided: new Set(), marked: new Set(), edits: [], evidence };
   api.use(request => {
     const { path, method, query } = request;
     if (path === "/api/v1/transactions") {
@@ -12,7 +14,8 @@ function ledgerApi(api, { items = rows(3), total, next = "" } = {}) {
       if (next && !query.get("cursor")) headers["X-Next-Cursor"] = next;
       return reply(state.items, { headers });
     }
-    if (/^\/api\/v1\/transactions\/tx-[^/]+\/(evidence|audit)$/.test(path)) return [];
+    if (/^\/api\/v1\/transactions\/tx-[^/]+\/evidence$/.test(path)) return state.evidence;
+    if (/^\/api\/v1\/transactions\/tx-[^/]+\/audit$/.test(path)) return [];
     const detail = path.match(/^\/api\/v1\/transactions\/(tx-[^/]+)$/);
     if (detail && method === "GET") return { ...(state.items.find(item => item.id === detail[1]) || state.items[0]), updatedAt: "2026-09-06T10:00:00Z", ...(state.voided.has(detail[1]) ? { status: "VOIDED" } : {}), ...(state.marked.has(detail[1]) ? { canMarkSalary: false } : {}) };
     return ledgerBasics(path);
@@ -25,18 +28,18 @@ test("filters are backed by the URL: applying writes the query, a reload keeps i
   await page.goto("/transactions", { waitUntil: "networkidle" });
   await page.locator(".transaction-row").first().waitFor();
   for (const name of ["q", "categoryId", "memberId", "accountId", "type", "status", "source", "from", "to"]) await expect(page.locator(`#transaction-filters [name="${name}"]`), `filter ${name}`).toHaveCount(1);
-  await page.getByLabel("Cari", { exact: true }).fill("kopi");
-  await page.getByLabel("Cari", { exact: true }).press("Enter");
+  await page.getByLabel("Cari transaksi", { exact: true }).fill("kopi");
+  await page.getByLabel("Cari transaksi", { exact: true }).press("Enter");
   await expect.poll(() => new URL(page.url()).searchParams.get("q")).toBe("kopi");
   expect(api.calls("/api/v1/transactions").at(-1).query.get("q"), "the request carries the filter").toBe("kopi");
   await page.reload({ waitUntil: "networkidle" });
-  await expect(page.getByLabel("Cari", { exact: true }), "a reload keeps the filter").toHaveValue("kopi");
+  await expect(page.getByLabel("Cari transaksi", { exact: true }), "a reload keeps the filter").toHaveValue("kopi");
   await page.locator(".transaction-row").first().waitFor();
   await page.getByRole("button", { name: "Berikutnya" }).click();
   await expect(page.locator(".pagination-status")).toContainText("Halaman 2");
   await page.goBack();
   await expect(page.locator(".pagination-status"), "Back returns to the first page").not.toContainText("Halaman 2");
-  await expect(page.getByLabel("Cari", { exact: true })).toHaveValue("kopi");
+  await expect(page.getByLabel("Cari transaksi", { exact: true })).toHaveValue("kopi");
 });
 
 test("an inverted date range is refused in Indonesian before any request is sent", { tag: "@desktop-only" }, async ({ page, api }) => {
@@ -57,8 +60,8 @@ test("a failed reload keeps the rows on screen, never shows raw API text, and Ha
   await page.goto("/transactions", { waitUntil: "networkidle" });
   await page.locator(".transaction-row").first().waitFor();
   api.on("/api/v1/transactions", request => (request.query.get("q") ? reply({ error: "boom: SELECT * FROM transactions" }, { status: 500 }) : undefined));
-  await page.getByLabel("Cari", { exact: true }).fill("grab");
-  await page.getByLabel("Cari", { exact: true }).press("Enter");
+  await page.getByLabel("Cari transaksi", { exact: true }).fill("grab");
+  await page.getByLabel("Cari transaksi", { exact: true }).press("Enter");
   const notice = page.getByRole("alert").filter({ hasText: "Transaksi belum dapat dimuat. Coba lagi." });
   await expect(notice).toBeVisible();
   await expect(page.locator("body"), "no raw server text").not.toContainText("SELECT");
@@ -112,6 +115,67 @@ test("opening a row writes ?open= and Back closes the drawer; paging closes it t
   await expect(page.locator(".transaction-row").first(), "Escape returns focus to the row").toBeFocused();
 });
 
+test("Catatan opens on Transaksi and the ordinary Bukti link reaches the proof list by keyboard", async ({ page, api }) => {
+  ledgerApi(api);
+  api.on("/api/v1/documents", () => [{ id: "doc-1", status: "SUCCEEDED", documentType: "RECEIPT", sourceType: "WEB_IMAGE", createdAt: "2026-09-06T10:00:00+07:00", confidence: 0.93, linkedTransactionIds: ["tx-1"], summary: { merchant: "Toko 1", amount: "185000" }, needsReview: false }]);
+  await page.goto("/transactions?q=kopi", { waitUntil: "networkidle" });
+  await page.locator(".transaction-row").first().waitFor();
+  await expect(page.getByRole("heading", { name: "Catatan" })).toBeVisible();
+  await expect(ledgerTabs(page).getByRole("link", { name: "Transaksi" })).toHaveAttribute("aria-current", "page");
+  await expect(ledgerTabs(page).getByRole("link", { name: "Bukti" })).toHaveAttribute("href", "/documents");
+  await expect(ledgerTabs(page).getByRole("tab")).toHaveCount(0);
+  await ledgerTabs(page).getByRole("link", { name: "Bukti" }).focus();
+  await expect(ledgerTabs(page).getByRole("link", { name: "Bukti" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".document-card")).toHaveCount(1);
+  await expect(page).toHaveURL(/\/documents$/);
+  await expect(ledgerTabs(page).getByRole("link", { name: "Bukti" })).toHaveAttribute("aria-current", "page");
+  await ledgerTabs(page).getByRole("link", { name: "Transaksi" }).focus();
+  await page.keyboard.press("Enter");
+  await page.locator(".transaction-row").first().waitFor();
+  await expect(ledgerTabs(page).getByRole("link", { name: "Transaksi" })).toHaveAttribute("aria-current", "page");
+});
+
+test("a search survives opening a transaction and closes back onto the same filtered list", { tag: "@desktop-only" }, async ({ page, api }) => {
+  ledgerApi(api, { evidence: proofEvidence });
+  await page.goto("/transactions", { waitUntil: "networkidle" });
+  await page.locator(".transaction-row").first().waitFor();
+  await page.getByLabel("Cari transaksi", { exact: true }).fill("kopi");
+  await page.getByLabel("Cari transaksi", { exact: true }).press("Enter");
+  await expect(page.locator(".transaction-row")).toHaveCount(3);
+  await page.locator(".transaction-row").first().click();
+  const drawer = page.getByRole("dialog", { name: "Detail transaksi" });
+  await drawer.waitFor();
+  await expect.poll(() => new URL(page.url()).searchParams.get("q")).toBe("kopi");
+  await expect.poll(() => new URL(page.url()).searchParams.get("open")).toBe("tx-1");
+  await page.goBack();
+  await drawer.waitFor({ state: "detached" });
+  await expect(page.getByLabel("Cari transaksi", { exact: true })).toHaveValue("kopi");
+  await expect(page.locator(".transaction-row")).toHaveCount(3);
+  await expect.poll(() => api.calls("/api/v1/transactions").at(-1).query.get("q")).toBe("kopi");
+});
+
+test("the drawer links to its proof in Catatan and Back returns to the transaction", { tag: "@desktop-only" }, async ({ page, api }) => {
+  ledgerApi(api, { evidence: proofEvidence });
+  api.on("/api/v1/documents", () => [{ id: "doc-1", status: "SUCCEEDED", documentType: "RECEIPT", sourceType: "WEB_IMAGE", createdAt: "2026-09-06T10:00:00+07:00", confidence: 0.93, linkedTransactionIds: ["tx-1"], summary: { merchant: "Toko 1", amount: "185000" }, needsReview: false }]);
+  await page.goto("/transactions", { waitUntil: "networkidle" });
+  await page.locator(".transaction-row").first().click();
+  const drawer = page.getByRole("dialog", { name: "Detail transaksi" });
+  await drawer.waitFor();
+  await expect(drawer).toContainText("Bukti transaksi");
+  await expect(drawer.getByRole("link", { name: "Lihat bukti di Catatan" })).toHaveAttribute("href", "/documents?open=doc-1");
+  await drawer.getByRole("link", { name: "Lihat bukti di Catatan" }).click();
+  const proofDrawer = page.getByRole("dialog", { name: "Detail dokumen" });
+  await proofDrawer.waitFor();
+  await expect(proofDrawer).toContainText("Ringkasan ekstraksi");
+  await expect.poll(() => new URL(page.url()).pathname).toBe("/documents");
+  await expect.poll(() => new URL(page.url()).searchParams.get("open")).toBe("doc-1");
+  await page.goBack();
+  await proofDrawer.waitFor({ state: "detached" });
+  await drawer.waitFor();
+  await expect(drawer).toContainText("Toko 1");
+});
+
 test("the date filters carry visible labels", { tag: "@desktop-only" }, async ({ page, api }) => {
   ledgerApi(api);
   await page.goto("/transactions", { waitUntil: "networkidle" });
@@ -149,6 +213,7 @@ test.describe("cancelling a transaction", () => {
     await expect(drawer.getByRole("alert")).toContainText("Tinjauan");
     await expect(drawer.getByRole("alert")).not.toContainText("review endpoint");
     await expect(drawer.getByRole("link", { name: "Buka Tinjauan" })).toHaveAttribute("href", "/inbox?view=transactions");
+    await expect(drawer.getByRole("link", { name: "Buka Tinjauan" })).toBeVisible();
   });
 
   test("a needs-review transaction offers neither edit nor cancel", { tag: "@desktop-only" }, async ({ page, api }) => {
@@ -242,7 +307,7 @@ test("the header states the page size and the filter toggle counts what is appli
   ledgerApi(api);
   await page.goto("/transactions?type=EXPENSE&status=CONFIRMED", { waitUntil: "networkidle" });
   await expect(page.getByText(/50 per halaman/)).toBeVisible();
-  await expect(page.locator(".filter-toggle")).toHaveText("Filter lain (2)");
+  await expect(page.locator(".filter-toggle")).toHaveText("Filter (2)");
   await page.locator(".filter-toggle").click();
   await expect(page.locator(".filter-toggle")).toHaveAttribute("aria-expanded", "true");
   await page.getByRole("button", { name: "Terapkan filter", exact: true }).click();

@@ -4,15 +4,15 @@ import useDialogs from "../components/useDialogs";
 import { time, Badge, Empty, Pending, useDrawerA11y, useLoad, Table } from "./shared";
 
 const provisionErrors = {
-  USER_ALREADY_EXISTS: "Email ini sudah dipakai pengguna lain. Rumah tangga baru butuh email pemilik baru.",
-  TELEGRAM_ID_ALREADY_LINKED: "Telegram user ID ini sudah terikat ke pengguna lain (termasuk anggota yang sudah dihapus) dan tidak bisa dipakai ulang.",
-  INVALID_HOUSEHOLD_REQUEST: "Periksa nama rumah tangga, nama pemilik, email, dan Telegram user ID.",
+  USER_ALREADY_EXISTS: "Email ini sudah dipakai pengguna lain. Keluarga baru butuh email pemilik baru.",
+  TELEGRAM_ID_ALREADY_LINKED: "Akun Telegram ini sudah terikat ke pengguna lain (termasuk anggota yang sudah dihapus) dan tidak bisa dipakai ulang.",
+  INVALID_HOUSEHOLD_REQUEST: "Periksa nama keluarga, nama pemilik, email, dan ID Telegram.",
   OWNER_ALREADY_ENROLLED: "Pemilik sudah mengaktifkan akunnya; undangan baru tidak diperlukan.",
-  HOUSEHOLD_OWNER_NOT_FOUND: "Pemilik aktif rumah tangga ini tidak ditemukan.",
-  HOUSEHOLD_CREATE_FAILED: "Rumah tangga belum dapat dibuat. Tidak ada yang tersimpan; coba lagi.",
+  HOUSEHOLD_OWNER_NOT_FOUND: "Pemilik aktif keluarga ini tidak ditemukan.",
+  HOUSEHOLD_CREATE_FAILED: "Keluarga belum dapat dibuat. Tidak ada yang tersimpan; coba lagi.",
   OWNER_INVITE_FAILED: "Undangan pemilik belum dapat dibuat. Coba lagi.",
   ADMIN_AUDIT_FAILED: "Audit platform gagal dicatat, jadi perubahan dibatalkan. Coba lagi.",
-  SUPER_ADMIN_REQUIRED: "Hanya Super Admin yang dapat membuat rumah tangga.",
+  SUPER_ADMIN_REQUIRED: "Hanya Super Admin yang dapat membuat keluarga.",
 };
 
 export async function postProvision(url, payload) {
@@ -63,7 +63,7 @@ function CreateHousehold({ onCreated, setError }) {
     const form = new FormData(event.currentTarget);
     const telegram = String(form.get("telegramUserId") || "").trim();
     if (telegram && !/^[1-9][0-9]{0,17}$/.test(telegram)) {
-      setError("Telegram user ID harus berupa angka positif.");
+      setError("ID Telegram harus berupa angka.");
       return;
     }
     setBusy(true);
@@ -83,17 +83,17 @@ function CreateHousehold({ onCreated, setError }) {
     }
   }
   return (
-    <section className="panel">
+    <section className="family-section">
       <div className="panel-title">
-        <h2>Buat rumah tangga</h2>
-        <span>Pemilik baru diundang lewat tautan</span>
+        <h2>Buat keluarga baru</h2>
+        <span>Pemilik diundang lewat tautan</span>
       </div>
       <form className="member-form" onSubmit={submit}>
-        <input aria-label="Nama rumah tangga" name="householdName" autoCapitalize="words" enterKeyHint="next" placeholder="Nama rumah tangga" maxLength="120" required />
+        <input aria-label="Nama keluarga" name="householdName" autoCapitalize="words" enterKeyHint="next" placeholder="Nama keluarga" maxLength="120" required />
         <input aria-label="Nama pemilik" name="ownerName" autoCapitalize="words" enterKeyHint="next" placeholder="Nama pemilik" maxLength="120" required />
         <input aria-label="Email pemilik" name="ownerEmail" type="email" enterKeyHint="next" placeholder="Email pemilik" maxLength="254" required />
-        <input aria-label="Telegram user ID pemilik (opsional)" name="telegramUserId" inputMode="numeric" enterKeyHint="done" placeholder="Telegram user ID (opsional)" />
-        <button disabled={busy}>{busy ? "Membuat…" : "Buat rumah tangga"}</button>
+        <input aria-label="ID Telegram pemilik (opsional)" name="telegramUserId" inputMode="numeric" enterKeyHint="done" placeholder="ID Telegram (opsional)" />
+        <button disabled={busy}>{busy ? "Membuat…" : "Buat keluarga"}</button>
       </form>
     </section>
   );
@@ -104,17 +104,17 @@ export default function Households({ setError }) {
     [selected, setSelected] = useState(null),
     [creating, setCreating] = useState(false),
     [created, setCreated] = useState(null);
-  if (!data) return <Pending state={state} retry={refresh}>Memuat household…</Pending>;
+  if (!data) return <Pending state={state} retry={refresh}>Memuat keluarga…</Pending>;
   return (
     <section className="admin-stack">
       <div className="admin-section-head">
         <div>
-          <span className="eyebrow">Rumah tangga</span>
-          <h2>Rumah tangga</h2>
+          <span className="eyebrow">Keluarga</span>
+          <h2>Keluarga</h2>
         </div>
         <div className="admin-actions">
           <button onClick={() => setCreating((open) => !open)} aria-expanded={creating}>
-            {creating ? "Tutup formulir" : "Buat rumah tangga"}
+            {creating ? "Tutup formulir" : "Buat keluarga"}
           </button>
           <button className="secondary" onClick={refresh}>
             Perbarui
@@ -145,8 +145,7 @@ export default function Households({ setError }) {
         {data.map((x) => (
           <tr key={x.id}>
             <td>
-              <b>{x.name}</b>
-              <button className="admin-link admin-id" onClick={() => setSelected(x.id)}>{x.id}</button>
+              <button className="admin-link" aria-label={`Detail keluarga ${x.name}`} onClick={() => setSelected(x.id)}><b>{x.name}</b></button>
             </td>
             <td>{x.members}</td>
             <td>{x.transactions}</td>
@@ -215,7 +214,7 @@ function HouseholdDetail({ id, close, setError }) {
       className="admin-drawer"
       role="dialog"
       aria-modal="true"
-      aria-label="Detail household"
+      aria-label="Detail keluarga"
     >
       {dialogs}
       <button className="secondary" onClick={close}>
@@ -227,30 +226,28 @@ function HouseholdDetail({ id, close, setError }) {
         <>
           <h2>{data.name}</h2>
           <dl className="admin-definition">
-            <dt>ID</dt>
-            <dd className="admin-id">{data.id}</dd>
-            <dt>Timezone</dt>
+            <dt>Zona waktu</dt>
             <dd>{data.timezone}</dd>
-            <dt>Members</dt>
+            <dt>Anggota</dt>
             <dd>{data.members}</dd>
-            <dt>Transactions</dt>
+            <dt>Transaksi</dt>
             <dd>{data.transactions}</dd>
-            <dt>Open reviews</dt>
+            <dt>Tinjauan terbuka</dt>
             <dd>{data.openReviews}</dd>
-            <dt>Bank listeners</dt>
+            <dt>Notifikasi bank aktif</dt>
             <dd>{data.integrations.activeBankListeners}</dd>
-            <dt>Telegram</dt>
+            <dt>Telegram terhubung</dt>
             <dd>{data.integrations.telegramLinked}</dd>
-            <dt>Primary salary</dt>
+            <dt>Sumber gaji utama</dt>
             <dd>
               {data.integrations.primarySalaryConfigured ? "Ya" : "Tidak"}
             </dd>
           </dl>
           {data.reviewDiagnostics && (
             <>
-              <h3>Diagnostik review</h3>
+              <h3>Detail tinjauan</h3>
               <dl className="admin-definition">
-                <dt>Telegram eligible</dt>
+                <dt>Bisa ditinjau di Telegram</dt>
                 <dd>{data.reviewDiagnostics.eligibleTelegram}</dd>
                 <dt>Proyeksi dapat ditindak</dt>
                 <dd>{data.reviewDiagnostics.actionableProjections}</dd>
@@ -279,7 +276,7 @@ function HouseholdDetail({ id, close, setError }) {
             </>
           )}
           <h3>Anggota</h3>
-          {data.memberItems?.length ? <Table headers={["Nama", "Email", "Role", "Status", "Akun"]}>{data.memberItems.map((x) => <tr key={x.id}><td>{x.displayName}</td><td>{x.email}</td><td>{x.role}</td><td><Badge value={x.active ? "ACTIVE" : "INACTIVE"} /></td><td>{x.enrolled ? "Aktif" : "Belum diaktifkan"}</td></tr>)}</Table> : <Empty>Tidak ada anggota.</Empty>}
+          {data.memberItems?.length ? <Table headers={["Nama", "Email", "Peran", "Status", "Akun"]}>{data.memberItems.map((x) => <tr key={x.id}><td>{x.displayName}</td><td>{x.email}</td><td>{x.role === "OWNER" ? "Pemilik" : "Anggota"}</td><td><Badge value={x.active ? "ACTIVE" : "INACTIVE"} /></td><td>{x.enrolled ? "Aktif" : "Belum diaktifkan"}</td></tr>)}</Table> : <Empty>Tidak ada anggota.</Empty>}
           {pendingOwner && (
             <div className="admin-actions">
               <button className="secondary" onClick={reissue} disabled={reissuing}>{reissuing ? "Membuat undangan…" : "Buat ulang undangan pemilik"}</button>
@@ -291,12 +288,12 @@ function HouseholdDetail({ id, close, setError }) {
             </div>
           )}
           {ownerInvite && <InviteLink key={ownerInvite.link} onDismiss={() => setOwnerInvite(null)} invite={ownerInvite} title={`${ownerInvite.kind === "invite" ? "Undangan baru" : "Tautan atur ulang kata sandi"} untuk ${(pendingOwner || enrolledOwner)?.email || "pemilik"}`} />}
-          <h3>LLM terbaru</h3>
-          {data.recentLLMCalls?.length ? <Table headers={["Waktu", "Tugas", "Status", "Latensi"]}>{data.recentLLMCalls.map((x) => <tr key={x.id}><td>{time(x.createdAt)}</td><td>{x.task}</td><td><Badge value={x.status} /></td><td>{x.durationMs} ms</td></tr>)}</Table> : <Empty>Tidak ada panggilan LLM.</Empty>}
-          <h3>Source gagal</h3>
-          {data.failedSourceEvents?.length ? <Table headers={["Waktu", "Jenis", "ID"]}>{data.failedSourceEvents.map((x) => <tr key={x.id}><td>{time(x.createdAt)}</td><td>{x.sourceType}</td><td className="admin-id">{x.id}</td></tr>)}</Table> : <Empty>Tidak ada source gagal.</Empty>}
+          <h3>Model AI terbaru</h3>
+          {data.recentLLMCalls?.length ? <Table headers={["Waktu", "Tugas", "Status", "Latensi"]}>{data.recentLLMCalls.map((x) => <tr key={x.id}><td>{time(x.createdAt)}</td><td>{x.task}</td><td><Badge value={x.status} /></td><td>{x.durationMs} ms</td></tr>)}</Table> : <Empty>Tidak ada panggilan model AI.</Empty>}
+          <h3>Sumber gagal</h3>
+          {data.failedSourceEvents?.length ? <Table headers={["Waktu", "Jenis sumber", "Keterangan"]}>{data.failedSourceEvents.map((x) => <tr key={x.id}><td>{time(x.createdAt)}</td><td>{x.sourceType}</td><td>Sumber gagal diproses</td></tr>)}</Table> : <Empty>Tidak ada sumber yang gagal.</Empty>}
           <h3>Audit terbaru</h3>
-          {data.recentAudit?.length ? <Table headers={["Waktu", "Action", "Entity"]}>{data.recentAudit.map((x) => <tr key={x.id}><td>{time(x.createdAt)}</td><td>{x.action}</td><td>{x.entityType} · <span className="admin-id">{x.entityId}</span></td></tr>)}</Table> : <Empty>Belum ada audit.</Empty>}
+          {data.recentAudit?.length ? <Table headers={["Waktu", "Aksi", "Jenis objek"]}>{data.recentAudit.map((x) => <tr key={x.id}><td>{time(x.createdAt)}</td><td>{x.action}</td><td>{x.entityType}</td></tr>)}</Table> : <Empty>Belum ada audit.</Empty>}
         </>
       )}
     </aside>

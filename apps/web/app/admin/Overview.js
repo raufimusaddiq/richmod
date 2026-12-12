@@ -12,7 +12,7 @@ export default function Overview({ setError }) {
     <section className="admin-stack">
       <div className="admin-section-head">
         <div>
-          <span className="eyebrow">Status platform</span>
+          <span className="eyebrow">Status layanan</span>
           <h2>Ringkasan</h2>
         </div>
         <button className="secondary" onClick={refresh}>
@@ -21,7 +21,7 @@ export default function Overview({ setError }) {
       </div>
       <div className="admin-metrics" data-stagger=".admin-metric">
         <Metric
-          label="Platform"
+          label="Layanan"
           value={<Badge value={data.status} />}
           note={`Dicek ${time(data.checkedAt)}`}
         />
@@ -42,15 +42,15 @@ export default function Overview({ setError }) {
         <Metric
           label="Gagal 24 jam"
           value={number(data.jobs.failed24h)}
-          note="Job terminal"
+          note="Tugas selesai atau gagal"
         />
         <Metric
-          label="LLM 24 jam"
+          label="Model AI 24 jam"
           value={number(data.llm.calls24h)}
           note={`${number(data.llm.failed24h)} gagal`}
         />
         <Metric
-          label="Keberhasilan LLM"
+          label="Keberhasilan model AI"
           value={
             data.llm.successRate == null
               ? "—"
@@ -59,7 +59,7 @@ export default function Overview({ setError }) {
           note="24 jam"
         />
         <Metric label="Tinjauan terbuka" value={number(data.reviews.open)} />
-        <Metric label="Rumah tangga" value={number(data.households.total)} />
+        <Metric label="Keluarga" value={number(data.households.total)} />
         <Metric
           label="Cakupan review Telegram"
           value={percent(reviewHealth?.telegramActionableCoverageRate)}
@@ -89,7 +89,7 @@ export default function Overview({ setError }) {
               </span>
               <small>
                 {l.oldestDueAgeMs == null
-                  ? "Tidak ada job jatuh tempo"
+                  ? "Tidak ada tugas jatuh tempo"
                   : `Tertua ${duration(l.oldestDueAgeMs)}`}
               </small>
             </div>
@@ -97,7 +97,7 @@ export default function Overview({ setError }) {
         </article>
         <article className="surface admin-panel">
           <div className="section-title">
-            <h2>LLM 24 jam</h2>
+            <h2>Model AI 24 jam</h2>
           </div>
           <dl className="admin-definition">
             <dt>Tingkat keberhasilan</dt>
@@ -118,10 +118,10 @@ export default function Overview({ setError }) {
                 (data.llm.inputTokens || 0) + (data.llm.outputTokens || 0),
               )}
             </dd>
-            <dt>Gerbang LLM</dt>
+            <dt>Model AI</dt>
             <dd>
               {data.integrations.llmGatewayConfigured
-                ? data.integrations.llmProtocol
+                ? "Terkonfigurasi"
                 : "Tidak dikonfigurasi"}
             </dd>
           </dl>
@@ -129,8 +129,8 @@ export default function Overview({ setError }) {
       </div>
       <InteractionWeekly />
       <article className="surface admin-panel">
-        <div className="section-title"><h2>Kejadian operasional terbaru</h2></div>
-        {data.recentEvents?.length ? <Table headers={["Waktu", "Keparahan", "Kejadian", "Komponen", "Referensi"]}>{data.recentEvents.map((x, i) => <tr key={`${x.referenceId}-${i}`}><td>{time(x.createdAt)}</td><td><Badge value={x.severity} /></td><td>{x.type}</td><td>{x.component}</td><td className="admin-id">{x.referenceId}</td></tr>)}</Table> : <Empty>Belum ada kejadian operasional.</Empty>}
+        <div className="section-title"><h2>Kejadian terbaru</h2></div>
+        {data.recentEvents?.length ? <Table headers={["Waktu", "Keparahan", "Kejadian", "Bagian", "Rincian"]}>{data.recentEvents.map((x, i) => <tr key={`${x.referenceId}-${i}`}><td>{time(x.createdAt)}</td><td><Badge value={x.severity} /></td><td>{x.type}</td><td>{x.component}</td><td>{x.errorClass ? `Galat: ${x.errorClass}` : "Tercatat"}</td></tr>)}</Table> : <Empty>Belum ada kejadian.</Empty>}
       </article>
     </section>
   );

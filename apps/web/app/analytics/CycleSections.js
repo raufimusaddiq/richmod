@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import { amountLabel, measuredLabel, ratioLabel, reviewSteps, signedMoney, transactionHref } from "../lib/cycleReview";
 import { deltaView, isComparisonTooEarly } from "../lib/cycleKpi";
 import { compactMillions, directionMark } from "../lib/cycleLedger";
@@ -21,9 +22,18 @@ function Delta({ value, label }) {
 
 export function MeetingNav({ step, selection, navigate }) {
   const index = reviewSteps.findIndex(([id]) => id === step);
+  const listRef = useRef(null);
+  useEffect(() => {
+    const list = listRef.current;
+    const active = list?.querySelector('[aria-current="step"]');
+    if (!list || !active) return;
+    const target = active.offsetLeft - list.clientWidth / 2 + active.clientWidth / 2;
+    list.scrollTo({ left: Math.max(0, target), behavior: "auto" });
+  }, [step]);
   return <div className="meeting-controls">
-    <p role="status">{index + 1} / {reviewSteps.length} · {reviewSteps[index][1]} <small>Sesi tinjauan; keputusan disimpan terpisah.</small></p>
-    <nav aria-label="Langkah tinjauan siklus"><ol>{reviewSteps.map(([id, label], i) => <li key={id}><button type="button" className={id === step ? "active" : "secondary"} aria-current={id === step ? "step" : undefined} onClick={() => navigate({ step: id })}>{i + 1}. {label}</button></li>)}</ol></nav>
+    <p role="status">Langkah {index + 1} dari {reviewSteps.length} · {reviewSteps[index][1]}</p>
+    <div className="meeting-progress" aria-hidden="true"><i style={{ width: `${(index + 1) / reviewSteps.length * 100}%` }}/></div>
+    <nav aria-label="Langkah tinjauan siklus"><ol ref={listRef}>{reviewSteps.map(([id, label], i) => <li key={id}><button type="button" className={id === step ? "active" : "secondary"} aria-current={id === step ? "step" : undefined} onClick={() => navigate({ step: id })}>{i + 1}. {label}</button></li>)}</ol></nav>
     <div className="meeting-actions">
       <button type="button" className="secondary" disabled={index === 0} onClick={() => navigate({ step: reviewSteps[index - 1][0] })}>Langkah sebelumnya</button>
       {index < reviewSteps.length - 1 && <button type="button" onClick={() => navigate({ step: reviewSteps[index + 1][0] })}>Langkah berikutnya</button>}
@@ -114,7 +124,7 @@ export function CategoryHeatmap({ facts, mode = "FULL", colors = null, selectedC
         </tr></tfoot>
       </table>
     </div>
-    <p className="heat-legend">Warna sel: besar relatif dalam satu baris (lebih gelap = lebih besar), bukan baik atau buruk. Klik baris untuk membuka kategori (merchant &amp; transaksi).</p>
+    <p className="heat-legend">Warna sel: besar relatif dalam satu baris (lebih gelap = lebih besar), bukan baik atau buruk. Klik baris untuk membuka kategori (tempat belanja &amp; transaksi).</p>
   </div>;
 }
 
@@ -129,7 +139,7 @@ function MerchantDelta({ value }) {
   </span>;
 }
 
-export function MerchantCard({ facts = null, items = null, hrefFor = null, caption = "", emptyMessage = "Belum ada merchant pendukung pada siklus ini.", stale = false }) {
+export function MerchantCard({ facts = null, items = null, hrefFor = null, caption = "", emptyMessage = "Belum ada tempat belanja pendukung pada siklus ini.", stale = false }) {
   const hasFacts = Boolean(facts);
   const showDelta = hasFacts && !isComparisonTooEarly(facts);
   const list = hasFacts ? merchantBars(facts.merchantRanking) : merchantBars({ rows: Array.isArray(items) ? items : [] });
@@ -144,10 +154,10 @@ export function MerchantCard({ facts = null, items = null, hrefFor = null, capti
   return <section id="merchants" className={`surface dash-card${!hasFacts ? " calendar-section" : ""}`} data-stale={stale ? "true" : undefined} aria-busy={stale || undefined} aria-labelledby="merchants-title">
     <div className="dash-card-head">
       <div>
-        <SectionTitle id="merchants-title" title="Merchant teratas"/>
+        <SectionTitle id="merchants-title" title="Tempat belanja teratas"/>
       </div>
     </div>
-    {empty ? <p className="empty compact">{emptyMessage}</p> : <ul className="merchant-list" aria-label="Merchant teratas">
+    {empty ? <p className="empty compact">{emptyMessage}</p> : <ul className="merchant-list" aria-label="Tempat belanja teratas">
       {rows.map(item => {
         const href = linkFor(item);
         return <li key={item.key} className="merchant-item" data-no-delta={!showDelta || undefined}>
@@ -161,7 +171,7 @@ export function MerchantCard({ facts = null, items = null, hrefFor = null, capti
         </li>;
       })}
       {other && <li className="merchant-item" data-other="" data-no-delta={!showDelta || undefined}>
-        <span className="merchant-item-name"><span>Merchant lain · {other.merchantCount}</span></span>
+        <span className="merchant-item-name"><span>Tempat belanja lain{other.merchantCount > 0 ? ` · ${other.merchantCount}` : ""}</span></span>
         <span className="merchant-item-amount">{money(other.amount)}</span>
         {showDelta && <>
           <span aria-hidden="true"/>
@@ -196,7 +206,7 @@ export function HouseholdSection({ members = [], showHeading = true }) {
   </>;
   if (!showHeading) return content;
   return <section id="household" className="family-talk-part" aria-labelledby="household-title">
-    <h3 id="household-title">Catatan rumah tangga</h3>
+    <h3 id="household-title">Catatan keluarga</h3>
     {content}
   </section>;
 }

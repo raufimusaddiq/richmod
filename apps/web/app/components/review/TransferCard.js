@@ -3,6 +3,7 @@ import DateInput from "../DateInput";
 import { useState } from "react";
 import { dateTime, money } from "../../lib/format";
 import { ProposalFacts } from "./shared";
+import { transactionHref } from "../LedgerTabs";
 
 export default function TransferCard({ item, categories, wealthAccounts, disabled, action }) {
   const [editing, setEditing] = useState(false);
@@ -34,6 +35,6 @@ export default function TransferCard({ item, categories, wealthAccounts, disable
       <button className="danger" disabled={disabled} onClick={() => classify({ classification: "IGNORE" })}>Abaikan</button>
     </div>
     {editing && <form onSubmit={assetPurchase}><label>Beli aset<select name="wealthAccountId" required defaultValue=""><option value="" disabled>Pilih akun kekayaan</option>{wealthAccounts.filter(account => account.active && account.side === "ASSET").map(account => <option key={account.id} value={account.id}>{account.name}</option>)}</select></label><button disabled={blocked}>Beli aset</button></form>}
-    {editing && <form onSubmit={expense}><label>Jika ini pengeluaran<select name="categoryId" required defaultValue=""><option value="" disabled>Pilih kategori</option>{categories.filter(category => category.active).map(category => <option key={category.id} value={category.id}>{category.name}</option>)}</select></label><div className="review-actions"><button disabled={blocked}>Catat sebagai pengeluaran</button><Link className="button secondary" href={`/transactions?id=${item.id}`}>Bukti</Link></div></form>}
+    {editing && <form onSubmit={expense}><label>Jika ini pengeluaran<select name="categoryId" required defaultValue=""><option value="" disabled>Pilih kategori</option>{categories.filter(category => category.active).map(category => <option key={category.id} value={category.id}>{category.name}</option>)}</select></label><div className="review-actions"><button disabled={blocked}>Catat sebagai pengeluaran</button>{transactionHref(item.id) && <Link className="button secondary review-evidence-link" href={transactionHref(item.id)}>Lihat transaksi</Link>}</div></form>}
   </article>;
 }

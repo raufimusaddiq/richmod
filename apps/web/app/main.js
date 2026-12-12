@@ -2,8 +2,10 @@ import "./globals.css";
 import "./detail-drawer.css";
 import { createRoot, hydrateRoot } from "react-dom/client";
 import App from "./App";
+import { restoreTheme } from "./components/ThemeToggle";
 import { installHistoryNotifier } from "./router/location";
 
+restoreTheme();
 installHistoryNotifier();
 
 const SUSPENSE_CLIENT_RENDER = /#419|Switched to client rendering/;

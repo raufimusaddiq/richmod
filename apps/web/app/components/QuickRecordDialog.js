@@ -208,7 +208,7 @@ function PhotoProof({ onBack, onClose }) {
       {notice && <p role="status" className="notice">{notice}</p>}
       <div className="quick-recent"><span className="quick-label">Unggahan terbaru</span>
         {recent === null ? <p className="muted">Memuat…</p> : !recent.length ? <p className="muted">Belum ada foto bukti.</p> : <ul>{recent.map(item => { const status = photoStatus(item); return <li key={item.id} data-tone={status.tone}><span>{label(documentTypeLabels, item.documentType) || "Foto bukti"}</span><b>{status.text}</b>{status.retry && <button type="button" className="secondary" disabled={Boolean(retrying)} onClick={() => retry(item)}>{retrying === item.id ? "Memproses…" : "Proses ulang"}</button>}</li>; })}</ul>}
-        <Link href="/documents" onClick={onClose}>Lihat semua riwayat foto bukti ›</Link>
+        <Link href="/documents" onClick={onClose}>Lihat semua bukti di Catatan ›</Link>
       </div>
     </div>
     <div className="quick-savebar"><button type="button" className="secondary" onClick={onBack}>Catat manual</button><button type="submit" disabled={working || !files.length}>{working ? "Mengunggah…" : "Unggah"}</button></div>

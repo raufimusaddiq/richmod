@@ -65,7 +65,7 @@ test("audit actions show Indonesian labels with a safe fallback", () => {
     assert.notEqual(auditActionText(code), code);
     assert.doesNotMatch(auditActionText(code), /_/);
   }
-  assert.equal(auditActionText("SOME_NEW_ACTION"), "Some new action");
+  assert.equal(auditActionText("SOME_NEW_ACTION"), "Tindakan lain");
   assert.equal(auditActionText(""), "—");
   assert.equal(auditActionText(undefined), "—");
 });
@@ -83,7 +83,7 @@ test("T-16 polish: actors, evidence, minus sign, admin durations and decimal com
   const { duration, percent, ms } = await import("../app/lib/adminFormat.js");
   for (const code of ["WORKER", "TELEGRAM_CALLBACK", "USER", "SYSTEM", "TELEGRAM"]) assert.doesNotMatch(actorText(code), /[A-Z_]{4,}/);
   assert.equal(evidenceTypeText("MANUAL_ENTRY"), "Input manual");
-  assert.equal(evidenceTypeText("SOME_NEW_KIND"), "Some new kind");
+  assert.equal(evidenceTypeText("SOME_NEW_KIND"), "Sumber pencatatan");
   assert.equal(auditActionText("Auto confirm screenshot row"), "Baris tangkapan layar dikonfirmasi otomatis");
   assert.equal(money("-2777998"), "\u2212Rp\u00a02.777.998");
   assert.equal(ratioLabel("-0.165"), "\u221216,5%");

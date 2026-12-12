@@ -108,7 +108,8 @@ test("Foto bukti opens the photo flow with its limits and recent uploads in Indo
   await expect(dialog).toContainText(/10 MB/);
   await expect(dialog).toContainText("Struk");
   await expect(dialog).not.toContainText(/WEB_IMAGE|RECEIPT/);
-  await expect(dialog.getByRole("link", { name: /Lihat semua riwayat foto bukti/ }).or(dialog.getByRole("button", { name: /Lihat semua riwayat foto bukti/ }))).toBeVisible();
+  await expect(dialog.getByRole("link", { name: /Lihat semua bukti di Catatan/ })).toBeVisible();
+  await expect(dialog.getByRole("link", { name: /Lihat semua bukti di Catatan/ })).toHaveAttribute("href", "/documents");
 });
 
 test("a missing-transaction handoff limits the time to the residual cycle", { tag: "@desktop-only" }, async ({ page, api }) => {
@@ -139,6 +140,27 @@ test("an upload that the server rejects keeps the form and says so", { tag: "@de
   await expect(dialog.getByRole("alert")).toBeVisible();
   await expect(dialog.getByRole("alert")).not.toContainText("amount");
   await expect(dialog.locator('input[name="description"]')).toHaveValue("Kopi");
+});
+
+test("Foto bukti lists recent uploads by outcome and its Catatan link reaches Bukti", { tag: "@desktop-only" }, async ({ page, api }) => {
+  quickApi(api);
+  api.on("/api/v1/documents", () => [
+    { id: "doc-failed", status: "FAILED", documentType: "RECEIPT", sourceType: "WEB_IMAGE", createdAt: "2026-09-06T10:00:00+07:00" },
+    { id: "doc-processing", status: "PROCESSING", documentType: "RECEIPT", sourceType: "WEB_IMAGE", createdAt: "2026-09-06T09:00:00+07:00" },
+    { id: "doc-ok", status: "SUCCEEDED", documentType: "RECEIPT", sourceType: "WEB_IMAGE", createdAt: "2026-09-05T10:00:00+07:00" },
+  ]);
+  await open(page);
+  const dialog = sheet(page);
+  await dialog.getByRole("button", { name: "Foto bukti" }).click();
+  await expect(dialog.getByText("Unggahan terbaru")).toBeVisible();
+  await expect(dialog.locator('li[data-tone="failed"]')).toContainText("Gagal diproses");
+  await expect(dialog.locator('li[data-tone="failed"]')).toContainText("Struk");
+  await expect(dialog.locator('li[data-tone="pending"]')).toContainText("Sedang diproses…");
+  await expect(dialog.locator('li[data-tone="done"]')).toContainText("Selesai");
+  await expect(dialog.locator('li[data-tone="failed"]')).not.toContainText("Sedang diproses");
+  await expect(dialog.getByRole("link", { name: /Lihat semua bukti di Catatan/ })).toHaveAttribute("href", "/documents");
+  await dialog.getByRole("link", { name: /Lihat semua bukti di Catatan/ }).click();
+  await expect(page.getByRole("navigation", { name: "Bagian Catatan" }).getByRole("link", { name: "Bukti" })).toHaveAttribute("aria-current", "page");
 });
 
 test("a transfer asks for its purpose and source account, and a savings purpose also asks for the wealth account", { tag: "@desktop-only" }, async ({ page, api }) => {

@@ -10,20 +10,21 @@ import useAuth from "../components/useAuth";
 import { dayLabel } from "../lib/chartData";
 import { adjacentCycles, provisionalDays } from "../lib/cycleLedger";
 import { cycleLabel, inclusiveEnd, readReviewSelection, selectionHref, splitDataQuality } from "../lib/cycleReview";
+import { formatDay, inclusiveEnd as cycleInclusiveEnd } from "../lib/cycleDates";
 import { categoryKey } from "../lib/cycleWhere";
 import { pollInsight, selectCycleInsight } from "../lib/insightData";
 import { MeetingNav, HouseholdSection, MerchantCard } from "./CycleSections";
 import { CategoryDrawer, DailyCard, HistoryCard } from "./CycleWhere";
 import CategoryTable from "./CategoryTable";
-import { KpiStrip, LastCycleCard, NoticeStrip, PaceCard, QualityFooter } from "./CycleDashboard";
+import { KpiStrip, LastCycleCard, MoneyCell, NoticeStrip, PaceCard, QualityFooter } from "./CycleDashboard";
 import WealthWorkspace from "../wealth/WealthWorkspace";
 import { CalendarRangeControls, CalendarReview } from "./CalendarReview";
 
-const reportTabs = [["cycle", "Arus kas"], ["wealth", "Kekayaan"]];
+const reportTabs = [["cycle", "Siklus gaji"], ["calendar", "Kalender"], ["review", "Tinjau bersama"]];
 
-function ReportSwitch({ view, choose }) {
+function ReportSwitch({ selection, meeting, reviewOpen, choose }) {
   const refs = useRef({});
-  const active = view === "wealth" ? "wealth" : "cycle";
+  const active = meeting || reviewOpen ? "review" : selection.view === "calendar" ? "calendar" : "cycle";
   const move = (event, index) => {
     const last = reportTabs.length - 1;
     const next = { ArrowRight: index === last ? 0 : index + 1, ArrowLeft: index === 0 ? last : index - 1, Home: 0, End: last }[event.key];
@@ -35,6 +36,27 @@ function ReportSwitch({ view, choose }) {
   return <div className="report-switch" data-slide data-slide-panel="#laporan-panel" role="tablist" aria-label="Jenis laporan">
     {reportTabs.map(([id, label], index) => <button key={id} ref={node => { refs.current[id] = node; }} type="button" role="tab" id={`laporan-tab-${id}`} aria-selected={active === id} aria-controls="laporan-panel" tabIndex={active === id ? 0 : -1} onClick={() => choose(id)} onKeyDown={event => move(event, index)}>{label}</button>)}
   </div>;
+}
+
+function cycleOptionLabel(period) {
+  const from = formatDay(period.start);
+  if (!from) return "—";
+  if (period.state === "ACTIVE" || !period.end) return `${from.replace(/\s+\d{4}$/, "")} – berjalan`;
+  const to = formatDay(cycleInclusiveEnd(period.end));
+  const fromYear = from.match(/\d{4}$/)?.[0];
+  const toYear = to.match(/\d{4}$/)?.[0];
+  if (!to) return "—";
+  return fromYear === toYear ? `${from.replace(/\s+\d{4}$/, "")} – ${to}` : `${from} – ${to}`;
+}
+
+function ReviewPicker({ cycles, isClosed, onPick }) {
+  const closed = (cycles || []).filter(item => item.state === "CLOSED");
+  return <section className="review-picker" aria-labelledby="review-picker-title">
+    <h2 id="review-picker-title" tabIndex={-1}>Pilih periode yang sudah berakhir</h2>
+    <p className="review-description">Tinjau bersama memandu tujuh langkah: posisi siklus, pola pengeluaran, perubahan, bukti pendukung, tindak lanjut, pembahasan, dan keputusan akhir siklus. Siklus yang sedang berjalan belum bisa ditinjau bersama.</p>
+    {isClosed ? <p className="review-description">Siklus ini sudah berakhir. Mulai tinjauan dari sini.</p> : null}
+    {closed.length ? <ul className="review-picker-list">{closed.map(period => <li key={period.start}><button type="button" className="review-picker-row" onClick={() => onPick(period.start)} aria-label={`Mulai tinjauan ${cycleLabel(period)}`}><span>{cycleLabel(period)}</span><span aria-hidden="true">→</span></button></li>)}</ul> : <p className="empty compact">Belum ada siklus yang sudah berakhir untuk ditinjau bersama.</p>}
+  </section>;
 }
 
 export default function AnalyticsPage() {
@@ -83,9 +105,26 @@ function AnalyticsReview() {
     return () => { window.removeEventListener("beforeunload", warn); document.removeEventListener("click", guardLink, true); };
   }, [drafts]);
 
+  const searchParams = new URLSearchParams(params.toString());
+  const reviewOpen = Boolean(selection.step) || searchParams.get("tab") === "review";
   function navigate(change, { replace = false } = {}) {
     if ("cycle" in change) valueNav.current = true;
     window.history[replace ? "replaceState" : "pushState"](null, "", selectionHref({ ...selection, ...change }));
+  }
+  function navigateTab(id, change = {}) {
+    const base = { ...selection, ...change };
+    const params = new URLSearchParams({ view: id === "review" ? "cycle" : id });
+    if (id === "calendar") {
+      params.set("range", base.range || "6");
+      if (base.from && base.to) { params.set("from", base.from); params.set("to", base.to); }
+      if (base.cycle) params.set("cycle", base.cycle);
+    } else {
+      if (base.cycle) params.set("cycle", base.cycle);
+      if (base.category) params.set("category", base.category);
+      if (base.step) params.set("review", base.step);
+    }
+    if (id === "review") params.set("tab", "review");
+    window.history.pushState(null, "", `/analytics?${params}`);
   }
   useEffect(() => { if (!selection.category) drawerPushed.current = false; }, [selection.category]);
 
@@ -106,7 +145,10 @@ function AnalyticsReview() {
         setFacts(result);
         loadedKey.current = `${result.period.kind === "SALARY_CYCLE" ? result.period.start : selection.cycle}|${reload}`;
         if (!selection.cycle && result.period.kind === "SALARY_CYCLE") {
-          window.history.replaceState(null, "", selectionHref({ ...readReviewSelection(window.location.search), cycle: result.period.start }));
+          const base = readReviewSelection(searchParams.toString());
+          const href = selectionHref({ ...base, cycle: result.period.start });
+          const keepReview = searchParams.get("tab") === "review";
+          window.history.replaceState(null, "", keepReview ? `${href}&tab=review` : href);
         }
       })
       .catch(err => { if (err.name !== "AbortError") { setFacts(null); setError(err.message || "Koneksi terputus saat memuat tinjauan."); } })
@@ -114,9 +156,13 @@ function AnalyticsReview() {
     return () => controller.abort();
   }, [user, selection.view, selection.cycle, reload]);
 
-  const cycleStart = facts?.period?.kind === "SALARY_CYCLE" ? facts.period.start : "";
-  const cycleEnd = facts?.period?.measuredUntil || "";
-  const cycleState = facts?.period?.state || "";
+  const requestedCycle = selection.cycle;
+  const factsMatch = Boolean(facts) && (requestedCycle ? facts.period?.start === requestedCycle : facts.period?.kind !== "SALARY_CYCLE" || facts.period?.state === "ACTIVE");
+  const staleCycle = Boolean(facts) && !factsMatch;
+  const visibleFacts = factsMatch ? facts : null;
+  const cycleStart = visibleFacts?.period?.kind === "SALARY_CYCLE" ? visibleFacts.period.start : "";
+  const cycleEnd = visibleFacts?.period?.measuredUntil || "";
+  const cycleState = visibleFacts?.period?.state || "";
   const loadInsights = useCallback(async signal => {
     const query = new URLSearchParams({ cycle_start: cycleStart });
     const response = await fetch(`/api/v1/insights?${query}`, { signal, cache: "no-store" });
@@ -142,7 +188,7 @@ function AnalyticsReview() {
   }, [user, selection.view, cycleStart, cycleEnd, cycleState, loadInsights]);
 
   async function generateInsight() {
-    if (!cycleStart || insightLoading) return;
+    if (!cycleStart || insightLoading || staleCycle) return;
     insightAbort.current?.abort();
     const controller = new AbortController();
     insightAbort.current = controller;
@@ -159,7 +205,7 @@ function AnalyticsReview() {
   }
   useEffect(() => () => insightAbort.current?.abort(), []);
 
-  const meeting = selection.view === "cycle" && facts?.period.kind === "SALARY_CYCLE" && facts.period.state === "CLOSED" && Boolean(selection.step);
+  const meeting = selection.view === "cycle" && visibleFacts?.period.kind === "SALARY_CYCLE" && visibleFacts.period.state === "CLOSED" && Boolean(selection.step);
   const step = meeting ? selection.step : "";
   useEffect(() => {
     if (!step) return;
@@ -180,10 +226,18 @@ function AnalyticsReview() {
     else navigate({ category: "" }, { replace: true });
   };
   const refreshing = selection.view === "cycle" && loading && Boolean(facts);
+  const stale = refreshing && staleCycle;
   const chooseReport = id => {
-    if (id === "wealth") navigate({ view: "wealth" });
-    else if (selection.view === "wealth") navigate({ view: "cycle" });
+    if (id === "review") {
+      if (meeting) return;
+      if (facts?.period.state === "CLOSED" && facts.period.kind === "SALARY_CYCLE") navigateTab("review", { step: "position" });
+      else navigateTab("review", { step: "" });
+      return;
+    }
+    if (id === "calendar") navigateTab("calendar", { step: "" });
+    else navigateTab("cycle", { step: "" });
   };
+  const startReview = start => navigateTab("review", { cycle: start, category: "", step: "position" });
   const wealthView = selection.view === "wealth";
   const { advisory: wealthNotices } = splitDataQuality(facts?.dataQuality);
   const plannedDays = facts?.period?.state === "ACTIVE" ? provisionalDays(facts.period) : 0;
@@ -202,22 +256,21 @@ function AnalyticsReview() {
     setQualityOpenTrigger(count => count + 1);
   };
 
-  return <AppShell user={user} eyebrow="Analisis" title="Laporan" headerAside={<ReportSwitch view={selection.view} choose={chooseReport}/>}>
-    <div className="analytics-flow">
-      {wealthView ? <div className="analytics-panel" role="tabpanel" id="laporan-panel" aria-labelledby="laporan-tab-wealth"><WealthWorkspace user={user}/></div> :
-      <div id="laporan-panel" role="tabpanel" aria-labelledby="laporan-tab-cycle" className="cycle-review" data-meeting-step={step || undefined} data-stale={refreshing ? "true" : undefined} aria-busy={refreshing || undefined}>
-      <div className="range-controls">
-        <div className="range-control-group" data-slide data-slide-panel=".cycle-review > :not(.range-controls)" role="group" aria-label="Tampilan analisis">
-          <button type="button" aria-pressed={selection.view === "cycle"} className={selection.view === "cycle" ? "active" : "secondary"} onClick={() => navigate({ view: "cycle" })}>Siklus Gaji</button>
-          <button type="button" aria-pressed={selection.view === "calendar"} className={selection.view === "calendar" ? "active" : "secondary"} onClick={() => navigate({ view: "calendar" })}>Kalender</button>
-        </div>
+  const pageTitle = wealthView ? "Kekayaan" : "Pola keuangan";
+  const pickerOnly = reviewOpen && !meeting && selection.view === "cycle";
+  return <AppShell user={user} eyebrow="" title={pageTitle}>
+    <div className="analytics-flow pola-flow">
+      {wealthView ? <div className="analytics-panel" id="laporan-panel"><WealthWorkspace user={user}/></div> :
+      <div id="laporan-panel" role="tabpanel" aria-labelledby={`laporan-tab-${meeting || reviewOpen ? "review" : selection.view === "calendar" ? "calendar" : "cycle"}`} className="cycle-review" data-meeting-step={step || undefined} data-stale={refreshing ? "true" : undefined} aria-busy={refreshing || undefined}>
+      <ReportSwitch selection={selection} meeting={meeting} reviewOpen={reviewOpen} choose={chooseReport}/>
+      {!pickerOnly && <div className="range-controls">
         {selection.view === "cycle" && <><div className="cycle-picker">
           <button type="button" className="secondary cycle-step-button" disabled={!adjacent.older} aria-label="Siklus sebelumnya" title="Siklus sebelumnya" onClick={() => navigate({ cycle: adjacent.older, category: "", step: "" })}><span aria-hidden="true">‹</span></button>
           <label className="cycle-selector"><span className="visually-hidden">Siklus yang ditinjau</span>
             <select value={selection.cycle} onChange={event => navigate({ cycle: event.target.value, category: "", step: "" })}>
               <option value="">Siklus berjalan</option>
               {selection.cycle && !facts?.cycles?.some(item => item.start === selection.cycle) && <option value={selection.cycle}>{dayLabel(selection.cycle)}</option>}
-              {(facts?.cycles || []).map(period => <option key={period.start} value={period.start}>{cycleLabel(period)}</option>)}
+              {(facts?.cycles || []).map(period => <option key={period.start} value={period.start}>{cycleOptionLabel(period)}</option>)}
             </select>
           </label>
           <button type="button" className="secondary cycle-step-button" disabled={!adjacent.newer} aria-label="Siklus berikutnya" title="Siklus berikutnya" onClick={() => navigate({ cycle: adjacent.newer, category: "", step: "" })}><span aria-hidden="true">›</span></button>
@@ -227,18 +280,25 @@ function AnalyticsReview() {
           {wealthNotices.length > 0 && <a className="quality-chip" href={meeting ? selectionHref({ ...selection, step: "quality" }) : "#quality"} onClick={jumpToQuality}>{wealthNotices.length} perlu dilengkapi</a>}
         </div>}</>}
         {selection.view === "calendar" && <CalendarRangeControls selection={selection} navigate={navigate}/>}
-      </div>
-      {selection.view === "calendar" ? <CalendarReview selection={selection} palette={palette}/> : <>
+      </div>}
+      {selection.view === "calendar" ? <CalendarReview selection={selection} palette={palette}/> : pickerOnly ? <>
         <ErrorNotice message={error} retry={() => setReload(value => value + 1)}/>
         {error && <button type="button" className="secondary" onClick={() => navigate({ cycle: "", category: "" })}>Siklus berjalan</button>}
         {loading && !facts && <Skeleton cards={3} rows={4}/>}
         {refreshing && <p className="ledger-loading" role="status">Memuat siklus…</p>}
-        {facts && !error && <>
+        {visibleFacts && !error && <ReviewPicker cycles={visibleFacts.cycles} isClosed={visibleFacts.period.state === "CLOSED" && visibleFacts.period.kind === "SALARY_CYCLE"} onPick={startReview}/>}
+      </> : <>
+        <ErrorNotice message={error} retry={() => setReload(value => value + 1)}/>
+        {error && <button type="button" className="secondary" onClick={() => navigate({ cycle: "", category: "" })}>Siklus berjalan</button>}
+        {loading && !facts && <Skeleton cards={3} rows={4}/>}
+        {refreshing && <p className="ledger-loading" role="status">Memuat siklus…</p>}
+        {facts && !error && <div inert={staleCycle}>
           {meeting && <MeetingNav step={step} selection={selection} navigate={navigate}/>}
           <NoticeStrip facts={{ ...facts, period: { ...facts.period, reviewStep: step } }}/>
-          <LastCycleCard facts={facts} meeting={meeting} onReviewPrevious={start => navigate({ cycle: start, category: "", step: "position" })}/>
+          <LastCycleCard facts={facts} meeting={meeting} onReviewPrevious={startReview}/>
+          {!meeting && <div className="money-grid"><MoneyCell facts={facts} onOpenCategory={chooseCategory}/><PaceCard facts={facts} step={step}/></div>}
+          {meeting && <PaceCard facts={facts} step={step}/>}
           <KpiStrip facts={facts} updated={valueUpdated} meeting={meeting} onStartReview={() => navigate({ step: "position" })}/>
-          <PaceCard facts={facts} step={step}/>
           <CategoryTable facts={facts} step={step} selected={selection.category} select={chooseCategory} palette={palette}/>
           <div className="dash-row dash-row-split">
             <HistoryCard facts={facts} step={step} selectedCategory={selection.category} onSelect={start => navigate({ cycle: start, category: "", step: "" })} onSelectCategory={chooseCategory} palette={palette}/>
@@ -269,7 +329,7 @@ function AnalyticsReview() {
           <QualityFooter facts={facts} step={step} openTrigger={qualityOpenTrigger}/>
           </div>
           <Presence show={selectedCategory && (!meeting || step === "drivers")}>{() => <CategoryDrawer item={selectedCategory} facts={facts} period={{ ...facts.period, reviewStep: step }} close={closeCategory} triggerRef={trigger} palette={palette}/>}</Presence>
-        </>}
+        </div>}
       </>}
       </div>}
     </div>

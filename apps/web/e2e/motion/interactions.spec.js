@@ -71,13 +71,14 @@ test.describe("with motion", () => {
   test("the filter panel and a details disclosure animate open and closed", async ({ page }) => {
     await page.goto("/transactions", { waitUntil: "networkidle" });
     await page.waitForSelector(".transaction-row");
-    const wasHidden = await page.evaluate(() => document.querySelector(".filter-more").hidden);
-    const opening = await frames(page, ".filter-toggle", () => ({ h: document.querySelector(".filter-more").getBoundingClientRect().height }));
+    const wrapper = "#transaction-filters-more";
+    const wasHidden = await page.evaluate(selector => document.querySelector(selector).hidden, wrapper);
+    const opening = await frames(page, ".filter-toggle", () => ({ h: document.querySelector("#transaction-filters-more").getBoundingClientRect().height }), 1200);
     const openHeights = opening.map(row => row.h);
     const openFinal = openHeights.at(-1);
     expect(wasHidden && openFinal >= 40, `filter panel opens: ${openFinal}`).toBe(true);
     expect(openHeights.some(value => value > 0 && value < openFinal), `filter panel animates open: ${openHeights.map(Math.round)}`).toBe(true);
-    const closing = await frames(page, ".filter-toggle", () => ({ h: document.querySelector(".filter-more").getBoundingClientRect().height }));
+    const closing = await frames(page, ".filter-toggle", () => ({ h: document.querySelector("#transaction-filters-more").getBoundingClientRect().height }), 1200);
     const closeHeights = closing.map(row => row.h);
     expect(closeHeights.some(value => value > 0 && value < openFinal) && closeHeights.at(-1) === 0, `filter panel animates closed: ${closeHeights.map(Math.round)}`).toBe(true);
 
@@ -116,6 +117,57 @@ test.describe("with motion", () => {
     const roles = await page.evaluate(() => [...document.querySelectorAll(".inbox-tabs > button")].map(button => `${button.getAttribute("role")}:${button.getAttribute("aria-selected")}:${button.tabIndex}`));
     expect(roles.join(), "tab semantics are untouched").toBe("tab:false:-1,tab:true:0");
   });
+
+  test("the report tabs are the single analytics tablist and their pill slides to the chosen tab", async ({ page }) => {
+    await page.goto("/analytics", { waitUntil: "networkidle" });
+    await page.waitForSelector(".report-switch[data-slide-ready]");
+    expect(await page.locator('[role="tablist"]').count(), "one tablist on Pola").toBe(1);
+    const startX = await page.evaluate(() => Number.parseFloat(document.querySelector(".report-switch").style.getPropertyValue("--slide-x")));
+    const slide = await frames(page, ".report-switch > button:nth-child(2)", () => {
+      const container = document.querySelector(".report-switch");
+      const panel = document.querySelector("#laporan-panel");
+      return { x: new DOMMatrix(getComputedStyle(container, "::before").transform).m41, goal: container.querySelector('[aria-selected="true"]').offsetLeft, entering: panel.hasAttribute("data-panel-enter"), opacity: Number(getComputedStyle(panel).opacity) };
+    }, 1200);
+    const goal = slide.at(-1).goal;
+    expect(slide.some(row => row.x > startX && row.x < goal - 2), `pill does not jump: start ${startX}, goal ${goal}, samples ${slide.map(row => Math.round(row.x))}`).toBe(true);
+    expect(Math.abs(slide.at(-1).x - goal), `pill lands: ${slide.at(-1).x} vs ${goal}`).toBeLessThanOrEqual(1);
+    const fit = await page.evaluate(() => {
+      const container = document.querySelector(".report-switch");
+      const pill = getComputedStyle(container, "::before");
+      const box = container.querySelector('[aria-selected="true"]').getBoundingClientRect();
+      return Math.abs(Number.parseFloat(pill.width) - box.width) + Math.abs(Number.parseFloat(pill.height) - box.height);
+    });
+    expect(fit, "pill box matches the active button").toBeLessThanOrEqual(0.5);
+    expect(slide.some(row => row.entering && row.opacity < 1), "panel re-enters on tab change").toBe(true);
+    expect(slide.at(-1).entering, "panel marker is consumed").toBe(false);
+  });
+
+  test("the top-nav underline slides across a route change and lands as a 2px line on the active link", async ({ page }) => {
+    await page.goto("/", { waitUntil: "networkidle" });
+    await page.locator(".top-nav[data-slide-ready]").waitFor();
+    const look = await page.locator(".top-nav").evaluate(node => {
+      const probe = document.createElement("i");
+      probe.style.cssText = "background: var(--accent); color: var(--accent)";
+      document.body.appendChild(probe);
+      const expected = { background: getComputedStyle(probe).backgroundColor, color: getComputedStyle(probe).color };
+      probe.remove();
+      const line = getComputedStyle(node, "::before");
+      const active = getComputedStyle(node.querySelector("a.active"));
+      return { expected, line: { background: line.backgroundColor, height: line.height, bottom: line.bottom, border: line.borderTopWidth, radius: line.borderTopLeftRadius, shadow: line.boxShadow, opacity: line.opacity }, activeBackground: active.backgroundColor, activeColor: active.color };
+    });
+    expect(look.line, "the indicator is a 2px accent underline, not a filled pill").toEqual({ background: look.expected.background, height: "2px", bottom: "-1px", border: "0px", radius: "0px", shadow: "none", opacity: "1" });
+    expect(look.activeBackground, "the active link is transparent over the underline").toBe("rgba(0, 0, 0, 0)");
+    expect(look.activeColor, "the active link carries the accent").toBe(look.expected.color);
+    const startX = await page.evaluate(() => Number.parseFloat(document.querySelector(".top-nav").style.getPropertyValue("--slide-x")));
+    const slide = await frames(page, ".top-nav a[href='/analytics']", () => {
+      const container = document.querySelector(".top-nav");
+      return { x: new DOMMatrix(getComputedStyle(container, "::before").transform).m41, goal: container.querySelector("a.active")?.offsetLeft };
+    }, 1200);
+    await page.waitForSelector(".top-nav a.active[href='/analytics']");
+    const goal = slide.at(-1).goal;
+    expect(slide.some(row => row.x > startX && row.x < goal - 2), `underline slides across the route change: start ${startX}, goal ${goal}, samples ${slide.map(row => Math.round(row.x))}`).toBe(true);
+    expect(Math.abs(slide.at(-1).x - goal), `underline lands: ${slide.at(-1).x} vs ${goal}`).toBeLessThanOrEqual(1);
+  });
 });
 
 test.describe("with reduced motion", () => {
@@ -134,7 +186,7 @@ test.describe("with reduced motion", () => {
     await page.waitForSelector(".transaction-row");
     const animatedRows = await page.evaluate(() => [...document.querySelectorAll(".transaction-row")].filter(row => row.getAnimations().length).length);
     expect(animatedRows, "reduced motion animates no rows").toBe(0);
-    const instant = await frames(page, ".filter-toggle", () => ({ h: document.querySelector(".filter-more").getBoundingClientRect().height }), 300);
+    const instant = await frames(page, ".filter-toggle", () => ({ h: document.querySelector("#transaction-filters-more").getBoundingClientRect().height }), 300);
     expect(instant.filter(row => row.t > 40).every(row => row.h >= 40), `reduced motion does not delay the filter panel: ${instant.map(row => Math.round(row.h))}`).toBe(true);
   });
 });
@@ -144,7 +196,6 @@ test.describe("coverage of the shared mechanisms", () => {
 
   const strips = [
     ["/analytics", ".report-switch"],
-    ["/analytics", ".range-control-group"],
     ["/household", ".settings-tabs"],
     ["/documents", ".filter-chips"],
     ["/inbox", ".inbox-tabs"],
@@ -176,7 +227,7 @@ test.describe("coverage of the shared mechanisms", () => {
     });
     await page.goto("/", { waitUntil: "networkidle" });
     await page.locator("#main-content").waitFor();
-    await page.getByRole("navigation", { name: "Navigasi utama", exact: true }).getByRole("link", { name: "Transaksi" }).click();
+    await page.getByRole("navigation", { name: "Navigasi utama", exact: true }).getByRole("link", { name: "Catatan" }).click();
     await page.locator(".transaction-row").first().waitFor();
     expect(await page.evaluate(() => window.__transitions), "navigation starts a view transition").toBeGreaterThan(0);
   });

@@ -33,18 +33,19 @@ async function homeCategoryColours(page) {
     const probe = document.createElement("span");
     probe.style.backgroundColor = "var(--chart-category-other)";
     document.body.appendChild(probe);
-    const sand = getComputedStyle(probe).backgroundColor;
+    const neutral = getComputedStyle(probe).backgroundColor;
     probe.remove();
     return {
       ranked,
       otherSwatch: other ? getComputedStyle(other.querySelector(".category-bars-name i")).backgroundColor : null,
       otherBar: other ? getComputedStyle(other.querySelector(".category-bars-track > span")).backgroundColor : null,
-      sand,
+      neutral,
     };
   });
 }
 
-const RETRO_HIDUP = ["rgb(31, 111, 104)", "rgb(176, 125, 18)", "rgb(74, 120, 168)", "rgb(138, 79, 134)", "rgb(184, 96, 42)", "rgb(125, 104, 179)"];
+const DARK_CATEGORY = ["rgb(135, 168, 224)", "rgb(227, 181, 118)", "rgb(207, 141, 104)", "rgb(182, 157, 233)", "rgb(227, 165, 196)", "rgb(170, 174, 185)"];
+const DARK_DAILY = "rgb(150, 182, 252)";
 
 for (const width of [320, 360, 390, 1366]) {
   const height = width >= 1100 ? 900 : 740;
@@ -69,40 +70,73 @@ for (const width of [320, 360, 390, 1366]) {
       }
     });
 
-    test("Beranda: category colours, ink hero figures, and the phone and desktop card layout", async ({ page }) => {
+    test("Beranda: category colours, ink hero figures, HomeChart visible on phone and desktop, breakdown layout", async ({ page }) => {
       await page.goto("/", { waitUntil: "networkidle" });
       const colours = await homeCategoryColours(page);
-      expect(colours.ranked, "Beranda category bars use the six Retro hidup colours in rank order").toEqual(RETRO_HIDUP);
+      expect(colours.ranked, "Beranda category bars use the six approved dark category colours in rank order").toEqual(DARK_CATEGORY);
       expect(new Set(colours.ranked).size, `Beranda category bars repeat no colour: ${JSON.stringify(colours.ranked)}`).toBe(colours.ranked.length);
-      expect(colours.otherSwatch, "Beranda Kategori lain swatch uses sand").toBe(colours.sand);
-      expect(colours.otherBar, "Beranda Kategori lain bar uses sand").toBe(colours.sand);
+      expect(colours.otherSwatch, "Beranda Kategori lain swatch uses neutral").toBe(colours.neutral);
+      expect(colours.otherBar, "Beranda Kategori lain bar uses neutral").toBe(colours.neutral);
+      await page.locator(".home-balance-summary").waitFor({ state: "visible" });
+      await expect(page.locator(".home-open-breakdown"), "Beranda breakdown starts folded").toBeHidden();
+      const summaryRects = await page.evaluate(() => {
+        const rect = el => { const r = el.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height }; };
+        const title = document.querySelector(".home-balance-title");
+        const calcLabel = document.querySelector(".home-balance-calc-label");
+        const summary = document.querySelector(".home-balance-summary");
+        return { title: title ? rect(title) : null, calcLabel: calcLabel ? rect(calcLabel) : null, summary: summary ? rect(summary) : null, titleText: title?.textContent.trim() || "", calcText: calcLabel?.textContent.trim() || "" };
+      });
+      const summaryNote = JSON.stringify(summaryRects);
+      expect(summaryRects.titleText, `balance title renders: ${summaryNote}`).toBe("Sisa uang setelah menabung");
+      expect(summaryRects.calcText, `calc label renders: ${summaryNote}`).toMatch(/^Cara menghitung/);
+      expect(summaryRects.title && summaryRects.calcLabel, `title and calc label both render: ${summaryNote}`).toBeTruthy();
+      const titleRight = summaryRects.title.right;
+      const calcLeft = summaryRects.calcLabel.left;
+      const verticalOverlap = Math.min(summaryRects.title.bottom, summaryRects.calcLabel.bottom) - Math.max(summaryRects.title.top, summaryRects.calcLabel.top);
+      const horizontalOverlap = Math.min(titleRight, summaryRects.calcLabel.right) - Math.max(summaryRects.title.left, calcLeft);
+      expect(verticalOverlap > 0 && horizontalOverlap > 0, `title and calc label do not overlap at ${width}px: ${summaryNote}`).toBe(false);
+      if (width === 320) {
+        expect(summaryRects.calcLabel.top >= summaryRects.title.bottom - 1 || calcLeft >= titleRight - 1, `320px title/calc label stack or sit side by side without overlap: ${summaryNote}`).toBe(true);
+      }
       const heroColors = await page.evaluate(() => ({
         ink: getComputedStyle(document.body).color,
         amount: getComputedStyle(document.querySelector(".home-hero-amount")).color,
-        figures: [...document.querySelectorAll(".home-figures dd")].map(el => getComputedStyle(el).color),
+        breakdown: [...document.querySelectorAll(".home-open-breakdown dd")].map(el => getComputedStyle(el).color),
       }));
-      expect(heroColors.amount, "Beranda hero Sisa renders in ink").toBe(heroColors.ink);
-      expect(heroColors.figures.every(color => color === heroColors.ink), `Beranda hero figures render in ink: ${JSON.stringify(heroColors)}`).toBe(true);
+      expect(heroColors.amount, "Beranda hero Sisa renders in ink before opening breakdown").toBe(heroColors.ink);
+      expect(heroColors.breakdown.length, `Beranda breakdown figures exist in DOM: ${JSON.stringify(heroColors)}`).toBeGreaterThanOrEqual(4);
+      await expect(page.locator(".home-open"), "Beranda open layout renders").toBeVisible();
+      await page.locator(".home-balance-summary").click();
+      await page.locator(".home-open-breakdown").waitFor({ state: "visible" });
+      await expect(page.locator(".home-open-breakdown"), "Beranda breakdown opens on summary click").toBeVisible();
+      const openColors = await page.evaluate(() => [...document.querySelectorAll(".home-open-breakdown dd")].map(el => getComputedStyle(el).color));
+      expect(openColors.length >= 4 && openColors.every(color => color === heroColors.ink), `Beranda breakdown figures render in ink when open: ${JSON.stringify(openColors)}`).toBe(true);
+      await page.locator(".home-balance-summary").click();
+      await expect(page.locator(".home-open-breakdown"), "Beranda breakdown folds on second summary click").toBeHidden();
+      await expect(page.locator(".home-chart-toggle"), "HomeChart toggle renders").toBeVisible();
       if (phone) {
-        await expect(page.locator(".overview-trend"), "phone Beranda hides daily chart").toBeHidden();
-        await expect(page.locator(".overview-wealth"), "phone Beranda hides Kekayaan card").toBeHidden();
-        return;
+        await page.locator(".home-chart-svg, .daily-spend .chart-wrap").first().waitFor({ state: "visible" });
+      } else {
+        await page.locator(".home-chart-svg, .daily-spend .chart-wrap").first().waitFor({ state: "visible" });
+        const cellBoxes = await page.evaluate(() => {
+          const cells = [...document.querySelectorAll(".home-open > .home-open-cell")];
+          const rects = cells.map(el => el.getBoundingClientRect());
+          return {
+            count: cells.length,
+            balanceHeight: rects[0]?.height || 0,
+            expensesHeight: rects[1]?.height || 0,
+            balanceBottom: rects[0]?.bottom || 0,
+            latestTop: rects[2]?.top || 0,
+          };
+        });
+        const cellNote = JSON.stringify(cellBoxes);
+        expect(cellBoxes.count, `desktop Beranda renders four open cells: ${cellNote}`).toBeGreaterThanOrEqual(4);
+        expect(cellBoxes.latestTop >= cellBoxes.balanceBottom - 2, `desktop lower cells sit below balance cell: ${cellNote}`).toBe(true);
       }
-      await expect(page.locator(".overview-trend"), "desktop Beranda shows daily chart").toBeVisible();
-      await expect(page.locator(".overview-wealth"), "desktop Beranda shows Kekayaan card").toBeVisible();
-      const lowerBoxes = await page.evaluate(() => ({
-        activity: document.querySelector(".overview-activity").getBoundingClientRect().height,
-        wealth: document.querySelector(".overview-wealth").getBoundingClientRect().height,
-        trendBottom: document.querySelector(".overview-trend").getBoundingClientRect().bottom,
-        detailsBottom: document.querySelector(".overview-trend .review-daily").getBoundingClientRect().bottom,
-        dailyWrapHeight: document.querySelector(".daily-spend .chart-wrap").getBoundingClientRect().height,
-      }));
-      const note = JSON.stringify(lowerBoxes);
-      expect(lowerBoxes.wealth, `desktop Kekayaan card must not stretch to match Terbaru: ${note}`).toBeLessThan(lowerBoxes.activity - 40);
-      expect(lowerBoxes.dailyWrapHeight, `desktop Pengeluaran harian chart grows to fill card: ${note}`).toBeGreaterThan(240);
-      expect(lowerBoxes.trendBottom - lowerBoxes.detailsBottom, `desktop Pengeluaran harian leaves no dead space: ${note}`).toBeLessThanOrEqual(32);
-      const fills = await page.evaluate(() => [...document.querySelectorAll(".daily-spend .recharts-bar-rectangle rect")].map(el => getComputedStyle(el).fill));
-      expect(fills.length > 0 && fills.every(fill => fill === "rgb(47, 74, 109)"), `Beranda daily bars all render in single slate navy #2f4a6d: ${JSON.stringify(fills)}`).toBe(true);
+      await page.getByRole("button", { name: "Pengeluaran harian", exact: true }).click();
+      await page.locator(".daily-spend .recharts-bar-rectangle rect, .daily-spend .recharts-bar-rectangle path").first().waitFor({ state: "attached" });
+      const fills = await page.evaluate(() => [...document.querySelectorAll(".daily-spend .recharts-bar-rectangle rect, .daily-spend .recharts-bar-rectangle path")].map(el => getComputedStyle(el).fill).filter(fill => fill !== "none" && fill !== "rgba(0, 0, 0, 0)"));
+      expect(fills.length > 0 && fills.every(fill => fill === DARK_DAILY), `Beranda daily bars all render in approved dark daily colour #96b6fc: ${JSON.stringify(fills)}`).toBe(true);
       await page.getByText("Lihat nilai pengeluaran harian", { exact: true }).click();
       await expectNoHorizontalOverflow(page, `${width}px / expanded daily table`);
     });
@@ -119,8 +153,8 @@ for (const width of [320, 360, 390, 1366]) {
         where: [...document.querySelectorAll("#where .cat-list > li:not([data-other]) .cat-swatch")].map(el => getComputedStyle(el).backgroundColor),
         history: [...document.querySelectorAll("#history .history-cols > li:last-child .history-seg")].map(el => getComputedStyle(el).backgroundColor),
       }));
-      expect(colours.where, "Ke mana uangnya shares exact Retro hidup colours with Beranda").toEqual(home.ranked.slice(0, 3));
-      expect(colours.history, "Siklus ke siklus shares exact Retro hidup colours with Beranda").toEqual(home.ranked.slice(0, 3));
+      expect(colours.where, "Ke mana uangnya shares exact approved dark category colours with Beranda").toEqual(home.ranked.slice(0, 3));
+      expect(colours.history, "Siklus ke siklus shares exact approved dark category colours with Beranda").toEqual(home.ranked.slice(0, 3));
 
       await page.locator("#where .cat-other-summary").click();
       const otherExpanded = await page.evaluate(() => {
@@ -198,7 +232,8 @@ for (const width of [320, 360, 390, 1366]) {
         expect(row.pad, `${row.title} equal padding`).toBe("14px 16px 14px 16px");
         expect(row.titleSize, `${row.title} title 17px`).toBe("17px");
         expect(row.titleColor, `${row.title} title colour matches ink`).toBe(ink);
-        expect(row.titleFont, `${row.title} uses Fraunces`).toMatch(/Fraunces/);
+        expect(row.titleFont, `${row.title} uses Geist, not Fraunces or Inter`).toMatch(/Geist/);
+        expect(row.titleFont, `${row.title} title font excludes Fraunces and Inter`).not.toMatch(/Fraunces|Inter/);
         expect(row.summarySize, `${row.title} summary 13px`).toBe("13px");
         expect(row.summaryBelow, `${row.title} summary sits on its own line below title`).toBe(true);
       }
@@ -224,7 +259,7 @@ for (const width of [320, 360, 390, 1366]) {
       });
       expect(audit.missingSwatches, "every category row in Ke mana uangnya, changes, and matrix has a swatch").toBe(0);
       expect(audit.travelColor, "non-palette category in changes table uses neutral swatch").toBe(audit.neutral);
-      expect(audit.dailyBars.some(fill => fill === "rgb(47, 74, 109)"), `Laporan daily bars use slate navy #2f4a6d: ${JSON.stringify(audit.dailyBars)}`).toBe(true);
+      expect(audit.dailyBars.some(fill => fill === DARK_DAILY), `Laporan daily bars use approved dark daily colour #96b6fc: ${JSON.stringify(audit.dailyBars)}`).toBe(true);
       if (phone) {
         const wideTables = await page.evaluate(() => [...document.querySelectorAll(".review-table-wrap")].map(el => ({ cls: el.className, label: el.getAttribute("aria-label"), scrollWidth: el.scrollWidth, clientWidth: el.clientWidth })).filter(item => item.scrollWidth > item.clientWidth));
         expect(wideTables, "Laporan tables never scroll sideways on a phone").toEqual([]);
@@ -246,14 +281,16 @@ for (const width of [320, 360, 390, 1366]) {
       const section = await page.locator("section#kategori-keluarga").evaluate(el => ({ scrollWidth: el.scrollWidth, clientWidth: el.clientWidth, right: el.getBoundingClientRect().right, viewport: document.documentElement.clientWidth }));
       expect(section.scrollWidth <= section.clientWidth + 1 && section.right <= section.viewport + 1, `Kategori keluarga overflows: ${JSON.stringify(section)}`).toBe(true);
 
-      const adminRow = page.locator("a.mobile-admin-entry[href='/admin']");
-      if (width <= 1100) {
-        await expect(adminRow, "superAdmin sees Admin Richmod row in Keluarga").toBeVisible();
-        await expect(adminRow).toHaveText(/Admin Richmod/);
-      } else {
-        await expect(adminRow, "desktop hides mobile Admin Richmod row").toBeHidden();
-        await expect(page.locator(".sidebar a.admin-link[href='/admin']"), "desktop sidebar keeps Admin link").toBeVisible();
-      }
+      const profileButton = page.getByRole("button", { name: "Menu profil", exact: true });
+      await expect(profileButton, "profile button renders at every width").toBeVisible();
+      await profileButton.click();
+      const menu = page.getByRole("dialog", { name: "Menu profil", exact: true });
+      await menu.waitFor({ state: "visible" });
+      await expect(menu.locator("a.admin-link[href='/admin']"), "superAdmin sees Admin link inside profile dialog").toBeVisible();
+      await expect(menu.locator("a.admin-link[href='/admin']")).toHaveText(/Admin/);
+      await expect(page.locator(".sidebar"), "legacy sidebar is gone").toHaveCount(0);
+      await page.keyboard.press("Escape");
+      await menu.waitFor({ state: "detached" });
     });
 
     test("Transaksi: icon tones, filter bar, the Catat sheet and the detail drawer fit and lock scroll", async ({ page }) => {
@@ -270,7 +307,7 @@ for (const width of [320, 360, 390, 1366]) {
       expect(tones.childOfTop1, `child of top-6 parent inherits parent tone: ${note}`).toMatch(/\btone-1\b/);
       expect(tones.parentOfTop2AndTop5, `unranked parent inherits highest-ranked child tone: ${note}`).toMatch(/\btone-2\b/);
       expect(tones.siblingOfTop2AndTop5, `unranked sibling inherits highest-ranked family tone: ${note}`).toMatch(/\btone-2\b/);
-      expect(tones.unparentedOther, `unparented non-top-6 stays sand: ${note}`).toMatch(/\btone-other\b/);
+      expect(tones.unparentedOther, `unparented non-top-6 stays neutral: ${note}`).toMatch(/\btone-other\b/);
       await expectNoHorizontalOverflow(page, `${width}px /transactions`);
       const filterPrimary = await page.locator("div.filter-primary").evaluate(el => ({ scrollWidth: el.scrollWidth, clientWidth: el.clientWidth, right: el.getBoundingClientRect().right, viewport: document.documentElement.clientWidth }));
       expect(filterPrimary.scrollWidth <= filterPrimary.clientWidth + 1 && filterPrimary.right <= filterPrimary.viewport + 1, `filter-primary overflows: ${JSON.stringify(filterPrimary)}`).toBe(true);
@@ -433,6 +470,9 @@ test.describe("a household member who is not a platform admin", () => {
   test("never sees the Admin Richmod entry", async ({ page }) => {
     await page.goto("/household", { waitUntil: "networkidle" });
     await page.locator("#main-content").waitFor();
-    await expect(page.locator("a.mobile-admin-entry[href='/admin']")).toHaveCount(0);
+    await page.getByRole("button", { name: "Menu profil", exact: true }).click();
+    await page.getByRole("dialog", { name: "Menu profil", exact: true }).waitFor({ state: "visible" });
+    await expect(page.locator(".profile-menu a.admin-link[href='/admin']"), "non-admin profile dialog has no Admin link").toHaveCount(0);
+    await expect(page.locator(".sidebar"), "legacy sidebar is gone").toHaveCount(0);
   });
 });

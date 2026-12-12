@@ -32,11 +32,89 @@ test.describe("signed out", () => {
     expect(new URL(page.url()).pathname).toBe("/login");
   });
 
-  test("the decorative login picture is hidden from assistive technology", { tag: "@desktop-only" }, async ({ page }) => {
+  test("decorative login icons are hidden from assistive technology, controls keep accessible names", { tag: "@desktop-only" }, async ({ page }) => {
     await page.goto("/login", { waitUntil: "networkidle" });
-    const images = await page.locator(".login-context img").evaluateAll(nodes => nodes.map(node => ({ alt: node.getAttribute("alt"), hidden: node.getAttribute("aria-hidden") })));
-    expect(images.length).toBeGreaterThan(0);
-    for (const image of images) expect(image).toEqual({ alt: "", hidden: "true" });
+    await expect(page.locator(".login-context img"), "treeline image removed").toHaveCount(0);
+    const icons = await page.locator(".login-shell svg").evaluateAll(nodes => nodes.map(node => ({ hidden: node.getAttribute("aria-hidden") === "true" || Boolean(node.closest('[aria-hidden="true"]')), label: node.getAttribute("aria-label") })));
+    expect(icons.length, "decorative icons present").toBeGreaterThan(0);
+    for (const icon of icons) expect(icon.hidden, "every icon decorative").toBe(true);
+    await expect(page.getByRole("link", { name: "Kembali ke beranda" })).toBeVisible();
+    await expect(page.getByRole("link", { name: /Masuk dengan Google/ })).toBeVisible();
+    await expect(page.getByLabel("Email", { exact: true })).toBeVisible();
+    await expect(page.getByLabel("Kata sandi", { exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Masuk ke Richmod" })).toBeVisible();
+  });
+
+  test.describe("stored light theme on public pages", () => {
+    const themeState = page => page.evaluate(() => ({
+      theme: document.documentElement.dataset.theme || "",
+      publicTheme: document.documentElement.dataset.publicTheme || "",
+      stored: (() => { try { return localStorage.getItem("richmod:theme") || ""; } catch { return ""; } })(),
+      meta: document.querySelector('meta[name="theme-color"]')?.getAttribute("content") || "",
+      rootScheme: getComputedStyle(document.documentElement).colorScheme,
+      rootCanvas: getComputedStyle(document.documentElement).getPropertyValue("--canvas").trim(),
+      bodyBg: getComputedStyle(document.body).backgroundColor,
+    }));
+    const shellState = (page, selector) => page.locator(selector).first().evaluate(node => { const style = getComputedStyle(node); return { scheme: style.colorScheme, canvas: style.getPropertyValue("--canvas").trim(), bg: style.backgroundColor }; });
+    const renderedBg = (page, selector) => page.locator(selector).first().evaluate(node => {
+      const own = getComputedStyle(node).backgroundColor;
+      let current = node;
+      while (current) {
+        const bg = getComputedStyle(current).backgroundColor;
+        if (bg !== "rgba(0, 0, 0, 0)" && bg !== "transparent") return { own, rendered: bg, tag: current.tagName.toLowerCase(), cls: current.className || "" };
+        current = current.parentElement;
+      }
+      return { own, rendered: "", tag: "", cls: "" };
+    });
+    const expectDarkPublic = (state, where) => {
+      expect(state.stored, `${where}: stored preference stays light`).toBe("light");
+      expect(state.meta, `${where}: browser theme-color is warm dark`).toBe("#0e0d0b");
+      expect(state.rootScheme, `${where}: root scheme dark`).toBe("dark");
+    };
+
+    test.beforeEach(async ({ page }) => {
+      await page.addInitScript(() => { try { localStorage.setItem("richmod:theme", "light"); } catch {} });
+    });
+
+    test("stored light does not alter warm-dark public shells, theme-color, or stored preference", async ({ page }) => {
+      await page.goto("/login", { waitUntil: "networkidle" });
+      await expect(page.getByRole("heading", { name: "Masuk ke Richmod." })).toBeVisible();
+      let state = await themeState(page);
+      expectDarkPublic(state, "login");
+      expect(state.publicTheme, "login: public theme active").toBe("dark");
+      await expect(page.locator(".login-shell")).toHaveCSS("color-scheme", "dark");
+      expect(await shellState(page, ".login-shell"), "login stays warm dark despite stored light").toMatchObject({ scheme: "dark", canvas: "#0e0d0b", bg: "rgb(14, 13, 11)" });
+
+      await page.goto("/", { waitUntil: "networkidle" });
+      await expect(page.locator("#landing-title")).toBeVisible();
+      state = await themeState(page);
+      expectDarkPublic(state, "landing");
+      expect(await shellState(page, ".landing-shell"), "landing stays warm dark despite stored light").toMatchObject({ scheme: "dark", bg: "rgb(14, 13, 11)" });
+
+      await page.goto("/tidak-ada-halaman", { waitUntil: "networkidle" });
+      await expect(page.getByRole("heading", { name: "Halaman tidak ditemukan" })).toBeVisible();
+      state = await themeState(page);
+      expectDarkPublic(state, "404");
+      expect(state.publicTheme, "404: public theme active").toBe("dark");
+      await expect(page.locator(".not-found")).toHaveCSS("color-scheme", "dark");
+      expect(await shellState(page, ".not-found"), "404 main stays warm dark despite stored light").toMatchObject({ scheme: "dark", canvas: "#0e0d0b", bg: "rgb(14, 13, 11)" });
+      const header = page.locator("header.public-nav-wrap").first();
+      await expect(header).toBeVisible();
+      const headerBg = await renderedBg(page, "header.public-nav-wrap");
+      expect(headerBg.rendered, "404 header rendered background (walking parents past transparent) is warm dark").toBe("rgb(14, 13, 11)");
+      expect(headerBg.rendered, "404 header is not mint").not.toBe("rgb(235, 244, 238)");
+      expect(headerBg.rendered, "404 header is not pure black").not.toBe("rgb(0, 0, 0)");
+      expect(state.bodyBg, "404 body background follows warm-dark canvas").toBe("rgb(14, 13, 11)");
+
+      for (const [path, heading] of [["/privacy", "Kebijakan Privasi"], ["/terms", "Ketentuan Layanan"]]) {
+        await page.goto(path, { waitUntil: "networkidle" });
+        await expect(page.getByRole("heading", { name: heading })).toBeVisible();
+        state = await themeState(page);
+        expectDarkPublic(state, path);
+        expect(state.publicTheme, `${path}: public theme active`).toBe("dark");
+        expect(await shellState(page, ".public-legal"), `${path} stays warm dark despite stored light`).toMatchObject({ scheme: "dark", canvas: "#0e0d0b", bg: "rgb(14, 13, 11)" });
+      }
+    });
   });
 
   test.describe("invite", () => {
@@ -56,6 +134,14 @@ test.describe("signed out", () => {
       await expect(page.getByText("Tautan atau kata sandi tidak valid.")).toBeVisible();
       expect(api.calls("/api/v1/auth/google/invite")).toHaveLength(0);
       await page.goto("/invite#token-abc", { waitUntil: "networkidle" });
+      await expect(page.getByLabel("Kata sandi baru", { exact: true })).toBeVisible();
+      await expect(page.getByLabel("Ulangi kata sandi", { exact: true })).toBeVisible();
+      await expect(page.locator('label[for="invite-password"]')).toHaveText("Kata sandi baru");
+      await expect(page.locator('label[for="invite-password"]')).toBeVisible();
+      await expect(page.locator('label[for="invite-confirmation"]')).toHaveText("Ulangi kata sandi");
+      await expect(page.locator('label[for="invite-confirmation"]')).toBeVisible();
+      await expect(page.locator("#invite-password")).toBeVisible();
+      await expect(page.locator("#invite-confirmation")).toBeVisible();
       const fields = page.locator('input[type="password"]');
       await expect(fields.first()).toHaveAttribute("minlength", "12");
       await fields.nth(0).fill("kata-sandi-panjang-1");

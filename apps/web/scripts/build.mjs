@@ -25,7 +25,7 @@ export async function buildSite({ mode = "production", outDir = join(root, "out"
     root,
     target: "browser",
     format: "esm",
-    splitting: false,
+    splitting: true,
     minify: production,
     sourcemap: production ? "none" : "linked",
     publicPath: `/${ASSET_DIR}/`,
@@ -37,7 +37,7 @@ export async function buildSite({ mode = "production", outDir = join(root, "out"
     for (const entry of bundle.logs) console.error(entry);
     throw new Error("bundle failed");
   }
-  const script = bundle.outputs.find(output => extname(output.path) === ".js");
+  const script = bundle.outputs.find(output => extname(output.path) === ".js" && output.kind === "entry-point");
   const stylesheet = bundle.outputs.find(output => extname(output.path) === ".css");
   if (!script || !stylesheet) throw new Error("bundle is missing its script or stylesheet");
 

@@ -108,7 +108,7 @@
 .comparison-deltas { display: flex; flex-wrap: wrap; gap: var(--space-3); margin: var(--space-3) 0 0; font-size: var(--text-xs); color: var(--muted); }
 .comparison-deltas > div { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .comparison-deltas dd { margin: 0; font-weight: var(--weight-semibold); font-variant-numeric: tabular-nums; color: var(--ink); }
-.cycle-review .review-table-wrap { border: 1px solid var(--line-strong); border-radius: var(--radius-xs); background-color: var(--surface); background-image: linear-gradient(to right, var(--surface) 30%, rgb(255 252 244 / 0)), linear-gradient(to left, var(--surface) 30%, rgb(255 252 244 / 0)), radial-gradient(farthest-side at 0 50%, rgb(37 58 54 / .22), rgb(37 58 54 / 0)), radial-gradient(farthest-side at 100% 50%, rgb(37 58 54 / .22), rgb(37 58 54 / 0)); background-position: left center, right center, left center, right center; background-size: 32px 100%, 32px 100%, 12px 100%, 12px 100%; background-repeat: no-repeat; background-attachment: local, local, scroll, scroll; }
+.cycle-review .review-table-wrap { border: 1px solid var(--line-strong); border-radius: var(--radius-xs); background-color: var(--surface); background-image: linear-gradient(to right, var(--surface) 30%, rgb(255 252 244 / 0)), linear-gradient(to left, var(--surface) 30%, rgb(255 252 244 / 0)), radial-gradient(farthest-side at 0 50%, rgb(0 0 0 / .22), rgb(0 0 0 / 0)), radial-gradient(farthest-side at 100% 50%, rgb(0 0 0 / .22), rgb(0 0 0 / 0)); background-position: left center, right center, left center, right center; background-size: 32px 100%, 32px 100%, 12px 100%, 12px 100%; background-repeat: no-repeat; background-attachment: local, local, scroll, scroll; }
 .cycle-review .review-quality a { min-height: 44px; }
 
 .cycle-picker { display: flex; min-width: 0; max-width: 100%; align-items: stretch; gap: var(--space-1); }
@@ -281,7 +281,7 @@
 .household-bar i { min-width: 2px; background: var(--accent); }
 .household-bar i[data-tint="1"] { background: #b98a3e; }
 .household-bar i[data-tint="2"] { background: #6d74a8; }
-.household-bar i[data-tint="3"] { background: #7b8979; }
+.household-bar i[data-tint="3"] { background: var(--chart-category-5); }
 .household-list { display: grid; gap: var(--space-1); margin: 0; padding: 0; list-style: none; }
 .household-list > li { display: grid; grid-template-columns: 34px minmax(0, 1fr) 110px 150px 64px; align-items: center; gap: var(--space-2) var(--space-3); padding: var(--space-2) 0; border-top: 1px solid var(--line); font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
 .household-list[data-no-count] > li { grid-template-columns: 34px minmax(0, 1fr) 150px 64px; }
@@ -424,7 +424,7 @@ button.cat-row:hover:not(:disabled) { background: var(--surface-muted); }
 }
 @media (max-width: 680px) {
   .cat-total { margin-left: 0; width: 100%; justify-content: space-between; }
-  .history-scroll { margin-top: var(--space-2); border: 1px solid var(--line); border-radius: var(--radius-xs); background-color: var(--surface); background-image: linear-gradient(to right, var(--surface) 30%, rgb(255 252 244 / 0)), linear-gradient(to left, var(--surface) 30%, rgb(255 252 244 / 0)), radial-gradient(farthest-side at 0 50%, rgb(37 58 54 / .22), rgb(37 58 54 / 0)), radial-gradient(farthest-side at 100% 50%, rgb(37 58 54 / .22), rgb(37 58 54 / 0)); background-position: left center, right center, left center, right center; background-size: 32px 100%, 32px 100%, 12px 100%, 12px 100%; background-repeat: no-repeat; background-attachment: local, local, scroll, scroll; }
+  .history-scroll { margin-top: var(--space-2); border: 1px solid var(--line); border-radius: var(--radius-xs); background-color: var(--surface); background-image: linear-gradient(to right, var(--surface) 30%, rgb(255 252 244 / 0)), linear-gradient(to left, var(--surface) 30%, rgb(255 252 244 / 0)), radial-gradient(farthest-side at 0 50%, rgb(0 0 0 / .22), rgb(0 0 0 / 0)), radial-gradient(farthest-side at 100% 50%, rgb(0 0 0 / .22), rgb(0 0 0 / 0)); background-position: left center, right center, left center, right center; background-size: 32px 100%, 32px 100%, 12px 100%, 12px 100%; background-repeat: no-repeat; background-attachment: local, local, scroll, scroll; }
   .history-cols { flex: 1 0 auto; gap: 6px; margin-top: 0; padding: var(--space-1); }
   .history-cols > li { flex: 0 0 96px; min-width: 96px; }
   .history-cols button, .cycle-review .history-cols button:hover:not(:disabled) { grid-template-rows: auto minmax(140px, 1fr) auto auto; padding: var(--space-1) 2px; }

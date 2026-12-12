@@ -23,18 +23,20 @@ function Row({ item, compact, onSelect, newId, categoryColors, categoryParents }
   const content = <>
     <div className="transaction-main">
       {item.categoryName ? <CategoryIcon category={{ id: item.categoryId, name: item.categoryName }} color={iconColor}/> : <span className={`transaction-icon ${item.type?.toLowerCase()}`}><Glyph aria-hidden="true"/></span>}
-      <div><b>{merchant}{review && <span className="status status-needs_review">Perlu dicek</span>}{voided && <span className="status status-voided">Dibatalkan</span>}</b><small>{meta}</small></div>
+      <div><b>{merchant}{review && <span className="status status-needs_review">Perlu diperiksa</span>}{voided && <span className="status status-voided">Dibatalkan</span>}</b><small>{meta}</small></div>
     </div>
     <strong className={`transaction-amount ${incoming ? "positive" : neutral ? "neutral" : "negative"}`}>{sign} {money(item.amount)}</strong>
   </>;
-  const label = `${merchant}, ${typeLabel[item.type] || item.type}, ${money(item.amount)}${voided ? ", dibatalkan" : review ? ", perlu dicek" : ""}`;
+  const label = `${merchant}, ${typeLabel[item.type] || "Transaksi"}, ${money(item.amount)}${voided ? ", dibatalkan" : review ? ", perlu diperiksa" : ""}`;
   const className = `transaction-row${item.id === newId ? " is-new" : ""}${voided ? " is-voided" : ""}`;
   return onSelect ? <button className={className} aria-label={label} onClick={() => onSelect(item)}>{content}</button> : <Link className={className} aria-label={label} href={`/transactions?id=${item.id}`}>{content}</Link>;
 }
 
 function dayTotal(day) {
-  if (day.spend === "0" && day.reviewCount > 0) return `${money("0")} · ${day.reviewCount} perlu dicek`;
-  return money(day.spend);
+  const spend = money(day.spend);
+  if (day.items.every(item => item.type === "INCOME")) return `${spend} pemasukan`;
+  if (day.items.every(item => item.type !== "INCOME")) return `${spend} pengeluaran`;
+  return `${spend} pengeluaran`;
 }
 
 export default function TransactionList({ items, compact = false, onSelect, newId = "", hasFilters = false, onClearFilters, categoryColors = null }) {

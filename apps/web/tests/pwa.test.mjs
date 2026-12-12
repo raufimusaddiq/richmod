@@ -60,8 +60,8 @@ test("manifest is installable on iOS Safari and Android Chrome", () => {
   assert.equal(manifest.start_url, "/login");
   assert.equal(manifest.scope, "/");
   assert.equal(manifest.display, "standalone");
-  assert.match(manifest.background_color, /^#[0-9a-f]{6}$/i);
-  assert.match(manifest.theme_color, /^#[0-9a-f]{6}$/i);
+  assert.equal(manifest.background_color, "#000000");
+  assert.equal(manifest.theme_color, "#000000");
   assert.equal(manifest.id, "/");
 });
 
@@ -93,7 +93,7 @@ test("maskable icon keeps its mark inside the 80% safe circle", () => {
   for (let y = 0; y < png.height; y += 1) {
     for (let x = 0; x < png.width; x += 1) {
       const at = (y * png.width + x) * png.channels;
-      if (png.pixels[at] > 180 && png.pixels[at + 1] > 180) {
+      if (png.pixels[at] > 180 && png.pixels[at + 2] < 180 && png.pixels[at + 1] > 120) {
         mark += 1;
         assert.ok(Math.hypot(x + 0.5 - centre, y + 0.5 - centre) <= radius, `mark pixel outside safe circle at ${x},${y}`);
       }

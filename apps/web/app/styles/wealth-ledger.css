@@ -1,0 +1,382 @@
+.pola-flow .wealth-page {
+  gap: 0;
+}
+
+.pola-flow .wealth-hero-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  margin: 0 0 28px;
+}
+
+.pola-flow .wealth-hero-head p {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+
+.pola-flow .wealth-manage-link {
+  color: var(--ink-soft);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  text-decoration: none;
+  text-underline-offset: 3px;
+}
+
+.pola-flow .wealth-manage-link:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+.pola-flow .wealth-manage-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+
+.pola-flow .wealth-hero.surface,
+.pola-flow .wealth-change.surface,
+.pola-flow .wealth-cycle.surface,
+.pola-flow .wealth-snapshot.surface,
+.pola-flow .wealth-records.surface,
+.pola-flow .wealth-empty.surface {
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+}
+
+.pola-flow .wealth-hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1.95fr) minmax(0, 1fr);
+  overflow: visible;
+  padding: 28px 0 0;
+}
+
+.pola-flow .wealth-hero-main {
+  display: block;
+  min-width: 0;
+  padding: 0 3vw 28px 0;
+  background: transparent;
+}
+
+.pola-flow .wealth-hero-main h2 {
+  margin: 7px 0 0;
+  color: var(--ink-soft);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  letter-spacing: 0;
+}
+
+.pola-flow .wealth-position-primary > strong {
+  margin: 6px 0;
+  font-size: clamp(34px, 3.5vw, 54px);
+  font-weight: 540;
+  line-height: 1.25;
+  letter-spacing: -.055em;
+}
+
+.pola-flow .wealth-hero-main > p {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+
+.pola-flow .wealth-hero-trend {
+  margin-top: 20px;
+}
+
+.pola-flow .wealth-bars {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  gap: 1.5%;
+  height: 229px;
+  margin: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+}
+
+.pola-flow .wealth-zero-line {
+  position: absolute;
+  right: 0;
+  left: 0;
+  z-index: 0;
+  display: block;
+  border-top: 1px solid var(--line-strong);
+  pointer-events: none;
+}
+
+.pola-flow .wealth-bars button {
+  position: relative;
+  display: block;
+  flex: 1 0 44px;
+  min-width: 44px;
+  height: 100%;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.pola-flow .wealth-bars button:hover:not(:disabled) {
+  background: var(--surface-muted);
+  color: inherit;
+}
+
+.pola-flow .wealth-bars button:active:not(:disabled) {
+  transform: none;
+}
+
+.pola-flow .wealth-bars button:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: -3px;
+}
+
+.pola-flow .wealth-bars button i {
+  position: absolute;
+  right: 0;
+  left: 0;
+  display: block;
+  width: 100%;
+  max-height: calc(100% - 44px);
+  pointer-events: none;
+}
+
+.pola-flow .wealth-bars button i.is-above {
+  bottom: calc(44px + (100% - 44px) * (1 - var(--trend-baseline, 1)));
+  border-radius: 5px 5px 0 0;
+  background: var(--accent);
+  transform-origin: bottom;
+}
+
+.pola-flow .wealth-bars button i.is-below {
+  top: calc((100% - 44px) * var(--trend-baseline, 0));
+  border-radius: 0 0 5px 5px;
+  background: var(--expense);
+  transform-origin: top;
+}
+
+.pola-flow .wealth-bars button i.is-zero-marker {
+  top: calc((100% - 44px) * var(--trend-baseline, 1) - 1px);
+  height: 3px !important;
+  border-radius: 2px;
+  background: var(--line-strong);
+}
+
+.pola-flow .wealth-bars button.is-negative i.is-below {
+  background: var(--expense);
+}
+
+.pola-flow .wealth-bars button[aria-pressed="true"] i.is-above {
+  background: var(--chart-category-1);
+  box-shadow: inset 0 0 0 2px var(--surface);
+}
+
+.pola-flow .wealth-bars button[aria-pressed="true"] i.is-below {
+  background: var(--expense);
+}
+
+.pola-flow .wealth-bars button[aria-pressed="true"] i.is-zero-marker {
+  background: var(--accent);
+}
+
+.pola-flow .wealth-bars button small {
+  position: absolute;
+  right: 0;
+  bottom: 22px;
+  left: 0;
+  display: block;
+  height: 18px;
+  overflow: hidden;
+  color: inherit;
+  font-size: var(--text-xs);
+  line-height: 1.2;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.pola-flow .wealth-trend-detail {
+  min-height: 24px;
+  margin: 0;
+  color: var(--ink-soft);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.pola-flow .wealth-trend-detail strong {
+  color: var(--ink);
+  font-weight: var(--weight-semibold);
+}
+
+.pola-flow .wealth-trend-note {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+
+.pola-flow .wealth-update-cta {
+  margin-top: 18px;
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: var(--weight-semibold);
+}
+
+.pola-flow .wealth-update-cta:hover:not(:disabled) {
+  border-color: var(--accent-hover);
+  background: var(--accent-hover);
+  color: var(--on-accent);
+}
+
+.pola-flow .wealth-hero-side {
+  min-width: 0;
+  padding-left: 3vw;
+  border-left: 1px solid var(--line);
+}
+
+.pola-flow .wealth-balance-summary {
+  grid-template-rows: none;
+  gap: 0;
+}
+
+.pola-flow .wealth-balance-summary article {
+  align-content: start;
+  padding: 0 0 16px;
+  border-left: 0;
+}
+
+.pola-flow .wealth-balance-summary article + article {
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+.pola-flow .wealth-balance-summary strong {
+  font-size: var(--text-lg);
+  letter-spacing: -.025em;
+}
+
+.pola-flow .wealth-hero-accounts .wealth-account-group {
+  padding-top: 4px;
+}
+
+.pola-flow .wealth-hero-accounts .wealth-account-group.is-liability {
+  padding-top: 22px;
+  padding-left: 0;
+  border-top: 1px solid var(--line);
+  border-left: 0;
+}
+
+.pola-flow .wealth-page > .wealth-change,
+.pola-flow .wealth-page > .wealth-cycle,
+.pola-flow .wealth-page > .wealth-snapshot,
+.pola-flow .wealth-page > .wealth-records,
+.pola-flow .wealth-page > .wealth-empty {
+  padding: 28px 0;
+}
+
+.pola-flow .wealth-change-equation > div {
+  border-color: var(--line);
+  border-radius: 2px;
+  background: transparent;
+}
+
+.pola-flow .wealth-change-equation > div.is-current {
+  border-color: var(--line-strong);
+  background: var(--surface-muted);
+}
+
+.pola-flow .wealth-snapshot-account input,
+.pola-flow .wealth-correction-account input {
+  background: var(--surface-muted);
+  border-color: var(--line);
+}
+
+.pola-flow .wealth-snapshot-account input:focus,
+.pola-flow .wealth-correction-account input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.pola-flow .wealth-snapshot-actions button {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.pola-flow .wealth-snapshot-actions button:hover:not(:disabled) {
+  border-color: var(--accent-hover);
+  background: var(--accent-hover);
+  color: var(--on-accent);
+}
+
+.pola-flow .wealth-drawer {
+  background: var(--canvas);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .pola-flow .wealth-bars button i.is-above {
+    animation: bar-grow-y var(--motion-chart) var(--ease-chart) backwards;
+    animation-delay: calc(var(--bar-index, 0) * var(--motion-chart-stagger));
+  }
+
+  .pola-flow .wealth-bars button i.is-below {
+    animation: bar-grow-y var(--motion-chart) var(--ease-chart) backwards;
+    animation-delay: calc(var(--bar-index, 0) * var(--motion-chart-stagger));
+  }
+}
+
+@media (max-width: 1000px) {
+  .pola-flow .wealth-hero {
+    grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
+  }
+
+  .pola-flow .wealth-hero-main {
+    padding-right: 24px;
+  }
+
+  .pola-flow .wealth-hero-side {
+    padding-left: 24px;
+  }
+}
+
+@media (max-width: 760px) {
+  .pola-flow .wealth-hero {
+    display: flex;
+    flex-direction: column;
+    padding-top: 22px;
+  }
+
+  .pola-flow .wealth-hero-main {
+    padding: 0 0 22px;
+  }
+
+  .pola-flow .wealth-hero-side {
+    padding: 22px 0 0;
+    border-top: 1px solid var(--line);
+    border-left: 0;
+  }
+
+  .pola-flow .wealth-update-cta {
+    width: 100%;
+  }
+
+  .pola-flow .wealth-page > .wealth-change,
+  .pola-flow .wealth-page > .wealth-cycle,
+  .pola-flow .wealth-page > .wealth-snapshot,
+  .pola-flow .wealth-page > .wealth-records,
+  .pola-flow .wealth-page > .wealth-empty {
+    padding: 22px 0;
+  }
+}

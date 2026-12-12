@@ -30,7 +30,7 @@ test("every app route sets its own title", () => {
     titles.set(title, route);
   }
   assert.equal(titles.size, 10);
-  assert.equal(routeMeta["/transactions"].title, "Transaksi · Richmod");
+  assert.equal(routeMeta["/transactions"].title, "Catatan · Richmod");
 });
 
 test("displayDate treats a date-only string as a Jakarta calendar day", () => {

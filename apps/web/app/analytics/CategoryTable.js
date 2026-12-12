@@ -80,7 +80,7 @@ export default function CategoryTable({ facts, step, selected = "", select, pale
         <button type="button" className={activeMode === "change" ? "active" : "secondary"} aria-pressed={activeMode === "change"} disabled={!canChange || step === "drivers"} onClick={() => setMode("change")}>Paling berubah</button>
       </div>
     </div>
-    {step === "drivers" && <p className="dash-caption">Pilih kategori untuk membuka rincian merchant dan transaksi.</p>}
+    {step === "drivers" && <p className="dash-caption">Pilih kategori untuk membuka rincian tempat belanja dan transaksi.</p>}
     {segments.length > 0 && <div key={segments.map(segment => `${segment.key}:${segment.amount}`).join("|")} className="cat-stack" role="img" aria-label="Porsi pengeluaran bersih menurut kategori">{segments.map(segment => <i key={segment.key} style={{ flexGrow: segment.amount, background: segment.color }}/>)}</div>}
     {empty ? <p className="empty compact">{emptyMessage}</p> : <>
       <div className="cat-row cat-row-head" aria-hidden="true">
@@ -125,7 +125,7 @@ export default function CategoryTable({ facts, step, selected = "", select, pale
   </section>;
 }
 
-export function CalendarCategoryTable({ items = [], total = null, rangeHref = "", palette = null, stale = false }) {
+export function CalendarCategoryTable({ items = [], total = null, rangeHref = "", categoryHrefFor = null, palette = null, stale = false }) {
   const { rows } = calendarCategoryView(items, palette);
   const segments = rows.length ? stackSegments(rows) : [];
   return <section id="where" className="surface dash-card category-card calendar-section" data-calendar="" data-stale={stale ? "true" : undefined} aria-busy={stale || undefined} aria-labelledby="where-title">
@@ -143,12 +143,12 @@ export function CalendarCategoryTable({ items = [], total = null, rangeHref = ""
         <span className="cat-head-num">%</span>
       </div>
       <ol className="cat-list" aria-label="Kategori menurut jumlah">
-        {rows.map(row => <li key={row.key}><div className="cat-row"><RowCells row={row} showDelta={false}/></div></li>)}
+        {rows.map(row => { const href = !stale && row.id ? (categoryHrefFor?.(row) || "") : ""; return <li key={row.key}>{href ? <a className="cat-row" href={href} aria-label={`Lihat pengeluaran ${row.name}`}><RowCells row={row} showDelta={false}/></a> : <div className="cat-row"><RowCells row={row} showDelta={false}/></div>}</li>; })}
       </ol>
     </>}
-    <p className="dash-caption">Pengeluaran bersih setelah refund, diurutkan dari server menurut jumlah.</p>
+    <p className="dash-caption">Pengeluaran bersih menurut jumlah, dari terbesar.</p>
     <div className="card-foot">
-      {rangeHref && <a className="card-link" href={rangeHref}>Semua transaksi →</a>}
+      {rangeHref && !stale && <a className="card-link" href={rangeHref}>Semua transaksi →</a>}
       {total != null && <p className="cat-total"><span>Total</span><strong>{money(total)}</strong></p>}
     </div>
   </section>;

@@ -171,27 +171,27 @@ export default function Reviews({ setError }) {
             <option value="CANCELLED">Dibatalkan</option>
           </select>
           <input
-            aria-label="Jenis review"
-            placeholder="Jenis review"
+            aria-label="Jenis tinjauan"
+            placeholder="Jenis tinjauan"
             value={filters.reviewType}
             onChange={(e) =>
               setFilters({ ...filters, reviewType: e.target.value })
             }
           />
           <input
-            aria-label="Cari referensi proyeksi"
+            aria-label="Cari berdasarkan ID tinjauan"
             type="search"
             enterKeyHint="search"
-            placeholder="Cari referensi"
+            placeholder="Cari berdasarkan ID tinjauan"
             value={filters.q}
             onChange={(e) => setFilters({ ...filters, q: e.target.value })}
           />
         </div>
         <Table
           headers={[
-            "Referensi",
+            "Tinjauan",
             "Jenis",
-            "Status review",
+            "Status tinjauan",
             "Status proyeksi",
             "Pengiriman",
             "Ulang",
@@ -203,7 +203,7 @@ export default function Reviews({ setError }) {
           {projections?.items?.length ? (
             projections.items.map((item) => (
               <tr key={item.projectionId}>
-                <td className="admin-id">{item.projectionId}</td>
+                <td>{item.reviewType ? `Tinjauan ${item.reviewType}` : "Tinjauan"}</td>
                 <td>{item.reviewType}</td>
                 <td>
                   <Badge value={item.reviewStatus} />

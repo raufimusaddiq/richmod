@@ -34,15 +34,15 @@ export function DailyCard({ facts, step }) {
     </div>
     <CycleSpendingPatternChart items={facts.daily} period={{ ...facts.period, reviewStep: step }} average={average} partialDay={partial} peakDay={shape.peakDay} height={150}/>
     <details className="review-daily" open={step === "spending-shape" || undefined}>
-      <summary>Nilai harian › <small>pengeluaran, refund, total sampai hari itu</small></summary>
-      <p className="dash-caption">Pengeluaran bersih per hari setelah refund; transfer tidak termasuk. Hari berjalan belum penuh.</p>
+      <summary>Nilai harian › <small>pengeluaran, pengembalian dana, total sampai hari itu</small></summary>
+      <p className="dash-caption">Pengeluaran bersih per hari setelah pengembalian dana; transfer tidak termasuk. Hari berjalan belum penuh.</p>
       <div className="review-table-wrap" tabIndex={0} role="region" aria-label="Nilai pengeluaran harian, geser untuk semua kolom"><table>
         <caption className="visually-hidden">Pengeluaran bersih harian</caption>
-        <thead><tr><th scope="col">Tanggal</th><th scope="col">Pengeluaran</th><th scope="col">Refund</th><th scope="col">Total sampai hari ini</th></tr></thead>
+        <thead><tr><th scope="col">Tanggal</th><th scope="col">Pengeluaran</th><th scope="col">Pengembalian dana</th><th scope="col">Total sampai hari ini</th></tr></thead>
         <tbody>{facts.daily.map(item => <tr key={item.period}>
           <th scope="row">{Number(item.expense) !== 0 ? <a href={transactionHref({ ...facts.period, reviewStep: step }, { from: item.period, to: item.period })} aria-label={`Lihat pengeluaran ${dayLabel(item.period)}`}>{dayLabel(item.period)}</a> : dayLabel(item.period)}</th>
           <td data-label="Pengeluaran">{money(item.expense)}</td>
-          <td data-label="Refund">{money(item.refund)}</td>
+          <td data-label="Pengembalian dana">{money(item.refund)}</td>
           <td data-label="Total sampai hari ini">{item.cumulativeExpense == null ? "—" : money(item.cumulativeExpense)}</td>
         </tr>)}</tbody>
       </table></div>
@@ -154,10 +154,10 @@ export function CategoryDrawer({ item, facts, period, close, triggerRef, palette
         <div><dt>{basis.label.replace(/^vs /, "Sebelumnya, ")}</dt><dd>{amountLabel(item[basis.field])}</dd></div>
         <div><dt>Selisih</dt><dd>{amountLabel(item[basis.delta])} · {ratioLabel(item[basis.relative])}</dd></div>
       </dl>
-      <h3>Merchant</h3>
-      {item.merchants.length ? <ul className="drawer-list">{item.merchants.map((merchant, index) => <li key={`${merchant.id}:${index}`}>{merchant.id ? <a href={transactionHref(period, { merchantId: merchant.id, categoryId: key })}>{merchant.name}</a> : <span>{merchant.name}</span>}<strong>{money(merchant.amount)}</strong></li>)}</ul> : <p className="empty compact">Belum ada merchant pendukung.</p>}
+      <h3>Tempat belanja</h3>
+      {item.merchants.length ? <ul className="drawer-list">{item.merchants.map((merchant, index) => <li key={`${merchant.id}:${index}`}>{merchant.id ? <a href={transactionHref(period, { merchantId: merchant.id, categoryId: key })}>{merchant.name}</a> : <span>{merchant.name}</span>}<strong>{money(merchant.amount)}</strong></li>)}</ul> : <p className="empty compact">Belum ada tempat belanja pendukung.</p>}
       <h3>Transaksi terbesar</h3>
-      {item.transactions.length ? <ul className="drawer-list">{item.transactions.map(transaction => <li key={transaction.id}><span>{transaction.merchant}<small>{dateTime(transaction.transactionAt)} · {typeLabel[transaction.type]}</small></span><strong>{money(transaction.amount)}</strong><a className="drawer-open" href={transactionHref(period, { categoryId: key, id: transaction.id })} aria-label={`Buka transaksi ${transaction.merchant}`}>Buka transaksi</a></li>)}</ul> : <p className="empty compact">Tidak ada transaksi terkonfirmasi kategori ini pada siklus terpilih.</p>}
+      {item.transactions.length ? <ul className="drawer-list">{item.transactions.map(transaction => <li key={transaction.id}><span>{transaction.merchant}<small>{dateTime(transaction.transactionAt)} · {typeLabel[transaction.type]}</small></span><strong>{money(transaction.amount)}</strong><a className="drawer-open" href={transactionHref(period, { categoryId: key, id: transaction.id })} aria-label={`Buka transaksi ${transaction.merchant}`}>Buka transaksi</a></li>)}</ul> : <p className="empty compact">Tidak ada transaksi terkonfirmasi kategori ini pada periode terpilih.</p>}
       <a className="card-link" href={transactionHref(period, { categoryId: key })}>Lihat transaksi {item.name} dalam periode ini →</a>
     </aside>
   </div>;
