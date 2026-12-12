@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/raufimusaddiq/richmod/apps/api/internal/auth"
@@ -21,7 +20,7 @@ type financialResolutionFixture struct {
 	account, wealthAccount, otherWealth  string
 }
 
-func seedFinancialResolution(t *testing.T, resolved bool) financialResolutionFixture {
+func seedFinancialResolution(t rvT, resolved bool) financialResolutionFixture {
 	t.Helper()
 	databaseURL := os.Getenv("TEST_DATABASE_URL")
 	if databaseURL == "" {
@@ -70,13 +69,12 @@ func seedFinancialResolution(t *testing.T, resolved bool) financialResolutionFix
 	return fixture
 }
 
-func seedFinancialResolutionValues(t *testing.T, resolved bool) financialResolutionFixture {
+func seedFinancialResolutionValues(t rvT, resolved bool) financialResolutionFixture {
 	t.Helper()
 	return seedFinancialResolution(t, resolved)
 }
 
-func TestFinancialResolutionPartialPickStaysOpen(t *testing.T) {
-	t.Parallel()
+func rvFinancialResolutionPartialPickStaysOpen(t rvT) {
 	fixture := seedFinancialResolutionValues(t, true)
 	ctx := context.Background()
 	if w := fixture.resolve(t, `{"action":"SET_FINANCIAL_EMAIL_ENTITIES","values":{"wealthAccountId":"`+fixture.wealthAccount+`"}}`); w.Code != http.StatusNoContent {
@@ -91,8 +89,7 @@ func TestFinancialResolutionPartialPickStaysOpen(t *testing.T) {
 	}
 }
 
-func TestFinancialResolutionGenuinePartialTurnThenSecondTurnCompletes(t *testing.T) {
-	t.Parallel()
+func rvFinancialResolutionGenuinePartialTurnThenSecondTurnCompletes(t rvT) {
 	fixture := seedFinancialResolution(t, false)
 	ctx := context.Background()
 	if _, err := fixture.pool.Exec(ctx, `UPDATE review_item SET decision=jsonb_set(decision,'{missingFacts}','["funding_account","wealth_account"]'::jsonb) WHERE id=$1`, fixture.review); err != nil {
@@ -132,8 +129,7 @@ func TestFinancialResolutionGenuinePartialTurnThenSecondTurnCompletes(t *testing
 	}
 }
 
-func TestFinancialResolutionIgnoreLifecycle(t *testing.T) {
-	t.Parallel()
+func rvFinancialResolutionIgnoreLifecycle(t rvT) {
 	fixture := seedFinancialResolutionValues(t, true)
 	ctx := context.Background()
 	if w := fixture.resolve(t, `{"action":"IGNORE","values":{}}`); w.Code != http.StatusNoContent {
@@ -156,8 +152,7 @@ func TestFinancialResolutionIgnoreLifecycle(t *testing.T) {
 	}
 }
 
-func TestFinancialEmailClassificationWithoutTransferCaseCanBeIgnored(t *testing.T) {
-	t.Parallel()
+func rvFinancialEmailClassificationWithoutTransferCaseCanBeIgnored(t rvT) {
 	fixture := seedFinancialResolutionValues(t, true)
 	ctx := context.Background()
 	if _, err := fixture.pool.Exec(ctx, `UPDATE review_item SET review_type='TRANSFER_CLASSIFICATION',decision=jsonb_set(decision,'{reasonCode}','"TRANSFER_CLASSIFICATION"'::jsonb) WHERE id=$1`, fixture.review); err != nil {
@@ -175,7 +170,7 @@ func TestFinancialEmailClassificationWithoutTransferCaseCanBeIgnored(t *testing.
 	}
 }
 
-func (f financialResolutionFixture) resolve(t *testing.T, body string) *httptest.ResponseRecorder {
+func (f financialResolutionFixture) resolve(t rvT, body string) *httptest.ResponseRecorder {
 	t.Helper()
 	r := httptest.NewRequest(http.MethodPost, "/api/v1/reviews/"+f.review+"/resolve", bytes.NewBufferString(body))
 	r.SetPathValue("id", f.review)
@@ -185,8 +180,7 @@ func (f financialResolutionFixture) resolve(t *testing.T, body string) *httptest
 	return w
 }
 
-func TestFinancialResolutionAcceptsOnlyTheUnresolvedEntity(t *testing.T) {
-	t.Parallel()
+func rvFinancialResolutionAcceptsOnlyTheUnresolvedEntity(t rvT) {
 	fixture := seedFinancialResolution(t, true)
 	ctx := context.Background()
 	if w := fixture.resolve(t, `{"action":"SET_FINANCIAL_EMAIL_ENTITIES","values":{"wealthAccountId":"`+fixture.wealthAccount+`","human_supplied_fields":["account"]}}`); w.Code != http.StatusNoContent {
@@ -230,8 +224,7 @@ func TestFinancialResolutionAcceptsOnlyTheUnresolvedEntity(t *testing.T) {
 	}
 }
 
-func TestFinancialResolutionKeepsAlreadyKnownEntityAlias(t *testing.T) {
-	t.Parallel()
+func rvFinancialResolutionKeepsAlreadyKnownEntityAlias(t rvT) {
 	fixture := seedFinancialResolution(t, false)
 	ctx := context.Background()
 	if _, err := fixture.pool.Exec(ctx, `INSERT INTO financial_entity_alias(household_id,entity_type,account_id,alias,normalized_alias,source) VALUES($1,'ACCOUNT',$2,'Bank Jago','bank jago','USER')`, fixture.household, fixture.account); err != nil {
@@ -249,8 +242,7 @@ func TestFinancialResolutionKeepsAlreadyKnownEntityAlias(t *testing.T) {
 	}
 }
 
-func TestFinancialResolutionRejectsEmptyValues(t *testing.T) {
-	t.Parallel()
+func rvFinancialResolutionRejectsEmptyValues(t rvT) {
 	fixture := seedFinancialResolution(t, true)
 	if w := fixture.resolve(t, `{"action":"SET_FINANCIAL_EMAIL_ENTITIES","values":{}}`); w.Code != http.StatusBadRequest {
 		t.Fatalf("an empty resolution must be rejected: %d %s", w.Code, w.Body.String())
@@ -260,8 +252,7 @@ func TestFinancialResolutionRejectsEmptyValues(t *testing.T) {
 	}
 }
 
-func TestFinancialProviderEmailAsksOnlyTheUnresolvedEntity(t *testing.T) {
-	t.Parallel()
+func rvFinancialProviderEmailAsksOnlyTheUnresolvedEntity(t rvT) {
 	for _, test := range []struct {
 		name        string
 		resolved    bool
@@ -270,7 +261,7 @@ func TestFinancialProviderEmailAsksOnlyTheUnresolvedEntity(t *testing.T) {
 		{"F1 wealth unresolved", true, "wealth_account"},
 		{"F2 source unresolved", false, "account"},
 	} {
-		t.Run(test.name, func(t *testing.T) {
+		t.Run(test.name, func(t rvT) {
 			fixture := seedFinancialResolution(t, test.resolved)
 			if !test.resolved {
 				if _, err := fixture.pool.Exec(context.Background(), `UPDATE financial_email_observation SET resolved_wealth_account_id=$2 WHERE id=$1`, fixture.observation, fixture.wealthAccount); err != nil {
@@ -313,8 +304,7 @@ func TestFinancialProviderEmailAsksOnlyTheUnresolvedEntity(t *testing.T) {
 	}
 }
 
-func TestFinancialResolutionListItemExposesPartialState(t *testing.T) {
-	t.Parallel()
+func rvFinancialResolutionListItemExposesPartialState(t rvT) {
 	fixture := seedFinancialResolution(t, true)
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/reviews", nil)
 	req = req.WithContext(auth.ContextWithPrincipal(req.Context(), auth.Principal{UserID: fixture.user, Household: &auth.Membership{HouseholdID: fixture.household, Role: "OWNER"}}))
@@ -343,8 +333,7 @@ func TestFinancialResolutionListItemExposesPartialState(t *testing.T) {
 	t.Fatal("the open financial resolution review must appear in the list")
 }
 
-func TestFinancialEmailFactsIgnoreSettlesSourceEvent(t *testing.T) {
-	t.Parallel()
+func rvFinancialEmailFactsIgnoreSettlesSourceEvent(t rvT) {
 	fixture := seedFinancialResolution(t, true)
 	ctx := context.Background()
 	var source string

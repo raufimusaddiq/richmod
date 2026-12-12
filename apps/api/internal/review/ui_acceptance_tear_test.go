@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/raufimusaddiq/richmod/apps/api/internal/auth"
@@ -28,8 +27,7 @@ type reviewUIItem struct {
 	} `json:"candidates"`
 }
 
-func TestPayslipMissingDateListsOnlyCurrentResidualAndPolicy(t *testing.T) {
-	t.Parallel()
+func rvPayslipMissingDateListsOnlyCurrentResidualAndPolicy(t rvT) {
 	pool, household, user := reviewUIFixture(t)
 	ctx := context.Background()
 	var source, attachment, proposal, documentID, reviewID string
@@ -67,7 +65,7 @@ func TestPayslipMissingDateListsOnlyCurrentResidualAndPolicy(t *testing.T) {
 	}
 }
 
-func reviewUIFixture(t *testing.T) (*pgxpool.Pool, string, string) {
+func reviewUIFixture(t rvT) (*pgxpool.Pool, string, string) {
 	t.Helper()
 	databaseURL := os.Getenv("TEST_DATABASE_URL")
 	if databaseURL == "" {
@@ -84,7 +82,7 @@ func reviewUIFixture(t *testing.T) (*pgxpool.Pool, string, string) {
 	return pool, household, user
 }
 
-func seedCategoryReview(t *testing.T, pool *pgxpool.Pool, household string) string {
+func seedCategoryReview(t rvT, pool *pgxpool.Pool, household string) string {
 	t.Helper()
 	ctx := context.Background()
 	stamp := testsupport.UniqueStamp()
@@ -109,8 +107,7 @@ func seedCategoryReview(t *testing.T, pool *pgxpool.Pool, household string) stri
 	return review
 }
 
-func TestReviewU1ListExposesOnlyTheUnresolvedFact(t *testing.T) {
-	t.Parallel()
+func rvReviewU1ListExposesOnlyTheUnresolvedFact(t rvT) {
 	pool, household, user := reviewUIFixture(t)
 	seedCategoryReview(t, pool, household)
 	items := listCanonicalReviews(t, pool, household, user)
@@ -128,8 +125,7 @@ func TestReviewU1ListExposesOnlyTheUnresolvedFact(t *testing.T) {
 	}
 }
 
-func TestReviewListUsesStoredDecisionForBankTransactionReview(t *testing.T) {
-	t.Parallel()
+func rvReviewListUsesStoredDecisionForBankTransactionReview(t rvT) {
 	pool, household, user := reviewUIFixture(t)
 	ctx := context.Background()
 	stamp := testsupport.UniqueStamp()
@@ -168,8 +164,7 @@ func TestReviewListUsesStoredDecisionForBankTransactionReview(t *testing.T) {
 	t.Fatalf("transaction-backed review %s not returned by Inbox API", review)
 }
 
-func TestReviewU4KnownFactsAreNotMissingFacts(t *testing.T) {
-	t.Parallel()
+func rvReviewU4KnownFactsAreNotMissingFacts(t rvT) {
 	pool, household, user := reviewUIFixture(t)
 	seedCategoryReview(t, pool, household)
 	item := listCanonicalReviews(t, pool, household, user)[0]
@@ -185,8 +180,7 @@ func TestReviewU4KnownFactsAreNotMissingFacts(t *testing.T) {
 	}
 }
 
-func TestReviewU5WebResolutionWritesCanonicalTerminalState(t *testing.T) {
-	t.Parallel()
+func rvReviewU5WebResolutionWritesCanonicalTerminalState(t rvT) {
 	pool, household, user := reviewUIFixture(t)
 	review := seedCategoryReview(t, pool, household)
 
@@ -212,8 +206,7 @@ func TestReviewU5WebResolutionWritesCanonicalTerminalState(t *testing.T) {
 	}
 }
 
-func TestReviewR3ReceiptDuplicateExposesBoundedCandidateChoices(t *testing.T) {
-	t.Parallel()
+func rvReviewR3ReceiptDuplicateExposesBoundedCandidateChoices(t rvT) {
 	pool, household, user := reviewUIFixture(t)
 	ctx := context.Background()
 	var accountID, existingID, transactionID string
@@ -243,7 +236,7 @@ func TestReviewR3ReceiptDuplicateExposesBoundedCandidateChoices(t *testing.T) {
 	t.Fatalf("open duplicate transaction %s missing", transactionID)
 }
 
-func listCanonicalReviews(t *testing.T, pool *pgxpool.Pool, household, user string) []reviewUIItem {
+func listCanonicalReviews(t rvT, pool *pgxpool.Pool, household, user string) []reviewUIItem {
 	t.Helper()
 	r := httptest.NewRequest(http.MethodGet, "/api/v1/reviews/", nil)
 	r = r.WithContext(auth.ContextWithPrincipal(r.Context(), auth.Principal{UserID: user, Household: &auth.Membership{HouseholdID: household, Role: "OWNER"}}))
@@ -259,7 +252,7 @@ func listCanonicalReviews(t *testing.T, pool *pgxpool.Pool, household, user stri
 	return items
 }
 
-func listTransactionReviews(t *testing.T, pool *pgxpool.Pool, household, user string) []reviewUIItem {
+func listTransactionReviews(t rvT, pool *pgxpool.Pool, household, user string) []reviewUIItem {
 	t.Helper()
 	r := httptest.NewRequest(http.MethodGet, "/api/v1/reviews", nil)
 	r = r.WithContext(auth.ContextWithPrincipal(r.Context(), auth.Principal{UserID: user, Household: &auth.Membership{HouseholdID: household, Role: "OWNER"}}))

@@ -5,14 +5,15 @@ import (
 	"encoding/json"
 	"flag"
 	"os"
-	"testing"
+	"path/filepath"
 
 	"github.com/raufimusaddiq/richmod/apps/reviewdomain/reviewdec"
+	"github.com/raufimusaddiq/richmod/apps/reviewdomain/testsupport"
 )
 
 var updateGolden = flag.Bool("update", false, "rewrite golden files")
 
-func TestCanonicalActionsGolden(t *testing.T) {
+func rvCanonicalActionsGolden(t rvT) {
 	kinds := []string{
 		"PAYSLIP_CONFIRMATION", "MISSING_PAY_DATE", "MISSING_AMOUNT",
 		"CYCLE_RESIDUAL_ALLOCATION", "WEALTH_OBSERVATION_CONFIRMATION",
@@ -30,7 +31,11 @@ func TestCanonicalActionsGolden(t *testing.T) {
 		t.Fatal(err)
 	}
 	got = append(got, '\n')
-	const path = "testdata/canonical_actions.golden.json"
+	root, err := testsupport.RepoRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, "apps", "api", "internal", "review", "testdata", "canonical_actions.golden.json")
 	if *updateGolden {
 		if err := os.WriteFile(path, got, 0o644); err != nil {
 			t.Fatal(err)

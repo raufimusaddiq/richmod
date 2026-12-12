@@ -7,14 +7,12 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strconv"
-	"testing"
 	"time"
 
 	"github.com/raufimusaddiq/richmod/apps/reviewdomain"
 )
 
-func TestTransactionDecisionCountMatchesTheOfferedCards(t *testing.T) {
-	t.Parallel()
+func rvTransactionDecisionCountMatchesTheOfferedCards(t rvT) {
 	f := newLaneFixture(t)
 	ctx := context.Background()
 	at := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
@@ -45,8 +43,7 @@ func TestTransactionDecisionCountMatchesTheOfferedCards(t *testing.T) {
 	}
 }
 
-func TestTransferMergeIsOfferedOnlyWhereItIsAccepted(t *testing.T) {
-	t.Parallel()
+func rvTransferMergeIsOfferedOnlyWhereItIsAccepted(t rvT) {
 	f := newLaneFixture(t)
 	ctx := context.Background()
 	var account, other string

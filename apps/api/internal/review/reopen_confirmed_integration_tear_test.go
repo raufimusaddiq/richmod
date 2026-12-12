@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -16,8 +15,7 @@ import (
 	"github.com/raufimusaddiq/richmod/apps/reviewdomain/testsupport"
 )
 
-func TestReopenConfirmedCategoryReview(t *testing.T) {
-	t.Parallel()
+func rvReopenConfirmedCategoryReview(t rvT) {
 	databaseURL := os.Getenv("TEST_DATABASE_URL")
 	if databaseURL == "" {
 		t.Skip("TEST_DATABASE_URL is not configured")
@@ -69,7 +67,7 @@ func TestReopenConfirmedCategoryReview(t *testing.T) {
 		return ""
 	}
 
-	t.Run("confirm_then_undo_restores_an_open_category_question", func(t *testing.T) {
+	t.Run("confirm_then_undo_restores_an_open_category_question", func(t rvT) {
 		_, err := pool.Exec(ctx, `INSERT INTO transaction(household_id,type,status,amount,transaction_at,category_id,description,confirmed_at) VALUES($1,'EXPENSE','CONFIRMED',9000,now()-interval '1 day',$2,'Riwayat',now())`, household, category)
 		must(err)
 		transaction := openReview("EXPENSE")
@@ -163,7 +161,7 @@ func TestReopenConfirmedCategoryReview(t *testing.T) {
 		}
 	})
 
-	t.Run("a_transfer_is_not_reopenable", func(t *testing.T) {
+	t.Run("a_transfer_is_not_reopenable", func(t rvT) {
 		transaction := openReview("TRANSFER")
 		item := reviewItemID(transaction)
 		_, err := pool.Exec(ctx, `UPDATE transaction SET status='CONFIRMED',confirmed_at=now() WHERE id=$1`, transaction)
@@ -175,7 +173,7 @@ func TestReopenConfirmedCategoryReview(t *testing.T) {
 		}
 	})
 
-	t.Run("a_merge_target_is_not_reopenable", func(t *testing.T) {
+	t.Run("a_merge_target_is_not_reopenable", func(t rvT) {
 		target := openReview("EXPENSE")
 		item := reviewItemID(target)
 		var source string

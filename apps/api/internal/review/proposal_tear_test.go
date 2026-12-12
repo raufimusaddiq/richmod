@@ -2,10 +2,9 @@ package review
 
 import (
 	"reflect"
-	"testing"
 )
 
-func TestProposalFactsFromDecisionCarriesClassAndMissingFacts(t *testing.T) {
+func rvProposalFactsFromDecisionCarriesClassAndMissingFacts(t rvT) {
 	decision := []byte(`{"version":1,"reasonCode":"AMBIGUOUS_CATEGORY","decisionClass":"EVIDENCE_GAP","knownFacts":{"amount_idr":"54000"},"proposedFacts":{"categorySlug":"food-and-drink"},"missingFacts":["category"],"whyNotAutoConfirm":"thin margin","allowedActions":["IGNORE"],"interactionMode":"BOUNDED_CHOICE"}`)
 	stored := proposalFacts(decision)
 	if stored.ProposedFacts["categorySlug"] != "food-and-drink" {
@@ -19,7 +18,7 @@ func TestProposalFactsFromDecisionCarriesClassAndMissingFacts(t *testing.T) {
 	}
 }
 
-func TestConfirmationBlockersPreserveOnlyUnresolvedResiduals(t *testing.T) {
+func rvConfirmationBlockersPreserveOnlyUnresolvedResiduals(t rvT) {
 	decision := []byte(`{"missingFacts":["category","transaction_at"]}`)
 	if got := confirmationBlockers(decision, false, false, false); !reflect.DeepEqual(got, []string{"category", "transaction_at"}) {
 		t.Fatalf("blockers=%v", got)
@@ -32,7 +31,7 @@ func TestConfirmationBlockersPreserveOnlyUnresolvedResiduals(t *testing.T) {
 	}
 }
 
-func TestProposalFactsWithoutDecisionReturnsNoMissingFacts(t *testing.T) {
+func rvProposalFactsWithoutDecisionReturnsNoMissingFacts(t rvT) {
 	stored := proposalFacts(nil)
 	if len(stored.ProposedFacts) != 0 || len(stored.MissingFacts) != 0 || len(stored.KnownFacts) != 0 {
 		t.Fatalf("a decision-less review must not invent a proposal: %+v", stored)
@@ -43,7 +42,7 @@ func TestProposalFactsWithoutDecisionReturnsNoMissingFacts(t *testing.T) {
 	}
 }
 
-func TestProposalFactsIgnoresFactsNotNamedAsMissing(t *testing.T) {
+func rvProposalFactsIgnoresFactsNotNamedAsMissing(t rvT) {
 	decision := []byte(`{"version":1,"reasonCode":"FINANCIAL_EMAIL_RESOLUTION","decisionClass":"EVIDENCE_GAP","knownFacts":{},"missingFacts":["wealth_account"],"provenance":{},"allowedActions":["SET_FINANCIAL_EMAIL_ENTITIES","IGNORE"],"interactionMode":"SINGLE_FIELD"}`)
 	missing := proposalFacts(decision).MissingFacts
 	for _, field := range missing {

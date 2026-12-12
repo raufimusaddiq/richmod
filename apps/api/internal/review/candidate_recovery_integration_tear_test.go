@@ -8,15 +8,13 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
-	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/raufimusaddiq/richmod/apps/api/internal/auth"
 	"github.com/raufimusaddiq/richmod/apps/reviewdomain/testsupport"
 )
 
-func TestConfirmRecoversDeactivatedPartialClassificationCandidate(t *testing.T) {
-	t.Parallel()
+func rvConfirmRecoversDeactivatedPartialClassificationCandidate(t rvT) {
 	if os.Getenv("TEST_DATABASE_URL") == "" {
 		t.Skip("TEST_DATABASE_URL is not configured")
 	}
@@ -31,7 +29,7 @@ func TestConfirmRecoversDeactivatedPartialClassificationCandidate(t *testing.T) 
 		{"INVESTMENT_ACCOUNT", "INVESTMENT", "wealth_account"},
 		{"EXPENSE", "", "category"},
 	} {
-		t.Run(choice.classification, func(t *testing.T) {
+		t.Run(choice.classification, func(t rvT) {
 			must := func(err error) {
 				t.Helper()
 				if err != nil {

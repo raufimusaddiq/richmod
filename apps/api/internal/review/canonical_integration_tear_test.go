@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -17,8 +16,7 @@ import (
 	"github.com/raufimusaddiq/richmod/apps/reviewdomain/testsupport"
 )
 
-func TestResolveResidualAllocationValidationAndStaleBasis(t *testing.T) {
-	t.Parallel()
+func rvResolveResidualAllocationValidationAndStaleBasis(t rvT) {
 	databaseURL := os.Getenv("TEST_DATABASE_URL")
 	if databaseURL == "" {
 		t.Skip("TEST_DATABASE_URL is not configured")
@@ -87,8 +85,7 @@ func TestResolveResidualAllocationValidationAndStaleBasis(t *testing.T) {
 	}
 }
 
-func TestPayslipPrimarySalaryEnqueuesCycleResidualOnce(t *testing.T) {
-	t.Parallel()
+func rvPayslipPrimarySalaryEnqueuesCycleResidualOnce(t rvT) {
 	databaseURL := os.Getenv("TEST_DATABASE_URL")
 	if databaseURL == "" {
 		t.Skip("TEST_DATABASE_URL is not configured")
@@ -132,8 +129,7 @@ func TestPayslipPrimarySalaryEnqueuesCycleResidualOnce(t *testing.T) {
 	}
 }
 
-func TestListPreservesCanonicalReviewMetadata(t *testing.T) {
-	t.Parallel()
+func rvListPreservesCanonicalReviewMetadata(t rvT) {
 	databaseURL := os.Getenv("TEST_DATABASE_URL")
 	if databaseURL == "" {
 		t.Skip("TEST_DATABASE_URL is not configured")
@@ -185,8 +181,7 @@ func TestListPreservesCanonicalReviewMetadata(t *testing.T) {
 	}
 }
 
-func TestListPreservesCanonicalReviewMetadataBody(t *testing.T) {
-	t.Parallel()
+func rvListPreservesCanonicalReviewMetadataBody(t rvT) {
 	databaseURL := os.Getenv("TEST_DATABASE_URL")
 	if databaseURL == "" {
 		t.Skip("TEST_DATABASE_URL is not configured")
@@ -263,8 +258,7 @@ func TestListPreservesCanonicalReviewMetadataBody(t *testing.T) {
 	}
 }
 
-func TestResolvePayslipMissingDateSeparatesEvidenceFromPolicy(t *testing.T) {
-	t.Parallel()
+func rvResolvePayslipMissingDateSeparatesEvidenceFromPolicy(t rvT) {
 	databaseURL := os.Getenv("TEST_DATABASE_URL")
 	if databaseURL == "" {
 		t.Skip("TEST_DATABASE_URL is not configured")
@@ -452,8 +446,7 @@ dualListed:
 	}
 }
 
-func TestResolveFinancialEmailCrossSourceReconciliationFinalizesBankLifecycle(t *testing.T) {
-	t.Parallel()
+func rvResolveFinancialEmailCrossSourceReconciliationFinalizesBankLifecycle(t rvT) {
 	databaseURL := os.Getenv("TEST_DATABASE_URL")
 	if databaseURL == "" {
 		t.Skip("TEST_DATABASE_URL is not configured")
@@ -555,8 +548,7 @@ func TestResolveFinancialEmailCrossSourceReconciliationFinalizesBankLifecycle(t 
 	}
 }
 
-func TestResolveUnknownBankTemplateIgnore(t *testing.T) {
-	t.Parallel()
+func rvResolveUnknownBankTemplateIgnore(t rvT) {
 	databaseURL := os.Getenv("TEST_DATABASE_URL")
 	if databaseURL == "" {
 		t.Skip("TEST_DATABASE_URL is not configured")
@@ -596,8 +588,7 @@ func TestResolveUnknownBankTemplateIgnore(t *testing.T) {
 	}
 }
 
-func TestListSurfacesOrphanedTransactionBoundItem(t *testing.T) {
-	t.Parallel()
+func rvListSurfacesOrphanedTransactionBoundItem(t rvT) {
 	databaseURL := os.Getenv("TEST_DATABASE_URL")
 	if databaseURL == "" {
 		t.Skip("TEST_DATABASE_URL is not configured")
@@ -661,8 +652,7 @@ func TestListSurfacesOrphanedTransactionBoundItem(t *testing.T) {
 	}
 }
 
-func TestConfirmWithoutSuppliedDateWaitsForProposalDate(t *testing.T) {
-	t.Parallel()
+func rvConfirmWithoutSuppliedDateWaitsForProposalDate(t rvT) {
 	databaseURL := os.Getenv("TEST_DATABASE_URL")
 	if databaseURL == "" {
 		t.Skip("TEST_DATABASE_URL is not configured")
@@ -705,8 +695,7 @@ func TestConfirmWithoutSuppliedDateWaitsForProposalDate(t *testing.T) {
 	}
 }
 
-func TestResolveFinancialEmailMalformedAccountIsClientError(t *testing.T) {
-	t.Parallel()
+func rvResolveFinancialEmailMalformedAccountIsClientError(t rvT) {
 	databaseURL := os.Getenv("TEST_DATABASE_URL")
 	if databaseURL == "" {
 		t.Skip("TEST_DATABASE_URL is not configured")

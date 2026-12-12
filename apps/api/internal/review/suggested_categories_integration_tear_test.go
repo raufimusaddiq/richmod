@@ -8,7 +8,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
-	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -16,8 +15,7 @@ import (
 	"github.com/raufimusaddiq/richmod/apps/reviewdomain/testsupport"
 )
 
-func TestListSuggestedCategoriesRankByMerchantHistory(t *testing.T) {
-	t.Parallel()
+func rvListSuggestedCategoriesRankByMerchantHistory(t rvT) {
 	databaseURL := os.Getenv("TEST_DATABASE_URL")
 	if databaseURL == "" {
 		t.Skip("TEST_DATABASE_URL is not configured")

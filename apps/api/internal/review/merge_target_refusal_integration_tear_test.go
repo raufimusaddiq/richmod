@@ -7,7 +7,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
-	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/raufimusaddiq/richmod/apps/api/internal/auth"
@@ -15,8 +14,7 @@ import (
 	"github.com/raufimusaddiq/richmod/apps/reviewdomain/testsupport"
 )
 
-func TestWebReviewRoutesRefuseActiveMergeTarget(t *testing.T) {
-	t.Parallel()
+func rvWebReviewRoutesRefuseActiveMergeTarget(t rvT) {
 	url := os.Getenv("TEST_DATABASE_URL")
 	if url == "" {
 		t.Skip("TEST_DATABASE_URL is not configured")
@@ -71,8 +69,7 @@ func TestWebReviewRoutesRefuseActiveMergeTarget(t *testing.T) {
 	}
 }
 
-func TestWebMergeRefusesASourceThatCarriesASalaryEvent(t *testing.T) {
-	t.Parallel()
+func rvWebMergeRefusesASourceThatCarriesASalaryEvent(t rvT) {
 	url := os.Getenv("TEST_DATABASE_URL")
 	if url == "" {
 		t.Skip("TEST_DATABASE_URL is not configured")
@@ -118,8 +115,7 @@ func TestWebMergeRefusesASourceThatCarriesASalaryEvent(t *testing.T) {
 	}
 }
 
-func TestUnmergeReopensTheSourceProposalAfterTheTargetIsConfirmed(t *testing.T) {
-	t.Parallel()
+func rvUnmergeReopensTheSourceProposalAfterTheTargetIsConfirmed(t rvT) {
 	url := os.Getenv("TEST_DATABASE_URL")
 	if url == "" {
 		t.Skip("TEST_DATABASE_URL is not configured")

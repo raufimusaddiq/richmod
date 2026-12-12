@@ -2,14 +2,13 @@ package review
 
 import (
 	"context"
-	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-func waitUntilBlockedBy(t *testing.T, pool *pgxpool.Pool, blocker pgx.Tx) {
+func waitUntilBlockedBy(t rvT, pool *pgxpool.Pool, blocker pgx.Tx) {
 	t.Helper()
 	ctx := context.Background()
 	var blockerPID int

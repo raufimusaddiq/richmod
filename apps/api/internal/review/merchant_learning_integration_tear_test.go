@@ -7,15 +7,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/raufimusaddiq/richmod/apps/api/internal/auth"
 	"github.com/raufimusaddiq/richmod/apps/reviewdomain/testsupport"
 )
 
-func TestConfirmOnlyLearnsMerchantWhenExplicitlyRequested(t *testing.T) {
-	t.Parallel()
+func rvConfirmOnlyLearnsMerchantWhenExplicitlyRequested(t rvT) {
 	databaseURL := os.Getenv("TEST_DATABASE_URL")
 	if databaseURL == "" {
 		t.Skip("TEST_DATABASE_URL is not configured")
@@ -75,8 +73,7 @@ func TestConfirmOnlyLearnsMerchantWhenExplicitlyRequested(t *testing.T) {
 	}
 }
 
-func TestConfirmAmbiguousMerchantStaysInReview(t *testing.T) {
-	t.Parallel()
+func rvConfirmAmbiguousMerchantStaysInReview(t rvT) {
 	databaseURL := os.Getenv("TEST_DATABASE_URL")
 	if databaseURL == "" {
 		t.Skip("TEST_DATABASE_URL is not configured")
@@ -141,8 +138,7 @@ func TestConfirmAmbiguousMerchantStaysInReview(t *testing.T) {
 	}
 }
 
-func TestConfirmRecallsLearnedMerchantCategory(t *testing.T) {
-	t.Parallel()
+func rvConfirmRecallsLearnedMerchantCategory(t rvT) {
 	databaseURL := os.Getenv("TEST_DATABASE_URL")
 	if databaseURL == "" {
 		t.Skip("TEST_DATABASE_URL is not configured")
@@ -169,7 +165,7 @@ func TestConfirmRecallsLearnedMerchantCategory(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, mode := range []string{"learned", "unknown", "disabled", "unconfirmed", "inactive", "cross-household", "explicit", "missing-date"} {
-		t.Run(mode, func(t *testing.T) {
+		t.Run(mode, func(t rvT) {
 			if _, err := pool.Exec(ctx, `UPDATE merchant_alias SET auto_apply=$2,created_from_user_confirmation=$3 WHERE household_id=$1`, householdID, mode != "disabled", mode != "unconfirmed"); err != nil {
 				t.Fatal(err)
 			}
@@ -233,8 +229,7 @@ func TestConfirmRecallsLearnedMerchantCategory(t *testing.T) {
 	}
 }
 
-func TestBankReviewAllowsCategoryOnlyConfirmation(t *testing.T) {
-	t.Parallel()
+func rvBankReviewAllowsCategoryOnlyConfirmation(t rvT) {
 	databaseURL := os.Getenv("TEST_DATABASE_URL")
 	if databaseURL == "" {
 		t.Skip("TEST_DATABASE_URL is not configured")

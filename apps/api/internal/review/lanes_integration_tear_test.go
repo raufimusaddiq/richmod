@@ -10,7 +10,6 @@ import (
 	"os"
 	"slices"
 	"strconv"
-	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -21,13 +20,13 @@ import (
 )
 
 type laneFixture struct {
-	t               *testing.T
+	t               rvT
 	pool            *pgxpool.Pool
 	household, user string
 	stamp           int64
 }
 
-func newLaneFixture(t *testing.T) *laneFixture {
+func newLaneFixture(t rvT) *laneFixture {
 	t.Helper()
 	databaseURL := os.Getenv("TEST_DATABASE_URL")
 	if databaseURL == "" {
@@ -122,8 +121,7 @@ func (f *laneFixture) status(source string) string {
 	return status
 }
 
-func TestBankEmailLowConfidenceOffersOnlyExecutableActions(t *testing.T) {
-	t.Parallel()
+func rvBankEmailLowConfidenceOffersOnlyExecutableActions(t rvT) {
 	f := newLaneFixture(t)
 	ctx := context.Background()
 	decision := `{"version":1,"reasonCode":"DOCUMENT_EXTRACTION_LOW_CONFIDENCE","knownFacts":{},"missingFacts":["amount"],"allowedActions":["COMPLETE_BANK_FACTS","IGNORE"]}`
@@ -152,8 +150,7 @@ func TestBankEmailLowConfidenceOffersOnlyExecutableActions(t *testing.T) {
 	}
 }
 
-func TestFinancialEmailFactsIsANoticeOutsideTheDecisionCount(t *testing.T) {
-	t.Parallel()
+func rvFinancialEmailFactsIsANoticeOutsideTheDecisionCount(t rvT) {
 	f := newLaneFixture(t)
 	ctx := context.Background()
 	source := f.source("FINANCIAL_EMAIL", "NEEDS_REVIEW")
@@ -193,8 +190,7 @@ func TestFinancialEmailFactsIsANoticeOutsideTheDecisionCount(t *testing.T) {
 	}
 }
 
-func TestWealthAccountChoiceResolvesInOneStepAndReopens(t *testing.T) {
-	t.Parallel()
+func rvWealthAccountChoiceResolvesInOneStepAndReopens(t rvT) {
 	f := newLaneFixture(t)
 	ctx := context.Background()
 	seed := func() (string, string, string, string) {
@@ -251,8 +247,7 @@ func TestWealthAccountChoiceResolvesInOneStepAndReopens(t *testing.T) {
 	}
 }
 
-func TestResidualTransactionMissingResolvesAndReturnsWithTheNewResidual(t *testing.T) {
-	t.Parallel()
+func rvResidualTransactionMissingResolvesAndReturnsWithTheNewResidual(t rvT) {
 	f := newLaneFixture(t)
 	ctx := context.Background()
 	salaryEventSource := f.source("TELEGRAM_TEXT", "PROCESSED")
@@ -315,8 +310,7 @@ func TestResidualTransactionMissingResolvesAndReturnsWithTheNewResidual(t *testi
 	}
 }
 
-func TestTransactionReviewListPagesWithACursor(t *testing.T) {
-	t.Parallel()
+func rvTransactionReviewListPagesWithACursor(t rvT) {
 	f := newLaneFixture(t)
 	ctx := context.Background()
 	base := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
@@ -335,8 +329,7 @@ func TestTransactionReviewListPagesWithACursor(t *testing.T) {
 	}
 }
 
-func TestTransferCaseWithoutPurposeOffersBoundedNewTransfer(t *testing.T) {
-	t.Parallel()
+func rvTransferCaseWithoutPurposeOffersBoundedNewTransfer(t rvT) {
 	f := newLaneFixture(t)
 	ctx := context.Background()
 	source := f.source("TELEGRAM_TEXT", "NEEDS_REVIEW")
@@ -362,8 +355,7 @@ func TestTransferCaseWithoutPurposeOffersBoundedNewTransfer(t *testing.T) {
 	}
 }
 
-func TestMissingTransactionDateTakesAOneTapDateChoice(t *testing.T) {
-	t.Parallel()
+func rvMissingTransactionDateTakesAOneTapDateChoice(t rvT) {
 	f := newLaneFixture(t)
 	ctx := context.Background()
 	source := f.source("TELEGRAM_IMAGE", "NEEDS_REVIEW")
@@ -400,8 +392,7 @@ func TestMissingTransactionDateTakesAOneTapDateChoice(t *testing.T) {
 	}
 }
 
-func TestReopenedTransactionReviewCarriesAFreshDecision(t *testing.T) {
-	t.Parallel()
+func rvReopenedTransactionReviewCarriesAFreshDecision(t rvT) {
 	f := newLaneFixture(t)
 	ctx := context.Background()
 	var category, transaction string
@@ -426,8 +417,7 @@ func TestReopenedTransactionReviewCarriesAFreshDecision(t *testing.T) {
 	}
 }
 
-func TestIgnoreOnOpenTransactionReviewRejectsThroughTheTransactionLane(t *testing.T) {
-	t.Parallel()
+func rvIgnoreOnOpenTransactionReviewRejectsThroughTheTransactionLane(t rvT) {
 	f := newLaneFixture(t)
 	ctx := context.Background()
 	var transaction, item string
@@ -443,8 +433,7 @@ func TestIgnoreOnOpenTransactionReviewRejectsThroughTheTransactionLane(t *testin
 	}
 }
 
-func TestTransferMergeWithoutProposedPurposeKeepsTheTargetPurpose(t *testing.T) {
-	t.Parallel()
+func rvTransferMergeWithoutProposedPurposeKeepsTheTargetPurpose(t rvT) {
 	f := newLaneFixture(t)
 	ctx := context.Background()
 	var account, classified, unclassified string
@@ -472,8 +461,7 @@ func TestTransferMergeWithoutProposedPurposeKeepsTheTargetPurpose(t *testing.T) 
 	}
 }
 
-func TestProviderEmailWealthReviewKeepsItsAccountChoice(t *testing.T) {
-	t.Parallel()
+func rvProviderEmailWealthReviewKeepsItsAccountChoice(t rvT) {
 	f := newLaneFixture(t)
 	ctx := context.Background()
 	source := f.source("FINANCIAL_EMAIL", "NEEDS_REVIEW")
@@ -494,8 +482,7 @@ func TestProviderEmailWealthReviewKeepsItsAccountChoice(t *testing.T) {
 	}
 }
 
-func TestTransactionReviewListOffersOnlyExecutableActions(t *testing.T) {
-	t.Parallel()
+func rvTransactionReviewListOffersOnlyExecutableActions(t rvT) {
 	f := newLaneFixture(t)
 	ctx := context.Background()
 	var transaction string

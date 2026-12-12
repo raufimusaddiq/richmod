@@ -4,15 +4,13 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/raufimusaddiq/richmod/apps/reviewdomain"
 	"github.com/raufimusaddiq/richmod/apps/reviewdomain/testsupport"
 )
 
-func TestReopenTransactionReviewConcurrentReversals(t *testing.T) {
-	t.Parallel()
+func rvReopenTransactionReviewConcurrentReversals(t rvT) {
 	databaseURL := os.Getenv("TEST_DATABASE_URL")
 	if databaseURL == "" {
 		t.Skip("TEST_DATABASE_URL is not configured")

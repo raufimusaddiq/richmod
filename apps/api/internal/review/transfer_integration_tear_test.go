@@ -8,15 +8,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/raufimusaddiq/richmod/apps/api/internal/auth"
 	"github.com/raufimusaddiq/richmod/apps/reviewdomain/testsupport"
 )
 
-func TestClassifyTransferStatesAndHouseholdScope(t *testing.T) {
-	t.Parallel()
+func rvClassifyTransferStatesAndHouseholdScope(t rvT) {
 	databaseURL := os.Getenv("TEST_DATABASE_URL")
 	if databaseURL == "" {
 		t.Skip("TEST_DATABASE_URL is not configured")
@@ -37,7 +35,7 @@ func TestClassifyTransferStatesAndHouseholdScope(t *testing.T) {
 		remember                                                             bool
 	}{{"expense", "EXPENSE", "EXPENSE", "CONFIRMED", "ACCEPTED", "PROCESSED", true, false}, {"own account", "OWN_ACCOUNT", "TRANSFER", "CONFIRMED", "ACCEPTED", "PROCESSED", false, true}, {"ignored", "IGNORE", "UNCLASSIFIED", "VOIDED", "REJECTED", "IGNORED", false, false}}
 	for index, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
+		t.Run(test.name, func(t rvT) {
 			transactionID, sourceID, proposalID := seedUnclassifiedTransfer(t, pool, householdID, stamp+int64(index+1))
 			var reviewID string
 			if err := pool.QueryRow(ctx, `INSERT INTO review_item(household_id,transaction_id,review_type,status,decision) VALUES($1,$2,'TRANSFER_CLASSIFICATION','PENDING_SEND','{"version":1,"reasonCode":"TRANSFER_CLASSIFICATION","missingFacts":["transfer_relationship"],"allowedActions":["CLASSIFY_TRANSFER","OWN_ACCOUNT","HOUSEHOLD_ACCOUNT","INVESTMENT_ACCOUNT","EXPENSE","ASSET_PURCHASE","IGNORE"]}'::jsonb) RETURNING id`, householdID, transactionID).Scan(&reviewID); err != nil {
@@ -82,7 +80,7 @@ func TestClassifyTransferStatesAndHouseholdScope(t *testing.T) {
 		})
 	}
 
-	t.Run("expense_without_category", func(t *testing.T) {
+	t.Run("expense_without_category", func(t rvT) {
 		transactionID, _, _ := seedUnclassifiedTransfer(t, pool, householdID, stamp+90)
 		if _, err := pool.Exec(ctx, `INSERT INTO review_item(household_id,transaction_id,review_type,status,decision) VALUES($1,$2,'TRANSFER_CLASSIFICATION','OPEN','{"version":1,"reasonCode":"TRANSFER_CLASSIFICATION","missingFacts":["transfer_relationship","category","transaction_at"],"allowedActions":["CLASSIFY_TRANSFER","IGNORE"]}'::jsonb)`, householdID, transactionID); err != nil {
 			t.Fatal(err)
@@ -110,8 +108,7 @@ func TestClassifyTransferStatesAndHouseholdScope(t *testing.T) {
 	}
 }
 
-func TestClassifyTransferAsAssetPurchase(t *testing.T) {
-	t.Parallel()
+func rvClassifyTransferAsAssetPurchase(t rvT) {
 	databaseURL := os.Getenv("TEST_DATABASE_URL")
 	if databaseURL == "" {
 		t.Skip("TEST_DATABASE_URL is not configured")
@@ -148,8 +145,7 @@ func TestClassifyTransferAsAssetPurchase(t *testing.T) {
 	}
 }
 
-func TestReclassifyExpenseReviewAsAssetPurchase(t *testing.T) {
-	t.Parallel()
+func rvReclassifyExpenseReviewAsAssetPurchase(t rvT) {
 	databaseURL := os.Getenv("TEST_DATABASE_URL")
 	if databaseURL == "" {
 		t.Skip("TEST_DATABASE_URL is not configured")
@@ -192,7 +188,7 @@ func TestReclassifyExpenseReviewAsAssetPurchase(t *testing.T) {
 	}
 }
 
-func seedTransferReviewOwner(t *testing.T, pool *pgxpool.Pool, stamp int64) (string, string, string) {
+func seedTransferReviewOwner(t rvT, pool *pgxpool.Pool, stamp int64) (string, string, string) {
 	t.Helper()
 	ctx := context.Background()
 	var householdID, userID, categoryID string
@@ -211,7 +207,7 @@ func seedTransferReviewOwner(t *testing.T, pool *pgxpool.Pool, stamp int64) (str
 	return householdID, userID, categoryID
 }
 
-func seedUnclassifiedTransfer(t *testing.T, pool *pgxpool.Pool, householdID string, stamp int64) (string, string, string) {
+func seedUnclassifiedTransfer(t rvT, pool *pgxpool.Pool, householdID string, stamp int64) (string, string, string) {
 	t.Helper()
 	ctx := context.Background()
 	var sourceID, proposalID, transactionID string

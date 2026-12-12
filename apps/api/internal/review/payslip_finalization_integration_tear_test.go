@@ -4,25 +4,23 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/raufimusaddiq/richmod/apps/reviewdomain"
 	"github.com/raufimusaddiq/richmod/apps/reviewdomain/testsupport"
 )
 
-func TestPayslipFinalizerLinksExactDuplicateAndRejectsConflict(t *testing.T) {
-	t.Parallel()
+func rvPayslipFinalizerLinksExactDuplicateAndRejectsConflict(t rvT) {
 	url := os.Getenv("TEST_DATABASE_URL")
 	if url == "" {
 		t.Skip("TEST_DATABASE_URL is not configured")
 	}
 	for _, tz := range []string{"UTC", "Asia/Jakarta"} {
-		t.Run(tz, func(t *testing.T) { testPayslipFinalizerDuplicateConflict(t, url, tz) })
+		t.Run(tz, func(t rvT) { testPayslipFinalizerDuplicateConflict(t, url, tz) })
 	}
 }
 
-func testPayslipFinalizerDuplicateConflict(t *testing.T, url, tz string) {
+func testPayslipFinalizerDuplicateConflict(t rvT, url, tz string) {
 	ctx := context.Background()
 	cfg, err := pgxpool.ParseConfig(url)
 	if err != nil {

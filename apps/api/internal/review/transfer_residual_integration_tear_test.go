@@ -8,14 +8,13 @@ import (
 	"net/http/httptest"
 	"os"
 	"slices"
-	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/raufimusaddiq/richmod/apps/api/internal/auth"
 	"github.com/raufimusaddiq/richmod/apps/reviewdomain/testsupport"
 )
 
-func reviewTestHTTP(t *testing.T, pool *pgxpool.Pool, principal auth.Principal) func(string, string, map[string]any) *httptest.ResponseRecorder {
+func reviewTestHTTP(t rvT, pool *pgxpool.Pool, principal auth.Principal) func(string, string, map[string]any) *httptest.ResponseRecorder {
 	t.Helper()
 	handler := NewHandler(pool)
 	mux := http.NewServeMux()
@@ -36,8 +35,7 @@ func reviewTestHTTP(t *testing.T, pool *pgxpool.Pool, principal auth.Principal) 
 	}
 }
 
-func TestWebTransferClassificationPersistsFallbackResidual(t *testing.T) {
-	t.Parallel()
+func rvWebTransferClassificationPersistsFallbackResidual(t rvT) {
 	if os.Getenv("TEST_DATABASE_URL") == "" {
 		t.Skip("TEST_DATABASE_URL is not configured")
 	}
@@ -48,7 +46,7 @@ func TestWebTransferClassificationPersistsFallbackResidual(t *testing.T) {
 	}
 	defer pool.Close()
 	for _, classification := range []string{"OWN_ACCOUNT", "HOUSEHOLD_ACCOUNT"} {
-		t.Run(classification, func(t *testing.T) {
+		t.Run(classification, func(t rvT) {
 			must := func(err error) {
 				t.Helper()
 				if err != nil {
@@ -109,8 +107,7 @@ func TestWebTransferClassificationPersistsFallbackResidual(t *testing.T) {
 	}
 }
 
-func TestWebLegacyAccountReplacementRequiresRepairableClassification(t *testing.T) {
-	t.Parallel()
+func rvWebLegacyAccountReplacementRequiresRepairableClassification(t rvT) {
 	if os.Getenv("TEST_DATABASE_URL") == "" {
 		t.Skip("TEST_DATABASE_URL is not configured")
 	}
@@ -124,7 +121,7 @@ func TestWebLegacyAccountReplacementRequiresRepairableClassification(t *testing.
 		{"ASSET_PURCHASE", "ASSET_PURCHASE"},
 		{"INVESTMENT_ACCOUNT", "INVESTMENT_CONTRIBUTION"},
 	} {
-		t.Run(choice.classification, func(t *testing.T) {
+		t.Run(choice.classification, func(t rvT) {
 			must := func(err error) {
 				t.Helper()
 				if err != nil {
