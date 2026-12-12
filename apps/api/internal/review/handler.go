@@ -413,6 +413,13 @@ func (h *Handler) Confirm(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusConflict, map[string]any{"error": "review still has unresolved required facts", "missingFacts": blocked})
 		return
 	}
+	if protected, err := reviewdomain.ActiveMergeTarget(r.Context(), tx, household, id); err != nil {
+		writeJSON(w, 500, map[string]string{"error": "unable to confirm review"})
+		return
+	} else if protected {
+		httpx.WriteMergeTargetRefusal(w)
+		return
+	}
 	if kind == "UNCLASSIFIED" {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "use transfer classification for this review"})
 		return
