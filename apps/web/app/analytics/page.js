@@ -13,10 +13,11 @@ import { cycleLabel, inclusiveEnd, readReviewSelection, selectionHref, splitData
 import { formatDay, inclusiveEnd as cycleInclusiveEnd } from "../lib/cycleDates";
 import { categoryKey } from "../lib/cycleWhere";
 import { pollInsight, selectCycleInsight } from "../lib/insightData";
-import { MeetingNav, HouseholdSection, MerchantCard } from "./CycleSections";
+import { MeetingActions, MeetingNav, HouseholdSection, MerchantCard } from "./CycleSections";
 import { CategoryDrawer, DailyCard, HistoryCard } from "./CycleWhere";
 import CategoryTable from "./CategoryTable";
-import { KpiStrip, LastCycleCard, MoneyCell, NoticeStrip, PaceCard, QualityFooter } from "./CycleDashboard";
+import { KpiStrip, LastCycleCard, MoneyCell, MoneyBreakdown, NoticeStrip, PaceCard, QualityFooter } from "./CycleDashboard";
+import { money } from "../lib/format";
 import WealthWorkspace from "../wealth/WealthWorkspace";
 import { CalendarRangeControls, CalendarReview } from "./CalendarReview";
 
@@ -49,11 +50,27 @@ function cycleOptionLabel(period) {
   return fromYear === toYear ? `${from.replace(/\s+\d{4}$/, "")} – ${to}` : `${from} – ${to}`;
 }
 
+function CyclePicker({ selection, facts, navigate }) {
+  const adjacent = adjacentCycles(facts?.cycles, facts?.period?.start);
+  const choose = cycle => navigate({ cycle, category: "", step: "" });
+  return <div className="cycle-picker">
+    <button type="button" className="secondary cycle-step-button" disabled={!adjacent.older} aria-label="Siklus sebelumnya" onClick={() => choose(adjacent.older)}>‹</button>
+    <label className="cycle-selector"><span className="visually-hidden">Siklus yang ditinjau</span>
+      <select value={selection.cycle} onChange={event => choose(event.target.value)}>
+        <option value="">Siklus berjalan</option>
+        {selection.cycle && !facts?.cycles?.some(item => item.start === selection.cycle) && <option value={selection.cycle}>{dayLabel(selection.cycle)}</option>}
+        {(facts?.cycles || []).map(period => <option key={period.start} value={period.start}>{cycleOptionLabel(period)}</option>)}
+      </select>
+    </label>
+    <button type="button" className="secondary cycle-step-button" disabled={!adjacent.newer} aria-label="Siklus berikutnya" onClick={() => choose(adjacent.newer)}>›</button>
+  </div>;
+}
+
 function ReviewPicker({ cycles, isClosed, onPick }) {
   const closed = (cycles || []).filter(item => item.state === "CLOSED");
   return <section className="review-picker" aria-labelledby="review-picker-title">
     <h2 id="review-picker-title" tabIndex={-1}>Pilih periode yang sudah berakhir</h2>
-    <p className="review-description">Tinjau bersama memandu tujuh langkah: posisi siklus, pola pengeluaran, perubahan, bukti pendukung, tindak lanjut, pembahasan, dan keputusan akhir siklus. Siklus yang sedang berjalan belum bisa ditinjau bersama.</p>
+    <p className="review-description">Lihat sisa uang dan perubahan belanja, periksa catatan, lalu sepakati keputusan keluarga.</p>
     {isClosed ? <p className="review-description">Siklus ini sudah berakhir. Mulai tinjauan dari sini.</p> : null}
     {closed.length ? <ul className="review-picker-list">{closed.map(period => <li key={period.start}><button type="button" className="review-picker-row" onClick={() => onPick(period.start)} aria-label={`Mulai tinjauan ${cycleLabel(period)}`}><span>{cycleLabel(period)}</span><span aria-hidden="true">→</span></button></li>)}</ul> : <p className="empty compact">Belum ada siklus yang sudah berakhir untuk ditinjau bersama.</p>}
   </section>;
@@ -80,6 +97,7 @@ function AnalyticsReview() {
   const [drafts, setDrafts] = useState({});
   const [decisionMeta, setDecisionMeta] = useState({ status: "loading", count: 0 });
   const [qualityOpenTrigger, setQualityOpenTrigger] = useState(0);
+  const [updateSignal, setUpdateSignal] = useState(0);
   const trigger = useRef(null);
   const drawerPushed = useRef(false);
   const valueNav = useRef(false);
@@ -207,19 +225,30 @@ function AnalyticsReview() {
 
   const meeting = selection.view === "cycle" && visibleFacts?.period.kind === "SALARY_CYCLE" && visibleFacts.period.state === "CLOSED" && Boolean(selection.step);
   const step = meeting ? selection.step : "";
+  const reportMore = useRef(null);
+  useEffect(() => {
+    const reveal = () => {
+      const target = document.getElementById(window.location.hash.slice(1));
+      if (!target || !reportMore.current?.contains(target)) return;
+      reportMore.current.open = true;
+      target.scrollIntoView({ block: "start" });
+    };
+    reveal();
+    window.addEventListener("hashchange", reveal);
+    return () => window.removeEventListener("hashchange", reveal);
+  }, [facts, step, selection.view]);
   useEffect(() => {
     if (!step) return;
-    const targetId = step === "changes" || step === "drivers" ? "where" : step;
-    document.getElementById(targetId)?.querySelector("h2, h3")?.focus();
+    const targetId = { changes: "where", drivers: "where", "spending-shape": "daily" }[step] || step;
+    document.getElementById(`${targetId}-title`)?.focus();
   }, [step, facts]);
 
   if (!user) return <main className="loading" role="status" aria-live="polite">Memuat…</main>;
   const selectedCategory = selection.category ? facts?.categoryChanges.find(item => categoryKey(item) === selection.category) : null;
-  const adjacent = adjacentCycles(facts?.cycles, facts?.period?.start);
   const chooseCategory = (category, element) => {
     trigger.current = element || null;
     drawerPushed.current = true;
-    navigate({ category, ...(meeting ? { step: "drivers" } : {}) });
+    navigate({ category });
   };
   const closeCategory = () => {
     if (drawerPushed.current) { drawerPushed.current = false; window.history.back(); }
@@ -258,27 +287,20 @@ function AnalyticsReview() {
 
   const pageTitle = wealthView ? "Kekayaan" : "Pola keuangan";
   const pickerOnly = reviewOpen && !meeting && selection.view === "cycle";
-  return <AppShell user={user} eyebrow="" title={pageTitle}>
+  const reviewCycle = cycleState === "CLOSED" ? cycleStart : visibleFacts?.cycles?.find(item => item.state === "CLOSED")?.start;
+  const actions = wealthView
+    ? <button type="button" className="wealth-update-cta" aria-controls="wealth-snapshot" onClick={() => setUpdateSignal(value => value + 1)}>Perbarui saldo</button>
+    : selection.view === "cycle" && !pickerOnly && <CyclePicker selection={selection} facts={facts} navigate={navigate}/>;
+  return <AppShell user={user} title={pageTitle} actions={actions}>
     <div className="analytics-flow pola-flow">
-      {wealthView ? <div className="analytics-panel" id="laporan-panel"><WealthWorkspace user={user}/></div> :
+      {wealthView ? <div className="analytics-panel" id="laporan-panel"><WealthWorkspace user={user} updateSignal={updateSignal}/></div> :
       <div id="laporan-panel" role="tabpanel" aria-labelledby={`laporan-tab-${meeting || reviewOpen ? "review" : selection.view === "calendar" ? "calendar" : "cycle"}`} className="cycle-review" data-meeting-step={step || undefined} data-stale={refreshing ? "true" : undefined} aria-busy={refreshing || undefined}>
       <ReportSwitch selection={selection} meeting={meeting} reviewOpen={reviewOpen} choose={chooseReport}/>
       {!pickerOnly && <div className="range-controls">
-        {selection.view === "cycle" && <><div className="cycle-picker">
-          <button type="button" className="secondary cycle-step-button" disabled={!adjacent.older} aria-label="Siklus sebelumnya" title="Siklus sebelumnya" onClick={() => navigate({ cycle: adjacent.older, category: "", step: "" })}><span aria-hidden="true">‹</span></button>
-          <label className="cycle-selector"><span className="visually-hidden">Siklus yang ditinjau</span>
-            <select value={selection.cycle} onChange={event => navigate({ cycle: event.target.value, category: "", step: "" })}>
-              <option value="">Siklus berjalan</option>
-              {selection.cycle && !facts?.cycles?.some(item => item.start === selection.cycle) && <option value={selection.cycle}>{dayLabel(selection.cycle)}</option>}
-              {(facts?.cycles || []).map(period => <option key={period.start} value={period.start}>{cycleOptionLabel(period)}</option>)}
-            </select>
-          </label>
-          <button type="button" className="secondary cycle-step-button" disabled={!adjacent.newer} aria-label="Siklus berikutnya" title="Siklus berikutnya" onClick={() => navigate({ cycle: adjacent.newer, category: "", step: "" })}><span aria-hidden="true">›</span></button>
-        </div>
-        {facts && !error && <div className="cycle-status" aria-live="polite">
+        {selection.view === "cycle" && visibleFacts && !error && <div className="cycle-status" aria-live="polite">
           <strong>{statusLine}</strong>
           {wealthNotices.length > 0 && <a className="quality-chip" href={meeting ? selectionHref({ ...selection, step: "quality" }) : "#quality"} onClick={jumpToQuality}>{wealthNotices.length} perlu dilengkapi</a>}
-        </div>}</>}
+        </div>}
         {selection.view === "calendar" && <CalendarRangeControls selection={selection} navigate={navigate}/>}
       </div>}
       {selection.view === "calendar" ? <CalendarReview selection={selection} palette={palette}/> : pickerOnly ? <>
@@ -293,23 +315,19 @@ function AnalyticsReview() {
         {loading && !facts && <Skeleton cards={3} rows={4}/>}
         {refreshing && <p className="ledger-loading" role="status">Memuat siklus…</p>}
         {facts && !error && <div inert={staleCycle}>
-          {meeting && <MeetingNav step={step} navigate={navigate}/>}
-          <NoticeStrip facts={{ ...facts, period: { ...facts.period, reviewStep: step } }}/>
-          <LastCycleCard facts={facts} meeting={meeting} onReviewPrevious={startReview}/>
-          {!meeting && <div className="money-grid"><MoneyCell facts={facts} onOpenCategory={chooseCategory}/><PaceCard facts={facts} step={step}/></div>}
-          {meeting && <PaceCard facts={facts} step={step}/>}
-          <KpiStrip facts={facts} updated={valueUpdated} meeting={meeting} onStartReview={() => navigate({ step: "position" })}/>
-          <CategoryTable facts={facts} step={step} selected={selection.category} select={chooseCategory} palette={palette}/>
-          <div className="dash-row dash-row-split">
-            <HistoryCard facts={facts} step={step} selectedCategory={selection.category} onSelect={start => navigate({ cycle: start, category: "", step: "" })} onSelectCategory={chooseCategory} palette={palette}/>
-            <MerchantCard facts={facts}/>
-          </div>
-          <DailyCard facts={facts} step={step}/>
-          <div className="review-stack surface card">
-          <section id="family-talk" className="review-section" aria-labelledby="family-talk-title">
+          {meeting ? <MeetingNav step={step} navigate={navigate}/> : <NoticeStrip facts={facts}/>}
+          {(!meeting || step === "position") && <div className="money-grid">
+            <MoneyCell facts={facts} meeting={meeting}/>
+            <MoneyBreakdown facts={facts} meeting={meeting} onOpenCategory={chooseCategory}/>
+          </div>}
+          {(!meeting || step === "drivers" || step === "changes") && <CategoryTable facts={facts} step={step} selected={selection.category} select={chooseCategory} palette={palette}/>}
+          {step === "drivers" && <MerchantCard facts={facts}/>}
+          {step === "spending-shape" && <><DailyCard facts={facts} step={step}/><PaceCard facts={facts} step={step}/></>}
+          {(!meeting || ["quality", "discussion", "decisions"].includes(step)) && <div className="review-stack surface card">
+          {(!meeting || step === "discussion" || step === "decisions") && <section id="family-talk" className="review-section" aria-labelledby="family-talk-title">
             <details className="report-disclosure" open={step === "discussion" || step === "decisions" || Boolean(drafts[cycleStart]) || undefined}>
               <summary>
-                <h2 id="family-talk-title" tabIndex={-1}>Obrolan keluarga</h2>
+                <h2 id="family-talk-title" tabIndex={-1}>Keputusan keluarga</h2>
                 <span>{[
                   facts.memberAttribution.length ? `catatan ${facts.memberAttribution.length} pencatat` : "belum ada pencatat",
                   insightError ? "bahan pembahasan belum tersedia" : insightLoading || insight?.status === "PENDING" ? "bahan pembahasan diproses" : insight?.status === "SUCCEEDED" ? "bahan pembahasan tersedia" : "bahan pembahasan",
@@ -317,18 +335,37 @@ function AnalyticsReview() {
                 ].join(" · ")}</span>
               </summary>
               <div className="report-disclosure-body family-talk-sections">
-                <HouseholdSection members={facts.memberAttribution}/>
-                <section id="discussion" className="family-talk-part" aria-labelledby="discussion-title">
-                  <h3 id="discussion-title" tabIndex={-1}>Bahan pembahasan</h3>
+                {(!meeting || step === "discussion") && <section id="discussion" className="family-talk-part" aria-labelledby="discussion-title">
+                  <h3 id="discussion-title" tabIndex={-1}>Bahan diskusi</h3>
+                  <p>Pengeluaran mana yang ingin keluarga pertahankan atau ubah setelah gajian?</p>
+                  <dl className="paired-rows">
+                    <div><dt>Sisa setelah menabung</dt><dd>{money(facts.cashflow.unallocatedSurplus)}</dd></div>
+                    <div><dt>Ditabung</dt><dd>{money(facts.cashflow.savingsAllocated)}</dd></div>
+                  </dl>
                   <InsightCard insight={insight} cycle={facts.period} days={days} loading={insightLoading} error={insightError} canGenerate={Boolean(cycleStart)} onGenerate={generateInsight}/>
-                </section>
-                {cycleStart && <CycleDecisions key={cycleStart} cycleStart={cycleStart} closed={facts.period.state === "CLOSED"} range={cycleLabel(facts.period)} body={drafts[cycleStart] || ""} onBodyChange={body => setDrafts(current => ({ ...current, [cycleStart]: body }))} onSummary={setDecisionMeta}/>}
+                </section>}
+                {!meeting && <HouseholdSection members={facts.memberAttribution}/>}
+                {cycleStart && (!meeting || step === "decisions") && <CycleDecisions key={cycleStart} cycleStart={cycleStart} closed={facts.period.state === "CLOSED"} range={cycleLabel(facts.period)} body={drafts[cycleStart] || ""} onBodyChange={body => setDrafts(current => ({ ...current, [cycleStart]: body }))} onSummary={setDecisionMeta}/>}
               </div>
             </details>
-          </section>
-          <QualityFooter facts={facts} step={step} openTrigger={qualityOpenTrigger}/>
-          </div>
-          <Presence show={selectedCategory && (!meeting || step === "drivers")}>{() => <CategoryDrawer item={selectedCategory} facts={facts} period={{ ...facts.period, reviewStep: step }} close={closeCategory} triggerRef={trigger} palette={palette}/>}</Presence>
+            {!meeting && reviewCycle && <button type="button" className="review-start" onClick={() => startReview(reviewCycle)}>{cycleState === "CLOSED" ? "Tinjau periode ini" : "Tinjau periode terakhir"}</button>}
+          </section>}
+          {(!meeting || step === "quality") && <QualityFooter facts={facts} step={step} openTrigger={qualityOpenTrigger}/>}
+          </div>}
+          {meeting ? <MeetingActions step={step} navigate={navigate}/> : <>
+            <LastCycleCard facts={facts} meeting={false} onReviewPrevious={startReview}/>
+            <details className="report-more" ref={reportMore}>
+              <summary>Rincian siklus</summary>
+              <KpiStrip facts={facts} updated={valueUpdated}/>
+              <PaceCard facts={facts} step={step}/>
+              <div className="dash-row dash-row-split">
+                <HistoryCard facts={facts} step={step} selectedCategory={selection.category} onSelect={start => navigate({ cycle: start, category: "", step: "" })} onSelectCategory={chooseCategory} palette={palette}/>
+                <MerchantCard facts={facts}/>
+              </div>
+              <DailyCard facts={facts} step={step}/>
+            </details>
+          </>}
+          <Presence show={selectedCategory && (!meeting || step === "drivers" || step === "changes")}>{() => <CategoryDrawer item={selectedCategory} facts={facts} period={{ ...facts.period, reviewStep: step }} close={closeCategory} triggerRef={trigger} palette={palette}/>}</Presence>
         </div>}
       </>}
       </div>}

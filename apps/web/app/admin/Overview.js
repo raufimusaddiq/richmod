@@ -27,15 +27,6 @@ export default function Overview({ setError }) {
           note={`Dicek ${time(data.checkedAt)}`}
         />
         <Metric
-          label="Pemroses latar"
-          value={<Badge value={data.worker.healthy ? "HEALTHY" : "WARN"} />}
-          note={
-            data.worker.lastHeartbeatAt
-              ? `Terlihat ${time(data.worker.lastHeartbeatAt)}`
-              : "Belum ada sinyal kesehatan"
-          }
-        />
-        <Metric
           label="Antrean"
           value={`${number(data.jobs.pending)} menunggu`}
           note={`${number(data.jobs.running)} berjalan`}
@@ -45,38 +36,52 @@ export default function Overview({ setError }) {
           value={number(data.jobs.failed24h)}
           note="Tugas selesai atau gagal"
         />
-        <Metric
-          label="Model AI 24 jam"
-          value={number(data.llm.calls24h)}
-          note={`${number(data.llm.failed24h)} gagal`}
-        />
-        <Metric
-          label="Keberhasilan model AI"
-          value={
-            data.llm.successRate == null
-              ? "—"
-              : percent(data.llm.successRate)
-          }
-          note="24 jam"
-        />
         <Metric label="Tinjauan terbuka" value={number(data.reviews.open)} />
-        <Metric label="Keluarga" value={number(data.households.total)} />
-        <Metric
-          label="Cakupan review Telegram"
-          value={percent(reviewHealth?.telegramActionableCoverageRate)}
-          note="24 jam"
-        />
-        <Metric
-          label="Dialihkan ke web"
-          value={percent(reviewHealth?.webEscapeRate)}
-          note="24 jam"
-        />
-        <Metric
-          label="Kirim review gagal"
-          value={number(reviewHealth?.deliveryFailed)}
-          note="24 jam"
-        />
       </div>
+      <details className="admin-summary-details">
+        <summary>Rincian kesehatan layanan</summary>
+        <div className="admin-metrics admin-metrics-secondary">
+          <Metric label="Keluarga" value={number(data.households.total)} />
+          <Metric
+            label="Pemroses latar"
+            value={<Badge value={data.worker.healthy ? "HEALTHY" : "WARN"} />}
+            note={
+              data.worker.lastHeartbeatAt
+                ? `Terlihat ${time(data.worker.lastHeartbeatAt)}`
+                : "Belum ada sinyal kesehatan"
+            }
+          />
+          <Metric
+            label="Model AI 24 jam"
+            value={number(data.llm.calls24h)}
+            note={`${number(data.llm.failed24h)} gagal`}
+          />
+          <Metric
+            label="Keberhasilan model AI"
+            value={
+              data.llm.successRate == null
+                ? "—"
+                : percent(data.llm.successRate)
+            }
+            note="24 jam"
+          />
+          <Metric
+            label="Cakupan review Telegram"
+            value={percent(reviewHealth?.telegramActionableCoverageRate)}
+            note="24 jam"
+          />
+          <Metric
+            label="Dialihkan ke web"
+            value={percent(reviewHealth?.webEscapeRate)}
+            note="24 jam"
+          />
+          <Metric
+            label="Kirim review gagal"
+            value={number(reviewHealth?.deliveryFailed)}
+            note="24 jam"
+          />
+        </div>
+      </details>
       <div className="admin-grid">
         <article className="surface admin-panel">
           <div className="section-title">

@@ -1,4 +1,5 @@
 import { test, expect, reply } from "../support/fixtures.js";
+import { owner } from "../support/data.js";
 import { layoutApi } from "../support/layoutApi.js";
 
 const review = (overrides = {}) => ({
@@ -81,8 +82,33 @@ test("an empty list says everything is recorded and links on, and history lists 
   await page.getByRole("link", { name: "Lihat Bukti" }).click();
   await expect(page.getByRole("navigation", { name: "Bagian Catatan" }).getByRole("link", { name: "Bukti" })).toHaveAttribute("aria-current", "page");
   await page.goBack();
-  await page.getByRole("tab", { name: "Riwayat 30 hari" }).click();
-  await expect(page.getByRole("tab", { name: "Riwayat 30 hari" })).toHaveAttribute("aria-selected", "true");
+  await page.getByRole("tab", { name: "Sudah kamu periksa" }).click();
+  await expect(page.getByRole("tab", { name: "Sudah kamu periksa" })).toHaveAttribute("aria-selected", "true");
+});
+
+test("Sumber data links to automatic source settings, with actions and delivery for owners", { tag: "@desktop-only" }, async ({ page, api }) => {
+  api.on("/api/v1/integration-actions", () => []);
+  await page.goto("/inbox?view=source", { waitUntil: "networkidle" });
+  await expect(page.getByRole("heading", { name: "Periksa transaksi" })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "Sumber data" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("link", { name: "Atur notifikasi bank" })).toHaveAttribute("href", "/household?tab=sumber#notifikasi-bank");
+  await expect(page.getByRole("link", { name: "Atur email keuangan" })).toHaveAttribute("href", "/household?tab=sumber#provider-finansial");
+  await expect(page.getByRole("link", { name: "Atur sumber otomatis" })).toHaveAttribute("href", "/household?tab=sumber#email-telegram-dan-pemrosesan-otomatis");
+  await expect(page.getByRole("link", { name: "Buka tindakan" })).toHaveAttribute("href", "/household?tab=sumber#tindakan");
+  await expect(page.getByRole("link", { name: "Lihat email masuk" })).toHaveAttribute("href", "/household?tab=sumber#email-masuk-terakhir");
+  await expect(page.locator("#inbox-panel form"), "the source view only links, never mutates").toHaveCount(0);
+  await expect.poll(() => api.calls("/api/v1/integration-actions", "POST").length).toBe(0);
+});
+
+test.describe("Sumber data as a member", () => {
+  test.use({ user: owner({ household: { role: "MEMBER" } }) });
+
+  test("hides automatic settings and owner-only actions", { tag: "@desktop-only" }, async ({ page }) => {
+    await page.goto("/inbox?view=source", { waitUntil: "networkidle" });
+    await expect(page.getByRole("tab", { name: "Sumber data" })).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByText("Hanya pemilik keluarga yang dapat mengatur sumber otomatis.")).toBeVisible();
+    await expect(page.locator('.inbox-source-list a[href^="/household"]')).toHaveCount(0);
+  });
 });
 
 test("Periksa opens on Menunggu and the linked transaction opens its Catatan drawer, with Back returning to the card", { tag: "@desktop-only" }, async ({ page, api }) => {
@@ -94,7 +120,7 @@ test("Periksa opens on Menunggu and the linked transaction opens its Catatan dra
     return undefined;
   });
   await page.goto("/inbox", { waitUntil: "networkidle" });
-  await expect(page.getByRole("heading", { name: "Periksa" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Periksa transaksi" })).toBeVisible();
   await expect(page.getByRole("tab", { name: /^Menunggu \(1\)/ })).toHaveAttribute("aria-selected", "true");
   const card = page.locator("#inbox-panel article, #inbox-panel section").filter({ hasText: "Warung Bu Tini" }).first();
   await card.getByRole("link", { name: "Lihat transaksi" }).click();
@@ -105,7 +131,7 @@ test("Periksa opens on Menunggu and the linked transaction opens its Catatan dra
   await expect.poll(() => new URL(page.url()).searchParams.get("open")).toBe("r1");
   await page.goBack();
   await drawer.waitFor({ state: "detached" });
-  await expect(page.getByRole("heading", { name: "Periksa" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Periksa transaksi" })).toBeVisible();
   await expect(page.getByText("Warung Bu Tini").first()).toBeVisible();
 });
 

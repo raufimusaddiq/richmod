@@ -92,7 +92,7 @@ function dropQueryParam(name) {
   window.history.replaceState(null, "", `${url.pathname}${url.search}`);
 }
 
-export default function WealthWorkspace({ user }) {
+export default function WealthWorkspace({ user, updateSignal = 0 }) {
   const [data, setData] = useState(empty), [error, setError] = useState(""), [trendId, setTrendId] = useState(null);
   const [working, setWorking] = useState(false), [correcting, setCorrecting] = useState(false);
   const drawer = useDrawerRecord(async (id, signal) => {
@@ -178,13 +178,23 @@ export default function WealthWorkspace({ user }) {
   const liabilities = (latest?.items || []).filter(item => item.side === "LIABILITY");
   const accountMap = new Map(data.accounts.map(item => [item.id, item]));
   const activeAccounts = data.accounts.filter(item => item.active !== false);
-  const showSnapshotForm = !latest || snapshotOpen || Boolean(data.observation);
+  const showSnapshotForm = snapshotOpen || Boolean(data.observation);
   const rows = trendRows(data.snapshots);
   const owner = user?.household?.role === "OWNER";
 
+  useEffect(() => {
+    if (!updateSignal) return;
+    setSnapshotOpen(true);
+    requestAnimationFrame(() => {
+      const section = document.getElementById("wealth-snapshot");
+      section?.focus({ preventScroll: true });
+      section?.scrollIntoView({ block: "start" });
+    });
+  }, [updateSignal]);
+
   return <>
     <div className="wealth-page">
-      <div className="wealth-hero-head wealth-toolbar"><p>Kekayaan bersih adalah nilai aset dikurangi utang.</p>{owner ? <a className="wealth-manage-link" href="/household?tab=akun#wealth-accounts">Kelola akun kekayaan</a> : <p className="wealth-manage-note">Akun kekayaan dikelola pemilik keluarga.</p>}</div>
+      <div className="wealth-hero-head wealth-toolbar">{owner ? <a className="wealth-manage-link" href="/household?tab=akun#wealth-accounts">Kelola akun kekayaan</a> : <p className="wealth-manage-note">Akun kekayaan dikelola pemilik keluarga.</p>}</div>
       <ErrorNotice message={error || loader.error} retry={error ? undefined : () => load()}/>
       {!loader.hasLoaded && !loader.failed ? <Skeleton cards={3} rows={3}/> : !loader.hasLoaded ? null : <>
         {!latest ? <section className="surface wealth-empty"><span className="eyebrow">Mulai dari posisi sekarang</span><h2>Kekayaan belum diatur</h2><p>Tambahkan semua akun aset dan kewajiban, lalu simpan satu catatan lengkap untuk mulai melihat kekayaan bersih dan perubahannya.</p>{owner ? <a className="button secondary" href="/household?tab=akun#wealth-accounts">Siapkan akun kekayaan</a> : <p>Akun kekayaan perlu disiapkan pemilik keluarga terlebih dahulu. Kamu dapat melihat kekayaan bersih setelah catatan pertama disimpan.</p>}</section> : <>
@@ -194,21 +204,10 @@ export default function WealthWorkspace({ user }) {
               <h2>Kekayaan bersih</h2>
               <strong data-updated={moved(latest.netWorthIdr, 0) || undefined}><CountUp text={money(latest.netWorthIdr)}/></strong>
               <p>Diamati {dateTime(latest.observedAt)}.</p>
-              <div className="wealth-hero-trend">{rows.length ? <><WealthTrend rows={rows} selectedId={trendId} onSelect={setTrendId}/><p className="wealth-trend-note">Setiap batang adalah satu catatan tersimpan pada tanggal observasinya. Garis waktu tidak mengisi tanggal yang kosong.</p></> : <p className="wealth-trend-note">Riwayat akan menampilkan catatan tersimpan setelah tersedia.</p>}</div>
-              <button type="button" className="wealth-update-cta" aria-controls="wealth-snapshot" onClick={() => {
-                setSnapshotOpen(true);
-                requestAnimationFrame(() => {
-                  const section = document.getElementById("wealth-snapshot");
-                  section?.focus({ preventScroll: true });
-                  section?.scrollIntoView({ block: "start" });
-                });
-              }}>Perbarui saldo</button>
+              <div className="wealth-hero-trend">{rows.length ? <><WealthTrend rows={rows} selectedId={trendId} onSelect={setTrendId}/><p className="wealth-trend-note">Kekayaan bersih adalah nilai aset dikurangi utang. Setiap batang adalah satu catatan tersimpan pada tanggal observasinya; garis waktu tidak mengisi tanggal yang kosong.</p></> : <p className="wealth-trend-note">Kekayaan bersih adalah nilai aset dikurangi utang. Riwayat akan menampilkan catatan tersimpan setelah tersedia.</p>}</div>
             </div>
             <div className="wealth-hero-side">
-              <div className="wealth-balance-summary">
-                <article><span>Total aset</span><strong className={amountTone(latest.assetTotalIdr)} data-updated={moved(latest.assetTotalIdr, 1) || undefined}><CountUp text={money(latest.assetTotalIdr)}/></strong><small>{assets.length} akun pada catatan posisi</small></article>
-                <article><span>Total kewajiban</span><strong className={amountTone(latest.liabilityTotalIdr, true)} data-updated={moved(latest.liabilityTotalIdr, 2) || undefined}><CountUp text={money(latest.liabilityTotalIdr)}/></strong><small>{liabilities.length} akun pada catatan posisi</small></article>
-              </div>
+              <div className="section-title"><h2>Aset dan utang</h2></div>
               <div className="wealth-hero-accounts">
                 <WealthAccountList title="Aset" total={latest.assetTotalIdr} items={assets} accountMap={accountMap}/>
                 <WealthAccountList title="Utang" total={latest.liabilityTotalIdr} items={liabilities} accountMap={accountMap} liability/>
@@ -227,25 +226,44 @@ export default function WealthWorkspace({ user }) {
           </section>}
         </>}
 
-        {data.currentCycle && <section className="surface wealth-cycle">
-          <div className="wealth-cycle-summary"><span className="eyebrow">{data.currentCycle.periodKind === "CURRENT_CYCLE" ? "Siklus gaji" : "Bulan ini"}</span><h2>{data.currentCycle.periodKind === "CURRENT_CYCLE" ? "Tabungan siklus berjalan" : "Tabungan bulan ini"}</h2><strong className="wealth-cycle-amount">{money(data.currentCycle.savingsAllocated)}</strong><p>{cycleRangeLabel({ start: data.currentCycle.periodStart, end: data.currentCycle.periodEnd, active: data.currentCycle.periodKind === "CURRENT_CYCLE" })}</p></div>
-          <div className="wealth-cycle-destinations"><div className="section-title"><h3>Dialokasikan ke</h3><small>Transfer tabungan terkonfirmasi</small></div>{(data.currentCycle.savingsByDestination || []).map(item => <div className="wealth-allocation-row" key={item.wealthAccountId || item.name}><span>{item.name}</span><strong>{money(item.amountIdr)}</strong></div>)}{!data.currentCycle.savingsByDestination?.length && <p className="empty compact">Belum ada tujuan tabungan pada periode ini.</p>}</div>
-        </section>}
+        {data.currentCycle && <details className="surface wealth-disclosure wealth-surplus">
+          <summary>
+            <div><span className="eyebrow">{data.currentCycle.periodKind === "CURRENT_CYCLE" ? "Siklus gaji" : "Bulan ini"}</span><h2>{data.currentCycle.periodKind === "CURRENT_CYCLE" ? "Tabungan siklus berjalan" : "Tabungan bulan ini"}</h2></div>
+            <strong className="wealth-disclosure-value">{money(data.currentCycle.savingsAllocated)}</strong>
+          </summary>
+          <div className="wealth-disclosure-body">
+            <p className="wealth-disclosure-meta">{cycleRangeLabel({ start: data.currentCycle.periodStart, end: data.currentCycle.periodEnd, active: data.currentCycle.periodKind === "CURRENT_CYCLE" })}</p>
+            <div className="wealth-cycle-destinations"><div className="section-title"><h3>Dialokasikan ke</h3><small>Transfer tabungan terkonfirmasi</small></div>{(data.currentCycle.savingsByDestination || []).map(item => <div className="wealth-allocation-row" key={item.wealthAccountId || item.name}><span>{item.name}</span><strong>{money(item.amountIdr)}</strong></div>)}{!data.currentCycle.savingsByDestination?.length && <p className="empty compact">Belum ada tujuan tabungan pada periode ini.</p>}</div>
+          </div>
+        </details>}
 
-        <section className="surface wealth-snapshot" id="wealth-snapshot" tabIndex={-1}>
-          <div className="section-title"><div><span className="eyebrow">Catatan posisi</span><h2>{latest ? "Perbarui saldo" : "Buat catatan posisi awal"}</h2><p className="section-copy">Periksa nilai setiap akun sebagai satu catatan posisi lengkap.</p></div><div className="wealth-snapshot-heading-meta"><span className="header-meta">Asia/Jakarta · waktu dipilih pengguna</span>{latest && <button type="button" className="secondary" aria-expanded={Boolean(showSnapshotForm)} aria-controls="wealth-snapshot-form" onClick={() => setSnapshotOpen(value => !value)}>{showSnapshotForm ? "Tutup form" : "Perbarui nilai"}</button>}</div></div>
-          {data.observation?.observedDate && <div className="wealth-observation-note"><div><strong>Observasi dokumen siap digunakan</strong><span>{data.observation.institution || data.observation.accountHint || "Dokumen kekayaan"} · bertanggal {data.observation.observedDate}</span></div><b>{money(data.observation.observedValueIdr)}</b><p>Pilih waktu observasi sebelum menyimpan. Richmod tidak menebak waktu dari dokumen.</p></div>}
-          {showSnapshotForm && <form id="wealth-snapshot-form" key={latest?.id || "initial"} className="wealth-snapshot-form" onSubmit={saveSnapshot}>
-            <div className="wealth-snapshot-time"><label><span>Waktu observasi</span><input name="observedAt" type="datetime-local" required defaultValue={data.observation?.observedDate ? "" : jakartaDateTimeLocal()}/></label><p>Gunakan waktu ketika seluruh nilai di bawah benar-benar diamati.</p></div>
-            <div className="wealth-snapshot-accounts">{activeAccounts.map(item => <fieldset className="wealth-snapshot-account" key={item.id}><legend><span>{item.name}</span><small>{[item.institution, wealthTypeLabel[item.wealthType], usageRoleLabel[item.usageRole]].filter(Boolean).join(" · ")}</small></legend><label><span>Nilai saat ini</span><input name={`value-${item.id}`} inputMode="numeric" pattern="[0-9]+" enterKeyHint="next" placeholder="Nilai IDR" required defaultValue={previousValues.get(item.id) || ""}/></label><label><span>Catatan</span><input name={`note-${item.id}`} autoCapitalize="sentences" enterKeyHint="next" placeholder="Opsional"/></label></fieldset>)}{!data.accounts.length && <p className="empty compact">Belum ada akun kekayaan. Tambahkan di Pengaturan.</p>}</div>
-            <div className="wealth-snapshot-actions"><p>Menyimpan catatan lengkap untuk semua akun aktif.</p><button disabled={working || !data.accounts.length}>{working ? "Menyimpan…" : "Simpan catatan lengkap"}</button></div>
-          </form>}
-        </section>
-        {data.observations.length > 0 && <section className="surface wealth-records"><div className="section-title"><div><span className="eyebrow">Observasi per akun</span><h2>Bukti saldo yang diterima</h2><p className="section-copy">Observasi ini terikat ke akun, tetapi bukan snapshot lengkap dan tidak dihitung ke total kekayaan bersih.</p></div></div><div className="wealth-history">{data.observations.map(item => <article className="wealth-history-row" key={item.id}><span>{item.name}{item.observedDate ? ` · ${shortDate(item.observedDate)}` : ""}</span><strong>{money(item.observedValueIdr)}</strong><small>Diterima {dateTime(item.createdAt)}</small></article>)}</div></section>}
+        <details className="surface wealth-disclosure wealth-snapshot" id="wealth-snapshot" tabIndex={-1} open={Boolean(showSnapshotForm)} onToggle={event => setSnapshotOpen(event.currentTarget.open)}>
+          <summary>
+            <div><span className="eyebrow">Catatan saldo</span><h2>{latest ? "Catatan posisi" : "Buat catatan posisi awal"}</h2></div>
+            <span className="header-meta">Asia/Jakarta · waktu dipilih pengguna</span>
+          </summary>
+          <div className="wealth-disclosure-body">
+            <p className="section-copy">Perbarui nilai setiap akun sebagai satu catatan posisi lengkap.</p>
+            {data.observation?.observedDate && <div className="wealth-observation-note"><div><strong>Observasi dokumen siap digunakan</strong><span>{data.observation.institution || data.observation.accountHint || "Dokumen kekayaan"} · bertanggal {data.observation.observedDate}</span></div><b>{money(data.observation.observedValueIdr)}</b><p>Pilih waktu observasi sebelum menyimpan. Richmod tidak menebak waktu dari dokumen.</p></div>}
+            {showSnapshotForm && <form id="wealth-snapshot-form" key={latest?.id || "initial"} className="wealth-snapshot-form" onSubmit={saveSnapshot}>
+              <div className="wealth-snapshot-time"><label><span>Waktu observasi</span><input name="observedAt" type="datetime-local" required defaultValue={data.observation?.observedDate ? "" : jakartaDateTimeLocal()}/></label><p>Gunakan waktu ketika seluruh nilai di bawah benar-benar diamati.</p></div>
+              <div className="wealth-snapshot-accounts">{activeAccounts.map(item => <fieldset className="wealth-snapshot-account" key={item.id}><legend><span>{item.name}</span><small>{[item.institution, wealthTypeLabel[item.wealthType], usageRoleLabel[item.usageRole]].filter(Boolean).join(" · ")}</small></legend><label><span>Nilai saat ini</span><input name={`value-${item.id}`} inputMode="numeric" pattern="[0-9]+" enterKeyHint="next" placeholder="Nilai IDR" required defaultValue={previousValues.get(item.id) || ""}/></label><label><span>Catatan</span><input name={`note-${item.id}`} autoCapitalize="sentences" enterKeyHint="next" placeholder="Opsional"/></label></fieldset>)}{!data.accounts.length && <p className="empty compact">Belum ada akun kekayaan. Tambahkan di Pengaturan.</p>}</div>
+              <div className="wealth-snapshot-actions"><p>Menyimpan catatan lengkap untuk semua akun aktif.</p><button disabled={working || !data.accounts.length}>{working ? "Menyimpan…" : "Simpan catatan lengkap"}</button></div>
+            </form>}
+          </div>
+        </details>
 
-        {data.cycleRecaps.length > 0 && <section className="surface wealth-records"><div className="section-title"><div><span className="eyebrow">Siklus tabungan</span><h2>Rekap siklus tertutup</h2></div></div><div className="wealth-cycle-history">{data.cycleRecaps.map(cycle => <article className="wealth-cycle-row" key={`${cycle.cycleStart}-${cycle.cycleEnd}`}><header><div><span>{cycleRangeLabel({ start: cycle.cycleStart, end: cycle.cycleEnd })}</span><small className={`wealth-review-status status-${String(cycle.residualReviewStatus || "").toLowerCase()}`}>{reviewStatusLabel[cycle.residualReviewStatus] || cycle.residualReviewStatus}</small></div><strong>Surplus {money(cycle.cashflowSurplus)}</strong></header><dl><div><dt>Dialokasikan</dt><dd>{money(cycle.savingsAllocated)}</dd></div><div><dt>Belum dialokasikan</dt><dd>{money(cycle.rawResidual)}</dd></div><div><dt>Tujuan tabungan</dt><dd>{(cycle.savingsByDestination || []).map(item => `${item.name} ${money(item.amountIdr)}`).join(" · ") || "Belum ada"}</dd></div></dl></article>)}</div></section>}
-
-        <section className="surface wealth-records"><div className="section-title"><div><span className="eyebrow">Riwayat</span><h2>Catatan posisi tersimpan</h2></div><span className="header-meta">{data.snapshots.length} catatan</span></div><div className="wealth-history">{data.snapshots.map(item => <button key={item.id} className="wealth-history-row" aria-label={`Buka rincian posisi ${dateTime(item.observedAt)} · ${money(item.netWorthIdr || "0")}`} onClick={() => openSnapshot(item.id)}><span>{dateTime(item.observedAt)}</span><strong>{money(item.netWorthIdr || "0")}</strong><small>Buka rincian akun</small></button>)}{!data.snapshots.length && <p className="empty compact">Belum ada catatan kekayaan.</p>}</div></section>
+        {(data.observations.length > 0 || data.cycleRecaps.length > 0 || data.snapshots.length > 0) && <details className="surface wealth-disclosure wealth-records-disclosure">
+          <summary>
+            <div><span className="eyebrow">Riwayat</span><h2>Catatan, bukti, dan rekap</h2></div>
+            <span className="header-meta">{data.snapshots.length} catatan</span>
+          </summary>
+          <div className="wealth-disclosure-body">
+            {data.observations.length > 0 && <section className="wealth-record-section"><div className="section-title"><div><span className="eyebrow">Observasi per akun</span><h3>Bukti saldo yang diterima</h3><p className="section-copy">Observasi ini terikat ke akun, tetapi bukan snapshot lengkap dan tidak dihitung ke total kekayaan bersih.</p></div></div><div className="wealth-history">{data.observations.map(item => <article className="wealth-history-row" key={item.id}><span>{item.name}{item.observedDate ? ` · ${shortDate(item.observedDate)}` : ""}</span><strong>{money(item.observedValueIdr)}</strong><small>Diterima {dateTime(item.createdAt)}</small></article>)}</div></section>}
+            {data.cycleRecaps.length > 0 && <section className="wealth-record-section"><div className="section-title"><div><span className="eyebrow">Siklus tabungan</span><h3>Rekap siklus tertutup</h3></div></div><div className="wealth-cycle-history">{data.cycleRecaps.map(cycle => <article className="wealth-cycle-row" key={`${cycle.cycleStart}-${cycle.cycleEnd}`}><header><div><span>{cycleRangeLabel({ start: cycle.cycleStart, end: cycle.cycleEnd })}</span><small className={`wealth-review-status status-${String(cycle.residualReviewStatus || "").toLowerCase()}`}>{reviewStatusLabel[cycle.residualReviewStatus] || cycle.residualReviewStatus}</small></div><strong>Surplus {money(cycle.cashflowSurplus)}</strong></header><dl><div><dt>Dialokasikan</dt><dd>{money(cycle.savingsAllocated)}</dd></div><div><dt>Belum dialokasikan</dt><dd>{money(cycle.rawResidual)}</dd></div><div><dt>Tujuan tabungan</dt><dd>{(cycle.savingsByDestination || []).map(item => `${item.name} ${money(item.amountIdr)}`).join(" · ") || "Belum ada"}</dd></div></dl></article>)}</div></section>}
+            <section className="wealth-record-section"><div className="section-title"><div><span className="eyebrow">Riwayat</span><h3>Catatan posisi tersimpan</h3></div><span className="header-meta">{data.snapshots.length} catatan</span></div><div className="wealth-history">{data.snapshots.map(item => <button key={item.id} className="wealth-history-row" aria-label={`Buka rincian posisi ${dateTime(item.observedAt)} · ${money(item.netWorthIdr || "0")}`} onClick={() => openSnapshot(item.id)}><span>{dateTime(item.observedAt)}</span><strong>{money(item.netWorthIdr || "0")}</strong><small>Buka rincian akun</small></button>)}{!data.snapshots.length && <p className="empty compact">Belum ada catatan kekayaan.</p>}</div></section>
+          </div>
+        </details>}
       </>}
     </div>
 

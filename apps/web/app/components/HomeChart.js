@@ -7,7 +7,7 @@ import { usePrefersReducedMotion } from "../lib/useMotion";
 
 const heightForWidth = width => (width < 420 ? 176 : 205);
 
-export default function HomeChart({ items = [], overview, failed = false }) {
+export default function HomeChart({ items = [], overview, failed = false, summaryOnly = false }) {
   const reduced = usePrefersReducedMotion();
   const wrapRef = useRef(null);
   const [focus, setFocus] = useState(null);
@@ -116,10 +116,10 @@ export default function HomeChart({ items = [], overview, failed = false }) {
   }
 
   return <div>
-    <div className="home-chart-toggle" role="group" aria-label="Lihat grafik">
+    {summaryOnly ? <p className="dash-caption">Sisa sebelum tabungan per hari</p> : <div className="home-chart-toggle" role="group" aria-label="Lihat grafik">
       <button type="button" aria-pressed={true} className="active" onClick={() => setView("sisa")}>Sisa sebelum tabungan</button>
       <button type="button" aria-pressed={false} onClick={() => setView("pengeluaran")}>Pengeluaran harian</button>
-    </div>
+    </div>}
     {comparisonLine && <div className="home-chart-key"><span>Siklus ini</span><span>Siklus lalu · hari yang sama</span></div>}
     <div ref={wrapRef} className="home-chart-focus" tabIndex={0} role="img" aria-label={`Sisa sebelum tabungan per hari. ${dayLabel(active.period)}, ${money(active.remaining)}. ${comparison} Gunakan tombol panah kiri dan kanan untuk berpindah hari.`}
       onPointerMove={event => { if (event.pointerType !== "touch") pick(event.clientX); }}
@@ -143,7 +143,7 @@ export default function HomeChart({ items = [], overview, failed = false }) {
       </svg>
       {focus !== null && <span className="home-chart-tooltip" style={{ left: `${tipLeft}%`, top: `${tipTop}%`, transform: tipTransform }}>{tooltipText}{comparison && <span>{comparison}</span>}</span>}
     </div>
-    <DailyTable items={items} points={points}/>
+    {!summaryOnly && <DailyTable items={items} points={points}/>}
   </div>;
 }
 

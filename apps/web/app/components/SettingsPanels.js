@@ -59,7 +59,14 @@ export default function SettingsPanels({ user, tab, anchor = "", onAnchorHandled
   useEffect(() => {
     if (!anchor || (owner && !loader.hasLoaded)) return;
     const target = document.getElementById(anchor);
-    if (target) { target.scrollIntoView({ block: "start", behavior: "instant" }); onAnchorHandled?.(); }
+    if (!target) return;
+    const disclosure = target.closest("details") || target.querySelector("details");
+    if (disclosure) disclosure.open = true;
+    const frame = requestAnimationFrame(() => {
+      target.scrollIntoView({ block: "start", behavior: "instant" });
+      onAnchorHandled?.();
+    });
+    return () => cancelAnimationFrame(frame);
   }, [anchor, tab, owner, loader.hasLoaded, onAnchorHandled]);
 
   function request(key, url, options, { field, success, highlight: id, errorKey = key } = {}) {
@@ -527,7 +534,7 @@ const SECTION_IDS = { "Provider finansial": "provider-finansial", "Email keuanga
 function SettingsSection({ title, description, tab, active, children }) {
   if (tab && tab !== active) return null;
   const id = SECTION_IDS[title] || title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-  return <section id={id} aria-labelledby={`${id}-title`} className="family-section settings-section"><div className="settings-heading"><div><h2 id={`${id}-title`}>{title}</h2>{description && <p>{description}</p>}</div></div>{children}</section>;
+  return <section id={id} aria-labelledby={`${id}-title`} className="family-section settings-section"><details className="report-disclosure settings-disclosure"><summary><h2 id={`${id}-title`}>{title}</h2>{description && <span>{description}</span>}</summary>{children}</details></section>;
 }
 
 function BoundedList({ items, limit = 8, renderItem, emptyMessage, emptyClassName = "empty compact" }) {

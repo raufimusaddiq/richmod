@@ -44,9 +44,10 @@ test("status filters expose their state and say when nothing loaded matches", { 
   documentsApi(api, [document(1), document(2)]);
   await page.goto("/documents", { waitUntil: "networkidle" });
   const filters = page.getByRole("group", { name: "Filter status dokumen" });
+  await expect(page.locator('.filter-chips[data-slide][data-slide-panel=".document-grid"]')).toHaveCount(1);
   await expect(filters.getByRole("button", { name: "Semua" })).toHaveAttribute("aria-pressed", "true");
-  await filters.getByRole("button", { name: "Gagal" }).click();
-  await expect(filters.getByRole("button", { name: "Gagal" })).toHaveAttribute("aria-pressed", "true");
+  await filters.getByRole("button", { name: "Belum terbaca" }).click();
+  await expect(filters.getByRole("button", { name: "Belum terbaca" })).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByRole("heading", { name: "Tidak ada dokumen pada filter ini" })).toBeVisible();
 });
 
@@ -70,11 +71,13 @@ test("a failed card never claims success, shows Indonesian labels, and Proses ul
 test("upload waits for a file and states the limits up front", { tag: "@desktop-only" }, async ({ page, api }) => {
   documentsApi(api, []);
   await page.goto("/documents", { waitUntil: "networkidle" });
+  await page.getByRole("button", { name: "Unggah bukti" }).click();
   await expect(page.getByText("JPG atau PNG · maksimal 10 MB total · maksimal 10 gambar")).toBeVisible();
   const submit = page.getByRole("button", { name: "Unggah & kenali" });
   await expect(submit).toBeDisabled();
   await page.locator('input[type="file"]').setInputFiles({ name: "struk.png", mimeType: "image/png", buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64") });
   await expect(page.getByText(/1 gambar ·/)).toBeVisible();
+  await expect(page.locator(".upload-card .file-picker > span").first(), "a normal upload is not labelled as a replacement").toHaveText("Pilih gambar");
   await expect(submit).toBeEnabled();
 });
 
@@ -130,7 +133,7 @@ test("a card title names the merchant and amount, counts extra rows, and falls b
   expect(titles[3], "a failed card ignores its summary").toMatch(/^Unggahan web 6 Sep 2026/);
 });
 
-test("Bukti is an ordinary destination from Transaksi by keyboard, and the proof bar routes failures apart from processing", { tag: "@desktop-only" }, async ({ page, api }) => {
+test("Bukti is an ordinary destination from Transaksi by keyboard, and the status tabs separate failures from processing", { tag: "@desktop-only" }, async ({ page, api }) => {
   documentsApi(api, [
     document(1, { status: "FAILED", confidence: 0.9, summary: { merchant: "Tidak boleh tampil", amount: "1000" } }),
     document(2, { status: "PROCESSING", confidence: null, needsReview: false, summary: {} }),
@@ -141,13 +144,11 @@ test("Bukti is an ordinary destination from Transaksi by keyboard, and the proof
   await expect(page.locator(".document-card")).toHaveCount(4);
   await expect(ledgerTabs(page).getByRole("link", { name: "Bukti" })).toHaveAttribute("aria-current", "page");
   await expect(ledgerTabs(page).getByRole("tab")).toHaveCount(0);
-  const bar = page.locator(".proof-recovery").first();
-  await expect(bar).toContainText("1 gagal dibaca");
-  await expect(bar).toContainText("1 sedang dibaca");
-  await expect(bar).toContainText("1 perlu diperiksa");
-  await expect(bar).not.toContainText("gagal dibaca. Coba foto lagi");
-  await expect(bar.getByRole("link", { name: "Ke Periksa" })).toHaveAttribute("href", "/inbox");
-  await bar.getByRole("button", { name: "Lihat yang gagal dibaca" }).click();
+  await expect(page.locator(".proof-counts"), "processing and failed evidence keep a visible count").toHaveText("1 sedang dibaca · 1 belum terbaca");
+  await expect(page.locator(".document-card").nth(1), "a processing proof is labelled separately").toContainText("Sedang dibaca");
+  await expect(page.getByRole("link", { name: "Ke Periksa" })).toHaveAttribute("href", "/inbox");
+  const filters = page.getByRole("group", { name: "Filter status dokumen" });
+  await filters.getByRole("button", { name: "Belum terbaca" }).click();
   await expect(page.locator(".document-card")).toHaveCount(1);
   await expect(page.locator(".document-card").first()).toContainText("Dokumen belum berhasil dibaca. Coba foto lagi di tempat yang lebih terang.");
   await expect(page.locator(".document-card").first()).not.toContainText("Sedang diproses");
@@ -214,7 +215,7 @@ test("choosing a clearer photo on a failed proof keeps the file for the upload f
   await drawer.waitFor();
   await expect(drawer.locator(".proof-recovery")).toContainText("Tulisan pada bukti ini belum terbaca.");
   const submit = page.getByRole("button", { name: "Unggah & kenali" });
-  await expect(submit).toBeDisabled();
+  await expect(submit, "the upload form stays collapsed until a replacement is chosen").toHaveCount(0);
   await drawer.locator('.proof-reupload input[type="file"]').setInputFiles({ name: "struk-jelas.png", mimeType: "image/png", buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64") });
   await expect(drawer, "choosing the replacement closes the failed proof drawer").toHaveCount(0);
   expect(api.calls("/api/v1/documents", "POST"), "choosing a file never submits silently").toHaveLength(0);
@@ -235,6 +236,6 @@ test("the drawer shows a payment-neutral summary line and the shared labels", { 
   await page.goto("/documents", { waitUntil: "networkidle" });
   const card = page.locator(".document-card").first();
   await expect(card).toContainText("Indomaret · Rp 34.000");
-  await expect(card.locator(".status")).toHaveText("Perlu ditinjau");
-  await expect(card.getByText("Perlu ditinjau"), "no second label under the badge").toHaveCount(1);
+  await expect(card.locator(".status")).toHaveText("Perlu diperiksa");
+  await expect(card.getByText("Perlu diperiksa"), "no second label under the badge").toHaveCount(1);
 });

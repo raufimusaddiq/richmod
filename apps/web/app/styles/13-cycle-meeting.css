@@ -23,8 +23,6 @@
   .workflow-review a { margin-left: 32px; }
   .evidence-stack { padding: 17px; }
   .stack-item-final { margin: 0 -17px -17px; padding-inline: 17px; }
-  .public-footer { display: flex; align-items: flex-start; flex-direction: column; gap: 18px; padding: 23px 16px 27px; }
-  .public-footer small { margin-top: 5px; }
   .login-layout { display: flex; flex-direction: column; gap: 16px; min-height: auto; padding: 28px 16px 42px; align-items: stretch; }
   .login-back { align-self: flex-start; margin-bottom: 0; }
   .login-context { display: contents; }
@@ -62,33 +60,23 @@
 .cycle-review .change-button:active:not(:disabled) { transform: none; }
 .cycle-review .review-table-wrap caption { max-width: 74ch; }
 .cycle-review .insight-card { margin-bottom: var(--space-4); }
-.cycle-review[data-meeting-step] .notice-strip,
-.cycle-review[data-meeting-step] #last-cycle,
-.cycle-review[data-meeting-step] #household,
-.cycle-review[data-meeting-step]:not([data-meeting-step="position"]) #position,
-.cycle-review[data-meeting-step]:not([data-meeting-step="position"]) #history,
-.cycle-review[data-meeting-step]:not([data-meeting-step="spending-shape"]) #spending-shape,
-.cycle-review[data-meeting-step]:not([data-meeting-step="spending-shape"]) #daily,
-.cycle-review[data-meeting-step]:not([data-meeting-step="changes"]):not([data-meeting-step="drivers"]) #where,
-.cycle-review[data-meeting-step]:not([data-meeting-step="drivers"]) #merchants,
-.cycle-review[data-meeting-step]:not([data-meeting-step="drivers"]) #drivers,
-.cycle-review[data-meeting-step]:not([data-meeting-step="quality"]) section#quality,
-.cycle-review[data-meeting-step]:not([data-meeting-step="discussion"]):not([data-meeting-step="decisions"]) #family-talk,
-.cycle-review[data-meeting-step]:not([data-meeting-step="discussion"]) #discussion,
-.cycle-review[data-meeting-step]:not([data-meeting-step="decisions"]) #decisions,
-.cycle-review[data-meeting-step]:not([data-meeting-step="quality"]):not([data-meeting-step="discussion"]):not([data-meeting-step="decisions"]) .review-stack { display: none; }
 .cycle-review[data-meeting-step="discussion"] #family-talk > details > summary,
 .cycle-review[data-meeting-step="decisions"] #family-talk > details > summary { display: none; }
 .cycle-review[data-meeting-step="discussion"] .family-talk-part,
 .cycle-review[data-meeting-step="decisions"] .family-talk-part { padding-top: 0; border-top: 0; }
 .cycle-review[data-meeting-step="discussion"] #family-talk .report-disclosure-body,
 .cycle-review[data-meeting-step="decisions"] #family-talk .report-disclosure-body { padding: var(--space-4); }
-.cycle-review[data-meeting-step] .dash-row { display: contents; }
+.cycle-review[data-meeting-step] > div:has(.meeting-controls) { max-width: 880px; margin-inline: auto; }
+.cycle-review[data-meeting-step] :is(h2,h3)[tabindex] { scroll-margin-top: 100px; }
+.cycle-review .review-start { margin: 0 16px 18px; }
+.cycle-review .report-more { border-block: 1px solid var(--line); }
+.cycle-review details.report-more > summary { width: 100%; min-height: 58px; font-size: var(--text-lg); }
 .meeting-controls { margin-bottom: var(--space-6); }
 .meeting-controls ol { display: flex; flex-wrap: wrap; gap: var(--space-2); padding: 0; list-style: none; }
 .meeting-controls button, .decision-form button, .decision-list button { min-height: 44px; }
 .meeting-controls [aria-current="step"] { background: var(--accent-soft); color: var(--accent); }
-.meeting-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.meeting-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); padding-block: 20px; }
+.meeting-actions button:last-child { margin-left: auto; }
 .decision-columns { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); gap: var(--space-6); margin-top: var(--space-4); align-items: start; }
 .decision-column h4 { margin: 0 0 var(--space-3); font-size: var(--text-base); }
 .decision-previous { padding: var(--space-4); border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface-muted); }

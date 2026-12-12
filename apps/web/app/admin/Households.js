@@ -111,7 +111,6 @@ export default function Households({ setError }) {
     <section className="admin-stack">
       <div className="admin-section-head">
         <div>
-          <span className="eyebrow">Keluarga</span>
           <h2>Keluarga</h2>
         </div>
         <div className="admin-actions">
@@ -246,8 +245,8 @@ function HouseholdDetail({ id, close, setError }) {
             </dd>
           </dl>
           {data.reviewDiagnostics && (
-            <>
-              <h3>Detail tinjauan</h3>
+            <details className="admin-disclosure">
+              <summary>Detail tinjauan</summary>
               <dl className="admin-definition">
                 <dt>Bisa ditinjau di Telegram</dt>
                 <dd>{data.reviewDiagnostics.eligibleTelegram}</dd>
@@ -275,7 +274,7 @@ function HouseholdDetail({ id, close, setError }) {
                 <dt>Kartu menunggu antrean</dt>
                 <dd>{data.reviewDiagnostics.queuedReviewCards ?? 0}</dd>
               </dl>
-            </>
+            </details>
           )}
           <h3>Anggota</h3>
           {data.memberItems?.length ? <Table headers={["Nama", "Email", "Peran", "Status", "Akun"]}>{data.memberItems.map((x) => <tr key={x.id}><td>{x.displayName}</td><td>{x.email}</td><td>{x.role === "OWNER" ? "Pemilik" : "Anggota"}</td><td><Badge value={x.active ? "ACTIVE" : "INACTIVE"} /></td><td>{x.enrolled ? "Aktif" : "Belum diaktifkan"}</td></tr>)}</Table> : <Empty>Tidak ada anggota.</Empty>}

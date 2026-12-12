@@ -12,13 +12,13 @@ const waitForHome = async page => {
 };
 
 const desktopStates = [
-  ["analytics-cycle-closed-desktop", "/analytics?cycle=2026-08-26", {}, page => page.getByRole("heading", { name: "Ritme harian" })],
+  ["analytics-cycle-closed-desktop", "/analytics?cycle=2026-08-26", {}, page => page.locator("#money-title")],
   ["analytics-cycle-category-desktop", "/analytics?category=11111111-1111-4111-8111-111111111111", {}, page => page.getByRole("heading", { name: "Belanja rumah", exact: true })],
-  ["analytics-cycle-few-desktop", "/analytics", { fewCycles: true }, page => page.locator("#history")],
-  ["analytics-cycle-first-desktop", "/analytics", { firstCycle: true }, page => page.getByRole("heading", { name: "Ritme harian" })],
-  ["analytics-cycle-nowealth-desktop", "/analytics", { noWealth: true }, page => page.getByRole("heading", { name: "Ritme harian" })],
-  ["analytics-cycle-nospending-desktop", "/analytics", { noSpending: true }, page => page.getByRole("heading", { name: "Ritme harian" })],
-  ["analytics-cycle-full-desktop", "/analytics", { fullCycle: true }, page => page.getByRole("heading", { name: "Ritme harian" })],
+  ["analytics-cycle-few-desktop", "/analytics", { fewCycles: true }, page => page.locator("#money-title")],
+  ["analytics-cycle-first-desktop", "/analytics", { firstCycle: true }, page => page.locator("#money-title")],
+  ["analytics-cycle-nowealth-desktop", "/analytics", { noWealth: true }, page => page.locator("#money-title")],
+  ["analytics-cycle-nospending-desktop", "/analytics", { noSpending: true }, page => page.locator("#money-title")],
+  ["analytics-cycle-full-desktop", "/analytics", { fullCycle: true }, page => page.locator("#money-title")],
 ];
 
 const mobileStates = [
@@ -60,6 +60,7 @@ test.describe("desktop 1440x900", () => {
 
   test("analytics-cycle-tooltip-desktop", async ({ page }) => {
     await page.goto("/analytics", { waitUntil: "networkidle" });
+    await page.locator(".report-more > summary").click();
     await page.getByRole("heading", { name: "Ritme harian" }).waitFor();
     await page.locator(".cycle-spending-chart .recharts-bar-rectangle").first().hover();
     await page.locator(".chart-tooltip").waitFor();
@@ -72,6 +73,7 @@ test.describe("desktop 1440x900", () => {
       await page.goto(path, { waitUntil: "networkidle" });
       await ready(page).waitFor();
       if (name === "analytics-cycle-few-desktop") {
+        await page.locator(".report-more > summary").click();
         await page.evaluate(() => { document.querySelector("#history details").open = true; });
         await page.locator(".heat-table").waitFor();
       }
@@ -130,7 +132,7 @@ test.describe("mobile 390x844", () => {
     test(name, async ({ page, api }) => {
       visualApi(api, { scenario });
       await page.goto("/analytics", { waitUntil: "networkidle" });
-      await page.getByRole("heading", { name: "Ritme harian" }).waitFor();
+      await page.locator("#money-title").waitFor();
       await shot(page, name);
     });
   }

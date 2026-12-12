@@ -203,9 +203,10 @@ export default function Home() {
             <HomeChecks overview={overviewFailed} transactions={transactions} failed={failedOverview}/>
           </section>
         </div>
-        <section aria-labelledby="home-wealth-title" style={{ marginTop: 4 }}>
+        <details className="home-wealth-disclosure">
+          <summary>Posisi kekayaan</summary>
           <HomeWealth latestWealth={latestWealth}/>
-        </section>
+        </details>
       </>}
     </div>
   </AppShell>;

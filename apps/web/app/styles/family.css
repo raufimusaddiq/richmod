@@ -13,6 +13,13 @@
 .family-plane .settings-section, .family-plane .family-section, .family-plane .admin-panel { padding: 24px 0; border: 0; border-top: 1px solid var(--line); border-radius: 0; background: transparent; box-shadow: none; }
 .family-plane .settings-heading { margin-bottom: 4px; }
 .family-plane .settings-heading p { color: var(--muted); font-size: var(--text-md); }
+.family-plane .settings-disclosure > summary { width: 100%; padding-block: 8px; }
+.family-plane .settings-disclosure > summary h2 { font-size: var(--text-lg); letter-spacing: -.02em; }
+.family-plane .settings-disclosure > summary > span { min-width: 0; color: var(--muted); font-size: var(--text-md); }
+.family-plane .settings-disclosure[open] > summary { margin-bottom: 12px; }
+.family-plane:has(.settings-disclosure):not(:has(.settings-disclosure[open])) > .form-legend { display: none; }
+.family-plane .settings-section:has(> .settings-disclosure), .family-plane .family-section:has(> .settings-disclosure) { padding: 8px 0; }
+.family-plane #wealth-accounts, .family-plane #status-pemrosesan { scroll-margin-top: calc(76px + 64px); }
 .family-plane .section-title, .family-plane .panel-title { margin-bottom: 10px; }
 .family-plane .admin-panel .section-title { margin-bottom: 12px; }
 .family-plane .panel-title > span { color: var(--muted); font-size: var(--text-md); }
@@ -50,7 +57,6 @@
 .family-plane .list-search { padding: 14px 0 10px; }
 .family-plane .family-invite { margin: 22px 0; padding: 20px; border: 1px solid var(--line-strong); border-radius: var(--radius-md); background: var(--surface-muted); box-shadow: none; }
 .family-plane .family-invite h2 { font-size: var(--text-lg); }
-.family-admin-entry { border: 1px solid var(--line); background: var(--surface-muted); }
 .family-plane .admin-section-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 22px 0 12px; }
 .family-plane .admin-section-head h2 { margin: 0; font-size: var(--text-xl); }
 .family-plane .admin-section-head .eyebrow { display: none; }
@@ -85,11 +91,15 @@
 }
 @media (max-width: 680px) {
   .app-main .settings-tabs-wrap { top: auto; position: static; }
-  .app-main .settings-tabs { display: flex; flex-wrap: wrap; overflow: visible; }
-  .app-main .settings-tabs button { flex: 0 1 auto; }
+  .app-main .settings-tabs { display: flex; flex-wrap: wrap; overflow: visible; gap: 4px; }
+  .app-main .settings-tabs button { flex: 1 1 auto; min-height: 44px; padding: 4px; font-size: var(--text-xs); }
+  .app-main .settings-tabs:has(.nav-badge) button { flex-basis: 30%; }
+  .app-main .admin-tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
+  .app-main .admin-tabs button { min-width: 0; min-height: 44px; padding: 2px; white-space: normal; font-size: var(--text-xs); }
   .family-admin-nav { top: 62px; }
   .family-plane .settings-section { scroll-margin-top: calc(62px + 16px); }
   .family-plane .family-section { scroll-margin-top: calc(62px + 16px); }
+  .family-plane #wealth-accounts, .family-plane #status-pemrosesan { scroll-margin-top: calc(62px + 16px); }
   .family-plane .settings-section, .family-plane .family-section, .family-plane .admin-panel { padding: 18px 0; }
   .family-plane .settings-list article { grid-template-columns: minmax(0, 1fr); grid-template-areas: "main" "meta" "actions"; row-gap: 8px; }
   .family-plane .settings-list article > .row-actions, .family-plane .settings-list article > button { justify-content: flex-start; }
@@ -103,6 +113,9 @@
   .family-plane .admin-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .family-plane .admin-metric { padding-right: 14px; }
   .family-plane .admin-grid { grid-template-columns: minmax(0, 1fr); gap: 0; }
+}
+@media (max-width: 365px) {
+  .app-main .settings-tabs button { flex-basis: 30%; }
 }
 @media (max-width: 430px) {
   .family-plane .admin-metrics { grid-template-columns: minmax(0, 1fr); }

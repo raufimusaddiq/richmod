@@ -237,6 +237,12 @@ test.describe("the session", () => {
     const since = await gotoLanding(page, api);
     const tour = page.locator(".landing-tour");
     const modes = tour.getByRole("group", { name: "Tampilan demo Richmod" });
+    await page.getByRole("button", { name: "Coba dengan data contoh" }).click();
+    await expect(tour.getByRole("heading", { name: "Jelajahi Richmod" })).toBeInViewport();
+    const check = modes.getByRole("button", { name: "Periksa" });
+    await check.hover();
+    await expect(check).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    await expect(check).toHaveCSS("color", "rgb(250, 248, 244)");
     await expect(tour.getByRole("heading", { name: "Jelajahi Richmod" })).toBeVisible();
     await expect(modes.getByRole("button", { name: "Hari ini" })).toHaveAttribute("aria-pressed", "true");
     await expect(tour.locator(".landing-tour-copy")).toHaveText("Sisa uang sampai gajian, grafik belanja minggu ini, dan rincian per kategori.");
@@ -250,6 +256,11 @@ test.describe("the session", () => {
     await expect(modes.getByRole("button", { name: "Hari ini" })).toHaveAttribute("aria-pressed", "true");
     await expect(tour.locator(".landing-tour-copy")).toHaveText("Sisa uang sampai gajian, grafik belanja minggu ini, dan rincian per kategori.");
     expectNoMutations(api, since);
+    const footer = page.getByRole("navigation", { name: "Tautan publik" });
+    await expect(footer.getByRole("link")).toHaveText(["Undangan", "Privasi", "Ketentuan"]);
+    const demo = await tour.locator(".landing-demo-frame").boundingBox();
+    const bottom = await page.locator(".public-footer").boundingBox();
+    expect(Math.abs(bottom.x - demo.x) + Math.abs(bottom.width - demo.width)).toBeLessThan(1);
     await expect(page).toHaveURL(/\/$/);
   });
 

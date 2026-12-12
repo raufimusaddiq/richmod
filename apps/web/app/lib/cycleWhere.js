@@ -58,6 +58,7 @@ export function changesView(facts, { limit = 8, palette = null } = {}) {
       id: item.id,
       name: item.name,
       amount: item.amount,
+      baselineAmount: item[basis.field] ?? null,
       shareOfExpense: item.shareOfExpense ?? null,
       length: fraction(item.amount, peak),
       color,

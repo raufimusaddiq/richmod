@@ -103,6 +103,7 @@ for (const [name, width, height] of viewports) {
       await page.locator(".calendar-detail-cell").waitFor();
       expect(await overflows(page), "analytics calendar has horizontal overflow").toBe(false);
       await page.getByRole("tablist", { name: "Jenis laporan" }).getByRole("tab", { name: "Siklus gaji" }).click();
+      await page.locator(".report-more > summary").click();
       await page.getByRole("heading", { name: "Ritme harian" }).waitFor();
       await page.locator(".cycle-spending-chart .recharts-bar-rectangle").first().hover();
       await page.locator(".chart-tooltip").waitFor();
@@ -120,10 +121,10 @@ for (const [name, width, height] of viewports) {
         await page.goto("/admin", { waitUntil: "networkidle" });
         await page.locator("#main-content").waitFor();
         await expect(page.locator(".admin-lane").first(), "admin lane renders").toBeVisible();
-        const adminBg = await page.locator(".admin-metrics").evaluate(element => getComputedStyle(element).backgroundColor);
+        const adminBg = await page.locator(".admin-metrics:visible").first().evaluate(element => getComputedStyle(element).backgroundColor);
         expect(adminBg, "admin metrics expose an empty separator cell, not a light panel").not.toBe("rgb(221, 220, 213)");
         expect(adminBg, "admin metrics background is transparent on the true-black canvas").toBe("rgba(0, 0, 0, 0)");
-        await page.getByRole("tab", { name: "Tugas", exact: true }).click();
+        await page.getByRole("tab", { name: "Proses", exact: true }).click();
         await page.locator("button.admin-link").first().waitFor();
         const link = await page.locator("button.admin-link").first().evaluate(element => {
           const style = getComputedStyle(element);
@@ -198,7 +199,7 @@ test.describe("phone cycle review", () => {
     test(`${label}: no overflow and the primary money hero is visible`, async ({ page, api }) => {
       visualApi(api, { scenario });
       await page.goto("/analytics", { waitUntil: "networkidle" });
-      await page.getByRole("heading", { name: "Ritme harian" }).waitFor();
+      await page.getByRole("heading", { name: "Sisa uang periode ini" }).waitFor();
       expect(await overflows(page)).toBe(false);
       const hero = await moneyHero(page);
       expect(hero.titleVisible, "the primary money title is fully above the mobile nav without scrolling").toBe(true);
@@ -210,10 +211,11 @@ test.describe("phone cycle review", () => {
 
   test("every keyboard stop on the dashboard is visible, named and shows a focus ring", async ({ page }) => {
     await page.goto("/analytics", { waitUntil: "networkidle" });
-    await page.getByRole("heading", { name: "Ritme harian" }).waitFor();
+    await page.getByRole("heading", { name: "Sisa uang periode ini" }).waitFor();
     const stops = [];
     for (let step = 0; step < 55; step += 1) {
       await page.keyboard.press("Tab");
+      if (await page.locator(".report-more:not([open]) > summary:focus").count()) await page.keyboard.press("Enter");
       const stop = await page.evaluate(() => {
         const element = document.activeElement;
         if (!element || element === document.body) return null;

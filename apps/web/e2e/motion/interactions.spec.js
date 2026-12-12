@@ -115,7 +115,7 @@ test.describe("with motion", () => {
     expect(slide.some(row => row.entering && row.opacity < 1), "panel re-enters on tab change").toBe(true);
     expect(slide.at(-1).entering, "panel marker is consumed").toBe(false);
     const roles = await page.evaluate(() => [...document.querySelectorAll(".inbox-tabs > button")].map(button => `${button.getAttribute("role")}:${button.getAttribute("aria-selected")}:${button.tabIndex}`));
-    expect(roles.join(), "tab semantics are untouched").toBe("tab:false:-1,tab:true:0");
+    expect(roles.join(), "history is the only selected tab").toBe("tab:false:-1,tab:true:0,tab:false:-1");
   });
 
   test("the report tabs are the single analytics tablist and their pill slides to the chosen tab", async ({ page }) => {

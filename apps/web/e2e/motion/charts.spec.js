@@ -146,8 +146,10 @@ for (const reduced of [false, true]) {
       }
     });
 
-    test("analytics cycle: KPI strip, pace chart, history bars, and the always-visible daily strip", async ({ page, api }) => {
-      await visit(page, api, "/analytics?view=cycle&cycle=2026-09-01", ".kpi-cell[data-lead] dd");
+    test("analytics cycle: expanded metrics, pace chart, history bars and daily spending", async ({ page, api }) => {
+      await visit(page, api, "/analytics?view=cycle&cycle=2026-09-01", ".report-more > summary");
+      await page.locator(".report-more > summary").click();
+      await page.waitForSelector(".kpi-cell[data-lead] dd");
       await page.waitForSelector(".history-bar");
       await page.waitForSelector(".cycle-spending-chart .recharts-bar-rectangle");
       await page.waitForTimeout(settleMs);

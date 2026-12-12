@@ -93,12 +93,12 @@ test("a second confirm raised during the exit opens, and Escape in it leaves the
 test("Catat reopened during its exit opens, and closing unmounts it", async ({ page }) => {
   await page.goto("/transactions", { waitUntil: "networkidle" });
   await page.waitForSelector(".ledger-panel");
-  await page.click(".page-actions button:has-text('Tambah transaksi')");
+  await page.getByRole("button", { name: "Tambah transaksi", exact: true }).click();
   await page.waitForSelector("dialog.quick-record[open]");
   await pause(450);
   await page.click("dialog.quick-record .dialog-close");
   await pause(60);
-  await page.click(".page-actions button:has-text('Tambah transaksi')");
+  await page.getByRole("button", { name: "Tambah transaksi", exact: true }).click();
   await page.waitForSelector("dialog.quick-record[open]", { timeout: 2000 });
   await pause(450);
   await expect(page.locator("dialog.quick-record[open]"), "Catat reopened during the exit opens").toHaveCount(1);

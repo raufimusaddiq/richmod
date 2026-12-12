@@ -15,7 +15,7 @@ import Audit from "./Audit";
 const tabs = [
   ["overview", "Ringkasan"],
   ["reviews", "Tinjauan"],
-  ["jobs", "Tugas"],
+  ["jobs", "Proses"],
   ["llm", "Model AI"],
   ["logs", "Log"],
   ["households", "Keluarga"],
@@ -75,14 +75,7 @@ function AdminConsole() {
     ? <main className="loading" role="alert">{meError} <button className="secondary" onClick={loadMe}>Coba lagi</button></main>
     : <main className="loading" role="status" aria-live="polite">Memuat…</main>;
   return (
-    <AppShell
-      user={me}
-      eyebrow="Administrasi"
-      title="Operasional"
-    >
-      <p className="page-intro">
-        Status layanan, tugas, dan keluarga. Isi keuangan keluarga tidak ditampilkan.
-      </p>
+    <AppShell user={me} title="Operasional">
       <nav className="family-admin-nav" aria-label="Navigasi admin">
         <div className="admin-tabs" data-slide data-slide-panel="#admin-panel" role="tablist" aria-label="Navigasi admin">
           {tabs.map(([key, label], index) => (

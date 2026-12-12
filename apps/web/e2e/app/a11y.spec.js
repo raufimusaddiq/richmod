@@ -14,17 +14,20 @@ test("a loading screen announces itself with a name and busy state, and its note
   await expect(loading).toHaveCount(0);
 });
 
-test("Perlu dicek has two tabs with the full tab keyboard and panel wiring", { tag: "@desktop-only" }, async ({ page, api }) => {
+test("Periksa has three tabs with the full tab keyboard and panel wiring", { tag: "@desktop-only" }, async ({ page, api }) => {
   layoutApi(api);
   await page.goto("/inbox", { waitUntil: "networkidle" });
   const tabs = page.getByRole("tablist").getByRole("tab");
-  await expect(tabs).toHaveCount(2);
+  await expect(tabs).toHaveCount(3);
   await expect(tabs.first()).toHaveAttribute("aria-controls", "inbox-panel");
   await expect(page.getByRole("tabpanel")).toHaveAttribute("id", "inbox-panel");
   await tabs.first().focus();
   await page.keyboard.press("ArrowRight");
   await expect(tabs.nth(1)).toBeFocused();
   await expect(tabs.nth(1)).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("End");
+  await expect(tabs.last()).toHaveText("Sumber data");
+  await expect(tabs.last()).toBeFocused();
   await page.keyboard.press("Home");
   await expect(tabs.first()).toHaveAttribute("aria-selected", "true");
   await expect(tabs.first()).toHaveAttribute("tabindex", "0");
@@ -58,6 +61,7 @@ test("toasts and card glyphs are decorative; a toast is a polite status with a n
   layoutApi(api);
   api.on("/api/v1/household/members", request => (request.method === "POST" ? { id: "member-9" } : undefined));
   await page.goto("/household", { waitUntil: "networkidle" });
+  await page.locator("#tambah-anggota summary").click();
   await page.getByLabel("Nama anggota").fill("Sari");
   await page.getByLabel("Email anggota").fill("sari@example.test");
   await page.getByRole("button", { name: /^Tambah/ }).click();
@@ -88,7 +92,7 @@ test("a transaction drawer is a modal that traps Tab, closes with Escape and giv
 test("every scrolling table wrapper is focusable, a named region", async ({ page, api }) => {
   layoutApi(api);
   await page.goto("/analytics", { waitUntil: "networkidle" });
-  await page.getByRole("heading", { name: "Posisi siklus" }).waitFor();
+  await page.getByRole("heading", { name: "Sisa uang periode ini" }).waitFor();
   await page.evaluate(() => document.querySelectorAll("details").forEach(details => { details.open = true; }));
   const wrappers = await page.locator(".review-table-wrap, .heat-wrap").evaluateAll(nodes => nodes.map(node => ({ tabindex: node.getAttribute("tabindex"), role: node.getAttribute("role"), label: node.getAttribute("aria-label") })));
   expect(wrappers.length).toBeGreaterThanOrEqual(3);
@@ -102,7 +106,7 @@ test("every scrolling table wrapper is focusable, a named region", async ({ page
 test("the report charts are named images or links, never focusable applications", async ({ page, api }) => {
   layoutApi(api);
   await page.goto("/analytics", { waitUntil: "networkidle" });
-  await page.getByRole("heading", { name: "Posisi siklus" }).waitFor();
+  await page.getByRole("heading", { name: "Sisa uang periode ini" }).waitFor();
   await page.evaluate(() => document.querySelectorAll("details").forEach(details => { details.open = true; }));
   expect(await page.locator("[role='application']").count()).toBe(0);
   const unnamed = await page.locator(".recharts-wrapper").evaluateAll(nodes => nodes.filter(node => !node.closest("[role='img'][aria-label], [aria-label]")).length);

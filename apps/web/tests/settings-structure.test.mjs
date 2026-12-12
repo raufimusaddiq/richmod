@@ -4,7 +4,7 @@ import { MEMBER_TAB_KEYS, SETTINGS_SECTIONS, SETTINGS_TABS, filterItems, tabFrom
 
 test("Keluarga has exactly the five deep-linkable tabs", () => {
   assert.deepEqual(SETTINGS_TABS.map(([key]) => key), ["anggota", "akun", "kategori", "sumber", "notifikasi"]);
-  assert.deepEqual(SETTINGS_TABS.map(([, label]) => label), ["Anggota", "Akun & kekayaan", "Kategori & aturan", "Sumber otomatis", "Notifikasi"]);
+  assert.deepEqual(SETTINGS_TABS.map(([, label]) => label), ["Anggota", "Rekening", "Kategori", "Sumber", "Notifikasi"]);
 });
 
 test("an existing anchor opens the tab that holds it", () => {

@@ -35,6 +35,9 @@ test("filters are backed by the URL: applying writes the query, a reload keeps i
   await page.reload({ waitUntil: "networkidle" });
   await expect(page.getByLabel("Cari transaksi", { exact: true }), "a reload keeps the filter").toHaveValue("kopi");
   await page.locator(".transaction-row").first().waitFor();
+  await page.getByLabel("Jenis", { exact: true }).selectOption("INCOME");
+  await expect.poll(() => new URL(page.url()).searchParams.get("type"), "the type filter applies immediately").toBe("INCOME");
+  expect(api.calls("/api/v1/transactions").at(-1).query.get("type")).toBe("INCOME");
   await page.getByRole("button", { name: "Berikutnya" }).click();
   await expect(page.locator(".pagination-status")).toContainText("Halaman 2");
   await page.goBack();
@@ -307,7 +310,7 @@ test("the header states the page size and the filter toggle counts what is appli
   ledgerApi(api);
   await page.goto("/transactions?type=EXPENSE&status=CONFIRMED", { waitUntil: "networkidle" });
   await expect(page.getByText(/50 per halaman/)).toBeVisible();
-  await expect(page.locator(".filter-toggle")).toHaveText("Filter (2)");
+  await expect(page.locator(".filter-toggle")).toHaveText("Filter (1)");
   await page.locator(".filter-toggle").click();
   await expect(page.locator(".filter-toggle")).toHaveAttribute("aria-expanded", "true");
   await page.getByRole("button", { name: "Terapkan filter", exact: true }).click();

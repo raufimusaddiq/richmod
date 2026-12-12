@@ -17,7 +17,7 @@ test.beforeEach(({ api }) => {
 test("the console keeps its eight tabs as a real tablist with arrow and Home/End keys", { tag: "@desktop-only" }, async ({ page }) => {
   await page.goto("/admin", { waitUntil: "networkidle" });
   const tabs = page.getByRole("tablist").getByRole("tab");
-  expect(await tabs.allTextContents()).toEqual(["Ringkasan", "Tinjauan", "Tugas", "Model AI", "Log", "Keluarga", "Pengguna", "Audit"]);
+  expect(await tabs.allTextContents()).toEqual(["Ringkasan", "Tinjauan", "Proses", "Model AI", "Log", "Keluarga", "Pengguna", "Audit"]);
   await expect(tabs.first()).toHaveAttribute("aria-selected", "true");
   await expect(tabs.first()).toHaveAttribute("aria-controls", "admin-panel");
   await expect(page.getByRole("tabpanel")).toHaveAttribute("id", "admin-panel");

@@ -153,12 +153,13 @@ dialog::backdrop, .drawer-backdrop { background: rgb(0 0 0 / .56); }
 .public-legal p { font-size: var(--text-lg); }
 .public-legal a { display: inline-flex; align-items: center; min-height: 44px; }
 .public-legal .public-legal-links a { color: var(--accent); }
+.legal-sections { display: flex; flex-wrap: wrap; gap: 0 22px; margin-block: 24px; border-block: 1px solid var(--line); }
+.legal-sections a { color: var(--accent); text-underline-offset: 4px; }
+.public-legal h2[id] { scroll-margin-top: 24px; }
 .login-shell .login-back, .login-shell .login-footer a, .login-shell .public-brand { min-height: 44px; }
 .login-shell .login-footer a:hover, .login-shell .login-back:hover { color: var(--accent); }
 .login-shell .login-card-mark { background: var(--surface-muted); color: var(--accent); }
 .not-found .not-found-card { border: 0; background: transparent; box-shadow: none; }
 .not-found .not-found-card .button { background: var(--accent); color: var(--on-accent); border-color: transparent; }
 .not-found .not-found-card .button:hover { background: var(--accent-hover); color: var(--on-accent); }
-.public-footer a { display: inline-flex; align-items: center; min-height: 44px; }
-.public-footer a:hover { color: var(--accent); }
 .theme-toggle { min-height: 44px; }

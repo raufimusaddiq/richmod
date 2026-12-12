@@ -27,6 +27,7 @@ function RowCells({ row, hasBaseline = false, early = false, swatch = true, show
       <span className="cat-name-text">{row.name}{row.expandable && <span className="cat-expand-mark" aria-hidden="true"> ›</span>}</span>
     </span>
     <span className="cat-share-bar" aria-hidden="true"><i style={{ width: `${row.length * 100}%`, background: barColor }}/></span>
+    {showDelta && <span className="cat-previous"><span>Sebelumnya </span>{hasBaseline && !early && row.baselineAmount != null ? money(row.baselineAmount) : "—"}</span>}
     <span className="cat-amount">{money(row.amount)}</span>
     <span className="cat-pct">{ratioLabel(row.shareOfExpense)}</span>
     {showDelta && <DeltaCell delta={row.delta} hasBaseline={hasBaseline} early={early}/>}
@@ -72,7 +73,7 @@ export default function CategoryTable({ facts, step, selected = "", select, pale
   return <section id="where" className="surface dash-card category-card" aria-labelledby="where-title">
     <div className="dash-card-head">
       <div>
-        <SectionTitle id="where-title" title="Ke mana uangnya"/>
+        <SectionTitle id="where-title" title={step === "drivers" ? "Pengeluaran per kategori" : "Perubahan per kategori"}/>
         {takeaway && <p className="takeaway">{takeaway}</p>}
       </div>
       <div className="segmented" data-slide role="group" aria-label="Urutan kategori">
@@ -85,10 +86,11 @@ export default function CategoryTable({ facts, step, selected = "", select, pale
     {empty ? <p className="empty compact">{emptyMessage}</p> : <>
       <div className="cat-row cat-row-head" aria-hidden="true">
         <span>Kategori</span>
-        <span>Porsi</span>
-        <span className="cat-head-num">Jumlah</span>
+        <span aria-hidden="true"/>
+        <span className="cat-head-num">Sebelumnya</span>
+        <span className="cat-head-num">Sekarang</span>
         <span className="cat-head-num">%</span>
-        <span className="cat-head-num">{baselineHeading}</span>
+        <span className="cat-head-num">Selisih · {baselineHeading}</span>
       </div>
       <ol className="cat-list" aria-label={isChangeMode ? "Kategori paling berubah" : "Kategori menurut jumlah"}>
         {rows.map(row => <li key={row.key}>
@@ -118,7 +120,7 @@ export default function CategoryTable({ facts, step, selected = "", select, pale
     </div>
     <details id="changes" className="review-daily" open={step === "changes" || undefined}>
       <summary>Perbandingan kategori yang berubah › <small>median, persentase &amp; kontribusi</small></summary>
-      <p className="dash-caption">Urutan dari server, bukan penilaian baik atau buruk. Merah dan hijau hanya menunjukkan arah pengeluaran. Satu pembanding: {changes.baseline}.</p>
+      <p className="dash-caption">▲ lebih tinggi · ▼ lebih rendah. Pembanding: {changes.baseline}.</p>
       <ComparisonContext comparison={facts.comparison} period={facts.period}/>
       <ChangesTable items={nonZeroCategoryChanges(facts)} comparison={facts.comparison} selected={selected} select={select} colors={colorMap.colors}/>
     </details>

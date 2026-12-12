@@ -7,7 +7,9 @@ export function legacyViewTarget(view) {
 
 export function inboxView(search) {
   const view = new URLSearchParams(search || "").get("view");
-  return view === "history" ? "history" : "transactions";
+  if (view === "history") return "history";
+  if (view === "source" || view === "sumber") return "source";
+  return "transactions";
 }
 
 export function categoryAnswers(item, categories = []) {

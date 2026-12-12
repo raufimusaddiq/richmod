@@ -8,7 +8,7 @@
 .public-nav-links a:hover, .public-footer a:hover, .login-footer a:hover { color: var(--accent); }
 .public-nav-login { display: inline-flex; min-height: 38px; align-items: center; gap: 7px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); color: var(--accent); font-size: 12px; font-weight: 700; text-decoration: none; }
 .public-nav-login:hover { border-color: var(--accent); background: var(--accent-soft); }
-.public-nav-login svg, .public-text-link svg, .public-footer small svg { width: 15px; height: 15px; }
+.public-nav-login svg, .public-text-link svg { width: 15px; height: 15px; }
 .public-content { max-width: 1320px; margin: 0 auto; padding: 0 clamp(20px, 5vw, 72px); }
 .public-kicker { display: block; color: var(--accent); font-size: var(--text-xs); font-weight: 800; letter-spacing: .105em; }
 .public-button-primary { border-color: var(--ink); background: var(--accent-soft); color: var(--ink); box-shadow: var(--shadow); }
@@ -56,10 +56,6 @@
 .stack-item-final { margin: 0 -24px -24px; padding: 17px 24px; background: var(--accent-soft); }
 .stack-connector { margin-left: 1px; color: var(--line-strong); font-size: var(--text-lg); }
 .review-source { color: var(--faint); font-size: var(--text-xs); letter-spacing: .04em; display: block; margin-top: 22px; }
-.public-footer { display: grid; max-width: 1320px; margin: 0 auto; grid-template-columns: 1fr auto auto; align-items: end; gap: 35px; padding: 27px clamp(20px, 5vw, 72px) 30px; border-top: 1px solid var(--line-strong); }
-.public-footer p { margin: 9px 0 0; color: var(--muted); font-size: var(--text-xs); }
-.public-footer nav { display: flex; gap: 20px; color: var(--muted); font-size: var(--text-xs); }
-.public-footer small { display: inline-flex; align-items: center; gap: 6px; color: var(--faint); font-size: var(--text-xs); }
 .login-shell { min-height: 100dvh; background: var(--canvas); }
 .login-layout { display: grid; max-width: 1120px; min-height: calc(100dvh - 150px); margin: 0 auto; grid-template-columns: 1fr minmax(360px, 440px); align-items: center; gap: clamp(60px, 11vw, 170px); padding: 80px 28px 60px; }
 .login-context { max-width: 490px; }
