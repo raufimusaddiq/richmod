@@ -302,6 +302,14 @@ func doc1RunChoiceCase(_ *doc1App, c string) error {
 			if err := doc1Fail("autoconfirm/"+testCase.name, testCase.row.autoConfirmable(), testCase.want); err != nil {
 				return err
 			}
+			if testCase.name == "merchant memory overrides a disagreeing low-confidence model category" {
+				if err := doc1Fail("memory_category_id", *testCase.row.CategoryID, "cat-snacks"); err != nil {
+					return err
+				}
+				if err := doc1Fail("memory_category_slug", testCase.row.CategorySlug, "kopi-camilan"); err != nil {
+					return err
+				}
+			}
 		}
 		return nil
 	case "TestScreenshotReviewReasonNamesAmbiguousMerchant":
