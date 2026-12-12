@@ -71,7 +71,7 @@ export const reviewSteps = [
 ];
 
 export const qualityCopy = {
-  OPEN_REVIEWS: ["tinjauan belum selesai", "Buka Kotak Tinjauan", true],
+  OPEN_REVIEWS: ["tinjauan belum selesai", "Buka Inbox", true],
   UNCATEGORIZED_EXPENSE: ["pengeluaran belum dikategorikan", "Lihat transaksi", true],
   PROCESSING_INCOMPLETE: ["sumber belum selesai diproses", "Buka Tindakan", true],
   MISSING_SALARY_ANCHOR: ["Belum ada gaji utama terkonfirmasi untuk menentukan siklus", "Buka pengaturan", true],

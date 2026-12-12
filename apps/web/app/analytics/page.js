@@ -202,7 +202,7 @@ function AnalyticsReview() {
     setQualityOpenTrigger(count => count + 1);
   };
 
-  return <AppShell ledger={!wealthView} user={user} eyebrow={wealthView ? "Analisis" : null} title="Laporan" headerAside={<ReportSwitch view={selection.view} choose={chooseReport}/>}>
+  return <AppShell user={user} eyebrow="Analisis" title="Laporan" headerAside={<ReportSwitch view={selection.view} choose={chooseReport}/>}>
     <div className="analytics-flow">
       {wealthView ? <div className="analytics-panel" role="tabpanel" id="laporan-panel" aria-labelledby="laporan-tab-wealth"><WealthWorkspace user={user}/></div> :
       <div id="laporan-panel" role="tabpanel" aria-labelledby="laporan-tab-cycle" className="cycle-review" data-meeting-step={step || undefined} data-stale={refreshing ? "true" : undefined} aria-busy={refreshing || undefined}>
@@ -237,10 +237,8 @@ function AnalyticsReview() {
           {meeting && <MeetingNav step={step} selection={selection} navigate={navigate}/>}
           <NoticeStrip facts={{ ...facts, period: { ...facts.period, reviewStep: step } }}/>
           <LastCycleCard facts={facts} meeting={meeting} onReviewPrevious={start => navigate({ cycle: start, category: "", step: "position" })}/>
-          <div className={meeting ? undefined : "report-overview"}>
-            <KpiStrip facts={facts} updated={valueUpdated} meeting={meeting} onStartReview={() => navigate({ step: "position" })}/>
-            <PaceCard facts={facts} step={step}/>
-          </div>
+          <KpiStrip facts={facts} updated={valueUpdated} meeting={meeting} onStartReview={() => navigate({ step: "position" })}/>
+          <PaceCard facts={facts} step={step}/>
           <CategoryTable facts={facts} step={step} selected={selection.category} select={chooseCategory} palette={palette}/>
           <div className="dash-row dash-row-split">
             <HistoryCard facts={facts} step={step} selectedCategory={selection.category} onSelect={start => navigate({ cycle: start, category: "", step: "" })} onSelectCategory={chooseCategory} palette={palette}/>

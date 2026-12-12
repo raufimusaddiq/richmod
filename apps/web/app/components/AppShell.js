@@ -24,7 +24,7 @@ export function activeHref(pathname) {
   return path;
 }
 
-export default function AppShell({ user, title, eyebrow, actions, headerAside, children, ledger = false }) {
+export default function AppShell({ user, title, eyebrow, actions, headerAside, children }) {
   const pathname = usePathname();
   const reviewCount = useInboxCount();
   const { open } = useQuickRecord();
@@ -42,7 +42,7 @@ export default function AppShell({ user, title, eyebrow, actions, headerAside, c
 
   if (user && !user.household && !pathname.startsWith("/admin")) return <NoHouseholdIntro user={user}/>;
 
-  return <div className={ledger ? "app-frame ledger-view" : "app-frame"}>
+  return <div className="app-frame">
     <a className="skip-link" href="#main-content">Lewati ke konten</a>
     <aside className="sidebar">
       <Link className="brand" href="/" aria-label="Richmod Beranda"><span>R</span><div>Richmod<small>Keuangan keluarga</small></div></Link>

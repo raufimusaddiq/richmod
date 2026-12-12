@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { MonthlyCashflowChart } from "../components/Charts";
-import { ReportFigures } from "./CycleDashboard";
+import CountUp from "../components/CountUp";
 import { ErrorNotice, Skeleton } from "../components/Feedback";
 import { addMonths, calendarErrorMessage, calendarKpiCells, calendarMembers, calendarPeriodLabel, calendarTransactionHref, currentMonthKey, defaultRange, firstActiveMonth, hasActivity, hasRefunds, monthChoices, monthRowLabel, nextMonthKey, rangeSummary, validateCustomRange } from "../lib/calendarReview";
 import { transactionHref } from "../lib/cycleReview";
@@ -116,7 +116,6 @@ export function CalendarReview({ selection, palette = null }) {
 
   const summary = useCalendarSection("range-summary", queryString);
   const cashflow = useCalendarSection("cashflow", queryString);
-  const first = firstActiveMonth(cashflow.data || []);
   const categories = useCalendarSection("categories", queryString);
   const merchants = useCalendarSection("merchants", queryString);
   const members = useCalendarSection("members", queryString);
@@ -136,29 +135,26 @@ export function CalendarReview({ selection, palette = null }) {
     {allFailed && <ErrorNotice message={summary.error || cashflow.error} retry={() => sections.forEach(section => section.retry())}/>}
     {refreshing && <p className="ledger-loading" role="status">Memuat rentang…</p>}
     {!allFailed && <div className="calendar-body">
-      <div className="report-overview">
       <CalendarKpiSection state={summary} periodText={periodText}/>
       <section className="surface dash-card calendar-section" data-stale={cashflow.loading && cashflow.data ? "true" : undefined} aria-busy={cashflow.loading || undefined} aria-labelledby="cashflow-title">
         <div className="dash-card-head">
           <div>
             <SectionTitle id="cashflow-title" title="Pemasukan vs pengeluaran"/>
-            {first > 0 && <p className="takeaway">Transaksi pertama dalam rentang ini tercatat pada {monthLabel(cashflow.data[first].period)}.</p>}
           </div>
         </div>
         {cashflow.error
           ? <ErrorNotice message={cashflow.error} retry={cashflow.retry}/>
           : cashflow.data
             ? <>
-              <MonthlyCashflowChart items={cashflow.data} height={226} partialPeriod={running}/>
-              <p className="dash-caption">Hanya transaksi terkonfirmasi. Pengeluaran sudah dikurangi pengembalian dana.{cashflow.data.some(item => item.period === running) ? ` Bulan berjalan (${monthLabel(running)}) belum penuh.` : ""}</p>
+              <MonthlyCashflowChart items={cashflow.data} height={260} partialPeriod={running}/>
+              <p className="dash-caption">Semua nilai berasal dari transaksi terkonfirmasi; pengeluaran bersih setelah refund.{cashflow.data.some(item => item.period === running) ? ` Bulan berjalan (${monthLabel(running)}) belum penuh.` : ""}</p>
               <details className="review-daily">
-                <summary>Tabel per bulan <small>Rincian arus kas</small></summary>
+                <summary>Tabel per bulan › <small>pemasukan, pengeluaran bersih, arus kas</small></summary>
                 <MonthlyTable items={cashflow.data} now={now} cycle={selection.cycle}/>
               </details>
             </>
             : <Skeleton cards={1} rows={4} label="Memuat pemasukan vs pengeluaran"/>}
       </section>
-      </div>
       {categories.error
         ? <section id="where" className="surface dash-card calendar-section" aria-labelledby="where-title"><SectionTitle id="where-title" title="Ke mana uangnya"/><ErrorNotice message={categories.error} retry={categories.retry}/></section>
         : categories.data
@@ -167,7 +163,7 @@ export function CalendarReview({ selection, palette = null }) {
       {merchants.error
         ? <section id="merchants" className="surface dash-card calendar-section" aria-labelledby="merchants-title"><SectionTitle id="merchants-title" title="Merchant teratas"/><ErrorNotice message={merchants.error} retry={merchants.retry}/></section>
         : merchants.data
-          ? <MerchantCard items={merchants.data} hrefFor={item => calendarTransactionHref({ from: fallback.from, to: fallback.to, cycle: selection.cycle }, { merchantId: item.id })} caption="Urutan berdasarkan pengeluaran bersih selama periode ini." emptyMessage="Belum ada data merchant pada rentang ini." stale={merchants.loading && Boolean(merchants.data)}/>
+          ? <MerchantCard items={merchants.data} hrefFor={item => calendarTransactionHref({ from: fallback.from, to: fallback.to, cycle: selection.cycle }, { merchantId: item.id })} caption="Pengeluaran bersih setelah refund pada rentang kalender, diurutkan dari server." emptyMessage="Belum ada data merchant pada rentang ini." stale={merchants.loading && Boolean(merchants.data)}/>
           : <section id="merchants" className="surface dash-card calendar-section" aria-labelledby="merchants-title"><SectionTitle id="merchants-title" title="Merchant teratas"/><Skeleton cards={1} rows={2} label="Memuat merchant"/></section>}
       <div className="review-stack surface card">
         <section id="household" className="review-section" aria-labelledby="household-title">
@@ -204,7 +200,19 @@ function CalendarKpiSection({ state, periodText }) {
       <Skeleton cards={1} rows={2} label="Memuat ringkasan rentang kalender"/>
     </section>;
   }
-  return <ReportFigures calendar cells={calendarKpiCells(state.data, periodText)} loading={state.loading}/>;
+  const cells = calendarKpiCells(state.data, periodText);
+  return <section id="position" className="kpi-strip calendar-section" data-stale={state.loading && state.data ? "true" : undefined} aria-busy={state.loading || undefined} aria-labelledby="calendar-position-title">
+    <h2 id="calendar-position-title" className="visually-hidden">Ringkasan rentang kalender</h2>
+    <dl className="surface">
+      {cells.map(cell => <div key={cell.key} className="kpi-cell" data-lead={cell.lead || undefined}>
+        <dt>{cell.label}</dt>
+        <dd><CountUp text={cell.value}/></dd>
+        {cell.verdict && <p className="kpi-verdict">{cell.verdict}</p>}
+        {cell.emptyComparison && <p className="kpi-sub">{cell.emptyComparison}</p>}
+        {cell.sub && <p className="kpi-sub">{cell.sub}</p>}
+      </div>)}
+    </dl>
+  </section>;
 }
 
 function useCalendarSection(name, queryString) {
