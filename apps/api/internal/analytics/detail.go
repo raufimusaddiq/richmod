@@ -234,7 +234,7 @@ func (h *Handler) Merchants(w http.ResponseWriter, r *http.Request) {
 		sum(CASE WHEN r.type='EXPENSE' THEN r.amount WHEN r.type='REFUND' THEN -r.amount ELSE 0 END) AS total
 		FROM resolved r LEFT JOIN merchant m ON m.id=r.merchant_id AND m.household_id=$1
 		GROUP BY m.id,m.normalized_name,CASE WHEN m.id IS NULL THEN lower(r.cp) END
-	) SELECT id,merchant_name,total::text AS amount_text,(SELECT COALESCE(sum(total),0)::text FROM merchants)
+	) SELECT id,merchant_name,total::text AS amount_text,(SELECT COALESCE(sum(total) FILTER (WHERE total>0),0)::text FROM merchants)
 	FROM merchants WHERE total>0 ORDER BY merchants.total DESC,merchant_name,id LIMIT 10`, household, start, end)
 	if err != nil {
 		writeJSON(w, 500, map[string]string{"error": "unable to calculate merchant spending"})
