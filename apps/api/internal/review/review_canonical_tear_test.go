@@ -31,6 +31,8 @@ type rcApp struct {
 	categories []string
 	wealth     string
 	wealth2    string
+	foreignCat  string
+	inactiveCat string
 	foreignItem string
 	foreignTx   string
 	account    string
@@ -164,8 +166,13 @@ func rcOpen(ctx tearhost.Ctx) (any, error) {
 	if e := pool.QueryRow(bg, `INSERT INTO category(household_id,name,slug) VALUES($1,'ForeignCat',$2) RETURNING id`, household2, fmt.Sprintf("foreigncat-%d", trial.Stamp)).Scan(&foreignCat); e != nil {
 		return fail(e)
 	}
+	app.foreignCat = foreignCat
 	app.categories = append(app.categories, category)
-	_ = foreignCat
+	var inactiveCat string
+	if e := pool.QueryRow(bg, `INSERT INTO category(household_id,name,slug,active) VALUES($1,'InactiveCat',$2,false) RETURNING id`, household, fmt.Sprintf("inactivecat-%d", trial.Stamp)).Scan(&inactiveCat); e != nil {
+		return fail(e)
+	}
+	app.inactiveCat = inactiveCat
 	if e := app.seed(bg); e != nil {
 		return fail(e)
 	}
@@ -298,6 +305,17 @@ func (a *rcApp) seed(ctx context.Context) error {
 		a.items = append(a.items, rcItem{ID: item, Kind: "cycle", SubjectID: caseID, SourceID: src})
 	}
 	{
+		for i := 0; i < 105; i++ {
+			var ptx, pitem string
+			if err := a.pool.QueryRow(ctx, `INSERT INTO transaction(household_id,type,status,amount,currency,transaction_at) VALUES($1,'EXPENSE','NEEDS_REVIEW',$2,'IDR',$3) RETURNING id`, a.household, 2000+i, at.Add(time.Duration(i)*time.Minute)).Scan(&ptx); err != nil {
+				return err
+			}
+			if err := a.pool.QueryRow(ctx, `INSERT INTO review_item(household_id,transaction_id,review_type,status,decision) VALUES($1,$2,'AMBIGUOUS_CATEGORY','OPEN','{"version":1,"reasonCode":"AMBIGUOUS_CATEGORY","missingFacts":["category"],"allowedActions":["CONFIRM_REVIEW","IGNORE"]}'::jsonb) RETURNING id`, a.household, ptx).Scan(&pitem); err != nil {
+				return err
+			}
+		}
+	}
+	{
 		var tx, item string
 		if err := a.pool.QueryRow(ctx, `INSERT INTO transaction(household_id,type,status,amount,currency,transaction_at) VALUES($1,'EXPENSE','NEEDS_REVIEW',777,'IDR',$2) RETURNING id`, a.household2, at).Scan(&tx); err != nil {
 			return err
@@ -341,9 +359,15 @@ func (a *rcApp) seed(ctx context.Context) error {
 					}
 				}
 			}
-			var ftx string
-			if err := a.pool.QueryRow(ctx, `INSERT INTO transaction(household_id,type,status,amount,transaction_at,category_id,merchant_id,confirmed_at) VALUES($1,'EXPENSE','CONFIRMED',9000,now(),$2,$3,now()) RETURNING id`, a.household2, a.foreignTx, merch).Scan(&ftx); err != nil {
-				_ = ftx
+			var fmerch string
+			if err := a.pool.QueryRow(ctx, `INSERT INTO merchant(household_id,normalized_name) VALUES($1,$2) RETURNING id`, a.household2, fmt.Sprintf("ForeignMerch %d", a.stamp)).Scan(&fmerch); err != nil {
+				return err
+			}
+			if _, err := a.pool.Exec(ctx, `INSERT INTO transaction(household_id,type,status,amount,transaction_at,category_id,merchant_id,confirmed_at) VALUES($1,'EXPENSE','CONFIRMED',9000,now(),$2,$3,now())`, a.household2, a.foreignCat, fmerch); err != nil {
+				return err
+			}
+			if _, err := a.pool.Exec(ctx, `INSERT INTO transaction(household_id,type,status,amount,transaction_at,category_id,merchant_id,confirmed_at) VALUES($1,'EXPENSE','CONFIRMED',9100,now(),$2,$3,now())`, a.household, a.inactiveCat, merch); err != nil {
+				return err
 			}
 		}
 	}
@@ -509,7 +533,7 @@ func rcDo(a *rcApp, act rcAction) rcReply {
 										found = true
 									}
 								}
-								if !found {
+								if !found || sid2 == a.foreignCat || sid2 == a.inactiveCat {
 									rep.Body += "SUGGEST-FOREIGN;"
 								}
 							}
@@ -534,6 +558,11 @@ func rcDo(a *rcApp, act rcAction) rcReply {
 		}
 	case "page":
 		rep.Op = "page"
+		_, _, badCode0 := rcListURL(a, act.Actor, "!!!not-a-cursor!!!")
+		rep.Count = badCode0
+		if badCode0 != 400 {
+			rep.Body += fmt.Sprintf("BADCURSOR:%d;", badCode0)
+		}
 		items1, hdr1, code1 := rcListURL(a, act.Actor, "")
 		rep.Status = code1
 		if code1 != 200 {
@@ -578,6 +607,12 @@ func rcDo(a *rcApp, act rcAction) rcReply {
 		}
 		_, _, badCode := rcListURL(a, act.Actor, "!!!not-a-cursor!!!")
 		rep.Count = badCode
+		if badCode != 400 {
+			rep.Body += fmt.Sprintf("BADCURSOR:%d;", badCode)
+		}
+		if cursor != "" {
+			rep.Body += fmt.Sprintf("UNION:%d+%d;", len(items1), len(items2))
+		}
 	case "resolve":
 		values := map[string]any{}
 		switch act.Action {
@@ -667,10 +702,13 @@ func rcJudge(a *rcApp, st *rcState, acts []rcAction, replies []rcReply) error {
 			if strings.Contains(r.Body, "PAGE-OVERLAP") || strings.Contains(r.Body, "PAGE-DUP") {
 				return tearhost.Assert("pagination-disjoint", "cursor pages overlap: "+r.Body)
 			}
-			if strings.Contains(r.Body, "PAGE-SINGLE") {
-				_ = r
+			if strings.Contains(r.Body, "PAGE-SINGLE") && act.Actor != 2 {
+				return tearhost.Assert("pagination-has-next-cursor", "seeded >100 reviews but no X-Next-Cursor")
 			}
-			if r.Count != 0 && r.Count != http.StatusBadRequest {
+			if strings.Contains(r.Body, "BADCURSOR:") {
+				return tearhost.Assert("pagination-invalid-cursor-400", "invalid cursor did not give exactly 400: "+r.Body)
+			}
+			if r.Count != http.StatusBadRequest {
 				return tearhost.Assert("pagination-invalid-cursor-400", fmt.Sprintf("invalid cursor got %d want 400", r.Count))
 			}
 			continue
@@ -742,8 +780,10 @@ func rcJudge(a *rcApp, st *rcState, acts []rcAction, replies []rcReply) error {
 					st.CycleDone = true
 				}
 			}
-			if r.Kind == "cycle" && act.Action == "ALLOCATE_RETAINED_BALANCE" && act.Amount == "999999" && r.Status == http.StatusNoContent {
-				return tearhost.Assert("cycle-mismatch-400", "mismatched allocation amount succeeded")
+			if r.Kind == "cycle" && act.Action == "ALLOCATE_RETAINED_BALANCE" && act.Amount == "999999" && !st.Resolved[key] {
+				if r.Status != http.StatusBadRequest {
+					return tearhost.Assert("cycle-mismatch-400", fmt.Sprintf("mismatched allocation got %d want 400", r.Status))
+				}
 			}
 		}
 		if r.Op == "reopen" && act.Actor != 2 && r.Status == http.StatusOK {
@@ -794,7 +834,6 @@ func rcCheck(w *tearhost.World) error {
 			if !isTarget {
 				continue
 			}
-			_ = idx
 			if mf, ok := m["missingFacts"].([]any); ok {
 				for _, v := range mf {
 					if s, ok := v.(string); ok && s == "merchant" {
@@ -819,8 +858,8 @@ func rcCheck(w *tearhost.World) error {
 									found = true
 								}
 							}
-							if !found {
-								return tearhost.Assert("suggestions-own-household", "foreign category suggested at rest")
+							if !found || sid2 == a.foreignCat || sid2 == a.inactiveCat {
+								return tearhost.Assert("suggestions-own-household", "foreign/inactive category suggested at rest")
 							}
 						}
 					}
@@ -845,7 +884,7 @@ func rcCheck(w *tearhost.World) error {
 		}
 	}
 	hdrDec, _ := strconv.Atoi(hdr.Get("X-Decision-Count"))
-	if items != nil && hdrDec != decisions {
+	if items != nil && hdr.Get("X-Next-Cursor") == "" && hdrDec != decisions {
 		return tearhost.Assert("decision-count-matches", fmt.Sprintf("header=%d listed=%d", hdrDec, decisions))
 	}
 	var wealthTxs int
@@ -892,10 +931,10 @@ func rcCheck(w *tearhost.World) error {
 			if st.WealthDone && obsStatus != "ACCEPTED" {
 				return tearhost.Assert("wealth-accepted", fmt.Sprintf("obs=%s want ACCEPTED", obsStatus))
 			}
-			if !st.WealthDone && obsStatus != "DISMISSED" && obsStatus != "ACCEPTED" {
-				return tearhost.Assert("wealth-settled-state", fmt.Sprintf("obs=%s", obsStatus))
+			if !st.WealthDone && obsStatus != "DISMISSED" {
+				return tearhost.Assert("wealth-ignore-dismissed", fmt.Sprintf("obs=%s want DISMISSED after IGNORE", obsStatus))
 			}
-			var docStatus, srcStatus string
+			var srcStatus string
 			if it.SourceID != "" {
 				if err := a.pool.QueryRow(ctx, `SELECT processing_status FROM source_event WHERE id=$1`, it.SourceID).Scan(&srcStatus); err != nil {
 					return err
@@ -903,10 +942,15 @@ func rcCheck(w *tearhost.World) error {
 				if st.WealthDone && srcStatus != "PROCESSED" {
 					return tearhost.Assert("wealth-source-processed", fmt.Sprintf("source=%s want PROCESSED", srcStatus))
 				}
-				if !st.WealthDone && srcStatus != "IGNORED" && srcStatus != "PROCESSED" && srcStatus != "NEEDS_REVIEW" {
-					return tearhost.Assert("wealth-source-settled", fmt.Sprintf("source=%s", srcStatus))
+				if !st.WealthDone && srcStatus != "IGNORED" {
+					return tearhost.Assert("wealth-ignore-source-ignored", fmt.Sprintf("source=%s want IGNORED", srcStatus))
 				}
-				_ = docStatus
+			}
+			var docStatus string
+			if err := a.pool.QueryRow(ctx, `SELECT status FROM document WHERE source_event_id=$1 ORDER BY created_at DESC LIMIT 1`, it.SourceID).Scan(&docStatus); err == nil {
+				if docStatus != "EXTRACTED" {
+					return tearhost.Assert("wealth-document-extracted", fmt.Sprintf("document=%s want EXTRACTED", docStatus))
+				}
 			}
 		case "bank":
 			if it.SourceID != "" {
@@ -914,7 +958,10 @@ func rcCheck(w *tearhost.World) error {
 				if err := a.pool.QueryRow(ctx, `SELECT processing_status FROM source_event WHERE id=$1`, it.SourceID).Scan(&srcStatus); err != nil {
 					return err
 				}
-				if srcStatus != "IGNORED" && srcStatus != "PROCESSED" && srcStatus != "NEEDS_REVIEW" {
+				if st.BankIgnored && srcStatus != "IGNORED" {
+					return tearhost.Assert("bank-ignore-source-ignored", fmt.Sprintf("source=%s want IGNORED", srcStatus))
+				}
+				if !st.BankIgnored && srcStatus != "IGNORED" && srcStatus != "PROCESSED" && srcStatus != "NEEDS_REVIEW" {
 					return tearhost.Assert("bank-ignore-settled", fmt.Sprintf("source=%s", srcStatus))
 				}
 			}
@@ -958,8 +1005,8 @@ func rcCheck(w *tearhost.World) error {
 				if err := a.pool.QueryRow(ctx, `SELECT status FROM transaction WHERE id=$1`, it.SubjectID).Scan(&txStatus); err != nil {
 					return err
 				}
-				if txStatus != "VOIDED" && txStatus != "NEEDS_REVIEW" {
-					return tearhost.Assert("tx-resolved-state", fmt.Sprintf("tx=%s", txStatus))
+				if txStatus != "VOIDED" {
+					return tearhost.Assert("tx-ignore-voided", fmt.Sprintf("tx=%s want VOIDED after resolved IGNORE", txStatus))
 				}
 			}
 		}

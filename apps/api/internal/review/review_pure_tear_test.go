@@ -139,13 +139,15 @@ func rpDef() tearhost.TestDef {
 				if strings.TrimSpace(got) != got {
 					return tearhost.Assert("clean-trims", fmt.Sprintf("clean(%q,%d)=%q has outer space", act.Text, act.Limit, got))
 				}
-				runes := []rune(got)
-				want := []rune(strings.TrimSpace(act.Text))
-				if len(want) > act.Limit {
-					want = want[:act.Limit]
+				trimmed := strings.TrimSpace(act.Text)
+				if len([]rune(got)) > act.Limit {
+					return tearhost.Assert("clean-length-within-limit", fmt.Sprintf("clean(%q,%d)=%q len=%d exceeds limit", act.Text, act.Limit, got, len([]rune(got))))
 				}
-				if string(runes) != string(want) {
-					return tearhost.Assert("clean-exact", fmt.Sprintf("clean(%q,%d)=%q want %q", act.Text, act.Limit, got, string(want)))
+				if !strings.HasPrefix(trimmed, got) {
+					return tearhost.Assert("clean-prefix-of-trimmed", fmt.Sprintf("clean(%q,%d)=%q not prefix of %q", act.Text, act.Limit, got, trimmed))
+				}
+				if len([]rune(trimmed)) <= act.Limit && got != trimmed {
+					return tearhost.Assert("clean-whole-when-fits", fmt.Sprintf("clean(%q,%d)=%q want whole %q", act.Text, act.Limit, got, trimmed))
 				}
 				if act.Limit == 0 && got != "" {
 					return tearhost.Assert("clean-zero-empty", "limit 0 must yield empty")

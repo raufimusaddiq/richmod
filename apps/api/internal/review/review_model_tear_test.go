@@ -37,8 +37,9 @@ type rxSubject struct {
 	ReviewID   string `json:"reviewId"`
 	SourceID   string `json:"sourceId"`
 	ProposalID string `json:"proposalId"`
-	TargetID   string `json:"targetId,omitempty"`
-	MerchantID string `json:"merchantId,omitempty"`
+	TargetID       string `json:"targetId,omitempty"`
+	MerchantID     string `json:"merchantId,omitempty"`
+	RecallCategory string `json:"recallCategory,omitempty"`
 }
 
 type rxFacts struct {
@@ -57,6 +58,7 @@ type rxState struct {
 	Merged   map[string]bool    `json:"merged"`
 	Reopened map[string]bool    `json:"reopened"`
 	Unmerged map[string]bool    `json:"unmerged"`
+	Blocked  map[string]bool    `json:"blocked"`
 }
 
 type rxAction struct {
@@ -95,7 +97,7 @@ func rxModelDef() tearhost.TestDef {
 			MaxSteps: 12, Hosts: []string{"app"}, Concurrency: 2,
 		},
 		NewState: func() any {
-			return &rxState{Terminal: map[string]string{}, Facts: map[string]rxFacts{}, Merged: map[string]bool{}, Reopened: map[string]bool{}, Unmerged: map[string]bool{}}
+			return &rxState{Terminal: map[string]string{}, Facts: map[string]rxFacts{}, Merged: map[string]bool{}, Reopened: map[string]bool{}, Unmerged: map[string]bool{}, Blocked: map[string]bool{}}
 		},
 		Open: rxOpen,
 		Close: func(app any) error {
@@ -232,7 +234,7 @@ func rxChoices(w *tearhost.World) ([]tearhost.Choice, error) {
 		tearhost.Generated("confirm", obj("confirm",
 			tearhost.GenField{Name: "category", Gen: tearhost.GElement("own", "foreign", "none")},
 			tearhost.GenField{Name: "date", Gen: tearhost.GElement("", "2026-10-03", "2026-99-99", " 2026-10-03 ")},
-			tearhost.GenField{Name: "merchant", Gen: tearhost.GElement("", "Model Merchant", "123456")},
+			tearhost.GenField{Name: "merchant", Gen: tearhost.GElement("", "Model Merchant", "Recall Merchant", "123456", "  ")},
 			tearhost.GenField{Name: "remember", Gen: tearhost.GBool()},
 		), 3),
 		tearhost.Generated("classify", obj("classify",
@@ -457,13 +459,12 @@ func rxContainsFact(list []string, want string) bool {
 	return false
 }
 
-func rxAssertMissingOnlyStillMissing(r rxReply, supplied map[string]bool, ctx string) error {
+func rxAssertMissingOnlyStillMissing(r rxReply, supplied map[string]bool) error {
 	for _, mf := range r.Missing {
 		if supplied[mf] {
 			return tearhost.Assert("missing-names-only-still-missing", fmt.Sprintf("%s subj=%d named supplied fact %q missing=%v", r.Op, r.Subj, mf, r.Missing))
 		}
 	}
-	_ = ctx
 	return nil
 }
 
@@ -571,8 +572,8 @@ func rxJudgeRound(a *rxApp, st *rxState, acts []rxAction, replies []rxReply) err
 		validDate := act.Date == "2026-10-03" || act.Date == " 2026-10-03 "
 		if r.Op == "confirm" {
 			merchantSupplied := strings.TrimSpace(act.Merchant) != ""
-			categorySupplied := act.Category == "own" || (r.Kind == "merchant" && false)
-			if err := rxAssertMissingOnlyStillMissing(r, map[string]bool{"category": categorySupplied, "transaction_at": validDate, "merchant": merchantSupplied}, ""); err != nil {
+			categorySupplied := act.Category == "own"
+			if err := rxAssertMissingOnlyStillMissing(r, map[string]bool{"category": categorySupplied, "transaction_at": validDate, "merchant": merchantSupplied}); err != nil {
 				return err
 			}
 			if r.Kind == "expense" && act.Category == "none" && act.Date != "2026-99-99" && r.Status != http.StatusNoContent && r.Status != http.StatusNotFound {
@@ -584,26 +585,33 @@ func rxJudgeRound(a *rxApp, st *rxState, acts []rxAction, replies []rxReply) err
 				}
 			}
 			if r.Kind == "expense" && act.Category == "own" && !validDate && act.Date != "2026-99-99" {
-				if r.Status == http.StatusConflict {
-					if !rxContainsFact(r.Missing, "transaction_at") {
-						return tearhost.Assert("date-named-missing", fmt.Sprintf("%s subj=%d category supplied missing=%v want transaction_at", r.Op, r.Subj, r.Missing))
-					}
-					if rxContainsFact(r.Missing, "category") {
-						return tearhost.Assert("supplied-category-not-missing", fmt.Sprintf("%s subj=%d missing=%v contains supplied category", r.Op, r.Subj, r.Missing))
-					}
+				if st.Blocked == nil {
+					st.Blocked = map[string]bool{}
+				}
+				st.Blocked[key] = true
+				if r.Status != http.StatusConflict {
+					return tearhost.Assert("partial-residual-refused-409", fmt.Sprintf("%s subj=%d category supplied no date got %d want 409", r.Op, r.Subj, r.Status))
+				}
+				if len(r.Missing) != 1 || r.Missing[0] != "transaction_at" {
+					return tearhost.Assert("partial-residual-names-only-date", fmt.Sprintf("%s subj=%d missing=%v want [transaction_at]", r.Op, r.Subj, r.Missing))
 				}
 			}
 			if act.Date == "2026-99-99" && r.Status != http.StatusBadRequest {
 				return tearhost.Assert("invalid-date-400", fmt.Sprintf("%s subj=%d invalid date got %d want 400", r.Op, r.Subj, r.Status))
 			}
-			if r.Kind == "transfer" && r.Status == http.StatusConflict {
-				_ = r
+			if r.Kind == "transfer" && act.Category != "foreign" && act.Date != "2026-99-99" && r.Status != http.StatusConflict && r.Status != http.StatusNotFound {
+				return tearhost.Assert("unclassified-confirm-refused-409", fmt.Sprintf("%s subj=%d UNCLASSIFIED confirm got %d want 409", r.Op, r.Subj, r.Status))
 			}
-			if r.Kind == "transfer" && r.Status == http.StatusNoContent {
-				return tearhost.Assert("unclassified-confirm-refused", "UNCLASSIFIED confirmed via confirm endpoint")
+			if r.Kind == "merchant" && act.Category == "none" && act.Merchant != "Recall Merchant" && act.Merchant == "" && !terminalNow {
+				if r.Status == http.StatusNoContent {
+					return tearhost.Assert("merchant-recall-miss-refused", "merchant confirm without category/recall succeeded")
+				}
 			}
-			if r.Kind == "merchant" && act.Merchant == "123456" && r.Status == http.StatusNoContent {
-				return tearhost.Assert("unusable-merchant-refused", "unusable merchant name confirmed")
+			if r.Kind == "merchant" && act.Merchant == "123456" && r.Status != http.StatusBadRequest && r.Status != http.StatusNotFound {
+				return tearhost.Assert("unusable-merchant-400", fmt.Sprintf("%s subj=%d merchant=%q got %d want 400", r.Op, r.Subj, act.Merchant, r.Status))
+			}
+			if r.Kind == "merchant" && act.Merchant == "  " && act.Category == "none" && r.Status != http.StatusBadRequest && r.Status != http.StatusNotFound {
+				return tearhost.Assert("blank-merchant-no-category-400", fmt.Sprintf("%s subj=%d blank merchant got %d want 400", r.Op, r.Subj, r.Status))
 			}
 		}
 		if r.Op == "classify" {
@@ -625,7 +633,7 @@ func rxJudgeRound(a *rxApp, st *rxState, acts []rxAction, replies []rxReply) err
 			if act.Classification == "EXPENSE" && act.Category == "foreign" && r.Status == http.StatusNoContent {
 				return tearhost.Assert("expense-category-valid", "EXPENSE with foreign category succeeded")
 			}
-			if err := rxAssertMissingOnlyStillMissing(r, map[string]bool{"transaction_at": act.Date != ""}, ""); err != nil {
+			if err := rxAssertMissingOnlyStillMissing(r, map[string]bool{"transaction_at": act.Date != ""}); err != nil {
 				return err
 			}
 		}
@@ -721,12 +729,10 @@ func rxCheck(w *tearhost.World) error {
 				return tearhost.Assert("unmerge-fresh-open", fmt.Sprintf("subj=%d open=%d want 1", idx, open))
 			}
 			if err := a.pool.QueryRow(ctx, `SELECT count(*),COALESCE((SELECT metadata_json->>'link_status' FROM transaction_evidence WHERE transaction_id=$1 AND source_event_id=$2 ORDER BY created_at DESC LIMIT 1),'') FROM reconciliation_merge_evidence rme JOIN reconciliation_merge rm ON rm.id=rme.merge_id WHERE rm.source_transaction_id=$1 AND rm.household_id=$3`, s.TxID, s.SourceID, a.households["main"]).Scan(&copied, &copiedLink); err != nil {
-				_ = copied
-				_ = copiedLink
-			} else {
-				if copied < 1 {
-					return tearhost.Assert("unmerge-evidence-link-kept", fmt.Sprintf("subj=%d copied links=%d", idx, copied))
-				}
+				return err
+			}
+			if copied < 1 {
+				return tearhost.Assert("unmerge-evidence-link-kept", fmt.Sprintf("subj=%d copied links=%d", idx, copied))
 			}
 			if err := a.pool.QueryRow(ctx, `SELECT count(*) FROM transaction_evidence WHERE transaction_id=$1 AND source_event_id=$2 AND COALESCE(metadata_json->>'link_status','ACTIVE')='REVERSED'`, s.TargetID, s.SourceID).Scan(&copied); err != nil {
 				return err
@@ -745,6 +751,15 @@ func rxCheck(w *tearhost.World) error {
 				}
 				if status != "NEEDS_REVIEW" {
 					return tearhost.Assert("no-silent-terminal", fmt.Sprintf("subj=%d kind=%s tx=%s without terminal reply", idx, s.Kind, status))
+				}
+				if st.Blocked[key] {
+					var catID *string
+					if err := a.pool.QueryRow(ctx, `SELECT category_id::text FROM transaction WHERE id=$1`, s.TxID).Scan(&catID); err != nil {
+						return err
+					}
+					if catID != nil {
+						return tearhost.Assert("partial-confirm-no-mutation", fmt.Sprintf("subj=%d category set %s despite refused partial confirm", idx, *catID))
+					}
 				}
 			}
 			continue
@@ -771,20 +786,43 @@ func rxCheck(w *tearhost.World) error {
 			}
 			if s.Kind == "merchant" {
 				var aliases int
-				if err := a.pool.QueryRow(ctx, `SELECT count(*) FROM merchant_alias WHERE household_id=$1 AND auto_apply AND created_from_user_confirmation`, a.households["main"]).Scan(&aliases); err != nil {
+				suppliedName := strings.TrimSpace(facts.MerchantName)
+				if err := a.pool.QueryRow(ctx, `SELECT count(*) FROM merchant_alias WHERE household_id=$1 AND normalized_merchant_id=$2 AND auto_apply AND created_from_user_confirmation AND (lower(btrim(raw_name)) = lower($3) OR ($3='' AND lower(btrim(raw_name)) <> 'recall merchant'))`, a.households["main"], s.MerchantID, suppliedName).Scan(&aliases); err != nil {
 					return err
 				}
+				baseline := 0
+				if suppliedName == "Recall Merchant" {
+					baseline = 1
+				}
 				if facts.Remember {
-					if aliases < 1 {
+					if aliases <= baseline && suppliedName != "Recall Merchant" {
+						return tearhost.Assert("merchant-learning-on-opt-in", fmt.Sprintf("subj=%d remember=true aliases=%d want >%d", idx, aliases, baseline))
+					}
+					if suppliedName == "Recall Merchant" && aliases < 1 {
 						return tearhost.Assert("merchant-learning-on-opt-in", fmt.Sprintf("subj=%d remember=true aliases=%d want >=1", idx, aliases))
 					}
 				} else {
-					if aliases != 0 {
-						return tearhost.Assert("merchant-learning-off-by-default", fmt.Sprintf("subj=%d remember=false aliases=%d want 0", idx, aliases))
+					if aliases != baseline {
+						return tearhost.Assert("merchant-learning-off-by-default", fmt.Sprintf("subj=%d remember=false aliases=%d want %d", idx, aliases, baseline))
 					}
 				}
 				if txCategory == nil {
-					return tearhost.Assert("merchant-confirm-recall-category", fmt.Sprintf("subj=%d category nil after merchant confirm", idx))
+					return tearhost.Assert("merchant-confirm-category-set", fmt.Sprintf("subj=%d category nil after merchant confirm", idx))
+				}
+				if facts.Category == "own" && *txCategory != a.categories["own"] {
+					return tearhost.Assert("merchant-explicit-category-wins", fmt.Sprintf("subj=%d explicit own but stored %s", idx, *txCategory))
+				}
+				if facts.Category == "none" && s.RecallCategory != "" && *txCategory != s.RecallCategory {
+					return tearhost.Assert("merchant-recall-category", fmt.Sprintf("subj=%d recall want %s got %s", idx, s.RecallCategory, *txCategory))
+				}
+			}
+			if s.Kind == "expense" && facts.DateSupplied {
+				var txAt string
+				if err := a.pool.QueryRow(ctx, `SELECT (transaction_at AT TIME ZONE 'Asia/Jakarta')::date::text FROM transaction WHERE id=$1`, s.TxID).Scan(&txAt); err != nil {
+					return err
+				}
+				if txAt != "2026-10-03" {
+					return tearhost.Assert("confirm-on-supplied-date", fmt.Sprintf("subj=%d transaction_at=%s want 2026-10-03", idx, txAt))
 				}
 			}
 		case "VOIDED":
@@ -1000,10 +1038,14 @@ func (a *rxApp) seedSubjects(ctx context.Context) error {
 				return s, err
 			}
 			s.MerchantID = merch
-			if err := a.pool.QueryRow(ctx, `INSERT INTO transaction(household_id,type,status,amount,currency,transaction_at,category_id,merchant_id,description) VALUES($1,'EXPENSE','NEEDS_REVIEW',125000,'IDR',$2,$3,$4,'Model merchant') RETURNING id`, a.households["main"], at, a.categories["own"], merch).Scan(&tx); err != nil {
+			if err := a.pool.QueryRow(ctx, `INSERT INTO transaction(household_id,type,status,amount,currency,transaction_at,merchant_id,description) VALUES($1,'EXPENSE','NEEDS_REVIEW',125000,'IDR',$2,$3,'Model merchant') RETURNING id`, a.households["main"], at, merch).Scan(&tx); err != nil {
 				return s, err
 			}
 			s.TxID = tx
+			s.RecallCategory = a.categories["own"]
+			if _, err := a.pool.Exec(ctx, `INSERT INTO merchant_alias(household_id,raw_name,normalized_merchant_id,default_category_id,auto_apply,created_from_user_confirmation) VALUES($1,'Recall Merchant',$2,$3,true,true)`, a.households["main"], merch, a.categories["own"]); err != nil {
+				return s, err
+			}
 			dec := []byte(`{"version":1,"reasonCode":"UNKNOWN_MERCHANT","missingFacts":[],"allowedActions":["CONFIRM_REVIEW","IGNORE"]}`)
 			if err := a.pool.QueryRow(ctx, `INSERT INTO review_item(household_id,transaction_id,review_type,status,decision) VALUES($1,$2,'UNKNOWN_MERCHANT','OPEN',$3) RETURNING id`, a.households["main"], tx, dec).Scan(&s.ReviewID); err != nil {
 				return s, err
