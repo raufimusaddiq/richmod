@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { time, Empty, Pending, useAdminList, get, Table } from "./shared";
+import { auditActionText } from "../lib/labels";
+import { entityLabel } from "./labels";
 
 export default function Audit({ setError }) {
   const [kind, setKind] = useState("all"), [filters, setFilters] = useState({ action: "", range: "24h" });
@@ -76,9 +78,9 @@ export default function Audit({ setError }) {
           data.items.map((x) => (
             <tr key={x.id}>
               <td>{time(x.createdAt)}</td>
-              <td>{x.action}</td>
+              <td>{auditActionText(x.action)}</td>
               <td>{x.actorEmail || "—"}</td>
-              <td>{x.entityType}</td>
+              <td>{entityLabel(x.entityType)}</td>
               <td>
                 <AuditSummary item={x} />
               </td>
@@ -142,5 +144,5 @@ function AuditSummary({ item }) {
   }
   const trace = safeTrace(item?.requestId);
   if (trace) parts.push(`Jejak: ${trace}`);
-  return <span>{parts.length ? parts.join(" · ") : "Perubahan administratif tercatat."}</span>;
+  return <span>{parts.length ? parts.join(" · ") : "Tidak ada rincian tambahan."}</span>;
 }

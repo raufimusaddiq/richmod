@@ -387,6 +387,8 @@ function MonthlyCalendarSection({ state, running, cycle }) {
 }
 
 function MonthlyTable({ items, running = "", cycle = "", stale = false }) {
+  const first = items.findIndex(hasActivity);
+  const visible = first < 0 ? [] : items.slice(first);
   const showRefund = hasRefunds(items);
   const labels = ["Pemasukan", "Pengeluaran bersih", ...(showRefund ? ["Pengembalian dana"] : []), "Arus kas bersih"];
   const columns = labels.length + 1;
@@ -397,7 +399,7 @@ function MonthlyTable({ items, running = "", cycle = "", stale = false }) {
         <caption className="visually-hidden">Rincian bulanan pada rentang kalender</caption>
         <thead><tr><th scope="col">Bulan</th>{labels.map(label => <th key={label} scope="col">{label}</th>)}</tr></thead>
         <tbody>
-          {items.map(item => { const active = hasActivity(item); return <tr key={item.period} data-running={item.period === running ? "true" : undefined}>
+          {visible.map(item => { const active = hasActivity(item); return <tr key={item.period} data-running={item.period === running ? "true" : undefined}>
             <th scope="row">{active && !stale ? <a href={calendarTransactionHref({ from: item.period, to: item.period, cycle })} aria-label={`Lihat pengeluaran ${monthRowLabel(item.period)}`}>{monthRowLabel(item.period)}</a> : <>{monthRowLabel(item.period)}<small>{stale ? "sedang dimuat ulang" : "belum ada transaksi"}</small></>}</th>
             {active ? <>
               <td data-label={labels[0]}>{money(item.income)}</td>
@@ -406,7 +408,7 @@ function MonthlyTable({ items, running = "", cycle = "", stale = false }) {
               <td data-label={labels[labels.length - 1]}>{money(item.netCashflow)}</td>
             </> : <td colSpan={columns - 1}>—</td>}
           </tr>; })}
-          {!items.length && <tr><td colSpan={columns}>Belum ada transaksi terkonfirmasi pada rentang ini.</td></tr>}
+          {!visible.length && <tr><td colSpan={columns}>Belum ada transaksi terkonfirmasi pada rentang ini.</td></tr>}
         </tbody>
       </table>
     </div>

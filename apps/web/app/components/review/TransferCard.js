@@ -29,7 +29,7 @@ export default function TransferCard({ item, categories, wealthAccounts, disable
     <div className="transfer-options">
       {incoming && <button disabled={blocked} onClick={() => action(item.id, "confirm", { transactionAt: transactionAt || null })}>Catat sebagai penghasilan</button>}
       <button disabled={blocked} onClick={() => classify({ classification: "OWN_ACCOUNT" })}>Rekening sendiri</button>
-      <button disabled={blocked} onClick={() => classify({ classification: "HOUSEHOLD_ACCOUNT" })}>Rekening rumah tangga</button>
+      <button disabled={blocked} onClick={() => classify({ classification: "HOUSEHOLD_ACCOUNT" })}>Rekening keluarga</button>
       {!incoming && <button disabled={blocked} onClick={() => classify({ classification: "INVESTMENT_ACCOUNT" })}>Investasi / RDN</button>}
       {!incoming && <button className="secondary" disabled={disabled} onClick={() => setEditing(true)}>Ubah detail</button>}
       <button className="danger" disabled={disabled} onClick={() => classify({ classification: "IGNORE" })}>Abaikan</button>

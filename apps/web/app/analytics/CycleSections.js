@@ -34,11 +34,15 @@ export function MeetingNav({ step, navigate }) {
     <p role="status">Langkah {index + 1} dari {reviewSteps.length} · {reviewSteps[index][1]}</p>
     <div className="meeting-progress" aria-hidden="true"><i style={{ width: `${(index + 1) / reviewSteps.length * 100}%` }}/></div>
     <nav aria-label="Langkah tinjauan siklus"><ol ref={listRef}>{reviewSteps.map(([id, label], i) => <li key={id}><button type="button" className={id === step ? "active" : "secondary"} aria-current={id === step ? "step" : undefined} onClick={() => navigate({ step: id })}>{i + 1}. {label}</button></li>)}</ol></nav>
-    <div className="meeting-actions">
+  </div>;
+}
+
+export function MeetingActions({ step, navigate }) {
+  const index = reviewSteps.findIndex(([id]) => id === step);
+  return <div className="meeting-actions">
       <button type="button" className="secondary" disabled={index === 0} onClick={() => navigate({ step: reviewSteps[index - 1][0] })}>Langkah sebelumnya</button>
       {index < reviewSteps.length - 1 && <button type="button" onClick={() => navigate({ step: reviewSteps[index + 1][0] })}>Langkah berikutnya</button>}
       <button type="button" className="secondary" onClick={() => navigate({ step: "" })}>{index === reviewSteps.length - 1 ? "Selesai meninjau" : "Tampilkan seluruh tinjauan"}</button>
-    </div>
   </div>;
 }
 

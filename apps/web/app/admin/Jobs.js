@@ -2,6 +2,7 @@ import { useState } from "react";
 import Presence from "../components/Presence";
 import { time, duration, ms, Badge, Empty, Pending, useDrawerA11y, useLoad, useAdminList, Table } from "./shared";
 import { traceSuffix } from "./trace";
+import { laneLabel, taskLabel } from "./labels";
 
 const referenceLabels = {
   source_event_id: "Peristiwa sumber",
@@ -49,8 +50,8 @@ export default function Jobs({ setError }) {
               <td>
                 <Badge value={item.status} />
               </td>
-              <td>{item.type}</td>
-              <td>{item.lane}</td>
+              <td>{taskLabel(item.type)}</td>
+              <td>{laneLabel(item.lane)}</td>
               <td>
                 {item.attempts}/{item.maxAttempts}
               </td>
@@ -60,7 +61,7 @@ export default function Jobs({ setError }) {
                   : "—"}
               </td>
               <td>{time(item.updatedAt)}</td>
-              <td><button className="admin-link" aria-label={`Detail tugas ${item.type} ${traceSuffix(item.id)}`} onClick={() => setSelected(item.id)}>Lihat detail</button></td>
+              <td><button className="admin-link" aria-label={`Detail tugas ${taskLabel(item.type)} ${traceSuffix(item.id)}`} onClick={() => setSelected(item.id)}>Lihat detail</button></td>
             </tr>
           ))
         ) : (
@@ -109,9 +110,9 @@ function JobDetail({ id, close, setError }) {
           <h2>Tugas</h2>
           <dl className="admin-definition">
             <dt>Jenis</dt>
-            <dd>{data.type}</dd>
+            <dd>{taskLabel(data.type)}</dd>
             <dt>Jalur</dt>
-            <dd>{data.lane}</dd>
+            <dd>{laneLabel(data.lane)}</dd>
             <dt>Status</dt>
             <dd>
               <Badge value={data.status} />

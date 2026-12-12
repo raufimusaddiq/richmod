@@ -88,10 +88,10 @@ export default function InteractionWeekly() {
 
   const { data, loading, status } = state;
   return (
-    <article className="surface admin-panel" aria-labelledby="interaction-weekly-title">
-      <div className="section-title">
+    <details className="surface admin-panel admin-disclosure">
+      <summary>
         <h2 id="interaction-weekly-title">Interaksi Telegram per minggu</h2>
-      </div>
+      </summary>
       {loading && <Empty>Memuat ringkasan interaksi…</Empty>}
       {!loading && !data && (
         <Empty>
@@ -101,7 +101,7 @@ export default function InteractionWeekly() {
         </Empty>
       )}
       {data && <Summary data={data} />}
-    </article>
+    </details>
   );
 }
 

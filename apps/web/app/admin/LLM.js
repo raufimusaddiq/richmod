@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { taskLabel } from "./labels";
 import { time, number, percent, Badge, Metric, Empty, Pending, useLoad, useAdminList, Table } from "./shared";
 
 export default function LLM({ setError }) {
@@ -11,7 +12,6 @@ export default function LLM({ setError }) {
     <section className="admin-stack">
       <div className="admin-section-head">
         <div>
-          <span className="eyebrow">Model AI</span>
           <h2>Model AI</h2>
         </div>
         <button className="secondary" onClick={refresh}>
@@ -52,28 +52,31 @@ export default function LLM({ setError }) {
         <div className="section-title">
           <h2>Rincian tugas</h2>
         </div>
-        <Table
-          headers={["Tugas", "Panggilan", "Gagal", "P50", "P95", "Token"]}
-        >
-          {summary.tasks.map((x) => (
-            <tr key={x.task}>
-              <td>{x.task}</td>
-              <td>{x.calls}</td>
-              <td>{x.failed}</td>
-              <td>
-                {x.p50DurationMs == null
-                  ? "—"
-                  : `${Math.round(x.p50DurationMs)} ms`}
-              </td>
-              <td>
-                {x.p95DurationMs == null
-                  ? "—"
-                  : `${Math.round(x.p95DurationMs)} ms`}
-              </td>
-              <td>{number(x.tokens)}</td>
-            </tr>
-          ))}
-        </Table>
+        <details className="admin-disclosure">
+          <summary>Lihat rincian per tugas</summary>
+          <Table
+            headers={["Tugas", "Panggilan", "Gagal", "P50", "P95", "Token"]}
+          >
+            {summary.tasks.map((x) => (
+              <tr key={x.task}>
+                <td>{taskLabel(x.task)}</td>
+                <td>{x.calls}</td>
+                <td>{x.failed}</td>
+                <td>
+                  {x.p50DurationMs == null
+                    ? "—"
+                    : `${Math.round(x.p50DurationMs)} ms`}
+                </td>
+                <td>
+                  {x.p95DurationMs == null
+                    ? "—"
+                    : `${Math.round(x.p95DurationMs)} ms`}
+                </td>
+                <td>{number(x.tokens)}</td>
+              </tr>
+            ))}
+          </Table>
+        </details>
         {calls.nextCursor && <button className="secondary admin-more" disabled={callsState.more} onClick={more}>Muat berikutnya</button>}
       </article>
       <article className="surface admin-panel">
@@ -95,7 +98,7 @@ export default function LLM({ setError }) {
             calls.items.map((x) => (
               <tr key={x.id}>
                 <td>{time(x.createdAt)}</td>
-                <td>{x.task}</td>
+                <td>{taskLabel(x.task)}</td>
                 <td>{x.protocol}</td>
                 <td>{x.model || "—"}</td>
                 <td>

@@ -4,9 +4,21 @@
 @media (pointer: coarse) {
   .inbox-tabs button, .admin-tabs button, .range-controls button { min-height: var(--control-height); }
 }
-.inbox-tabs button:hover, .admin-tabs button:hover, .range-controls button:hover { border-color: transparent; background: rgba(255,255,255,.65); color: var(--ink); }
+:is(.inbox-tabs, .admin-tabs, .range-controls) button:not(.active):hover:not(:disabled) { border-color: transparent; background: var(--surface-strong); color: var(--ink); }
 .inbox-tabs button.active, .admin-tabs button.active, .range-controls button.active { border-color: var(--line); background: var(--surface-strong); color: var(--ink); box-shadow: 0 1px 3px rgba(0,0,0,.06); }
 .inbox-tabs b { min-width: 20px; padding: 1px 5px; border-radius: 999px; background: var(--warning-soft); color: var(--warning); font-size: var(--text-xs); }
+@media (max-width: 480px) {
+  .inbox-tabs[role="tablist"] { display: grid; grid-template-columns: 1fr 1.1fr .85fr; width: 100%; }
+  .inbox-tabs[role="tablist"] button { min-width: 0; min-height: 44px; padding: 4px; font-size: var(--text-xs); white-space: normal; line-height: 1.25; }
+}
+.inbox-sources { display: grid; gap: 8px; }
+.inbox-sources > p { margin: 0; }
+.inbox-sources .inbox-source-list article { grid-template-columns: minmax(0, 1fr) auto; }
+.inbox-sources .inbox-source-list a { justify-self: end; }
+@media (max-width: 560px) {
+  .inbox-sources .inbox-source-list article { grid-template-columns: minmax(0, 1fr); }
+  .inbox-sources .inbox-source-list a { justify-self: start; }
+}
 .review-grid, .action-list { display: grid; gap: 14px; }
 .review-card, .action-card { position: relative; padding: var(--card-padding); border: 1.5px solid var(--line-strong); border-radius: var(--radius-md); background: var(--surface); box-shadow: none; }
 .review-card { background: var(--surface-strong); }

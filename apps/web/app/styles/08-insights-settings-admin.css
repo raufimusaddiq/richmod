@@ -95,6 +95,13 @@ button.admin-link:active:not(:disabled) { border: 0; background: transparent; tr
 .admin-lane span { color: var(--ink-soft); font-size: var(--text-xs); white-space: nowrap; }
 .admin-lane small { color: var(--muted); font-size: var(--text-xs); text-align: right; }
 .admin-more { margin-top: 12px; }
+.admin-summary-details { margin-bottom: 18px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface-muted); }
+.admin-summary-details > summary { padding: 10px 12px; cursor: pointer; color: var(--ink-soft); font-size: var(--text-xs); font-weight: 700; }
+.admin-summary-details[open] > summary { border-bottom: 1px solid var(--line); }
+.admin-summary-details .admin-metrics { margin: 0; padding: 12px; }
+.admin-disclosure > summary { margin-bottom: 10px; cursor: pointer; color: var(--ink-soft); font-size: var(--text-xs); font-weight: 700; }
+.admin-disclosure > summary h2 { display: inline; margin: 0; color: var(--ink); font-size: var(--card-title-size); font-weight: var(--card-title-weight); letter-spacing: -.025em; }
+.admin-disclosure[open] > summary { margin-bottom: 12px; }
 
 
 .email-checklist ol { display: grid; gap: 0; margin: 0 0 var(--space-4, 16px); padding: 0; list-style: none; }
@@ -108,4 +115,3 @@ button.admin-link:active:not(:disabled) { border: 0; background: transparent; tr
 .email-checklist li[data-state="blocked"] { opacity: .72; }
 
 .integration-grid small, .email-checklist li small, .settings-list small { overflow-wrap: anywhere; }
-.mobile-admin-entry { display: none; }

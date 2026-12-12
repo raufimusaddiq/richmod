@@ -125,6 +125,23 @@ test("Menu profil is a dialog with plain links and buttons, and Escape restores 
   await expect(profileButton(page)).toBeFocused();
 });
 
+test("the header uses the signed-in family's name and keeps the controls on the right at tablet and phone widths", { tag: "@desktop-only" }, async ({ page, api }) => {
+  api.user = owner({ householdName: undefined, household: { id: "family-test", role: "OWNER" } });
+  api.on("/api/v1/household", () => ({ id: "family-test", name: "Keluarga Putra" }));
+  await page.goto("/", { waitUntil: "networkidle" });
+  await expect(page.locator(".profile-name")).toHaveText("Keluarga Putra");
+  for (const width of [820, 390, 320]) {
+    await page.setViewportSize({ width, height: 844 });
+    await expect.poll(() => page.locator(".app-topbar").evaluate(bar => {
+      const left = bar.querySelector(".brand").getBoundingClientRect().left;
+      const right = bar.getBoundingClientRect().right - bar.querySelector(".top-actions").getBoundingClientRect().right;
+      return Math.abs(left - right);
+    })).toBeLessThan(1);
+    if (width === 820) await expect(page.locator(".top-nav")).toBeVisible();
+    else await expect(page.locator(".mobile-nav")).toBeVisible();
+  }
+});
+
 test("the inbox count is fetched once for the shell, not once per navigation", async ({ page, api }) => {
   await page.goto("/", { waitUntil: "networkidle" });
   await page.locator("#main-content").waitFor();
@@ -220,6 +237,12 @@ test.describe("the session", () => {
     const since = await gotoLanding(page, api);
     const tour = page.locator(".landing-tour");
     const modes = tour.getByRole("group", { name: "Tampilan demo Richmod" });
+    await page.getByRole("button", { name: "Coba dengan data contoh" }).click();
+    await expect(tour.getByRole("heading", { name: "Jelajahi Richmod" })).toBeInViewport();
+    const check = modes.getByRole("button", { name: "Periksa" });
+    await check.hover();
+    await expect(check).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    await expect(check).toHaveCSS("color", "rgb(250, 248, 244)");
     await expect(tour.getByRole("heading", { name: "Jelajahi Richmod" })).toBeVisible();
     await expect(modes.getByRole("button", { name: "Hari ini" })).toHaveAttribute("aria-pressed", "true");
     await expect(tour.locator(".landing-tour-copy")).toHaveText("Sisa uang sampai gajian, grafik belanja minggu ini, dan rincian per kategori.");
@@ -233,6 +256,11 @@ test.describe("the session", () => {
     await expect(modes.getByRole("button", { name: "Hari ini" })).toHaveAttribute("aria-pressed", "true");
     await expect(tour.locator(".landing-tour-copy")).toHaveText("Sisa uang sampai gajian, grafik belanja minggu ini, dan rincian per kategori.");
     expectNoMutations(api, since);
+    const footer = page.getByRole("navigation", { name: "Tautan publik" });
+    await expect(footer.getByRole("link")).toHaveText(["Undangan", "Privasi", "Ketentuan"]);
+    const demo = await tour.locator(".landing-demo-frame").boundingBox();
+    const bottom = await page.locator(".public-footer").boundingBox();
+    expect(Math.abs(bottom.x - demo.x) + Math.abs(bottom.width - demo.width)).toBeLessThan(1);
     await expect(page).toHaveURL(/\/$/);
   });
 

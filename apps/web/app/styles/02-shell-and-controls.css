@@ -9,7 +9,7 @@
 .build-update-dismiss { flex: 0 0 auto; width: 44px; padding: 0; border-color: transparent; background: transparent; }
 
 button, .button { display: inline-flex; min-height: var(--control-height); align-items: center; justify-content: center; gap: 8px; padding: 0 14px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface-muted); color: var(--ink); font-weight: var(--weight-semibold); text-decoration: none; cursor: pointer; transition: background var(--motion-fast) var(--ease-standard), border-color var(--motion-fast) var(--ease-standard), transform var(--motion-fast) var(--ease-standard); }
-button:hover:not(:disabled), .button:hover { background: var(--accent-hover); color: var(--on-accent); }
+button:where(:hover:not(:disabled)), .button:where(:hover) { background: var(--surface-strong); border-color: var(--line-strong); color: var(--ink); }
 button:active:not(:disabled), .button:active { transform: translateY(1px); }
 button:disabled { cursor: not-allowed; opacity: .52; }
 button svg, .button svg, .section-title a svg { width: 17px; height: 17px; }

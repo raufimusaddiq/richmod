@@ -33,10 +33,12 @@ function Row({ item, compact, onSelect, newId, categoryColors, categoryParents }
 }
 
 function dayTotal(day) {
-  const spend = money(day.spend);
-  if (day.items.every(item => item.type === "INCOME")) return `${spend} pemasukan`;
-  if (day.items.every(item => item.type !== "INCOME")) return `${spend} pengeluaran`;
-  return `${spend} pengeluaran`;
+  const totals = [];
+  if (day.income !== "0") totals.push(`${money(day.income)} pemasukan`);
+  if (day.items.some(item => item.status === "CONFIRMED" && ["EXPENSE", "REFUND"].includes(item.type))) {
+    totals.push(`${money(day.spend)} pengeluaran bersih`);
+  }
+  return totals.join(" · ") || `${day.items.length} catatan`;
 }
 
 export default function TransactionList({ items, compact = false, onSelect, newId = "", hasFilters = false, onClearFilters, categoryColors = null }) {

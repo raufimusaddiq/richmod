@@ -1,6 +1,6 @@
 import { Link } from "./router";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowRight, CalendarBlank, WarningCircle } from "@phosphor-icons/react";
+import { ArrowRight, CalendarBlank, CaretRight, WarningCircle } from "@phosphor-icons/react";
 import AppShell from "./components/AppShell";
 import { ErrorNotice, Skeleton } from "./components/Feedback";
 import { useCategoryPalette } from "./components/CategoryPaletteProvider";
@@ -149,7 +149,7 @@ export default function Home() {
   const comparison = comparisonLine(overviewFailed);
   const categoryColors = categoryColorMap(categories, palette).colors;
   const owner = user?.household?.role === "OWNER";
-  const compare = comparison && <span className={`home-compare home-open-compare ${comparison.direction}`}>{arrow(comparison.direction)} {comparison.direction !== "same" && <b>{money(comparison.amount)}</b>} <span>Pengeluaran {comparison.text}</span></span>;
+  const compare = comparison && <p className={`home-compare home-open-compare ${comparison.direction}`}>{arrow(comparison.direction)} {comparison.direction !== "same" && <b>{money(comparison.amount)}</b>} {comparison.text}</p>;
 
   const remaining = overviewFailed?.unallocatedSurplus != null ? overviewFailed.unallocatedSurplus : overviewFailed ? (toRupiahInt(overviewFailed.income) - toRupiahInt(overviewFailed.savingsAllocated) - toRupiahInt(overviewFailed.expense)).toString() : "0";
   const dailyEstimate = (() => {
@@ -173,9 +173,9 @@ export default function Home() {
   })();
 
   const todayId = todayLabel();
-  const periodMeta = <div className="home-meta"><Link className="home-period-chip" href={periodHref} aria-label={`Periode ${periodRangeText}. Buka di Pola.`}><CalendarBlank aria-hidden="true"/><span>{periodRangeText}</span></Link></div>;
+  const periodMeta = <div className="home-meta"><Link className="home-period-chip" href={periodHref} aria-label={`Periode ${periodRangeText}. Buka di Pola.`}><CalendarBlank aria-hidden="true"/><span>{periodRangeText}</span><CaretRight aria-hidden="true"/></Link></div>;
 
-  return <AppShell user={user} eyebrow="Ringkasan" title={todayId} actions={periodMeta}>
+  return <AppShell user={user} title={todayId} actions={periodMeta}>
     <div className="home-page">
       <ErrorNotice message={error} retry={load}/>
       {owner && actionCount > 0 && <Link className="home-notice-open" href="/household?tab=sumber#tindakan"><WarningCircle aria-hidden="true" weight="fill"/><span>{actionCount} hal di bagian Pengaturan butuh perhatian</span><strong>Buka <ArrowRight aria-hidden="true"/></strong></Link>}
@@ -191,10 +191,10 @@ export default function Home() {
       {!loading && state !== "empty" && <>
         <div className="home-open">
           <section className="home-open-cell" aria-labelledby="home-balance-title">
-            <HomeBalance overview={overviewFailed} periodLabel={periodLabel} remaining={remaining} dailyEstimate={dailyEstimate} compare={compare} expensesOnly={state === "expenses-only"} onRecord={() => openQuickRecord()} chart={<HomeChart items={cashflow} overview={overviewFailed} failed={failedSections.includes("pengeluaran harian")}/>}/>
+            <HomeBalance overview={overviewFailed} periodLabel={periodLabel} remaining={remaining} dailyEstimate={dailyEstimate} expensesOnly={state === "expenses-only"} onRecord={() => openQuickRecord()} chart={<HomeChart items={cashflow} overview={overviewFailed} failed={failedSections.includes("pengeluaran harian")}/>}/>
           </section>
           <section className="home-open-cell" aria-labelledby="home-expenses-title">
-            <HomeExpenses overview={overviewFailed} categories={categories} categoryWindow={categoryWindow} palette={palette} failed={failedSections.includes("kategori")}/>
+            <HomeExpenses overview={overviewFailed} compare={compare} categories={categories} categoryWindow={categoryWindow} palette={palette} failed={failedSections.includes("kategori")}/>
           </section>
           <section className="home-open-cell home-open-cell-lower" aria-labelledby="home-latest-title">
             <HomeLatest transactions={transactions} categoryColors={categoryColors} failed={failedSections.includes("transaksi terbaru")}/>
@@ -203,9 +203,10 @@ export default function Home() {
             <HomeChecks overview={overviewFailed} transactions={transactions} failed={failedOverview}/>
           </section>
         </div>
-        <section aria-labelledby="home-wealth-title" style={{ marginTop: 4 }}>
+        <details className="home-wealth-disclosure">
+          <summary>Posisi kekayaan</summary>
           <HomeWealth latestWealth={latestWealth}/>
-        </section>
+        </details>
       </>}
     </div>
   </AppShell>;

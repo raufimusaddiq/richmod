@@ -55,7 +55,8 @@ test("a failed daily section is named and the figure stays", async ({ page, api 
 });
 
 test("bounded cycle: hero is the unallocated surplus, the estimate and breakdown explain it, and the chart runs net cashflow including later income", async ({ page, api }) => {
-  homeApi(api);
+  const previousCycleCashflow = boundedDays.map((_, i) => String(10000000 - i * 100000));
+  homeApi(api, { overviewOverrides: { previousCycleCashflow } });
   await page.goto("/", { waitUntil: "networkidle" });
   await expect(page.locator(".home-hero-amount"), "hero is income minus savings minus expense").toHaveText(idr("8800000"));
   const chip = page.getByRole("link", { name: /Periode 25 Agustus 2026 sampai 24 September 2026/ });
@@ -81,6 +82,7 @@ test("bounded cycle: hero is the unallocated surplus, the estimate and breakdown
   await page.keyboard.press("ArrowLeft");
   await expect(chart).toHaveAttribute("aria-label", new RegExp(`6 Sep 2026.*${idr("9900000")}`));
   await expect(page.locator(".home-chart-tooltip")).toContainText("6 Sep 2026");
+  await expect(page.locator(".home-chart-tooltip")).toContainText(`Siklus lalu: ${idr("8800000")}`);
   await page.keyboard.press("ArrowRight");
   await expect(page.locator(".home-chart-tooltip")).toContainText("7 Sep 2026");
   await page.keyboard.press("Escape");

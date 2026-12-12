@@ -24,13 +24,39 @@ test("a household with no snapshot is told Kekayaan is not set up and can create
   await page.goto("/wealth", { waitUntil: "networkidle" });
   await expect(page.getByRole("heading", { name: "Kekayaan belum diatur", exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: "Kelola akun kekayaan" })).toHaveAttribute("href", "/household?tab=akun#wealth-accounts");
+  const snapshot = page.locator("#wealth-snapshot");
+  await expect(snapshot).toHaveJSProperty("open", false);
+  await snapshot.locator("summary").click();
+  await expect(snapshot).toHaveJSProperty("open", true);
+  await expect(page.locator("#wealth-snapshot-form")).toBeVisible();
+  await snapshot.locator("summary").click();
+  await expect(snapshot).toHaveJSProperty("open", false);
+});
+
+test("secondary wealth workflows stay behind disclosures after the primary position", async ({ page, api }) => {
+  wealthApi(api);
+  await page.goto("/wealth", { waitUntil: "networkidle" });
+  await expect(page.getByRole("heading", { name: "Kekayaan bersih", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Aset dan utang", exact: true })).toBeVisible();
+  const snapshot = page.locator("#wealth-snapshot");
+  await expect(snapshot).toHaveJSProperty("open", false);
+  await expect(snapshot.locator("form")).toHaveCount(0);
+  await snapshot.locator("summary").click();
+  await expect(snapshot).toHaveJSProperty("open", true);
+  await expect(page.locator("#wealth-snapshot-form")).toBeVisible();
+  const records = page.locator(".wealth-records-disclosure");
+  await expect(records).toHaveJSProperty("open", false);
+  await records.locator("summary").click();
+  await expect(page.getByRole("heading", { name: "Catatan posisi tersimpan", exact: true })).toBeVisible();
+  await page.locator(".wealth-records-disclosure button.wealth-history-row").first().click();
+  await expect(page.getByRole("dialog")).toContainText("Kekayaan bersih");
 });
 
 test("a snapshot is saved with exact decimal strings, a manual source and a Jakarta timestamp", async ({ page, api }) => {
   wealthApi(api);
   api.on("/api/v1/wealth/snapshots", () => ({}), { method: "POST" });
   await page.goto("/wealth", { waitUntil: "networkidle" });
-  await page.getByRole("button", { name: "Perbarui nilai", exact: true }).click();
+  await page.locator("#wealth-snapshot > summary").click();
   await expect(page.locator('input[name="value-asset-1"]'), "the form starts from the previous values").toHaveValue("1000000");
   await expect(page.locator('input[name="value-asset-1"]')).toHaveAttribute("inputmode", "numeric");
   await page.locator('input[name="value-asset-1"]').fill("1500000");
@@ -46,7 +72,7 @@ test("a failed save keeps the form and the old figures", { tag: "@desktop-only" 
   wealthApi(api);
   api.on("/api/v1/wealth/snapshots", () => reply({ error: "x" }, { status: 500 }), { method: "POST" });
   await page.goto("/wealth", { waitUntil: "networkidle" });
-  await page.getByRole("button", { name: "Perbarui nilai", exact: true }).click();
+  await page.locator("#wealth-snapshot > summary").click();
   await page.locator('input[name="value-asset-1"]').fill("9999999");
   await page.getByRole("button", { name: "Simpan catatan lengkap", exact: true }).click();
   await expect(page.getByRole("alert")).toContainText("Catatan posisi belum dapat disimpan.");
@@ -62,7 +88,7 @@ test("a failed reload keeps the loaded position on screen, shows the retry, and 
   await expect(position).toHaveText(/1\.000\.000/);
   let failing = true;
   api.on("/api/v1/wealth/accounts", () => (failing ? reply({ error: "x" }, { status: 500 }) : undefined));
-  await page.getByRole("button", { name: "Perbarui nilai", exact: true }).click();
+  await page.locator("#wealth-snapshot > summary").click();
   await page.getByRole("button", { name: "Simpan catatan lengkap", exact: true }).click();
   const notice = page.getByRole("alert").filter({ hasText: "Data kekayaan belum dapat dimuat. Coba lagi." });
   await expect(notice).toBeVisible();

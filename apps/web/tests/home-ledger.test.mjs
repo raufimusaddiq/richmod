@@ -272,6 +272,7 @@ test("the ledger groups by Jakarta day and subtotals confirmed net spending", ()
   assert.equal(days[0].heading, "Jumat, 20 Nov");
   assert.equal(days[0].spend, "25000", "30000 expense - 5000 refund; the voided row never counts");
   assert.equal(days[1].spend, "0");
+  assert.equal(days[1].income, "9000000");
   assert.equal(days[1].reviewCount, 1);
 });
 

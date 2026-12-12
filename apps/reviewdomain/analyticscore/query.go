@@ -82,6 +82,14 @@ func loadReviewMeasures(ctx context.Context, tx pgx.Tx, household string, measur
 		switch typ {
 		case "INCOME":
 			m.cash.Income = financialmath.Add(m.cash.Income, amount)
+			if m.dailyIncome == nil {
+				m.dailyIncome = make(map[string]string)
+			}
+			if previous, ok := m.dailyIncome[day]; ok {
+				m.dailyIncome[day] = financialmath.Add(previous, amount)
+			} else {
+				m.dailyIncome[day] = amount
+			}
 		case "EXPENSE":
 			m.cash.GrossExpense = financialmath.Add(m.cash.GrossExpense, amount)
 		case "REFUND":

@@ -103,6 +103,7 @@ for (const [name, width, height] of viewports) {
       await page.locator(".calendar-detail-cell").waitFor();
       expect(await overflows(page), "analytics calendar has horizontal overflow").toBe(false);
       await page.getByRole("tablist", { name: "Jenis laporan" }).getByRole("tab", { name: "Siklus gaji" }).click();
+      await page.locator(".report-more > summary").click();
       await page.getByRole("heading", { name: "Ritme harian" }).waitFor();
       await page.locator(".cycle-spending-chart .recharts-bar-rectangle").first().hover();
       await page.locator(".chart-tooltip").waitFor();
@@ -120,10 +121,10 @@ for (const [name, width, height] of viewports) {
         await page.goto("/admin", { waitUntil: "networkidle" });
         await page.locator("#main-content").waitFor();
         await expect(page.locator(".admin-lane").first(), "admin lane renders").toBeVisible();
-        const adminBg = await page.locator(".admin-metrics").evaluate(element => getComputedStyle(element).backgroundColor);
+        const adminBg = await page.locator(".admin-metrics:visible").first().evaluate(element => getComputedStyle(element).backgroundColor);
         expect(adminBg, "admin metrics expose an empty separator cell, not a light panel").not.toBe("rgb(221, 220, 213)");
         expect(adminBg, "admin metrics background is transparent on the true-black canvas").toBe("rgba(0, 0, 0, 0)");
-        await page.getByRole("tab", { name: "Tugas", exact: true }).click();
+        await page.getByRole("tab", { name: "Proses", exact: true }).click();
         await page.locator("button.admin-link").first().waitFor();
         const link = await page.locator("button.admin-link").first().evaluate(element => {
           const style = getComputedStyle(element);
@@ -198,7 +199,7 @@ test.describe("phone cycle review", () => {
     test(`${label}: no overflow and the primary money hero is visible`, async ({ page, api }) => {
       visualApi(api, { scenario });
       await page.goto("/analytics", { waitUntil: "networkidle" });
-      await page.getByRole("heading", { name: "Ritme harian" }).waitFor();
+      await page.getByRole("heading", { name: "Sisa uang periode ini" }).waitFor();
       expect(await overflows(page)).toBe(false);
       const hero = await moneyHero(page);
       expect(hero.titleVisible, "the primary money title is fully above the mobile nav without scrolling").toBe(true);
@@ -210,10 +211,11 @@ test.describe("phone cycle review", () => {
 
   test("every keyboard stop on the dashboard is visible, named and shows a focus ring", async ({ page }) => {
     await page.goto("/analytics", { waitUntil: "networkidle" });
-    await page.getByRole("heading", { name: "Ritme harian" }).waitFor();
+    await page.getByRole("heading", { name: "Sisa uang periode ini" }).waitFor();
     const stops = [];
     for (let step = 0; step < 55; step += 1) {
       await page.keyboard.press("Tab");
+      if (await page.locator(".report-more:not([open]) > summary:focus").count()) await page.keyboard.press("Enter");
       const stop = await page.evaluate(() => {
         const element = document.activeElement;
         if (!element || element === document.body) return null;
@@ -403,6 +405,21 @@ test.describe("approved dark theme", () => {
   });
   for (const stored of ["dark", "light"]) {
     test.describe(`accent contrast in ${stored} theme`, () => {
+      test("hovering a spending category keeps its name and amount readable", async ({ page }) => {
+        await page.addInitScript(theme => localStorage.setItem("richmod:theme", theme), stored);
+        await page.goto("/analytics", { waitUntil: "networkidle" });
+        const row = page.locator("#where button.cat-row").first();
+        await row.hover();
+        await expect(row).toHaveCSS("background-color", stored === "dark" ? "rgb(23, 23, 25)" : "rgb(223, 236, 229)");
+        const [background, name, amount] = await row.evaluate(node => [
+          getComputedStyle(node).backgroundColor,
+          getComputedStyle(node.querySelector(".cat-name-text")).color,
+          getComputedStyle(node.querySelector(".cat-amount")).color,
+        ]);
+        expect(ratio(name, background), "category name on hover").toBeGreaterThanOrEqual(4.5);
+        expect(ratio(amount, background), "category amount on hover").toBeGreaterThanOrEqual(4.5);
+      });
+
       test(`on-accent clears AA on accent and accent-hover (${stored})`, async ({ page }) => {
         await page.addInitScript(value => { try { localStorage.setItem("richmod:theme", value); } catch {} }, stored);
         await page.goto("/", { waitUntil: "networkidle" });
@@ -573,10 +590,15 @@ test.describe("1101px desktop breakpoint with long household name", () => {
         const profileButton = document.querySelector(".profile-button");
         const actions = document.querySelector(".top-actions");
         const theme = document.querySelector(".theme-toggle");
+        const menu = document.querySelector(".top-nav");
+        const firstLabel = menu.querySelector("a span");
         const nameStyle = getComputedStyle(name);
         return {
           viewport: document.documentElement.clientWidth,
           topbar: rect(topbar),
+          menu: rect(menu),
+          firstLabelHeight: rect(firstLabel).height,
+          lineHeight: parseFloat(getComputedStyle(firstLabel).lineHeight),
           name: rect(name),
           profileButton: rect(profileButton),
           actions: rect(actions),
@@ -591,6 +613,8 @@ test.describe("1101px desktop breakpoint with long household name", () => {
         };
       });
       const note = `${path} ${JSON.stringify(shell)}`;
+      expect(shell.firstLabelHeight, `Hari ini stays on one line: ${note}`).toBeLessThanOrEqual(shell.lineHeight + 1);
+      expect(shell.menu.right, `navigation stays clear of actions: ${note}`).toBeLessThanOrEqual(shell.actions.left);
       expect(shell.nameText, `profile name shows long household name: ${note}`).toContain("Keluarga Besar Putra Wijaya Kusuma");
       expect(shell.topbar.right <= shell.viewport + 1, `topbar fits 1101px: ${note}`).toBe(true);
       expect(shell.actions.right <= shell.viewport + 1, `top actions fit 1101px: ${note}`).toBe(true);

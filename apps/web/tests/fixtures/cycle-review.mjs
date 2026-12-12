@@ -76,7 +76,11 @@ export function cycleFacts(start = "2026-09-01") {
   });
   if (september25) daily.push({ period: "2026-10-01", expense: "1950000", grossExpense: "1950000", refund: "0", income: "0" });
   let runningTotal = 0n;
-  for (const row of daily) { runningTotal += BigInt(row.expense); row.cumulativeExpense = String(runningTotal); }
+  for (const row of daily) {
+    runningTotal += BigInt(row.expense);
+    row.cumulativeExpense = String(runningTotal);
+    row.netCashflow = String(BigInt(row.income) - BigInt(row.expense));
+  }
   const expenseComp = change("", "", "4200000", "2800000", "3800000", "1400000", "400000", "0.5000", null, null);
   expenseComp.relativeDeltaVsMedian3 = "0.1053";
   const facts = {
@@ -308,7 +312,7 @@ export function noWealthFacts() {
 
 export function noSpendingFacts() {
   const facts = cycleFacts();
-  facts.daily = facts.daily.map(day => ({ ...day, expense: "0", grossExpense: "0", refund: "0", cumulativeExpense: "0" }));
+  facts.daily = facts.daily.map(day => ({ ...day, expense: "0", grossExpense: "0", refund: "0", cumulativeExpense: "0", netCashflow: day.income }));
   facts.cashflow = { income: "0", grossExpense: "0", refund: "0", expense: "0", netCashflow: "0", savingsAllocated: "0", unallocatedSurplus: "0" };
   facts.spendingShape = { days: 6, averageDailyExpense: null, averageDailyExpenseRounded: null, peakDay: null, peakExpense: null, peakShareOfExpense: null, zeroSpendDays: 6 };
   facts.comparison.expense = { ...facts.comparison.expense, amount: "0", deltaVsPrevious: "-2800000", relativeDeltaVsPrevious: null };
@@ -354,7 +358,11 @@ export function stableCycleFacts() {
   facts.cashflow = { income: "1400000", grossExpense: "1400000", refund: "0", expense: "1400000", netCashflow: "0", savingsAllocated: "0", unallocatedSurplus: "0" };
   facts.daily = facts.daily.map((day, index) => ({ ...day, expense: index < 4 ? "200000" : "300000", grossExpense: index < 4 ? "200000" : "300000", refund: "0", income: index === 0 ? "1400000" : "0" }));
   let stableTotal = 0n;
-  for (const day of facts.daily) { stableTotal += BigInt(day.expense); day.cumulativeExpense = String(stableTotal); }
+  for (const day of facts.daily) {
+    stableTotal += BigInt(day.expense);
+    day.cumulativeExpense = String(stableTotal);
+    day.netCashflow = String(BigInt(day.income) - BigInt(day.expense));
+  }
   const last = facts.history.at(-1);
   Object.assign(last, { income: "1400000", grossExpense: "1400000", expense: "1400000", netCashflow: "0", days: 6, averageDailyExpenseRounded: "233333" });
   last.expenseDelta = String(BigInt(last.expense) - BigInt(facts.history.at(-2).expense));

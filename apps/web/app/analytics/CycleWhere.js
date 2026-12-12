@@ -22,7 +22,7 @@ export function DailyCard({ facts, step }) {
   return <section id="daily" className="surface dash-card daily-card" aria-labelledby="daily-title">
     <div className="dash-card-head">
       <div>
-        <SectionTitle id="daily-title" title="Ritme harian"/>
+        <SectionTitle id="daily-title" title={step === "spending-shape" ? "Belanja harian" : "Ritme harian"}/>
         <p className="takeaway">{parts.join(" · ")}</p>
       </div>
       <ul className="dash-legend" aria-label="Keterangan grafik">

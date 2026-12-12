@@ -13,13 +13,14 @@ export function groupByDay(items = []) {
   for (const item of items) {
     const key = jakartaDay(item.transactionAt);
     let day = days[days.length - 1];
-    if (!day || day.day !== key) { day = { day: key, heading: dayHeading(item.transactionAt), items: [], spend: 0n, reviewCount: 0 }; days.push(day); }
+    if (!day || day.day !== key) { day = { day: key, heading: dayHeading(item.transactionAt), items: [], income: 0n, spend: 0n, reviewCount: 0 }; days.push(day); }
     day.items.push(item);
     if (item.status === "NEEDS_REVIEW") day.reviewCount += 1;
     if (item.status === "CONFIRMED") {
-      if (item.type === "EXPENSE") day.spend += toRupiahInt(item.amount);
+      if (item.type === "INCOME") day.income += toRupiahInt(item.amount);
+      else if (item.type === "EXPENSE") day.spend += toRupiahInt(item.amount);
       else if (item.type === "REFUND") day.spend -= toRupiahInt(item.amount);
     }
   }
-  return days.map(day => ({ ...day, spend: day.spend.toString() }));
+  return days.map(day => ({ ...day, income: day.income.toString(), spend: day.spend.toString() }));
 }

@@ -16,7 +16,7 @@ const trendPairs = {
 function ReceiptBeat() {
   const [category, setCategory] = useState(categories[0]);
   const [confirmed, setConfirmed] = useState(false);
-  return <article className="landing-beat" data-reveal>
+  return <article id="cara-kerja" className="landing-beat" data-reveal>
     <div>
       <h2>Dari struk ke catatan</h2>
       <p>Keluarga Putra baru pulang dari pasar. Cocokkan jumlah di struk dengan catatan belanja mereka.</p>
@@ -114,12 +114,8 @@ export default function LandingDemo({ sceneRef }) {
       <div>
         <h1 id="landing-title">Uang belanja<br />sampai gajian</h1>
         <p>Richmod membantu keluarga mencatat pengeluaran dan menghitung berapa yang bisa kamu belanjakan tiap hari.</p>
-        <div className="landing-hero-actions">
-          <Link className="landing-light" href="/login">Masuk <ArrowUpRight aria-hidden="true" /></Link>
-          <button type="button" className="landing-tour-jump" onClick={jumpTour}>Coba demo keluarga <CaretDown aria-hidden="true" /></button>
-        </div>
+        <button type="button" className="landing-light" onClick={jumpTour}>Coba dengan data contoh <ArrowUpRight aria-hidden="true" /></button>
         <button type="button" className="landing-skip" onClick={skip}>Gulir untuk membuka buku <CaretDown aria-hidden="true" /></button>
-        <p className="landing-demo-note">Contoh keluarga Putra. Angka di halaman ini hanya untuk mencoba.</p>
       </div>
     </article>
     <ReceiptBeat />
@@ -306,9 +302,9 @@ export function LandingTour() {
     <div className="landing-tour-head">
       <div>
         <h2 id="landing-tour-title">Jelajahi Richmod</h2>
-        <p>Pilih tampilan dan coba langsung di contoh ini. Contoh di bawah terpisah dari hitungan di buku.</p>
+        <p>Coba catatan keluarga Putra. Perubahan di sini tidak memengaruhi akunmu.</p>
       </div>
-      <Link className="landing-light landing-tour-open" href="/login">Masuk <ArrowUpRight aria-hidden="true" /></Link>
+      <Link className="landing-light" href="/login">Masuk ke dasbor <ArrowUpRight aria-hidden="true" /></Link>
     </div>
     <div className="landing-modes" role="group" aria-label="Tampilan demo Richmod">
       {tourScreens.map((item, index) => <button key={item.id} type="button" aria-pressed={active === index} onClick={() => setActive(index)}>{item.label}</button>)}
@@ -324,6 +320,6 @@ export function LandingTour() {
         <ActiveScreen />
       </div>
     </div>
-    <p className="landing-demo-note">Demo lokal dengan data contoh. Masuk membuka akun keluarga kamu sendiri.</p>
+    <p className="landing-demo-note" id="kepercayaan">Struk, email bank, dan pesan Telegram tetap terhubung ke catatan. Jika ada yang belum jelas, kamu yang memutuskan di Kotak Tinjauan.</p>
   </section>;
 }

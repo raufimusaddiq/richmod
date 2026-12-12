@@ -2,6 +2,8 @@
   gap: 0;
 }
 
+.pola-flow .wealth-snapshot { scroll-margin-top: 88px; }
+
 .pola-flow .wealth-hero-head {
   display: flex;
   align-items: baseline;
@@ -38,9 +40,7 @@
 
 .pola-flow .wealth-hero.surface,
 .pola-flow .wealth-change.surface,
-.pola-flow .wealth-cycle.surface,
-.pola-flow .wealth-snapshot.surface,
-.pola-flow .wealth-records.surface,
+.pola-flow .wealth-disclosure.surface,
 .pola-flow .wealth-empty.surface {
   border: 0;
   border-top: 1px solid var(--line);
@@ -224,45 +224,104 @@
   font-size: var(--text-xs);
 }
 
-.pola-flow .wealth-update-cta {
-  margin-top: 18px;
-  border-color: var(--accent);
-  background: var(--accent);
-  color: var(--on-accent);
-  font-weight: var(--weight-semibold);
-}
-
-.pola-flow .wealth-update-cta:hover:not(:disabled) {
-  border-color: var(--accent-hover);
-  background: var(--accent-hover);
-  color: var(--on-accent);
-}
-
 .pola-flow .wealth-hero-side {
   min-width: 0;
   padding-left: 3vw;
   border-left: 1px solid var(--line);
 }
 
-.pola-flow .wealth-balance-summary {
-  grid-template-rows: none;
-  gap: 0;
+.pola-flow .wealth-hero-side .section-title {
+  margin-bottom: 4px;
 }
 
-.pola-flow .wealth-balance-summary article {
-  align-content: start;
-  padding: 0 0 16px;
-  border-left: 0;
+.pola-flow .wealth-disclosure {
+  padding: 0;
 }
 
-.pola-flow .wealth-balance-summary article + article {
-  padding-top: 16px;
+.pola-flow .wealth-disclosure > summary {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 22px 0;
+  cursor: pointer;
+  list-style: none;
+}
+
+.pola-flow .wealth-disclosure > summary::-webkit-details-marker {
+  display: none;
+}
+
+.pola-flow .wealth-disclosure > summary > div {
+  flex: 1;
+  min-width: 0;
+}
+
+.pola-flow .wealth-disclosure > summary h2 {
+  margin: 3px 0 0;
+  font-size: var(--text-lg);
+  letter-spacing: -.025em;
+}
+
+.pola-flow .wealth-disclosure > summary .header-meta,
+.pola-flow .wealth-disclosure-value {
+  flex: none;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.pola-flow .wealth-disclosure-value {
+  color: var(--ink);
+  font-size: var(--text-lg);
+  font-weight: var(--weight-semibold);
+}
+
+.pola-flow .wealth-disclosure > summary::after {
+  content: "";
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin-left: 4px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(45deg);
+  transition: transform 160ms ease;
+}
+
+.pola-flow .wealth-disclosure[open] > summary::after {
+  transform: rotate(-135deg);
+}
+
+.pola-flow .wealth-disclosure > summary:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 4px;
+}
+
+.pola-flow .wealth-disclosure-body {
+  display: grid;
+  gap: 20px;
+  padding: 0 0 26px;
+}
+
+.pola-flow .wealth-disclosure-meta {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+
+.pola-flow .wealth-record-section + .wealth-record-section {
+  padding-top: 20px;
   border-top: 1px solid var(--line);
 }
 
-.pola-flow .wealth-balance-summary strong {
-  font-size: var(--text-lg);
-  letter-spacing: -.025em;
+.pola-flow .wealth-record-section .section-title {
+  margin-bottom: 12px;
+}
+
+.pola-flow .wealth-record-section .section-title h3 {
+  margin: 4px 0 0;
+  font-size: 14px;
+  letter-spacing: -.015em;
 }
 
 .pola-flow .wealth-hero-accounts .wealth-account-group {
@@ -277,9 +336,6 @@
 }
 
 .pola-flow .wealth-page > .wealth-change,
-.pola-flow .wealth-page > .wealth-cycle,
-.pola-flow .wealth-page > .wealth-snapshot,
-.pola-flow .wealth-page > .wealth-records,
 .pola-flow .wealth-page > .wealth-empty {
   padding: 28px 0;
 }
@@ -368,14 +424,21 @@
     border-left: 0;
   }
 
-  .pola-flow .wealth-update-cta {
-    width: 100%;
+  .pola-flow .wealth-disclosure > summary {
+    flex-wrap: wrap;
+    gap: 6px 14px;
+  }
+
+  .pola-flow .wealth-disclosure > summary::after {
+    order: 2;
+  }
+
+  .pola-flow .wealth-disclosure > summary .header-meta {
+    flex-basis: 100%;
+    order: 3;
   }
 
   .pola-flow .wealth-page > .wealth-change,
-  .pola-flow .wealth-page > .wealth-cycle,
-  .pola-flow .wealth-page > .wealth-snapshot,
-  .pola-flow .wealth-page > .wealth-records,
   .pola-flow .wealth-page > .wealth-empty {
     padding: 22px 0;
   }

@@ -17,7 +17,7 @@ test.beforeEach(({ api }) => {
 test("the console keeps its eight tabs as a real tablist with arrow and Home/End keys", { tag: "@desktop-only" }, async ({ page }) => {
   await page.goto("/admin", { waitUntil: "networkidle" });
   const tabs = page.getByRole("tablist").getByRole("tab");
-  expect(await tabs.allTextContents()).toEqual(["Ringkasan", "Tinjauan", "Tugas", "Model AI", "Log", "Keluarga", "Pengguna", "Audit"]);
+  expect(await tabs.allTextContents()).toEqual(["Ringkasan", "Tinjauan", "Proses", "Model AI", "Log", "Keluarga", "Pengguna", "Audit"]);
   await expect(tabs.first()).toHaveAttribute("aria-selected", "true");
   await expect(tabs.first()).toHaveAttribute("aria-controls", "admin-panel");
   await expect(page.getByRole("tabpanel")).toHaveAttribute("id", "admin-panel");
@@ -28,6 +28,15 @@ test("the console keeps its eight tabs as a real tablist with arrow and Home/End
   expect(new URL(page.url()).searchParams.get("tab")).toBe("reviews");
   await page.keyboard.press("End");
   await expect(tabs.last()).toHaveAttribute("aria-selected", "true");
+});
+
+test("the selected admin tab stays in view after opening a deep link and resizing", { tag: "@desktop-only" }, async ({ page }) => {
+  await page.goto("/admin?tab=audit", { waitUntil: "networkidle" });
+  const selected = page.getByRole("tab", { name: "Audit", selected: true });
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 740 });
+    await expect(selected).toBeInViewport({ ratio: 0.99 });
+  }
 });
 
 test("a changed user needs confirmation, and a refused change reads as Indonesian guidance", { tag: "@desktop-only" }, async ({ page, api }) => {
@@ -98,7 +107,7 @@ test("household audit binds the searched family to its real id, and switching fa
   await expect(page.getByLabel("Cari keluarga"), "choosing Keluarga reveals the family search").toBeVisible();
   expect(auditCalls(), "choosing Keluarga alone scopes nothing and fires no audit request").toHaveLength(0);
   await pick("Keluarga Rafi");
-  await expect(page.getByRole("cell", { name: "MEMBER_DEACTIVATED" })).toBeVisible();
+  await expect(page.getByRole("cell", { name: "Anggota dinonaktifkan" })).toBeVisible();
   await expect.poll(() => auditCalls().length, "the scoped audit is requested once a family is picked").toBeGreaterThan(0);
   expect(auditCalls().every(call => call.query.get("householdId") === familyA.id), "every household audit request carries the real id, never the typed name or a missing value").toBe(true);
   expect(api.calls("/api/v1/admin/households", "GET").some(call => call.query.get("q") === "Keluarga Rafi"), "the family search uses the households endpoint with the typed query").toBe(true);
@@ -109,14 +118,14 @@ test("household audit binds the searched family to its real id, and switching fa
   await pick("Keluarga Dina");
   await expect.poll(() => auditCalls().some(call => call.query.get("householdId") === familyB.id), "the first scoped request targets family B").toBe(true);
   await expect(page.getByRole("alert"), "the failed family B audit surfaces an error instead of a table").toBeVisible();
-  await expect(page.getByRole("cell", { name: "MEMBER_DEACTIVATED" }), "family A's rows are not shown as family B's while B's audit has failed").toHaveCount(0);
-  await expect(page.getByRole("cell", { name: "ACCOUNT_DEACTIVATED" })).toHaveCount(0);
+  await expect(page.getByRole("cell", { name: "Anggota dinonaktifkan" }), "family A's rows are not shown as family B's while B's audit has failed").toHaveCount(0);
+  await expect(page.getByRole("cell", { name: "Akun dinonaktifkan" })).toHaveCount(0);
   const bCallsBeforeRetry = auditCalls().filter(call => call.query.get("householdId") === familyB.id).length;
   familyBDown = false;
   await page.getByRole("alert").filter({ hasText: "Coba lagi" }).getByRole("button", { name: "Coba lagi" }).click();
   await expect.poll(() => auditCalls().filter(call => call.query.get("householdId") === familyB.id).length, "retry re-requests family B's scoped audit").toBeGreaterThan(bCallsBeforeRetry);
-  await expect(page.getByRole("cell", { name: "ACCOUNT_DEACTIVATED" })).toBeVisible();
-  await expect(page.getByRole("cell", { name: "MEMBER_DEACTIVATED" }), "the previous family's rows do not linger after switching").toHaveCount(0);
+  await expect(page.getByRole("cell", { name: "Akun dinonaktifkan" })).toBeVisible();
+  await expect(page.getByRole("cell", { name: "Anggota dinonaktifkan" }), "the previous family's rows do not linger after switching").toHaveCount(0);
   expect(auditCalls().every(call => call.query.get("householdId") === familyA.id || call.query.get("householdId") === familyB.id), "no missing, name-as-id, or other-family householdId ever reaches the audit endpoint").toBe(true);
 });
 

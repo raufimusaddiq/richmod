@@ -61,12 +61,12 @@ for (const [label, width] of [["desktop", 1440], ["mobile", 390]]) {
     test("a wealth save flashes once and a retry does not replay it", async ({ page }) => {
       await page.goto("/wealth", { waitUntil: "networkidle" });
       await page.waitForSelector(".wealth-position-primary > strong:not([data-updated])");
-      await page.getByRole("button", { name: "Perbarui nilai", exact: true }).click();
+      await page.getByRole("button", { name: "Perbarui saldo", exact: true }).click();
       await page.locator('input[name="value-asset-1"]').fill("1500000");
       await page.getByRole("button", { name: "Simpan catatan lengkap", exact: true }).click();
       await animated(page, ".wealth-position-primary > strong", "data-updated", "value-updated");
 
-      await page.getByRole("button", { name: "Perbarui nilai", exact: true }).click();
+      await page.getByRole("button", { name: "Perbarui saldo", exact: true }).click();
       await page.getByRole("button", { name: "Simpan catatan lengkap", exact: true }).click();
       await expect(page.locator(".notice.error")).toContainText("belum dapat disimpan");
       await page.getByRole("button", { name: "Simpan catatan lengkap", exact: true }).click();

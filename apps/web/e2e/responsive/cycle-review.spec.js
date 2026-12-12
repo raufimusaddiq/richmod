@@ -39,15 +39,31 @@ async function visit(page, path) {
   await page.goto(path, { waitUntil: "networkidle" });
 }
 
+async function waitForCycle(page) {
+  await page.locator("#money-title").waitFor({ state: "attached" });
+}
+
+async function openReportMore(page) {
+  const more = page.locator("details.report-more").first();
+  await more.waitFor({ state: "attached" });
+  await page.waitForFunction(() => {
+    const el = document.querySelector("details.report-more");
+    if (!el) return false;
+    el.open = true;
+    return el.open && Boolean(document.querySelector("#position")?.getClientRects().length);
+  });
+  await page.locator("#position").waitFor({ state: "visible" });
+}
+
 let flags;
 
 test.beforeEach(async ({ api }) => {
   flags = cycleReviewApi(api);
 });
 
-test("an active cycle opens calm: wide verdict lead tile, pace first, unified category table, balanced row and always-visible daily strip", async ({ page, api }) => {
+test("an active cycle opens calm: money-grid leads, the category table follows, Keputusan keluarga stays folded and Rincian siklus hides the detail charts", async ({ page, api }) => {
   await visit(page, CYCLE);
-  await page.getByRole("heading", { name: "Posisi siklus" }).waitFor({ state: "attached" });
+  await waitForCycle(page);
   await expect(page.getByRole("heading", { name: "Pola keuangan", level: 1 }), "the page is Pola keuangan").toBeVisible();
   await expect(page.getByRole("heading", { name: "Laporan", level: 1 }), "old Laporan H1 is gone").toHaveCount(0);
   const tablists = page.getByRole("tablist", { name: "Jenis laporan" });
@@ -59,7 +75,59 @@ test("an active cycle opens calm: wide verdict lead tile, pace first, unified ca
   await expect(page.locator(".report-switch"), "one live report switch").toHaveCount(1);
   await expect(page.locator(".review-picker"), "review picker not visible on default active report").toBeHidden();
   await expect(page.locator(".review-entry-button"), "closed-cycle review entry not shown on active cycle").toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Mulai tinjauan · 7 langkah", exact: true }), "active cycle cannot enter closed-cycle meeting").toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Simpan keputusan", exact: true }), "active cycle has no save action").toHaveCount(0);
 
+  const structure = await page.evaluate(() => {
+    const el = selector => document.querySelector(selector);
+    const following = (a, b) => Boolean(a && b && (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING));
+    const grid = el(".money-grid");
+    const more = el("details.report-more");
+    return {
+      gridChildren: grid ? [...grid.children].map(child => child.id) : [],
+      gridBeforeWhere: following(grid, el("#where")),
+      whereBeforeTalk: following(el("#where"), el("#family-talk")),
+      talkBeforeMore: following(el("#family-talk"), more),
+      qualityAfterTalk: following(el("#family-talk"), el("#quality")),
+      qualityBeforeMore: following(el("#quality"), more),
+      moreHolds: ["#position", "#spending-shape", "#history", "#merchants", "#daily"].every(selector => more?.contains(el(selector))),
+      qualityOutside: Boolean(more && !more.contains(el("#quality"))),
+    };
+  });
+  expect(structure.gridChildren, "money-grid holds Sisa uang then Ke mana uangnya as its two children").toEqual(["money", "money-breakdown"]);
+  expect(structure.gridBeforeWhere, "the category table follows the money-grid").toBe(true);
+  expect(structure.whereBeforeTalk, "Keputusan keluarga follows the category table").toBe(true);
+  expect(structure.talkBeforeMore, "Rincian siklus follows Keputusan keluarga").toBe(true);
+  expect(structure.qualityAfterTalk, "quality follows Keputusan keluarga").toBe(true);
+  expect(structure.qualityBeforeMore, "quality stays before Rincian siklus").toBe(true);
+  expect(structure.moreHolds, "Rincian siklus houses the KPI, pace, history, merchants and daily sections").toBe(true);
+  expect(structure.qualityOutside, "quality is not folded into Rincian siklus").toBe(true);
+
+  await expect(page.locator("details.report-more > summary"), "the detail report is named Rincian siklus").toContainText("Rincian siklus");
+  expect(await page.locator("details.report-more").evaluate(element => element.open), "Rincian siklus is folded on first load").toBe(false);
+  await expect(page.locator("#money #money-title"), "money-cell title is Sisa uang periode ini").toHaveText("Sisa uang periode ini");
+  await expect(page.locator("#money .recharts-responsive-container, #money svg").first(), "Sisa uang carries its chart").toBeVisible();
+  await expect(page.locator("#money-breakdown"), "the breakdown is its own money-grid child").toContainText("Ke mana uangnya?");
+  await expect(page.locator("#family-talk-title"), "the decisions fold is titled Keputusan keluarga").toHaveText("Keputusan keluarga");
+  await expect(page.locator(".review-start"), "the last closed review stays reachable outside the fold").toHaveText("Tinjau periode terakhir");
+  await expect(page.locator("#family-talk > details .review-start"), "the review CTA sits outside the folded decisions").toHaveCount(0);
+  await expect(page.locator("#quality"), "QualityFooter always renders").toHaveCount(1);
+
+  await expect(page.locator("#money .calc-disclosure summary"), "money-cell Cara menghitung toggle").toHaveText("Cara menghitung");
+  await page.locator("#money .calc-disclosure summary").click();
+  await expect(page.locator("#money .calc-rows"), "Cara menghitung opens calc rows").toBeVisible();
+  await expect(page.locator("#money .calc-rows")).toContainText("Sisa belum dialokasikan");
+  await page.locator("#money .calc-disclosure summary").click();
+  await expect(page.locator("#money .money-cell-note"), "money-cell note carries inclusive measured-until range").toContainText("1 Sep 2026 – 6 Sep 2026");
+  await expect(page.locator(".cycle-status strong"), "cycle status uses inclusive end date").toContainText("data s.d. 6 Sep 2026");
+  for (const id of ["family-talk", "quality"]) expect(await page.locator(`#${id} > details`).evaluate(element => element.open), `${id} is folded by default`).toBe(false);
+  await expect(page.locator(".cycle-status")).toContainText("dari ±30");
+  await expect(page.locator("#where .cat-list > li"), "three ranked categories; an empty remainder is not drawn").toHaveCount(3);
+  expect(await page.locator("#where .cat-list > li:not([data-other]) .cat-amount").allTextContents(), "ranking order is the served order").toEqual([2100000, 1400000, 700000].map(idr));
+  await expect(page.locator("#where .cat-total strong"), "the list total is the served net expense").toHaveText(idr(4200000));
+  await expect(page.locator("#where").getByRole("button", { name: "Terbesar", exact: true }), "Terbesar is the default ranking").toHaveAttribute("aria-pressed", "true");
+
+  await openReportMore(page);
   const paceFold = page.locator("#spending-shape .review-daily");
   await expect(paceFold.locator("table"), "values are secondary to the chart").toBeHidden();
   await paceFold.locator("summary").focus();
@@ -77,43 +145,23 @@ test("an active cycle opens calm: wide verdict lead tile, pace first, unified ca
   expect(await page.evaluate(() => getComputedStyle(document.querySelector(".kpi-cell[data-lead] dt")).fontFamily), "lead KPI label uses Geist").toMatch(/Geist/);
   expect((await page.locator(".kpi-cell[data-lead] dt").textContent()).startsWith("Pengeluaran bersih"), "a running cycle leads with spending").toBe(true);
   await expect(page.locator(".kpi-cell[data-lead] dd")).toHaveText(idr(4200000));
-  await expect(page.locator(".money-cell #money-title"), "money-cell title is Sisa uang periode ini").toHaveText("Sisa uang periode ini");
-  await expect(page.locator(".money-cell .calc-disclosure summary"), "money-cell Cara menghitung toggle").toHaveText("Cara menghitung");
-  await page.locator(".money-cell .calc-disclosure summary").click();
-  await expect(page.locator(".money-cell .calc-rows"), "Cara menghitung opens calc rows").toBeVisible();
-  await expect(page.locator(".money-cell .calc-rows")).toContainText("Sisa belum dialokasikan");
-  await page.locator(".money-cell .calc-disclosure summary").click();
-  await expect(page.locator(".money-cell .money-cell-note"), "money-cell note carries inclusive measured-until range").toContainText("1 Sep 2026 – 6 Sep 2026");
-  await expect(page.locator(".cycle-status strong"), "cycle status uses inclusive end date").toContainText("data s.d. 6 Sep 2026");
   await expect(page.locator("#position").getByText("Arus kas bersih sejauh ini", { exact: true }), "net cashflow stays visible as a regular metric").toBeVisible();
-
-  expect(api.requests.filter(request => request.method === "POST"), "opening review never invokes generation").toHaveLength(0);
-  await expect(page.getByRole("button", { name: "Mulai tinjauan · 7 langkah", exact: true }), "active cycle cannot enter closed-cycle meeting").toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Simpan keputusan", exact: true }), "active cycle has no save action").toHaveCount(0);
-  expect(flags.salaryCalls, "explicit cycle uses one facts request").toBe(1);
-  await expect(page.getByText("Historical advice should never display.")).toHaveCount(0);
-  await expect(page.getByText("Stale cutoff must never display.")).toHaveCount(0);
-  for (const id of ["family-talk", "quality"]) expect(await page.locator(`#${id} > details`).evaluate(element => element.open), `${id} is folded by default`).toBe(false);
-  await expect(page.locator(".cycle-status")).toContainText("dari ±30");
   await expect(page.locator("#daily .cycle-spending-chart"), "Ritme harian chart is mounted immediately").toBeVisible();
   await expect(page.locator("#daily .review-daily table"), "daily value table stays folded").toBeHidden();
 
-  await expect(page.locator("#where .cat-list > li"), "three ranked categories; an empty remainder is not drawn").toHaveCount(3);
-  await expect(page.locator("#where .cat-total strong"), "the list total is the served net expense").toHaveText(idr(4200000));
-  expect(await page.locator("#where .cat-list > li:not([data-other]) .cat-amount").allTextContents(), "ranking order is the served order").toEqual([2100000, 1400000, 700000].map(idr));
-  await page.locator("#where").getByRole("button", { name: "Paling berubah", exact: true }).click();
-  await expect(page.locator("#where .cat-list > li")).toHaveCount(3);
-  await page.locator("#where").getByRole("button", { name: "Terbesar", exact: true }).click();
-
   await expect(page.locator(".notice-strip").getByRole("link", { name: "Buka Kotak Tinjauan" }), "blocking notice stays actionable in top banner").toBeVisible();
-  await expect(page.locator("#quality"), "QualityFooter always renders").toHaveCount(1);
   await expect(page.locator("#main-content")).not.toContainText(/hemat|boros/i);
   expect(await overflows(page)).toBe(false);
+  expect(api.requests.filter(request => request.method === "POST"), "opening review never invokes generation").toHaveLength(0);
+  expect(flags.salaryCalls, "explicit cycle uses one facts request").toBe(1);
+  await expect(page.getByText("Historical advice should never display.")).toHaveCount(0);
+  await expect(page.getByText("Stale cutoff must never display.")).toHaveCount(0);
 });
 
 test("days 1-7 early cycle renders the LastCycleCard, wealth chip, and disables Paling berubah", async ({ page }) => {
   await visit(page, EARLY);
   await page.locator("#last-cycle").waitFor();
+  await expect(page.locator("#last-cycle"), "the early report keeps the last-cycle card visible").toBeVisible();
   await expect(page.locator("#last-cycle")).toContainText("Siklus lalu sudah ditutup");
   await expect(page.locator("#last-cycle")).toContainText(idr(10960000));
   await expect(page.locator("#last-cycle")).toContainText("32 hari");
@@ -123,6 +171,9 @@ test("days 1-7 early cycle renders the LastCycleCard, wealth chip, and disables 
   const chip = page.locator(".quality-chip");
   await expect(chip).toHaveText("1 perlu dilengkapi");
   await expect(page.locator("#where").getByRole("button", { name: "Paling berubah", exact: true })).toBeDisabled();
+  await waitForCycle(page);
+  expect(await page.locator("details.report-more").evaluate(element => element.open), "Rincian siklus stays folded until opened").toBe(false);
+  await openReportMore(page);
   await expect(page.locator("#history").getByRole("button", { name: "Siklus penuh", exact: true })).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator("#merchants .merchant-row-delta"), "merchant card hides deltas during days 1-3").toHaveCount(0);
   const dailyTicks = page.locator("#daily .cycle-spending-chart [data-day-tick]");
@@ -141,7 +192,7 @@ test("days 1-7 early cycle renders the LastCycleCard, wealth chip, and disables 
   });
   expect(firstTwoOverlap, "day 1 and day 2 tick labels never overlap").toBe(false);
   await chip.click();
-  expect(await page.locator("#quality > details").evaluate(el => el.open), "clicking wealth chip opens Kelengkapan data").toBe(true);
+  expect(await page.locator("#quality > details").evaluate(el => el.open), "clicking wealth chip opens the quality fold").toBe(true);
   await expect(page.locator("#quality")).toContainText("Belum ada pengamatan kekayaan di siklus ini");
   await page.locator("#last-cycle").getByRole("button", { name: "Tinjau siklus lalu · 7 langkah", exact: true }).click();
   await page.waitForFunction(() => new URL(location.href).searchParams.get("review") === "position");
@@ -152,7 +203,7 @@ test("days 1-7 early cycle renders the LastCycleCard, wealth chip, and disables 
 
 test("the full category comparison is keyboard reachable and keeps exact figures", async ({ page }) => {
   await visit(page, CYCLE);
-  await page.getByRole("heading", { name: "Posisi siklus" }).waitFor({ state: "attached" });
+  await waitForCycle(page);
   const full = page.locator("details#changes");
   expect(await full.evaluate(element => element.open), "the full comparison is folded by default").toBe(false);
   await full.locator(":scope > summary").focus();
@@ -165,12 +216,13 @@ test("the full category comparison is keyboard reachable and keeps exact figures
   await expect(page.locator("#changes tbody tr")).toHaveCount(3);
   await expect(page.locator("#changes tbody tr").nth(1).locator("td").nth(2), "previous outlier does not hide recent median").toHaveText(idr(1350000));
   await page.locator("#family-talk > details > summary").click();
-  await page.getByRole("heading", { name: "Pembahasan siklus terpilih" }).waitFor();
+  await page.locator("#discussion").waitFor({ state: "visible" });
+  await expect(page.locator("#discussion-title"), "the discussion is named Bahan diskusi").toHaveText("Bahan diskusi");
 });
 
 test("the category drawer is a modal that traps focus, returns it, and follows Back", async ({ page }) => {
   await visit(page, CYCLE);
-  await page.getByRole("heading", { name: "Posisi siklus" }).waitFor({ state: "attached" });
+  await waitForCycle(page);
   const groceries = page.locator("#where").getByRole("button", { name: /^Belanja rumah/ });
   const drawer = page.getByRole("dialog", { name: "Belanja rumah", exact: true });
   await page.keyboard.press("Tab");
@@ -198,7 +250,7 @@ test("the category drawer is a modal that traps focus, returns it, and follows B
 
 test("the category drawer links to its merchant, its transactions and the scoped ledger and comes back", async ({ page }) => {
   await visit(page, CYCLE);
-  await page.getByRole("heading", { name: "Posisi siklus" }).waitFor({ state: "attached" });
+  await waitForCycle(page);
   const groceries = page.locator("#where").getByRole("button", { name: /^Belanja rumah/ });
   const drawer = page.getByRole("dialog", { name: "Belanja rumah", exact: true });
   await groceries.click();
@@ -234,7 +286,7 @@ test("the daily chart tooltip names net spending and refunds for the hovered dat
   facts.pace = { previousFullCycle: [...facts.pace.previousFullCycle, "2900000"], median3: [...facts.pace.median3, "3900000"] };
   api.use(({ path }) => (path === "/api/v1/analytics/cycle-review" ? facts : undefined));
   await visit(page, CYCLE);
-  await page.getByRole("heading", { name: "Ritme harian" }).waitFor();
+  await openReportMore(page);
   await page.locator(".cycle-spending-chart .recharts-bar-rectangle").last().hover();
   await page.locator(".chart-tooltip").waitFor();
   await expect(page.locator(".chart-tooltip")).toHaveText(/^1 Okt 2026Pengeluaran bersih.*Rp.*250\.000.*Refund.*Rp/);
@@ -242,6 +294,8 @@ test("the daily chart tooltip names net spending and refunds for the hovered dat
 
 test("history and matrix share the same-day and full toggle, show Rp/hr and arus kas, and open evidence by keyboard", async ({ page }) => {
   await visit(page, CYCLE);
+  await waitForCycle(page);
+  await openReportMore(page);
   await openDisclosure(page, "#history details", ".heat-table");
   await page.getByRole("heading", { name: "Angka per kategori", exact: true }).waitFor();
   const heat = page.locator(".heat-table");
@@ -284,20 +338,25 @@ test("history and matrix share the same-day and full toggle, show Rp/hr and arus
 
 test("the history toggle follows the selected cycle: a closed cycle has no same-day toggle and the active cycle re-seeds it", async ({ page }) => {
   await visit(page, CYCLE);
+  await waitForCycle(page);
+  await openReportMore(page);
   await openDisclosure(page, "#history details", ".heat-table");
   await page.getByLabel("Siklus yang ditinjau").selectOption("2026-08-26");
   await page.waitForFunction(() => document.querySelector(".cycle-status strong")?.textContent.startsWith("Ditutup"));
+  await openReportMore(page);
   await openDisclosure(page, "#history details", ".heat-table");
   await expect(page.locator("#history").getByRole("button", { name: "Siklus penuh", exact: true }), "a closed cycle has no same-day toggle").toHaveCount(0);
   await expect(page.locator(".heat-table thead th[data-running]"), "a closed cycle has no running column").toHaveCount(0);
   await page.getByLabel("Siklus yang ditinjau").selectOption("2026-09-01");
   await page.waitForFunction(() => document.querySelector(".cycle-status strong")?.textContent.startsWith("Berjalan"));
+  await openReportMore(page);
   await expect(page.locator("#history").getByRole("button", { name: "Hari 1–6", exact: true }), "returning to the active cycle re-seeds same-day").toHaveAttribute("aria-pressed", "true");
 });
 
 test("history columns share the category colours of the ranking", async ({ page }) => {
   await visit(page, CYCLE);
-  await page.getByRole("heading", { name: "Posisi siklus" }).waitFor({ state: "attached" });
+  await waitForCycle(page);
+  await openReportMore(page);
   const column = page.locator("#history .history-cols > li").first();
   await expect(column.locator("em"), "a history column shows a served amount").toHaveText(/[1-9]/);
   expect(await column.locator(".history-bar").evaluate(element => element.getBoundingClientRect().height), "the history bar has a real height").toBeGreaterThan(0);
@@ -309,6 +368,8 @@ test("history columns share the category colours of the ranking", async ({ page 
 
 test("the merchant card and household split are exact and never write", async ({ page, api }) => {
   await visit(page, CYCLE);
+  await waitForCycle(page);
+  await openReportMore(page);
   await page.getByRole("heading", { name: "Tempat belanja teratas" }).waitFor();
   const rows = page.locator("#merchants .merchant-list > li");
   await expect(rows).toHaveCount(2);
@@ -326,43 +387,47 @@ test("the merchant card and household split are exact and never write", async ({
   expect(api.requests.filter(request => request.method === "POST"), "opening the detail sections never writes").toHaveLength(0);
 });
 
-test("the pace chart sits beside MoneyCell in money-grid, draws three curves, and history + merchants balance height on desktop", async ({ page }) => {
+test("money-grid leads with Sisa uang and the breakdown, Rincian siklus draws three pace curves, and history + merchants balance height on desktop", async ({ page }) => {
   const name = test.info().project.name;
   await visit(page, CYCLE);
-  await page.getByRole("heading", { name: "Posisi siklus" }).waitFor({ state: "attached" });
-  await expect(page.locator(".cycle-pace-chart"), "pace is its own single-series chart").toBeVisible();
-  await expect(page.locator(".pace-marker-note"), "a running cycle says today").toHaveText("Hari ini · hari ke-6");
+  await waitForCycle(page);
+  await expect(page.locator("details.report-more"), "the detail report starts folded").not.toHaveAttribute("open", "");
+  await openReportMore(page);
+  await expect(page.locator("#spending-shape .cycle-pace-chart"), "pace is its own single-series chart inside Rincian siklus").toBeVisible();
+  await expect(page.locator("#spending-shape .pace-marker-note"), "a running cycle says today").toHaveText("Hari ini · hari ke-6");
   const layout = await page.evaluate(() => {
     const box = selector => document.querySelector(selector)?.getBoundingClientRect();
     const grid = document.querySelector(".money-grid");
-    const money = document.querySelector(".money-cell");
-    const gridChildren = grid ? [...grid.children].map(el => el.id || el.className) : [];
-    const kpi = box("#position");
-    const pace = box("#spending-shape");
+    const money = box("#money");
+    const breakdown = box("#money-breakdown");
     const where = box("#where");
+    const talk = box("#family-talk");
     const history = box("#history");
     const merchants = box("#merchants");
+    const more = document.querySelector("details.report-more");
     return {
-      gridChildren,
-      moneyLeftOfPace: Boolean(money && pace) && money.getBoundingClientRect().right <= pace.left + 1,
-      paceBesideMoney: Boolean(money && pace) && Math.abs(money.getBoundingClientRect().top - pace.top) < 4,
-      paceBelowMoney: Boolean(money && pace) && pace.top >= money.getBoundingClientRect().bottom - 2 && Math.abs(money.getBoundingClientRect().left - pace.left) < 4,
-      paceAboveKpi: Boolean(kpi && pace) && pace.bottom <= kpi.top + 2,
-      whereBelowPace: Boolean(pace && where) && where.top >= pace.bottom - 2,
+      gridChildren: grid ? [...grid.children].map(element => element.id) : [],
+      moneyLeftOfBreakdown: Boolean(money && breakdown) && money.right <= breakdown.left + 1,
+      breakdownBesideMoney: Boolean(money && breakdown) && Math.abs(money.top - breakdown.top) < 4,
+      breakdownBelowMoney: Boolean(money && breakdown) && breakdown.top >= money.bottom - 2 && Math.abs(money.left - breakdown.left) < 4,
+      gridBeforeWhere: Boolean(box(".money-grid") && where) && where.top >= box(".money-grid").bottom - 2,
+      whereBeforeTalk: Boolean(where && talk) && talk.top >= where.bottom - 2,
+      moreHolds: ["#position", "#spending-shape", "#history", "#merchants", "#daily"].every(selector => more?.contains(document.querySelector(selector))),
       splitSideBySide: Boolean(history && merchants) && Math.abs(history.top - merchants.top) < 4 && history.right <= merchants.left + 1,
       equalHeight: Boolean(history && merchants) && Math.abs(history.height - merchants.height) <= 2,
     };
   });
-  expect(layout.gridChildren, `money-grid order is MoneyCell then PaceCard: ${JSON.stringify(layout)}`).toEqual(["money", "spending-shape"]);
+  expect(layout.gridChildren, `money-grid order is Sisa uang then the breakdown: ${JSON.stringify(layout)}`).toEqual(["money", "money-breakdown"]);
   const viewportWidth = await page.evaluate(() => document.documentElement.clientWidth);
   if (viewportWidth <= 1100) {
-    expect(layout.paceBelowMoney, `mobile/tablet stacks MoneyCell above PaceCard: ${JSON.stringify(layout)}`).toBe(true);
+    expect(layout.breakdownBelowMoney, `mobile/tablet stacks the breakdown below Sisa uang: ${JSON.stringify(layout)}`).toBe(true);
   } else {
-    expect(layout.moneyLeftOfPace, `MoneyCell sits left of PaceCard on wide grid: ${JSON.stringify(layout)}`).toBe(true);
-    expect(layout.paceBesideMoney, `PaceCard shares money-grid row with MoneyCell when wide: ${JSON.stringify(layout)}`).toBe(true);
+    expect(layout.moneyLeftOfBreakdown, `Sisa uang sits left of the breakdown on the wide grid: ${JSON.stringify(layout)}`).toBe(true);
+    expect(layout.breakdownBesideMoney, `the breakdown shares the money-grid row with Sisa uang when wide: ${JSON.stringify(layout)}`).toBe(true);
   }
-  expect(layout.paceAboveKpi, `money-grid (MoneyCell+PaceCard) sits above KPI strip: ${JSON.stringify(layout)}`).toBe(true);
-  expect(layout.whereBelowPace, "CategoryTable sits below PaceCard").toBe(true);
+  expect(layout.gridBeforeWhere, "CategoryTable sits below the whole money-grid").toBe(true);
+  expect(layout.whereBeforeTalk, "Keputusan keluarga sits below the category table").toBe(true);
+  expect(layout.moreHolds, "Rincian siklus houses KPI, pace, history, merchants and daily").toBe(true);
   if (name === "desktop") {
     expect(layout.splitSideBySide, "HistoryCard and MerchantCard share the 7fr/5fr row on desktop").toBe(true);
     expect(layout.equalHeight, "HistoryCard and MerchantCard stretch to equal height").toBe(true);
@@ -375,13 +440,15 @@ test("the pace chart sits beside MoneyCell in money-grid, draws three curves, an
 test("a closed cycle still lets a decision be recorded when the list fails, and cycles step back and forth", async ({ page }) => {
   flags.decisionsFail = true;
   await visit(page, CYCLE);
-  await page.getByRole("heading", { name: "Posisi siklus" }).waitFor({ state: "attached" });
+  await waitForCycle(page);
   await page.getByLabel("Siklus yang ditinjau").selectOption("2026-08-26");
-  await page.getByRole("heading", { name: "Ritme harian" }).waitFor();
+  await page.waitForFunction(() => document.querySelector(".cycle-status strong")?.textContent.startsWith("Ditutup"));
+  await openReportMore(page);
   expect(searchOf(page).get("cycle")).toBe("2026-08-26");
   await page.waitForFunction(() => document.querySelector(".kpi-cell[data-lead]")?.textContent.includes("(penuh)"));
   await expect(page.locator(".kpi-cell[data-lead]")).toHaveText(/vs siklus lalu \(penuh\)/);
-  await expect(page.locator(".kpi-cell[data-lead]").getByRole("button", { name: "Mulai tinjauan · 7 langkah", exact: true })).toBeVisible();
+  await expect(page.locator(".review-start"), "a closed cycle keeps the review CTA visible").toHaveText("Tinjau periode ini");
+  await expect(page.locator("#family-talk > details .review-start"), "the review CTA sits outside the folded decisions").toHaveCount(0);
   await openDisclosure(page, "#family-talk > details", "#decisions form.decision-form");
   await page.getByRole("alert").filter({ hasText: "Keputusan belum dapat dimuat" }).waitFor();
   await expect(page.getByLabel("Keputusan baru untuk siklus ini", { exact: true }), "a failed list still allows recording a decision").toHaveCount(1);
@@ -399,7 +466,7 @@ test("a closed cycle still lets a decision be recorded when the list fails, and 
 
 test("Pola keuangan keeps the reviewed cycle across the single tablist, keyboard switches, and Kekayaan stays a separate route", async ({ page }) => {
   await visit(page, CLOSED);
-  await page.getByRole("heading", { name: "Ritme harian" }).waitFor();
+  await waitForCycle(page);
   await expect(page.getByRole("heading", { name: "Pola keuangan", level: 1, exact: true })).toBeVisible();
   const tabs = page.getByRole("tablist", { name: "Jenis laporan" }).getByRole("tab");
   expect(await tabs.allTextContents()).toEqual(["Siklus gaji", "Kalender", "Tinjau bersama"]);
@@ -419,7 +486,7 @@ test("Pola keuangan keeps the reviewed cycle across the single tablist, keyboard
   await expect(page.locator(".review-picker"), "closed cycle enters meeting directly, picker stays hidden").toBeHidden();
   await tabs.nth(2).focus();
   await page.keyboard.press("Home");
-  await page.locator(".kpi-cell").first().waitFor();
+  await waitForCycle(page);
   expect(searchOf(page).get("view")).toBe("cycle");
   await expect(page.locator(".review-picker"), "picker gone back on Siklus gaji").toBeHidden();
 
@@ -432,7 +499,7 @@ test("Pola keuangan keeps the reviewed cycle across the single tablist, keyboard
   await page.getByRole("tab", { name: "Kalender" }).click();
   await page.getByRole("heading", { name: "Per bulan kalender", exact: true }).waitFor();
   await page.getByRole("tab", { name: "Siklus gaji" }).click();
-  await page.getByRole("heading", { name: "Ritme harian" }).waitFor();
+  await waitForCycle(page);
   expect(searchOf(page).get("cycle"), "returning from Calendar keeps the reviewed cycle").toBe("2026-08-26");
 });
 
@@ -451,7 +518,7 @@ test("commentary shows a dated older snapshot and an hourly cap never erases it"
 test("without AI every section is still there and nothing is posted", async ({ page, api }) => {
   flags.aiAvailable = false;
   await visit(page, CLOSED);
-  await page.getByRole("heading", { name: "Ritme harian" }).waitFor();
+  await waitForCycle(page);
   await page.locator("#family-talk > details > summary").getByText(/bahan pembahasan belum tersedia/).waitFor();
   for (const id of ["position", "spending-shape", "where", "changes", "daily", "history", "merchants", "family-talk", "household", "quality"]) await expect(page.locator(`#${id}`)).toHaveCount(1);
   expect(api.requests.filter(request => request.method === "POST")).toHaveLength(0);
@@ -464,7 +531,7 @@ test("Tinjau bersama picker on the active report leads to all 7 focused meeting 
   flags.aiAvailable = false;
   flags.advisory = true;
   await visit(page, CYCLE);
-  await page.getByRole("heading", { name: "Posisi siklus" }).waitFor({ state: "attached" });
+  await waitForCycle(page);
   await expect(page.locator(".review-picker"), "picker hidden on default active report").toBeHidden();
   await expect(page.getByRole("button", { name: "Mulai tinjauan · 7 langkah", exact: true }), "active cycle has no bare meeting CTA").toHaveCount(0);
   await page.getByRole("tab", { name: "Tinjau bersama" }).click();
@@ -475,49 +542,42 @@ test("Tinjau bersama picker on the active report leads to all 7 focused meeting 
   expect(searchOf(page).get("cycle"), "picker selects the closed cycle").toBe("2026-08-26");
   expect(searchOf(page).get("review")).toBe("position");
   expect(await page.locator("#position h2").evaluate(element => element === document.activeElement)).toBe(true);
+  await expect(page.locator("#position-title"), "step 1 focuses Sisa uang").toHaveText("Sisa uang");
   await expect(page.locator("#position")).toBeVisible();
-  await expect(page.locator("#history")).toBeVisible();
-  await expect(page.locator("#history .heat-table"), "step 1 auto-opens Angka per kategori").toBeVisible();
-  await expect(page.locator("#where")).toBeHidden();
-  await expect(page.locator("#spending-shape")).toBeHidden();
+  await expect(page.locator("#money-breakdown"), "step 1 shows the money breakdown").toBeVisible();
+  await expect(page.locator("#where"), "step 1 does not show the category table").toHaveCount(0);
+  await expect(page.locator("#history"), "step 1 does not show history").toHaveCount(0);
+  await expect(page.locator("#daily")).toHaveCount(0);
 
   await page.locator(".quality-chip").click();
   expect(searchOf(page).get("review"), "quality chip navigates to quality step during review").toBe("quality");
   await expect(page.locator("#quality .review-quality"), "quality fold opens on quality step").toBeVisible();
-  await page.getByRole("navigation", { name: "Langkah tinjauan siklus" }).getByRole("button", { name: "1. Posisi siklus", exact: true }).click();
+  await expect(page.locator("#quality-title"), "quality step is Catatan yang perlu diperiksa").toHaveText("Catatan yang perlu diperiksa");
+  await page.getByRole("navigation", { name: "Langkah tinjauan siklus" }).getByRole("button", { name: "1. Sisa uang", exact: true }).click();
   expect(searchOf(page).get("review")).toBe("position");
-  await expect(page.locator("#quality > details"), "leaving quality step closes its fold").not.toHaveAttribute("open");
+  await expect(page.locator("#quality"), "leaving quality step unmounts its fold").toHaveCount(0);
 
   const nav = page.getByRole("navigation", { name: "Langkah tinjauan siklus" });
   await expect(nav.getByRole("button")).toHaveCount(7);
+  expect(await nav.getByRole("button").allTextContents(), "the 7 meeting steps keep the same keys in prototype order").toEqual([
+    "1. Sisa uang",
+    "2. Pengeluaran per kategori",
+    "3. Perubahan",
+    "4. Belanja harian",
+    "5. Catatan yang perlu diperiksa",
+    "6. Bahan diskusi",
+    "7. Keputusan",
+  ]);
 
   await page.getByRole("button", { name: "Langkah berikutnya", exact: true }).click();
-  expect(searchOf(page).get("review")).toBe("spending-shape");
-  await page.waitForFunction(() => document.activeElement?.id === "shape-title");
-  await expect(page.locator("#spending-shape")).toBeVisible();
-  await expect(page.locator("#shape-title"), "step 2 focuses the PaceCard title").toBeFocused();
-  await expect(page.locator("#shape-title")).toHaveText("Laju pengeluaran");
-  await expect(page.locator("#spending-shape .review-daily table"), "step 2 auto-opens Tabel laju").toBeVisible();
-  await expect(page.locator("#daily")).toBeVisible();
-  await expect(page.locator("#daily .review-daily table"), "step 2 auto-opens Nilai harian").toBeVisible();
-  await expect(page.locator("#position")).toBeHidden();
-
-  await page.getByRole("button", { name: "Langkah berikutnya", exact: true }).click();
-  expect(searchOf(page).get("review")).toBe("changes");
+  expect(searchOf(page).get("review"), "step 2 uses the drivers key").toBe("drivers");
   await page.waitForFunction(() => document.activeElement?.id === "where-title");
-  await expect(page.locator("#where-title"), "step 3 focuses Ke mana uangnya title").toBeFocused();
+  await expect(page.locator("#where-title"), "step 2 focuses Pengeluaran per kategori").toHaveText("Pengeluaran per kategori");
   await expect(page.locator("#where")).toBeVisible();
-  await expect(page.locator("#where").getByRole("button", { name: "Paling berubah", exact: true }), "step 3 forces Paling berubah").toHaveAttribute("aria-pressed", "true");
-  await expect(page.locator("details#changes table"), "step 3 auto-opens Perbandingan lengkap").toBeVisible();
-  await expect(page.locator("#merchants")).toBeHidden();
-
-  await page.getByRole("button", { name: "Langkah berikutnya", exact: true }).click();
-  expect(searchOf(page).get("review")).toBe("drivers");
-  await page.waitForFunction(() => document.activeElement?.id === "where-title");
-  await expect(page.locator("#where-title"), "step 4 focuses Ke mana uangnya title").toBeFocused();
-  await expect(page.locator("#where").getByRole("button", { name: "Terbesar", exact: true }), "step 4 forces Terbesar").toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("#where").getByRole("button", { name: "Terbesar", exact: true }), "step 2 forces Terbesar").toHaveAttribute("aria-pressed", "true");
   await expect(page.locator("#merchants")).toBeVisible();
   await expect(page.locator("#merchants .merchant-list > li")).toHaveCount(2);
+  await expect(page.locator("#money-breakdown"), "step 2 drops the money breakdown").toHaveCount(0);
   await page.locator("#where").getByRole("button", { name: /^Belanja rumah/ }).click();
   await page.getByRole("dialog", { name: "Belanja rumah", exact: true }).waitFor();
   expect(searchOf(page).get("review")).toBe("drivers");
@@ -530,8 +590,33 @@ test("Tinjau bersama picker on the active report leads to all 7 focused meeting 
   await returnLink.click();
   await page.getByRole("dialog", { name: "Belanja rumah", exact: true }).waitFor();
   await page.keyboard.press("Escape");
+  await page.getByRole("dialog", { name: "Belanja rumah", exact: true }).waitFor({ state: "detached" });
 
-  for (const [button, section, titleId, titleText] of [["5. Tindak lanjut", "quality", "quality-title", "Kelengkapan data"], ["6. Pembahasan", "discussion", "discussion-title", "Bahan pembahasan"], ["7. Keputusan", "decisions", "decisions-title", "Keputusan rumah tangga"]]) {
+  await page.getByRole("button", { name: "Langkah berikutnya", exact: true }).click();
+  expect(searchOf(page).get("review"), "step 3 uses the changes key").toBe("changes");
+  await page.waitForFunction(() => document.activeElement?.id === "where-title");
+  await expect(page.locator("#where-title"), "step 3 focuses Perubahan per kategori").toHaveText("Perubahan per kategori");
+  await expect(page.locator("#where")).toBeVisible();
+  await expect(page.locator("#where").getByRole("button", { name: "Paling berubah", exact: true }), "step 3 forces Paling berubah").toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("details#changes table"), "step 3 auto-opens Perbandingan lengkap").toBeVisible();
+  await expect(page.locator("#merchants"), "step 3 drops the merchant card").toHaveCount(0);
+
+  await page.getByRole("button", { name: "Langkah berikutnya", exact: true }).click();
+  expect(searchOf(page).get("review"), "step 4 uses the spending-shape key").toBe("spending-shape");
+  await page.waitForFunction(() => document.activeElement?.id === "daily-title");
+  await expect(page.locator("#daily-title"), "step 4 focuses Belanja harian").toHaveText("Belanja harian");
+  await expect(page.locator("#daily")).toBeVisible();
+  await expect(page.locator("#spending-shape")).toBeVisible();
+  expect(await page.evaluate(() => Boolean(document.querySelector("#daily").compareDocumentPosition(document.querySelector("#spending-shape")) & Node.DOCUMENT_POSITION_FOLLOWING)), "Belanja harian precedes the pace card").toBe(true);
+  await expect(page.locator("#daily .review-daily table"), "step 4 auto-opens Nilai harian").toBeVisible();
+  await expect(page.locator("#spending-shape .review-daily table"), "step 4 auto-opens Tabel laju").toBeVisible();
+  await expect(page.locator("#where"), "step 4 drops the category table").toHaveCount(0);
+
+  for (const [button, section, titleId, titleText] of [
+    ["5. Catatan yang perlu diperiksa", "quality", "quality-title", "Catatan yang perlu diperiksa"],
+    ["6. Bahan diskusi", "discussion", "discussion-title", "Bahan diskusi"],
+    ["7. Keputusan", "decisions", "decisions-title", "Keputusan keluarga"],
+  ]) {
     await nav.getByRole("button", { name: button, exact: true }).click();
     await page.locator(`#${section}`).waitFor({ state: "visible" });
     await expect(page.locator(`#${section}`)).toBeVisible();
@@ -577,7 +662,7 @@ test("the calendar view validates ranges, month bars update detail, links months
   let delayCashflow = false;
   api.on("/api/v1/analytics/cashflow", () => (delayCashflow ? reply(cashflowRows, { delay: 1200 }) : cashflowRows));
   await visit(page, CLOSED);
-  await page.getByRole("heading", { name: "Ritme harian" }).waitFor();
+  await waitForCycle(page);
   await page.getByRole("tab", { name: "Kalender" }).click();
   await page.getByRole("heading", { name: "Per bulan kalender", exact: true }).waitFor();
   await expect(page.getByRole("heading", { name: "Pemasukan vs pengeluaran", exact: true }), "old calendar H2 is gone").toHaveCount(0);
@@ -630,7 +715,8 @@ test("the calendar view validates ranges, month bars update detail, links months
   const monthLink = monthTable.getByRole("link", { name: "Lihat pengeluaran Agu 26", exact: true });
   await expect(monthLink).toHaveAttribute("href", "/transactions?from=2026-08-01&to=2026-08-31&status=CONFIRMED&type=SPENDING&cycle=2026-08-26");
   const emptyRow = monthTable.getByRole("row").filter({ hasText: "belum ada transaksi" });
-  await expect(emptyRow, "an empty month remains visible with belum ada transaksi").toHaveCount(2);
+  await expect(emptyRow, "months after the first activity remain in the table even when empty").toHaveCount(1);
+  await expect(monthTable.getByRole("rowheader", { name: /Jul 26/ }), "skip only leading months without activity").toHaveCount(0);
   await expect(monthTable.getByRole("link", { name: "Lihat pengeluaran Jul 26", exact: true }), "empty Jul has no drilldown").toHaveCount(0);
   await expect(monthTable.getByRole("link", { name: "Lihat pengeluaran Okt 26", exact: true }), "empty Oct has no drilldown").toHaveCount(0);
   await monthLink.focus();
@@ -695,7 +781,7 @@ test("a failed facts request never shows zero amounts and recovers, including wi
   flags.noSalary = true;
   api.requests.length = 0;
   await page.getByRole("button", { name: "Coba lagi", exact: true }).click();
-  await page.getByRole("heading", { name: "Posisi siklus" }).waitFor({ state: "attached" });
+  await waitForCycle(page);
   await page.locator(".notice-strip").getByText("Belum ada gaji utama terkonfirmasi untuk menentukan siklus", { exact: true }).waitFor();
   expect(api.requests.filter(request => request.path.startsWith("/api/v1/insights"))).toHaveLength(0);
 });
@@ -703,6 +789,8 @@ test("a failed facts request never shows zero amounts and recovers, including wi
 test("a stable cycle shows its one-line commentary and never generates", async ({ page, api }) => {
   flags.stable = true;
   await visit(page, CLOSED);
+  await waitForCycle(page);
+  await openReportMore(page);
   await page.locator("#family-talk > details > summary").click();
   await page.getByText("Tidak ada perubahan yang menonjol terhadap tiga siklus sebelumnya.", { exact: true }).waitFor();
   await expect(page.locator(".kpi-cell:nth-child(3) dd")).toHaveText(idr(0));
@@ -715,7 +803,8 @@ test("a stable cycle shows its one-line commentary and never generates", async (
 test("a running cycle starting 25 Sep keeps exact daily rows, links days by keyboard and pointer, and reports generation limits", async ({ page }) => {
   const name = test.info().project.name;
   await visit(page, "/analytics?view=cycle&cycle=2026-09-25");
-  await page.getByRole("heading", { name: "Posisi siklus", exact: true }).waitFor({ state: "attached" });
+  await waitForCycle(page);
+  await openReportMore(page);
   expect(await page.locator(".kpi-cell[data-lead] dd").evaluate(element => element.scrollWidth > element.clientWidth + 1), "headline amount fits its metric cell").toBe(false);
   expect(searchOf(page).get("cycle")).toBe("2026-09-25");
   await expect(page.locator("#changes table")).toBeHidden();
@@ -761,6 +850,7 @@ test("a running cycle starting 25 Sep keeps exact daily rows, links days by keyb
   await dayReturn.waitFor();
   expect(new URL(page.url()).search, "daily row navigates with the same-day query").toBe(DAY_HREF.slice(DAY_HREF.indexOf("?")));
   await dayReturn.click();
+  await openReportMore(page);
   await dayChart.getByRole("link", { name: dayName, exact: true }).waitFor();
   const chartLink = dayChart.getByRole("link", { name: dayName, exact: true });
   await chartLink.focus();
@@ -772,6 +862,7 @@ test("a running cycle starting 25 Sep keeps exact daily rows, links days by keyb
   await dayReturn.waitFor();
   expect(new URL(page.url()).search, "chart link works by keyboard").toBe(DAY_HREF.slice(DAY_HREF.indexOf("?")));
   await dayReturn.click();
+  await openReportMore(page);
   await dayChart.getByRole("link", { name: dayName, exact: true }).click();
   await dayReturn.waitFor();
   expect(new URL(page.url()).search, "chart link works by pointer").toBe(DAY_HREF.slice(DAY_HREF.indexOf("?")));
@@ -846,7 +937,7 @@ test("entering the ledger from the calendar directly keeps month bounds without 
 
 test("a running cycle links straight to writing a decision for the previous, closed cycle", async ({ page }) => {
   await visit(page, CYCLE);
-  await page.getByRole("heading", { name: "Ritme harian" }).waitFor();
+  await waitForCycle(page);
   await page.evaluate(() => { window.__sameDocument = true; });
   await openDisclosure(page, "#family-talk > details", "#decisions");
   await expect(page.locator("#decision-body"), "a running cycle has no decision field").toHaveCount(0);

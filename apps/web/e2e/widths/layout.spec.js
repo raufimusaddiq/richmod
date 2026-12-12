@@ -145,6 +145,7 @@ for (const width of [320, 360, 390, 1366]) {
       await page.goto("/", { waitUntil: "networkidle" });
       const home = await homeCategoryColours(page);
       await page.goto("/analytics", { waitUntil: "networkidle" });
+      await page.locator(".report-more > summary").click();
       await page.getByRole("heading", { name: "Posisi siklus" }).waitFor();
       await expect(page.locator(".kpi-note"), "Laporan omits Refund/Tentang posisi siklus line").toHaveCount(0);
       expect(await page.locator("#where .cat-pct").count(), "Ke mana uangnya shows share percentages").toBeGreaterThanOrEqual(1);
@@ -263,17 +264,18 @@ for (const width of [320, 360, 390, 1366]) {
       }
     });
 
-    test("Keluarga: members above the add form and category list fits", async ({ page }) => {
+    test("Keluarga: invitation row precedes members and the expanded category list fits", async ({ page }) => {
       await page.goto("/household?tab=anggota", { waitUntil: "networkidle" });
       await page.locator("#tambah-anggota").waitFor();
       const order = await page.evaluate(() => {
         const list = [...document.querySelectorAll(".admin-stack > section")].find(section => section.querySelector("h2")?.textContent === "Anggota");
         return { listTop: list.getBoundingClientRect().top, formTop: document.querySelector("#tambah-anggota").getBoundingClientRect().top };
       });
-      expect(order.listTop, `Anggota list sits above Tambah anggota form: ${JSON.stringify(order)}`).toBeLessThan(order.formTop);
+      expect(order.formTop, `Undang anggota sits above the member list: ${JSON.stringify(order)}`).toBeLessThan(order.listTop);
 
       await page.goto("/household?tab=kategori", { waitUntil: "networkidle" });
       await page.getByRole("heading", { name: "Kategori keluarga", exact: true }).waitFor();
+      await page.locator("#kategori-keluarga summary").first().click();
       await expectNoHorizontalOverflow(page, `${width}px /household?tab=kategori`);
       const section = await page.locator("section#kategori-keluarga").evaluate(el => ({ scrollWidth: el.scrollWidth, clientWidth: el.clientWidth, right: el.getBoundingClientRect().right, viewport: document.documentElement.clientWidth }));
       expect(section.scrollWidth <= section.clientWidth + 1 && section.right <= section.viewport + 1, `Kategori keluarga overflows: ${JSON.stringify(section)}`).toBe(true);
@@ -298,7 +300,7 @@ for (const width of [320, 360, 390, 1366]) {
       const filterPrimary = await page.locator("div.filter-primary").evaluate(el => ({ scrollWidth: el.scrollWidth, clientWidth: el.clientWidth, right: el.getBoundingClientRect().right, viewport: document.documentElement.clientWidth }));
       expect(filterPrimary.scrollWidth <= filterPrimary.clientWidth + 1 && filterPrimary.right <= filterPrimary.viewport + 1, `filter-primary overflows: ${JSON.stringify(filterPrimary)}`).toBe(true);
 
-      const trigger = width <= 1100 ? page.getByRole("button", { name: "Catat transaksi", exact: true }) : page.getByRole("button", { name: "Catat", exact: true });
+      const trigger = page.getByRole("button", { name: width <= 1100 ? "Catat transaksi" : "Tambah transaksi", exact: true });
       await trigger.click();
       const quick = page.locator("dialog.quick-record[open]");
       await quick.waitFor();

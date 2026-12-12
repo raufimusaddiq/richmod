@@ -30,6 +30,15 @@ export function labels(map, values) {
 }
 
 export const auditActionLabel = {
+  ADMIN_USER_ACTIVATE: "Pengguna diaktifkan",
+  ADMIN_USER_DEACTIVATE: "Pengguna dinonaktifkan",
+  ADMIN_GRANT_SUPERADMIN: "Akses super admin diberikan",
+  ADMIN_REVOKE_SUPERADMIN: "Akses super admin dicabut",
+  ADMIN_CREATE_HOUSEHOLD: "Keluarga dibuat",
+  ADMIN_REISSUE_OWNER_INVITE: "Undangan pemilik diterbitkan ulang",
+  ADMIN_RESET_OWNER_PASSWORD: "Kata sandi pemilik diatur ulang",
+  MEMBER_DEACTIVATED: "Anggota dinonaktifkan",
+  ACCOUNT_DEACTIVATED: "Akun dinonaktifkan",
   CREATE: "Transaksi dibuat",
   CREATE_FROM_BANK_EMAIL: "Dibuat dari email bank",
   UPDATE: "Transaksi diperbarui",

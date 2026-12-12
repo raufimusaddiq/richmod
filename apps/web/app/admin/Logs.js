@@ -1,8 +1,7 @@
 import { useState } from "react";
 import { time, Badge, Empty, Pending, useAdminList, Table } from "./shared";
 
-const eventLabels = { JOB_RETRY: "Tugas diulang", JOB_FAILED: "Tugas gagal", LLM_FAILED: "Model AI gagal", SOURCE_FAILED: "Sumber gagal" };
-const eventLabel = (type) => eventLabels[type] || "Kejadian tercatat";
+import { eventLabel, taskLabel } from "./labels";
 
 export default function Logs({ setError }) {
   const [filters, setFilters] = useState({ type: "", severity: "", component: "", range: "24h", q: "" });
@@ -43,7 +42,7 @@ export default function Logs({ setError }) {
                 <Badge value={x.severity} />
               </td>
               <td>{eventLabel(x.type)}</td>
-              <td>{x.component}</td>
+              <td>{taskLabel(x.component)}</td>
               <td>{x.errorClass ? `Galat: ${x.errorClass}` : "Tercatat"}</td>
             </tr>
           ))

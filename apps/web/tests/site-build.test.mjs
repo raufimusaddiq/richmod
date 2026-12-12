@@ -65,7 +65,10 @@ test("every route bakes its own title and description, and keeps the root social
     assert.equal(tag(html, /<meta name="viewport" content="([^"]*)"/), "width=device-width, initial-scale=1, viewport-fit=cover", path);
     assert.equal(tag(html, /<meta name="theme-color" content="([^"]*)"/), "#000000", path);
     assert.ok(head(html).includes('<link rel="manifest" href="/manifest.webmanifest"/>'), path);
-    assert.ok(head(html).includes('<link rel="icon" href="/icon.svg" type="image/svg+xml"/>'), path);
+    assert.equal(tag(html, /<meta name="twitter:image" content="([^"]*)"/), tag(html, /<meta property="og:image" content="([^"]*)"/), path);
+    const icon = tag(html, /<link rel="icon" href="([^"]*)"/);
+    assert.match(icon, /^\/icon\.svg\?[0-9a-f]{16}$/, path);
+    assert.ok(head(html).includes(`/icons/apple-touch-icon-180.png?${icon.split("?")[1]}`), path);
     assert.ok(head(html).includes('<meta name="apple-mobile-web-app-capable" content="yes"/>'), path);
     assert.equal(head(html).split('rel="apple-touch-startup-image"').length - 1, splashDevices.length, path);
   }
