@@ -5,7 +5,7 @@ import { money } from "../lib/format";
 import { dayLedgerHref, formatDailyTick, toRupiahInt } from "../lib/home";
 import { usePrefersReducedMotion } from "../lib/useMotion";
 
-const heightForWidth = width => (width < 420 ? 190 : width < 900 ? 205 : 175);
+const heightForWidth = width => (width < 420 ? 176 : 205);
 
 export default function HomeChart({ items = [], overview, failed = false }) {
   const reduced = usePrefersReducedMotion();
@@ -68,22 +68,33 @@ export default function HomeChart({ items = [], overview, failed = false }) {
   const totalDays = Math.max((parse(lastPeriod) - parse(first)) / dayMs, 1);
   const xOf = period => LEFT + (((parse(period) - parse(first)) / dayMs) / totalDays) * PLOT_W;
 
-  const values = points.map(point => Number(toRupiahInt(point.remaining)));
-  const rawMax = Math.max(...values, 0), rawMin = Math.min(...values, 0);
-  const span = rawMax - rawMin;
-  const pad = span > 0 ? span * 0.12 : Math.abs(rawMax) * 0.1 || 1000000;
-  const max = rawMax + pad, min = rawMin - pad;
-  const range = max - min || 1;
+  const prior = overview?.previousCycleCashflow;
+  const aligned = overview?.periodKind === "CURRENT_CYCLE" && overview.periodStart === first &&
+    Array.isArray(prior) && prior.length >= 2 && points.length >= 2 &&
+    prior.every(value => typeof value === "string" && /^-?\d+$/.test(value) && Number.isFinite(Number(value)));
+  const previous = aligned ? prior.slice(0, totalDays + 1) : [];
+  const values = points.map(point => Number(point.remaining));
+  const priorValues = previous.map(Number);
+  const rawMax = Math.max(...values, ...priorValues, 0), rawMin = Math.min(...values, ...priorValues, 0);
+  const stepTarget = Math.max(1, (rawMax - rawMin) / 5);
+  const magnitude = 10 ** Math.floor(Math.log10(stepTarget));
+  const step = Math.ceil(stepTarget / magnitude) * magnitude;
+  const min = Math.floor(rawMin / step) * step;
+  const max = Math.max(min + step, Math.ceil(rawMax / step) * step);
+  const range = max - min;
   const yOf = value => TOP + ((max - value) / range) * PLOT_H;
 
-  const grid = Array.from({ length: 5 }, (_, index) => max - (range * index) / 4);
-  const gridRounded = [...new Set(grid.map(value => Math.round(value)))];
-  const xTicks = [...new Set([first, points[Math.floor((points.length - 1) / 2)].period, lastPeriod])].filter(Boolean);
-  const line = points.map(point => `${xOf(point.period).toFixed(1)},${yOf(Number(toRupiahInt(point.remaining))).toFixed(1)}`).join(" L");
-  const area = `M${line} L${xOf(lastPeriod).toFixed(1)},${(TOP + PLOT_H).toFixed(1)} L${xOf(first).toFixed(1)},${(TOP + PLOT_H).toFixed(1)} Z`;
-  const activeIndex = focus ?? points.length - 1;
+  const gridRounded = Array.from({ length: Math.round(range / step) + 1 }, (_, index) => max - index * step);
+  const tickCount = Math.min(points.length, W < 360 ? 3 : W < 520 ? 4 : 6);
+  const xTicks = Array.from({ length: tickCount }, (_, i) => points[Math.round(i * (points.length - 1) / Math.max(1, tickCount - 1))].period);
+  const line = points.map((point, index) => `${xOf(point.period).toFixed(1)},${yOf(values[index]).toFixed(1)}`).join(" L");
+  const comparisonLine = priorValues.map((value, day) => `${(LEFT + day / totalDays * PLOT_W).toFixed(1)},${yOf(value).toFixed(1)}`).join(" L");
+  const area = `M${line} L${xOf(lastPeriod).toFixed(1)},${yOf(0)} L${xOf(first).toFixed(1)},${yOf(0)} Z`;
+  const activeIndex = Math.min(focus ?? points.length - 1, points.length - 1);
   const active = points[activeIndex];
   const activeX = xOf(active.period), activeY = yOf(Number(toRupiahInt(active.remaining)));
+  const priorValue = previous[(parse(active.period) - parse(first)) / dayMs];
+  const comparison = priorValue == null ? "" : `Siklus lalu: ${money(priorValue)}`;
   const tooltipText = `${dayLabel(active.period)} · ${money(active.remaining)}`;
   const wrappedWidth = chartWidth || W;
   const tipHalfPx = Math.min(110, Math.max(56, tooltipText.length * 3.4));
@@ -109,7 +120,8 @@ export default function HomeChart({ items = [], overview, failed = false }) {
       <button type="button" aria-pressed={true} className="active" onClick={() => setView("sisa")}>Sisa sebelum tabungan</button>
       <button type="button" aria-pressed={false} onClick={() => setView("pengeluaran")}>Pengeluaran harian</button>
     </div>
-    <div ref={wrapRef} className="home-chart-focus" tabIndex={0} role="img" aria-label={`Sisa sebelum tabungan per hari. Terakhir ${dayLabel(active.period)}, ${money(active.remaining)}. Gunakan tombol panah kiri dan kanan untuk berpindah hari.`}
+    {comparisonLine && <div className="home-chart-key"><span>Siklus ini</span><span>Siklus lalu · hari yang sama</span></div>}
+    <div ref={wrapRef} className="home-chart-focus" tabIndex={0} role="img" aria-label={`Sisa sebelum tabungan per hari. ${dayLabel(active.period)}, ${money(active.remaining)}. ${comparison} Gunakan tombol panah kiri dan kanan untuk berpindah hari.`}
       onPointerMove={event => { if (event.pointerType !== "touch") pick(event.clientX); }}
       onPointerDown={event => pick(event.clientX)}
       onPointerCancel={() => setFocus(null)}
@@ -124,11 +136,12 @@ export default function HomeChart({ items = [], overview, failed = false }) {
         {gridRounded.map(value => <g key={value}><line x1={LEFT} x2={W - RIGHT} y1={yOf(value)} y2={yOf(value)} stroke="var(--line)" strokeWidth="1"/><text x={LEFT - 8} y={yOf(value) + 4} textAnchor="end">{formatDailyTick(value)}</text></g>)}
         {xTicks.map(period => <text key={period} x={xOf(period)} y={H - 10} textAnchor={period === lastPeriod && period !== first ? "end" : period === first ? "start" : "middle"}>{dayLabel(period).replace(/\s\d{4}$/, "")}</text>)}
         <path className={reduced ? undefined : "home-area-path"} d={area} fill="url(#home-chart-fill)"/>
+        {comparisonLine && <path d={`M${comparisonLine}`} fill="none" stroke="var(--chart-reference)" strokeDasharray="4 5" strokeWidth="1.5"/>}
         <path className={reduced ? undefined : "home-area-path"} d={`M${line}`} fill="none" stroke="var(--accent)" strokeWidth="2.5" strokeLinejoin="round" strokeLinecap="round"/>
         <circle cx={activeX} cy={activeY} r="9" fill="var(--accent)" opacity=".22"/>
         <circle cx={activeX} cy={activeY} r="4.5" fill="var(--accent)" stroke="var(--canvas)" strokeWidth="1.5"/>
       </svg>
-      {focus !== null && <span className="home-chart-tooltip" style={{ left: `${tipLeft}%`, top: `${tipTop}%`, transform: tipTransform }}>{tooltipText}</span>}
+      {focus !== null && <span className="home-chart-tooltip" style={{ left: `${tipLeft}%`, top: `${tipTop}%`, transform: tipTransform }}>{tooltipText}{comparison && <span>{comparison}</span>}</span>}
     </div>
     <DailyTable items={items} points={points}/>
   </div>;

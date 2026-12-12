@@ -302,6 +302,10 @@ func paceMeasure(start, until string, daily map[string]string) cycleMeasure {
 
 func TestCumulativeSeriesRunsToTheCutoffAndAllowsRefunds(t *testing.T) {
 	m := paceMeasure("2026-06-01", "2026-06-05", map[string]string{"2026-06-01": "100", "2026-06-03": "50", "2026-06-04": "-30"})
+	m.dailyIncome = map[string]string{"2026-06-02": "200", "2026-06-04": "9007199254740993"}
+	if got := strings.Join(m.cumulativeCashflow(cumulativeSeries(m)), ","); got != "-100,100,50,9007199254741073" {
+		t.Fatalf("cashflow with later income and refund=%s", got)
+	}
 	if got := strings.Join(cumulativeSeries(m), ","); got != "100,100,150,120" {
 		t.Fatalf("series=%s", got)
 	}

@@ -41,7 +41,7 @@ test("transfer date residual renders a required date field and blocks finalizati
   }));
   assert.match(html, /type="date" required=""/);
   assert.match(html, /<button disabled="">Rekening sendiri/);
-  assert.match(html, /<button disabled="">Rekening rumah tangga/);
+  assert.ok(html.includes('<button disabled="">Rekening keluarga'));
   assert.match(html, /<button class="danger">Abaikan/);
 });
 
@@ -52,7 +52,7 @@ test("incoming screenshot review offers income and internal transfers, never out
     categories: [], wealthAccounts: [], action() {},
   }));
   assert.match(html, /Rekening sendiri/);
-  assert.match(html, /Rekening rumah tangga/);
+  assert.ok(html.includes("Rekening keluarga"));
   assert.match(html, /Catat sebagai penghasilan/);
   assert.doesNotMatch(html, /Investasi \/ RDN|Beli aset|Catat sebagai pengeluaran/);
 });

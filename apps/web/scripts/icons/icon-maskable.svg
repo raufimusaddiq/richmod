@@ -1,10 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1000">
   <title>Richmod</title>
-  <desc>Maskable icon: full-bleed black, mark kept inside the central 80% safe circle so Android can crop any mask shape.</desc>
+  <desc>Maskable icon: full-bleed black, mark kept inside the central 80% safe circle so Android can crop any mask shape. Geometry matches the approved brand mark.</desc>
   <rect width="1000" height="1000" fill="#000000" />
-  <g fill="#f3ac76" transform="translate(500 500) scale(0.95) translate(-500 -500)">
-    <path d="M198 775 V293 L348 224 V775 Z" />
-    <path d="M425 775 V293 L575 224 V775 Z" />
-    <path d="M652 775 V293 L802 224 V614 L652 775 Z" />
-  </g>
+  <path fill="#f3ac76" transform="translate(500 500) scale(5.9 5.48) translate(-48.5 -51.5)" d="M0 100V28L25 3V100ZM36 100V28L61 3V100ZM72 100V28L97 3V74Z"/>
 </svg>

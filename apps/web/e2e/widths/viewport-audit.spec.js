@@ -573,10 +573,15 @@ test.describe("1101px desktop breakpoint with long household name", () => {
         const profileButton = document.querySelector(".profile-button");
         const actions = document.querySelector(".top-actions");
         const theme = document.querySelector(".theme-toggle");
+        const menu = document.querySelector(".top-nav");
+        const firstLabel = menu.querySelector("a span");
         const nameStyle = getComputedStyle(name);
         return {
           viewport: document.documentElement.clientWidth,
           topbar: rect(topbar),
+          menu: rect(menu),
+          firstLabelHeight: rect(firstLabel).height,
+          lineHeight: parseFloat(getComputedStyle(firstLabel).lineHeight),
           name: rect(name),
           profileButton: rect(profileButton),
           actions: rect(actions),
@@ -591,6 +596,8 @@ test.describe("1101px desktop breakpoint with long household name", () => {
         };
       });
       const note = `${path} ${JSON.stringify(shell)}`;
+      expect(shell.firstLabelHeight, `Hari ini stays on one line: ${note}`).toBeLessThanOrEqual(shell.lineHeight + 1);
+      expect(shell.menu.right, `navigation stays clear of actions: ${note}`).toBeLessThanOrEqual(shell.actions.left);
       expect(shell.nameText, `profile name shows long household name: ${note}`).toContain("Keluarga Besar Putra Wijaya Kusuma");
       expect(shell.topbar.right <= shell.viewport + 1, `topbar fits 1101px: ${note}`).toBe(true);
       expect(shell.actions.right <= shell.viewport + 1, `top actions fit 1101px: ${note}`).toBe(true);

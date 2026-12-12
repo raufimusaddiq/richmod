@@ -531,7 +531,7 @@ test("Tinjau bersama picker on the active report leads to all 7 focused meeting 
   await page.getByRole("dialog", { name: "Belanja rumah", exact: true }).waitFor();
   await page.keyboard.press("Escape");
 
-  for (const [button, section, titleId, titleText] of [["5. Tindak lanjut", "quality", "quality-title", "Kelengkapan data"], ["6. Pembahasan", "discussion", "discussion-title", "Bahan pembahasan"], ["7. Keputusan", "decisions", "decisions-title", "Keputusan rumah tangga"]]) {
+  for (const [button, section, titleId, titleText] of [["5. Tindak lanjut", "quality", "quality-title", "Kelengkapan data"], ["6. Pembahasan", "discussion", "discussion-title", "Bahan pembahasan"], ["7. Keputusan", "decisions", "decisions-title", "Keputusan keluarga"]]) {
     await nav.getByRole("button", { name: button, exact: true }).click();
     await page.locator(`#${section}`).waitFor({ state: "visible" });
     await expect(page.locator(`#${section}`)).toBeVisible();

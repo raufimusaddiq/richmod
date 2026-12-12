@@ -83,17 +83,7 @@ dialog::backdrop, .drawer-backdrop { background: rgb(0 0 0 / .56); }
   color: var(--ink);
   background: var(--canvas);
 }
-.public-nav-wrap .public-brand span, .login-shell .public-brand span, .public-footer .public-brand span {
-  width: 28px;
-  height: 26px;
-  font-size: 0;
-  border: 0;
-  border-radius: 0;
-  background: currentColor;
-  color: var(--accent);
-  clip-path: polygon(0 100%,0 28%,25% 3%,25% 99%,36% 99%,36% 28%,61% 3%,61% 99%,72% 99%,72% 28%,97% 3%,97% 74%,72% 100%);
-}
-.public-nav-wrap .public-brand strong, .login-shell .public-brand strong, .public-footer .public-brand strong {
+.public-brand strong {
   font-family: "Archivo", var(--font-body);
   font-size: 22px;
   letter-spacing: -.04em;

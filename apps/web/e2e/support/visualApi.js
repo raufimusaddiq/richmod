@@ -106,7 +106,7 @@ export function visualApi(api, { scenario = {}, authenticated = true } = {}) {
     if (!authenticated && path === "/api/v1/auth/me") return reply({}, { status: 401 });
     if (path === "/api/v1/analytics/cycle-review") return cycleReviewFacts(query.get("cycle_start") || undefined, scenario);
     if (path === "/api/v1/analytics/cycle-decisions") return { items: [], previous: [], previousCycleStart: "2026-08-26" };
-    if (path === "/api/v1/analytics/overview") return { period: "2026-09-01", periodKind: "CURRENT_CYCLE", periodStart: "2026-09-01", periodEnd: "2026-10-01", currency: "IDR", income: "12500000", expense: "2590000", netCashflow: "9910000", savingsAllocated: "6500000", unallocatedSurplus: "3410000", reviewCount: 1, confirmedCount: 2, previousExpense: "2800000", previousDays: 31, elapsedDays: 7, expenseDelta: "-210000" };
+    if (path === "/api/v1/analytics/overview") return { period: "2026-09-01", periodKind: "CURRENT_CYCLE", periodStart: "2026-09-01", periodEnd: "2026-10-01", currency: "IDR", income: "12500000", expense: "2590000", netCashflow: "9910000", savingsAllocated: "6500000", unallocatedSurplus: "3410000", reviewCount: 1, confirmedCount: 2, previousExpense: "2800000", previousDays: 7, elapsedDays: 7, expenseDelta: "-210000", previousCycleCashflow: ["11900000", "11600000", "10100000", "9940000", "9560000", "9450000", "9200000"] };
     if (path === "/api/v1/wealth/snapshots/latest") return snapshots[0];
     if (path === "/api/v1/wealth/accounts") return wealthAccounts();
     if (path === "/api/v1/wealth/history") return snapshots;

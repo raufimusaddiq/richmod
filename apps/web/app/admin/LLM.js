@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { taskLabel } from "./labels";
 import { time, number, percent, Badge, Metric, Empty, Pending, useLoad, useAdminList, Table } from "./shared";
 
 export default function LLM({ setError }) {
@@ -57,7 +58,7 @@ export default function LLM({ setError }) {
         >
           {summary.tasks.map((x) => (
             <tr key={x.task}>
-              <td>{x.task}</td>
+              <td>{taskLabel(x.task)}</td>
               <td>{x.calls}</td>
               <td>{x.failed}</td>
               <td>
@@ -95,7 +96,7 @@ export default function LLM({ setError }) {
             calls.items.map((x) => (
               <tr key={x.id}>
                 <td>{time(x.createdAt)}</td>
-                <td>{x.task}</td>
+                <td>{taskLabel(x.task)}</td>
                 <td>{x.protocol}</td>
                 <td>{x.model || "—"}</td>
                 <td>

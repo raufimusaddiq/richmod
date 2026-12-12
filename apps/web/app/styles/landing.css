@@ -12,7 +12,7 @@
 .landing-shell .public-nav-wrap { padding: 0; }
 .landing-shell .public-nav { min-height: 76px; max-width: 1600px; margin: 0 auto; padding: 0 clamp(20px, 5vw, 72px); }
 .landing-shell .public-brand { color: var(--landing-ink); }
-.landing-shell .public-brand span { width: 28px; height: 26px; border: 0; border-radius: 0; background: currentColor; color: var(--landing-gold); font-size: 0; clip-path: polygon(0 100%,0 28%,25% 3%,25% 99%,36% 99%,36% 28%,61% 3%,61% 99%,72% 99%,72% 28%,97% 3%,97% 74%,72% 100%); }
+.landing-shell .brand-mark { background: var(--landing-gold); }
 .landing-shell .public-brand strong { font-family: "Archivo", "Geist", Inter, system-ui, sans-serif; font-size: 22px; letter-spacing: -.04em; color: var(--landing-ink); }
 .landing-shell .public-nav-links a { display: inline-flex; align-items: center; min-height: 44px; color: var(--landing-muted); font-size: 14px; }
 .landing-shell .public-nav-links a:hover { color: var(--landing-gold); }

@@ -51,7 +51,10 @@
 .family-plane .family-invite { margin: 22px 0; padding: 20px; border: 1px solid var(--line-strong); border-radius: var(--radius-md); background: var(--surface-muted); box-shadow: none; }
 .family-plane .family-invite h2 { font-size: var(--text-lg); }
 .family-admin-entry { border: 1px solid var(--line); background: var(--surface-muted); }
-.family-plane .admin-section-head { margin-bottom: 2px; }
+.family-plane .admin-section-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 22px 0 12px; }
+.family-plane .admin-section-head h2 { margin: 0; font-size: var(--text-xl); }
+.family-plane .admin-section-head .eyebrow { display: none; }
+.family-plane .admin-table td { overflow-wrap: anywhere; }
 .family-plane .admin-metrics { gap: 0; margin-bottom: 0; }
 .family-plane .admin-metric { padding: 14px 18px 14px 0; border: 0; border-top: 1px solid var(--line); border-radius: 0; background: transparent; box-shadow: none; }
 .family-plane .admin-metric > span { color: var(--muted); font-size: var(--text-xs); font-weight: 600; }
@@ -74,7 +77,7 @@
   .family-plane .admin-table { border-spacing: 0; }
   .family-plane .admin-table tbody tr { padding: 12px 0; border: 0; border-top: 1px solid var(--line); border-radius: 0; background: transparent; }
 }
-@media (max-width: 1100px) {
+@media (max-width: 760px) {
   .app-main .settings-tabs-wrap { top: 62px; }
   .family-admin-nav { top: 62px; }
   .family-plane .settings-section { scroll-margin-top: calc(62px + 64px); }

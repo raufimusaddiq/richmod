@@ -2,6 +2,7 @@ import { Link, usePathname, useSearchParams } from "../router";
 import { useEffect, useId, useRef, useState, ViewTransition } from "react";
 import { useInboxCount } from "./InboxCountProvider";
 import { useQuickRecord } from "./QuickRecordProvider";
+import { useAuthContext } from "./AuthProvider";
 import BuildUpdateNotice from "./BuildUpdateNotice";
 import NoHouseholdIntro from "./NoHouseholdIntro";
 import Presence from "./Presence";
@@ -34,6 +35,7 @@ export default function AppShell({ user, title, eyebrow, actions, headerAside, c
   const params = useSearchParams();
   const reviewCount = useInboxCount();
   const { open } = useQuickRecord();
+  const { family } = useAuthContext();
   const main = useRef(null);
   useRouteReveal(main);
   useEffect(() => { trackScreenView(pathname); }, [pathname]);
@@ -52,7 +54,8 @@ export default function AppShell({ user, title, eyebrow, actions, headerAside, c
 
   if (user && !user.household && !pathname.startsWith("/admin")) return <NoHouseholdIntro user={user}/>;
 
-  const householdName = user?.householdName || "Keuangan keluarga";
+  const householdName = (family && family.id === user?.household?.id && family.name) || user?.household?.name || user?.householdName || "Keuangan keluarga";
+  const record = <button type="button" className="top-cta" onClick={() => open()}><Plus aria-hidden="true" weight="bold"/><span>Catat</span></button>;
   const initials = (user?.displayName || "U").trim().split(/\s+/).slice(0, 2).map(part => part[0]).join("").toUpperCase() || "U";
   const [homeLink, notesLink, , polaLink, wealthLink] = nav;
 
@@ -67,7 +70,7 @@ export default function AppShell({ user, title, eyebrow, actions, headerAside, c
         {nav.map(item => <NavLink key={item[0]} item={item} active={isActive(item[0])} inboxCount={reviewCount}/>)}
       </nav>
       <div className="top-actions">
-        <button type="button" className="top-cta" onClick={() => open()}><Plus aria-hidden="true" weight="bold"/><span>Catat</span></button>
+        {pathname !== "/" && pathname !== "/transactions" && record}
         <Link className="mobile-review" href="/inbox" aria-current={isActive("/inbox") ? "page" : undefined} aria-label={reviewCount > 0 ? `Periksa, ${reviewCount} menunggu` : "Periksa"}><ListChecks aria-hidden="true"/>{reviewCount > 0 && <span className="nav-badge" aria-hidden="true">{reviewCount}</span>}</Link>
         <ThemeToggle/>
         <button type="button" className="profile-button" aria-haspopup="dialog" aria-label="Menu profil" aria-expanded={menuOpen} aria-controls={menuRefId} onClick={() => setMenuOpen(value => !value)}>
@@ -77,7 +80,21 @@ export default function AppShell({ user, title, eyebrow, actions, headerAside, c
         </button>
       </div>
     </header>
-    <ViewTransition name="app-main" enter="page-swap" exit="page-swap" share="page-swap" default="none"><main ref={main} id="main-content" className="app-main"><div className="app-main-inner"><BuildUpdateNotice/><header className="page-header"><div><span className="eyebrow">{eyebrow}</span><h1 title={title} className={pathname === "/" ? "page-title-home" : undefined}>{title}</h1></div>{(headerAside || actions) && <div className="page-actions">{headerAside}{actions}</div>}</header>{children}</div></main></ViewTransition>
+    <ViewTransition name="app-main" enter="page-swap" exit="page-swap" share="page-swap" default="none">
+      <main ref={main} id="main-content" className="app-main">
+        <div className="app-main-inner">
+          <BuildUpdateNotice/>
+          <header className="page-header">
+            <div>
+              {eyebrow && <span className="eyebrow">{eyebrow}</span>}
+              <h1 title={title} className={pathname === "/" ? "page-title-home" : undefined}>{title}</h1>
+            </div>
+            {(headerAside || actions || pathname === "/") && <div className="page-actions">{headerAside}{actions}{pathname === "/" && record}</div>}
+          </header>
+          {children}
+        </div>
+      </main>
+    </ViewTransition>
     <nav className="mobile-nav" data-slide data-slide-memory="mobile-nav" aria-label="Navigasi utama seluler">
       <NavLink item={homeLink} active={isActive(homeLink[0])} inboxCount={reviewCount}/>
       <NavLink item={notesLink} active={isActive(notesLink[0])} inboxCount={reviewCount}/>

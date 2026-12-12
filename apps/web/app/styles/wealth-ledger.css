@@ -2,6 +2,8 @@
   gap: 0;
 }
 
+.pola-flow .wealth-snapshot { scroll-margin-top: 88px; }
+
 .pola-flow .wealth-hero-head {
   display: flex;
   align-items: baseline;

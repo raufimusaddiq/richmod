@@ -298,7 +298,7 @@ for (const width of [320, 360, 390, 1366]) {
       const filterPrimary = await page.locator("div.filter-primary").evaluate(el => ({ scrollWidth: el.scrollWidth, clientWidth: el.clientWidth, right: el.getBoundingClientRect().right, viewport: document.documentElement.clientWidth }));
       expect(filterPrimary.scrollWidth <= filterPrimary.clientWidth + 1 && filterPrimary.right <= filterPrimary.viewport + 1, `filter-primary overflows: ${JSON.stringify(filterPrimary)}`).toBe(true);
 
-      const trigger = width <= 1100 ? page.getByRole("button", { name: "Catat transaksi", exact: true }) : page.getByRole("button", { name: "Catat", exact: true });
+      const trigger = page.getByRole("button", { name: width <= 1100 ? "Catat transaksi" : "Tambah transaksi", exact: true });
       await trigger.click();
       const quick = page.locator("dialog.quick-record[open]");
       await quick.waitFor();

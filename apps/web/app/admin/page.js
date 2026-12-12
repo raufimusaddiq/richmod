@@ -47,6 +47,21 @@ function AdminConsole() {
   }, []);
   useEffect(() => { loadMe(); }, [loadMe]);
   useEffect(() => { setError(""); }, [tab]);
+  useEffect(() => {
+    const selected = document.getElementById(`admin-tab-${tab}`);
+    const strip = selected?.parentElement;
+    if (!strip) return;
+    const reveal = () => {
+      const bounds = strip.getBoundingClientRect();
+      const active = selected.getBoundingClientRect();
+      const delta = Math.min(0, active.left - bounds.left) || Math.max(0, active.right - bounds.right);
+      if (delta) strip.scrollBy({ left: delta, behavior: "instant" });
+    };
+    const observer = new ResizeObserver(reveal);
+    observer.observe(strip);
+    observer.observe(selected);
+    return () => observer.disconnect();
+  }, [me, tab]);
   const select = (key) => { setError(""); router.replace(`/admin?tab=${key}`); };
   const tabKeys = (event, index) => {
     const next = nextTabIndex(event.key, index, tabs.length);

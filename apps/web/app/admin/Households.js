@@ -1,4 +1,6 @@
 import { useEffect, useState } from "react";
+import { entityLabel, taskLabel } from "./labels";
+import { auditActionText } from "../lib/labels";
 import Presence from "../components/Presence";
 import useDialogs from "../components/useDialogs";
 import { time, Badge, Empty, Pending, useDrawerA11y, useLoad, Table } from "./shared";
@@ -289,11 +291,11 @@ function HouseholdDetail({ id, close, setError }) {
           )}
           {ownerInvite && <InviteLink key={ownerInvite.link} onDismiss={() => setOwnerInvite(null)} invite={ownerInvite} title={`${ownerInvite.kind === "invite" ? "Undangan baru" : "Tautan atur ulang kata sandi"} untuk ${(pendingOwner || enrolledOwner)?.email || "pemilik"}`} />}
           <h3>Model AI terbaru</h3>
-          {data.recentLLMCalls?.length ? <Table headers={["Waktu", "Tugas", "Status", "Latensi"]}>{data.recentLLMCalls.map((x) => <tr key={x.id}><td>{time(x.createdAt)}</td><td>{x.task}</td><td><Badge value={x.status} /></td><td>{x.durationMs} ms</td></tr>)}</Table> : <Empty>Tidak ada panggilan model AI.</Empty>}
+          {data.recentLLMCalls?.length ? <Table headers={["Waktu", "Tugas", "Status", "Latensi"]}>{data.recentLLMCalls.map((x) => <tr key={x.id}><td>{time(x.createdAt)}</td><td>{taskLabel(x.task)}</td><td><Badge value={x.status} /></td><td>{x.durationMs} ms</td></tr>)}</Table> : <Empty>Tidak ada panggilan model AI.</Empty>}
           <h3>Sumber gagal</h3>
           {data.failedSourceEvents?.length ? <Table headers={["Waktu", "Jenis sumber", "Keterangan"]}>{data.failedSourceEvents.map((x) => <tr key={x.id}><td>{time(x.createdAt)}</td><td>{x.sourceType}</td><td>Sumber gagal diproses</td></tr>)}</Table> : <Empty>Tidak ada sumber yang gagal.</Empty>}
           <h3>Audit terbaru</h3>
-          {data.recentAudit?.length ? <Table headers={["Waktu", "Aksi", "Jenis objek"]}>{data.recentAudit.map((x) => <tr key={x.id}><td>{time(x.createdAt)}</td><td>{x.action}</td><td>{x.entityType}</td></tr>)}</Table> : <Empty>Belum ada audit.</Empty>}
+          {data.recentAudit?.length ? <Table headers={["Waktu", "Aksi", "Jenis objek"]}>{data.recentAudit.map((x) => <tr key={x.id}><td>{time(x.createdAt)}</td><td>{auditActionText(x.action)}</td><td>{entityLabel(x.entityType)}</td></tr>)}</Table> : <Empty>Belum ada audit.</Empty>}
         </>
       )}
     </aside>

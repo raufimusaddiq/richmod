@@ -2,7 +2,6 @@
 .public-nav-wrap { padding: 18px clamp(20px, 5vw, 72px) 0; }
 .public-nav { display: flex; max-width: 1320px; min-height: 48px; margin: 0 auto; align-items: center; justify-content: space-between; gap: 24px; }
 .public-brand { display: inline-flex; align-items: center; gap: 10px; color: var(--ink); text-decoration: none; }
-.public-brand span { display: grid; width: 32px; height: 32px; place-items: center; border: 2px solid var(--ink); border-radius: var(--radius-sm); background: var(--pastel-peach); color: var(--ink); font-family: var(--font-display); font-size: 18px; font-weight: 700; }
 .public-brand strong { font-family: var(--font-display); font-size: 19px; font-weight: 600; letter-spacing: 0; }
 .public-nav-links { display: flex; align-items: center; gap: clamp(16px, 3vw, 34px); margin-left: auto; color: var(--muted); font-size: 12px; }
 .public-nav-links a, .public-footer a, .login-footer a { text-decoration: none; }
@@ -71,7 +70,6 @@
 .login-context > p:not(.public-trust-note) { max-width: 30ch; margin: 0; color: var(--muted); font-size: 17px; line-height: 1.6; }
 .login-card { padding: 32px; border: 2px solid var(--ink); border-radius: var(--radius-lg); background: var(--pastel-peach); box-shadow: var(--shadow); }
 .login-card-mark { display: grid; width: 38px; height: 38px; margin-bottom: 29px; place-items: center; border-radius: 10px; background: var(--accent-soft); color: var(--accent); }
-.login-card-mark svg { width: 19px; height: 19px; }
 .login-card h2 { margin: 9px 0 7px; font-family: var(--font-display); font-size: 29px; font-weight: 500; letter-spacing: 0; }
 .login-card-copy { margin: 0; color: var(--muted); font-size: 12px; }
 .login-card form { display: grid; gap: 8px; margin-top: 27px; }

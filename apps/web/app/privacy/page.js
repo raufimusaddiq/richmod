@@ -3,8 +3,7 @@ import { PublicTheme } from "../components/ThemeToggle";
 
 export default function PrivacyPage() {
   return <PublicTheme><main className="public-legal"><article className="surface public-legal-card">
-    <Link className="public-legal-brand" href="/">Richmod</Link>
-    <span className="eyebrow">Kebijakan privasi</span>
+    <Link className="public-brand public-legal-brand" href="/"><span className="brand-mark" aria-hidden="true"/><strong>Richmod</strong></Link>
     <h1>Kebijakan Privasi</h1>
     <p className="public-legal-updated">Terakhir diperbarui: 4 September 2026</p>
     <p>Richmod membantu keluarga mencatat dan memahami pemasukan serta pengeluaran. Halaman ini menjelaskan data yang kami proses dan cara kami menjaganya.</p>

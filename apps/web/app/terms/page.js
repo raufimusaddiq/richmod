@@ -3,8 +3,7 @@ import { PublicTheme } from "../components/ThemeToggle";
 
 export default function TermsPage() {
   return <PublicTheme><main className="public-legal"><article className="surface public-legal-card">
-    <Link className="public-legal-brand" href="/">Richmod</Link>
-    <span className="eyebrow">Ketentuan layanan</span>
+    <Link className="public-brand public-legal-brand" href="/"><span className="brand-mark" aria-hidden="true"/><strong>Richmod</strong></Link>
     <h1>Ketentuan Layanan</h1>
     <p className="public-legal-updated">Terakhir diperbarui: 2 September 2026</p>
     <p>Dengan menggunakan Richmod, kamu menyetujui ketentuan ini. Richmod adalah alat bantu pencatatan keuangan keluarga, bukan penasihat keuangan, layanan pembayaran, atau pengganti pemeriksaan rekeningmu.</p>

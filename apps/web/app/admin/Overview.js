@@ -1,4 +1,5 @@
 import InteractionWeekly from "./InteractionWeekly";
+import { eventLabel, laneLabel, taskLabel } from "./labels";
 import { time, number, percent, duration, Badge, Metric, Empty, Pending, useLoad, Table } from "./shared";
 
 export default function Overview({ setError }) {
@@ -83,7 +84,7 @@ export default function Overview({ setError }) {
           </div>
           {data.jobs.lanes.map((l) => (
             <div className="admin-lane" key={l.lane}>
-              <b>{l.lane}</b>
+              <b>{laneLabel(l.lane)}</b>
               <span>
                 {l.pending} menunggu · {l.running} berjalan
               </span>
@@ -130,7 +131,7 @@ export default function Overview({ setError }) {
       <InteractionWeekly />
       <article className="surface admin-panel">
         <div className="section-title"><h2>Kejadian terbaru</h2></div>
-        {data.recentEvents?.length ? <Table headers={["Waktu", "Keparahan", "Kejadian", "Bagian", "Rincian"]}>{data.recentEvents.map((x, i) => <tr key={`${x.referenceId}-${i}`}><td>{time(x.createdAt)}</td><td><Badge value={x.severity} /></td><td>{x.type}</td><td>{x.component}</td><td>{x.errorClass ? `Galat: ${x.errorClass}` : "Tercatat"}</td></tr>)}</Table> : <Empty>Belum ada kejadian.</Empty>}
+        {data.recentEvents?.length ? <Table headers={["Waktu", "Keparahan", "Kejadian", "Bagian", "Rincian"]}>{data.recentEvents.map((x, i) => <tr key={`${x.referenceId}-${i}`}><td>{time(x.createdAt)}</td><td><Badge value={x.severity} /></td><td>{eventLabel(x.type)}</td><td>{taskLabel(x.component)}</td><td>{x.errorClass ? `Galat: ${x.errorClass}` : "Tercatat"}</td></tr>)}</Table> : <Empty>Belum ada kejadian.</Empty>}
       </article>
     </section>
   );

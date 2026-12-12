@@ -14,14 +14,15 @@ import (
 )
 
 type overviewComparison struct {
-	PeriodKind      string  `json:"periodKind"`
-	Income          string  `json:"income"`
-	Expense         string  `json:"expense"`
-	ConfirmedCount  int     `json:"confirmedCount"`
-	PreviousExpense *string `json:"previousExpense"`
-	PreviousDays    *int    `json:"previousDays"`
-	ElapsedDays     *int    `json:"elapsedDays"`
-	ExpenseDelta    *string `json:"expenseDelta"`
+	PeriodKind            string   `json:"periodKind"`
+	Income                string   `json:"income"`
+	Expense               string   `json:"expense"`
+	ConfirmedCount        int      `json:"confirmedCount"`
+	PreviousExpense       *string  `json:"previousExpense"`
+	PreviousDays          *int     `json:"previousDays"`
+	ElapsedDays           *int     `json:"elapsedDays"`
+	ExpenseDelta          *string  `json:"expenseDelta"`
+	PreviousCycleCashflow []string `json:"previousCycleCashflow"`
 }
 
 func (f reviewFixture) overview(t *testing.T, now time.Time) overviewComparison {
@@ -50,6 +51,9 @@ func TestOverviewComparesAgainstPreviousSalaryCycle(t *testing.T) {
 	f.transaction(t, "2026-09-27", "REFUND", "CONFIRMED", "50000", true)
 	f.transaction(t, "2026-09-28", "EXPENSE", "NEEDS_REVIEW", "9999999", true)
 	got := f.overview(t, time.Date(2026, 10, 1, 12, 0, 0, 0, clock.HouseholdLocation()))
+	if curve := got.PreviousCycleCashflow; len(curve) != 32 || curve[0] != "10000000" || curve[5] != "10100000" || curve[6] != "9100000" || curve[7] != "2100000" {
+		t.Fatalf("previous full cycle cashflow=%v", curve)
+	}
 	if got.PeriodKind != "CURRENT_CYCLE" || got.Expense != "200000" || got.ConfirmedCount != 3 {
 		t.Fatalf("overview=%+v", got)
 	}
