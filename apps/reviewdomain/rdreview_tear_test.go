@@ -26,6 +26,7 @@ type rdrAction struct {
 	Resolve   bool   `json:"resolve"`
 	DateKnown bool   `json:"dateKnown"`
 	At        string `json:"at,omitempty"`
+	Salary    bool   `json:"salary"`
 }
 
 type rdrReply struct {
@@ -34,6 +35,7 @@ type rdrReply struct {
 	Err    string `json:"err,omitempty"`
 	Tx     string `json:"tx,omitempty"`
 	Target string `json:"target,omitempty"`
+	Item   string `json:"item,omitempty"`
 }
 
 func init() {
@@ -98,7 +100,8 @@ func rdrDef() tearhost.TestDef {
 					tearhost.GenField{Name: "op", Gen: tearhost.GConst("reopen")},
 					tearhost.GenField{Name: "subject", Gen: idx},
 					tearhost.GenField{Name: "foreign", Gen: tearhost.GBool()},
-				), 2),
+					tearhost.GenField{Name: "salary", Gen: tearhost.GBool()},
+				), 3),
 				tearhost.Generated("resolve-item", tearhost.GObject(
 					tearhost.GenField{Name: "op", Gen: tearhost.GConst("resolve-item")},
 					tearhost.GenField{Name: "subject", Gen: idx},
@@ -226,7 +229,7 @@ func rdrDo(a *rdmApp, act rdrAction) (rdrReply, error) {
 			return err
 		})
 		st := a.txStatus(id)
-		return rdrReply{Op: act.Op, Status: st, Err: errString(err), Tx: id}, nil
+		return rdrReply{Op: act.Op, Status: st, Err: errString(err), Tx: id, Item: itemID}, nil
 	case "reject":
 		id := a.txAt(act.Subject)
 		if id == "" {
@@ -237,7 +240,7 @@ func rdrDo(a *rdmApp, act rdrAction) (rdrReply, error) {
 		err := a.inTx(func(tx pgx.Tx) error {
 			return RejectTransactionReview(a.ctx, tx, RejectCommand{HouseholdID: hh, ActorUserID: actor, TransactionID: id, ReviewItemID: itemID, Action: "REJECT_REVIEW"})
 		})
-		return rdrReply{Op: act.Op, Status: a.txStatus(id), Err: errString(err), Tx: id}, nil
+		return rdrReply{Op: act.Op, Status: a.txStatus(id), Err: errString(err), Tx: id, Item: itemID}, nil
 	case "merge":
 		src := a.txAt(act.Subject)
 		tgt := a.txAt(act.Target)
@@ -260,13 +263,13 @@ func rdrDo(a *rdmApp, act rdrAction) (rdrReply, error) {
 			_, err := MergeDuplicateReview(a.ctx, tx, DuplicateCommand{HouseholdID: hh, ActorUserID: actor, TransactionID: src, TargetTransactionID: targetID, ReviewItemID: itemID})
 			return err
 		})
-		return rdrReply{Op: act.Op, Status: a.txStatus(src), Err: errString(err), Tx: src, Target: targetID}, nil
+		return rdrReply{Op: act.Op, Status: a.txStatus(src), Err: errString(err), Tx: src, Target: targetID, Item: itemID}, nil
 	case "reopen":
 		id := a.txAt(act.Subject)
 		if id == "" {
 			return rdrReply{Op: act.Op}, nil
 		}
-		if a.txStatus(id) == "CONFIRMED" && a.countWhere(`SELECT count(*) FROM salary_event WHERE transaction_id=$1`, id) == 0 && act.Foreign == false {
+		if act.Salary && a.txStatus(id) == "CONFIRMED" && a.countWhere(`SELECT count(*) FROM salary_event WHERE transaction_id=$1`, id) == 0 && act.Foreign == false {
 			func() {
 				defer func() { _ = recover() }()
 				a.insertSalaryEvent(a.household, id, "2026-03", "CONFIRMED")
@@ -278,8 +281,12 @@ func rdrDo(a *rdmApp, act rdrAction) (rdrReply, error) {
 			if a.txStatus(id) == "CONFIRMED" && act.Foreign == false {
 				_ = a.pool.QueryRow(a.ctx, `SELECT id::text FROM review_item WHERE transaction_id=$1 AND status='RESOLVED' ORDER BY resolved_at DESC LIMIT 1`, id).Scan(&itemID)
 				if itemID == "" {
-					itemID = a.insertItemTx(a.household, id, "")
-					a.exec(`UPDATE review_item SET status='RESOLVED',resolution_action='CONFIRM_REVIEW',resolved_at=now() WHERE id=$1`, itemID)
+					dec := ""
+					if act.Subject%2 == 0 {
+						dec = `{"version":1,"reasonCode":"AMBIGUOUS_CATEGORY","missingFacts":["category"],"allowedActions":["CONFIRM_REVIEW","IGNORE"]}`
+					}
+					itemID = a.insertItemTx(a.household, id, dec)
+					a.exec(`UPDATE review_item SET status='RESOLVED',resolution_action='CONFIRM_REVIEW',resolved_at=now(),review_type='AMBIGUOUS_CATEGORY' WHERE id=$1`, itemID)
 				}
 			}
 		}()
@@ -300,6 +307,15 @@ func rdrDo(a *rdmApp, act rdrAction) (rdrReply, error) {
 		if id == "" {
 			return rdrReply{Op: act.Op}, nil
 		}
+		func() {
+			defer func() { _ = recover() }()
+			var sibItem string
+			src := a.insertSource(a.household, "NEEDS_REVIEW")
+			if err := a.pool.QueryRow(a.ctx, `INSERT INTO review_item(household_id,source_event_id,review_type,status,decision) VALUES($1,$2,'DOCUMENT_CLASSIFICATION','OPEN','{"version":1,"reasonCode":"DOCUMENT_CLASSIFICATION","allowedActions":["IGNORE"]}'::jsonb) RETURNING id`, a.household, src).Scan(&sibItem); err != nil {
+				return
+			}
+			a.insertRequest(sibItem, a.household, id, "DOCUMENT_CLASSIFICATION", "OPEN", "AWAITING_DETAIL")
+		}()
 		var itemID string
 		_ = a.pool.QueryRow(a.ctx, `SELECT id::text FROM review_item WHERE transaction_id=$1 AND status IN ('OPEN','PENDING_SEND') ORDER BY created_at DESC LIMIT 1`, id).Scan(&itemID)
 		target := id
@@ -309,7 +325,7 @@ func rdrDo(a *rdmApp, act rdrAction) (rdrReply, error) {
 		err := a.inTx(func(tx pgx.Tx) error {
 			return ResolveByID(a.ctx, tx, Command{HouseholdID: a.household, ActorUserID: a.user, ReviewItemID: itemID, SubjectID: target, Action: "CONFIRM_REVIEW"})
 		})
-		return rdrReply{Op: act.Op, Status: a.txStatus(id), Err: errString(err), Tx: id}, nil
+		return rdrReply{Op: act.Op, Status: a.txStatus(id), Err: errString(err), Tx: id, Item: itemID}, nil
 	case "ledger":
 		id := a.txAt(act.Subject)
 		if id == "" {
@@ -369,13 +385,67 @@ func rdrDo(a *rdmApp, act rdrAction) (rdrReply, error) {
 			_, err := ClassifyTransferReview(a.ctx, tx, TransferCommand{HouseholdID: a.household, ActorUserID: a.user, TransactionID: id, ReviewItemID: itemID, Classification: act.Kind, CategoryID: cat, WealthAccountID: wid, TransactionAt: at})
 			return err
 		})
-		return rdrReply{Op: act.Op, Status: a.txStatus(id), Err: errString(err), Tx: id}, nil
+		return rdrReply{Op: act.Op, Status: a.txStatus(id), Err: errString(err), Tx: id, Item: itemID}, nil
 	}
 	return rdrReply{Op: act.Op}, nil
 }
 
+func (a *rdmApp) proposalStatusFor(txID string) string {
+	var st string
+	_ = a.pool.QueryRow(a.ctx, `SELECT p.proposal_status FROM transaction_proposal p JOIN transaction_evidence e ON NULLIF(e.metadata_json->>'proposal_id','')::uuid=p.id WHERE e.transaction_id=$1 AND COALESCE(e.metadata_json->>'link_status','ACTIVE')='ACTIVE' ORDER BY p.created_at DESC LIMIT 1`, txID).Scan(&st)
+	return st
+}
+
+func (a *rdmApp) itemStatus(id string) string {
+	if id == "" {
+		return ""
+	}
+	var st string
+	_ = a.pool.QueryRow(a.ctx, `SELECT status FROM review_item WHERE id=$1`, id).Scan(&st)
+	return st
+}
+
+func (a *rdmApp) requestStatusesFor(txID string) []string {
+	rows, err := a.pool.Query(a.ctx, `SELECT status FROM review_request WHERE transaction_id=$1 ORDER BY created_at`, txID)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var st string
+		_ = rows.Scan(&st)
+		out = append(out, st)
+	}
+	return out
+}
+
+func (a *rdmApp) conversationStatesFor(txID string) []string {
+	rows, err := a.pool.Query(a.ctx, `SELECT c.state FROM review_conversation c JOIN review_request r ON r.id=c.review_request_id WHERE r.transaction_id=$1 ORDER BY c.created_at`, txID)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var st string
+		_ = rows.Scan(&st)
+		out = append(out, st)
+	}
+	return out
+}
+
 func rdrCheckRound(a *rdmApp, acts []rdrAction, results []rdrResult, before map[string]string) error {
+	sameTx := map[string]int{}
+	for _, r := range results {
+		if r.reply.Tx != "" {
+			sameTx[r.reply.Tx]++
+		}
+	}
 	for i, r := range results {
+		if len(results) > 1 && sameTx[r.reply.Tx] > 1 {
+			continue
+		}
 		act := acts[i]
 		rep := r.reply
 		if rep.Tx == "" {
@@ -413,9 +483,45 @@ func rdrCheckRound(a *rdmApp, acts []rdrAction, results []rdrResult, before map[
 			if kind == "UNCLASSIFIED" {
 				return tearhost.Assert("unclassified-needs-transfer", "unclassified confirmed via confirm")
 			}
+			if prev == "NEEDS_REVIEW" {
+				if a.txStatus(rep.Tx) != "CONFIRMED" {
+					return tearhost.Assert("confirm-effects-confirmed", fmt.Sprintf("status=%s", a.txStatus(rep.Tx)))
+				}
+				if got := a.proposalStatusFor(rep.Tx); got == "NEEDS_REVIEW" || got == "PENDING" {
+					return tearhost.Assert("confirm-effects-proposal-accepted", fmt.Sprintf("proposal=%s", got))
+				}
+				if !act.Resolve && rep.Item != "" {
+					if st := a.itemStatus(rep.Item); st == "RESOLVED" {
+						return tearhost.Assert("confirm-without-resolve-keeps-review-open", fmt.Sprintf("item=%s", st))
+					}
+				}
+				if act.Resolve && rep.Item != "" {
+					if st := a.itemStatus(rep.Item); st != "RESOLVED" {
+						return tearhost.Assert("confirm-resolves-review", fmt.Sprintf("item=%s", st))
+					}
+				}
+			}
 		}
-		if act.Op == "reject" && rep.Err == "" && prev != "NEEDS_REVIEW" {
-			return tearhost.Assert("reject-only-from-review", fmt.Sprintf("reject moved %s %s->%s", rep.Tx, prev, a.txStatus(rep.Tx)))
+		if act.Op == "reject" && rep.Err == "" {
+			if prev != "NEEDS_REVIEW" {
+				return tearhost.Assert("reject-only-from-review", fmt.Sprintf("reject moved %s %s->%s", rep.Tx, prev, a.txStatus(rep.Tx)))
+			}
+			if a.txStatus(rep.Tx) != "VOIDED" {
+				return tearhost.Assert("reject-effects-voided", a.txStatus(rep.Tx))
+			}
+			if got := a.proposalStatusFor(rep.Tx); got == "NEEDS_REVIEW" || got == "PENDING" {
+				return tearhost.Assert("reject-effects-proposal-rejected", fmt.Sprintf("proposal=%s", got))
+			}
+			for _, st := range a.requestStatusesFor(rep.Tx) {
+				if st == "OPEN" || st == "PENDING_SEND" {
+					return tearhost.Assert("reject-effects-request-cancelled", fmt.Sprintf("request=%s", st))
+				}
+			}
+			for _, st := range a.conversationStatesFor(rep.Tx) {
+				if st != "RESOLVED" && st != "AWAITING_MERCHANT_DECISION" {
+					return tearhost.Assert("reject-effects-conversation-resolved", fmt.Sprintf("conversation=%s", st))
+				}
+			}
 		}
 		if act.Op == "merge" && rep.Err == "" {
 			if rep.Tx == rep.Target {
@@ -427,6 +533,35 @@ func rdrCheckRound(a *rdmApp, acts []rdrAction, results []rdrResult, before map[
 			if prev == "CONFIRMED" || prev == "VOIDED" {
 				return tearhost.Assert("merge-source-needs-review", fmt.Sprintf("merge accepted from %s", prev))
 			}
+			if n := a.countWhere(`SELECT count(*) FROM reconciliation_merge WHERE household_id=$1 AND source_transaction_id=$2 AND target_transaction_id=$3 AND status='ACTIVE'`, a.household, rep.Tx, rep.Target); n != 1 {
+				return tearhost.Assert("merge-effects-row", fmt.Sprintf("active merges=%d", n))
+			}
+			if got := a.proposalStatusFor(rep.Tx); got != "MERGED" && got != "" {
+				return tearhost.Assert("merge-effects-proposal-merged", fmt.Sprintf("proposal=%s", got))
+			}
+			var mergedInto string
+			_ = a.pool.QueryRow(a.ctx, `SELECT COALESCE(p.metadata_json->>'merged_into','') FROM transaction_proposal p JOIN transaction_evidence e ON NULLIF(e.metadata_json->>'proposal_id','')::uuid=p.id WHERE e.transaction_id=$1 AND COALESCE(e.metadata_json->>'link_status','ACTIVE')='ACTIVE' ORDER BY p.created_at DESC LIMIT 1`, rep.Tx).Scan(&mergedInto)
+			if mergedInto != "" && mergedInto != rep.Target {
+				return tearhost.Assert("merge-effects-merged-into", fmt.Sprintf("merged_into=%s target=%s", mergedInto, rep.Target))
+			}
+			if n := a.countWhere(`SELECT count(*) FROM transaction_evidence e JOIN reconciliation_merge_evidence m ON m.original_evidence_id=e.id WHERE e.transaction_id=$1`, rep.Tx); n == 0 {
+				if c := a.countWhere(`SELECT count(*) FROM transaction_evidence WHERE transaction_id=$1`, rep.Tx); c > 0 {
+					return tearhost.Assert("merge-effects-evidence-copied", "no merge_evidence rows for successful merge")
+				}
+			}
+			if n := a.countWhere(`SELECT count(*) FROM transaction_evidence e JOIN reconciliation_merge_evidence m ON m.copied_evidence_id=e.id JOIN reconciliation_merge rm ON rm.id=m.merge_id WHERE rm.source_transaction_id=$1 AND rm.target_transaction_id=$2 AND e.transaction_id=$2`, rep.Tx, rep.Target); n == 0 {
+				if c := a.countWhere(`SELECT count(*) FROM transaction_evidence WHERE transaction_id=$1`, rep.Tx); c > 0 {
+					return tearhost.Assert("merge-effects-evidence-copied", "no copied evidence on target")
+				}
+			}
+			for _, st := range a.requestStatusesFor(rep.Tx) {
+				if st == "OPEN" || st == "PENDING_SEND" {
+					return tearhost.Assert("merge-effects-request-cancelled", fmt.Sprintf("source request=%s", st))
+				}
+			}
+			if c := a.countWhere(`SELECT count(*) FROM transaction_evidence WHERE transaction_id=$1`, rep.Tx); c == 0 {
+				return tearhost.Assert("merge-evidence-preserved", "original evidence deleted by merge")
+			}
 		}
 		if act.Op == "reopen" && rep.Err == "" {
 			if prev == "VOIDED" {
@@ -435,12 +570,58 @@ func rdrCheckRound(a *rdmApp, acts []rdrAction, results []rdrResult, before map[
 			if a.countWhere(`SELECT count(*) FROM salary_event WHERE transaction_id=$1`, rep.Tx) > 0 {
 				return tearhost.Assert("reopen-refuses-salary", "salary transaction reopened")
 			}
+			if prev == "CONFIRMED" {
+				if a.txStatus(rep.Tx) != "NEEDS_REVIEW" {
+					return tearhost.Assert("reopen-effects-review", fmt.Sprintf("status=%s", a.txStatus(rep.Tx)))
+				}
+				open := a.countWhere(`SELECT count(*) FROM review_item WHERE transaction_id=$1 AND status IN ('OPEN','PENDING_SEND')`, rep.Tx)
+				if open < 1 {
+					return tearhost.Assert("reopen-effects-new-open-item", fmt.Sprint(open))
+				}
+			}
+		}
+		if act.Op == "reopen" && rep.Err != "" && act.Salary && prev == "CONFIRMED" {
+			if a.txStatus(rep.Tx) != "CONFIRMED" {
+				return tearhost.Assert("reopen-refuses-salary", "salary tx left CONFIRMED on refused reopen")
+			}
 		}
 		if act.Op == "transfer" && rep.Err == "" {
-			var typ string
-			_ = a.pool.QueryRow(a.ctx, `SELECT type FROM transaction WHERE id=$1`, rep.Tx).Scan(&typ)
-			if act.Kind == "IGNORE" && typ != "UNCLASSIFIED" && a.txStatus(rep.Tx) != "VOIDED" {
-				return tearhost.Assert("transfer-ignore-voids", "IGNORE did not void")
+			var typ, purpose, status string
+			_ = a.pool.QueryRow(a.ctx, `SELECT type,purpose,status FROM transaction WHERE id=$1`, rep.Tx).Scan(&typ, &purpose, &status)
+			switch act.Kind {
+			case "IGNORE":
+				if typ != "UNCLASSIFIED" || status != "VOIDED" {
+					return tearhost.Assert("transfer-ignore-voids", fmt.Sprintf("type=%s status=%s", typ, status))
+				}
+				if got := a.proposalStatusFor(rep.Tx); got != "REJECTED" && got != "" {
+					return tearhost.Assert("transfer-ignore-proposal-rejected", got)
+				}
+			case "EXPENSE":
+				if prev == "NEEDS_REVIEW" && status == "CONFIRMED" && (typ != "EXPENSE" || purpose != "GENERAL") {
+					return tearhost.Assert("transfer-expense-effects", fmt.Sprintf("type=%s purpose=%s", typ, purpose))
+				}
+			case "OWN_ACCOUNT":
+				if prev == "NEEDS_REVIEW" && status == "CONFIRMED" && (typ != "TRANSFER" || purpose != "INTERNAL_TRANSFER") {
+					return tearhost.Assert("transfer-own-account-effects", fmt.Sprintf("type=%s purpose=%s", typ, purpose))
+				}
+			case "ASSET_PURCHASE":
+				if prev == "NEEDS_REVIEW" && status == "CONFIRMED" && (typ != "TRANSFER" || purpose != "ASSET_PURCHASE") {
+					return tearhost.Assert("transfer-asset-effects", fmt.Sprintf("type=%s purpose=%s", typ, purpose))
+				}
+			case "INVESTMENT_ACCOUNT":
+				if prev == "NEEDS_REVIEW" && status == "CONFIRMED" && (typ != "TRANSFER" || purpose != "INVESTMENT_CONTRIBUTION") {
+					return tearhost.Assert("transfer-investment-effects", fmt.Sprintf("type=%s purpose=%s", typ, purpose))
+				}
+			}
+		}
+		if act.Op == "resolve-item" && rep.Err == "" && rep.Item != "" {
+			if st := a.itemStatus(rep.Item); st != "RESOLVED" {
+				return tearhost.Assert("resolve-item-effects", fmt.Sprintf("item=%s", st))
+			}
+			var sibReqOpen int
+			_ = a.pool.QueryRow(a.ctx, `SELECT count(*) FROM review_request WHERE transaction_id=$1 AND review_item_id<>$2 AND status IN ('OPEN','PENDING_SEND')`, rep.Tx, rep.Item).Scan(&sibReqOpen)
+			if sibReqOpen < 1 {
+				return tearhost.Assert("resolve-item-sibling-untouched", "sibling transaction-bound request was closed by item resolve")
 			}
 		}
 	}

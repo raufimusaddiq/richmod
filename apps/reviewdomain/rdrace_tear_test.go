@@ -48,7 +48,7 @@ func rdrcDef() tearhost.TestDef {
 			return []tearhost.Choice{
 				tearhost.Generated("race", tearhost.GObject(
 					tearhost.GenField{Name: "op", Gen: tearhost.GConst("race")},
-					tearhost.GenField{Name: "variant", Gen: tearhost.GElement("double-confirm", "double-merge", "cross-merge", "confirm-reject", "dispute-double-resolve")},
+					tearhost.GenField{Name: "variant", Gen: tearhost.GElement("double-confirm", "double-merge", "cross-merge", "confirm-reject", "confirm-merge", "reject-merge", "dispute-double-resolve")},
 				), 1),
 			}, nil
 		},
@@ -256,9 +256,89 @@ func rdrcDo(w *tearhost.World, act rdrcAction) (rdrcReply, error) {
 		if resolved != 1 {
 			return rep, tearhost.Assert("race-confirm-reject-resolved-once", fmt.Sprint(resolved))
 		}
+		ps := a.proposalStatusFor(txID)
+		if final == "CONFIRMED" && ps == "REJECTED" {
+			return rep, tearhost.Assert("race-confirm-reject-proposal-agrees", fmt.Sprintf("tx=%s proposal=%s", final, ps))
+		}
+		if final == "VOIDED" && ps == "ACCEPTED" {
+			return rep, tearhost.Assert("race-confirm-reject-proposal-agrees", fmt.Sprintf("tx=%s proposal=%s", final, ps))
+		}
+	case "confirm-merge":
+		src := a.seedTx(a.household, "EXPENSE", "NEEDS_REVIEW", "NEEDS_REVIEW", 10000, now, "", "", `{"date_known":true}`, "", true)
+		tgt := a.seedTx(a.household, "EXPENSE", "CONFIRMED", "ACCEPTED", 10000, now, "", "", `{"date_known":true}`, "", false)
+		a.exec(`UPDATE review_item SET decision=$2::jsonb WHERE transaction_id=$1`, src, rdmPriorDecision(tgt))
+		var itemID string
+		_ = a.pool.QueryRow(a.ctx, `SELECT id::text FROM review_item WHERE transaction_id=$1 ORDER BY created_at DESC LIMIT 1`, src).Scan(&itemID)
+		conf := func() error {
+			return a.inTx(func(tx pgx.Tx) error {
+				_, err := ConfirmTransactionReview(a.ctx, tx, ConfirmCommand{HouseholdID: a.household, ActorUserID: a.user, TransactionID: src, ReviewItemID: itemID, Action: "CONFIRM_REVIEW", CategorySupplied: true, CategoryID: a.category, ResolveReview: true})
+				return err
+			})
+		}
+		mer := func() error {
+			return a.inTx(func(tx pgx.Tx) error {
+				_, err := MergeDuplicateReview(a.ctx, tx, DuplicateCommand{HouseholdID: a.household, ActorUserID: a.user, TransactionID: src, TargetTransactionID: tgt, ReviewItemID: itemID})
+				return err
+			})
+		}
+		errs := runParallel(conf, mer)
+		record(errs)
+		if len(rep.Success) != 1 {
+			return rep, tearhost.Assert("race-confirm-merge-once", fmt.Sprintf("successes=%d errs=%v", len(rep.Success), rep.Errs))
+		}
+		final := a.txStatus(src)
+		ps := a.proposalStatusFor(src)
+		if errs[0] == nil && final != "CONFIRMED" {
+			return rep, tearhost.Assert("race-confirm-merge-final", fmt.Sprintf("confirm won status=%s", final))
+		}
+		if errs[1] == nil && final != "VOIDED" {
+			return rep, tearhost.Assert("race-confirm-merge-final", fmt.Sprintf("merge won status=%s", final))
+		}
+		if final == "CONFIRMED" && ps == "MERGED" {
+			return rep, tearhost.Assert("race-confirm-merge-proposal-agrees", fmt.Sprintf("tx=%s proposal=%s", final, ps))
+		}
+		if final == "VOIDED" && ps == "ACCEPTED" {
+			return rep, tearhost.Assert("race-confirm-merge-proposal-agrees", fmt.Sprintf("tx=%s proposal=%s", final, ps))
+		}
+		if err := rdrcAssertMergeShape(a, src, tgt); err != nil {
+			return rep, err
+		}
+	case "reject-merge":
+		src := a.seedTx(a.household, "EXPENSE", "NEEDS_REVIEW", "NEEDS_REVIEW", 10000, now, "", "", `{"date_known":true}`, "", true)
+		tgt := a.seedTx(a.household, "EXPENSE", "CONFIRMED", "ACCEPTED", 10000, now, "", "", `{"date_known":true}`, "", false)
+		a.exec(`UPDATE review_item SET decision=$2::jsonb WHERE transaction_id=$1`, src, rdmPriorDecision(tgt))
+		var itemID string
+		_ = a.pool.QueryRow(a.ctx, `SELECT id::text FROM review_item WHERE transaction_id=$1 ORDER BY created_at DESC LIMIT 1`, src).Scan(&itemID)
+		rej := func() error {
+			return a.inTx(func(tx pgx.Tx) error {
+				return RejectTransactionReview(a.ctx, tx, RejectCommand{HouseholdID: a.household, ActorUserID: a.user, TransactionID: src, ReviewItemID: itemID, Action: "REJECT_REVIEW"})
+			})
+		}
+		mer := func() error {
+			return a.inTx(func(tx pgx.Tx) error {
+				_, err := MergeDuplicateReview(a.ctx, tx, DuplicateCommand{HouseholdID: a.household, ActorUserID: a.user, TransactionID: src, TargetTransactionID: tgt, ReviewItemID: itemID})
+				return err
+			})
+		}
+		errs := runParallel(rej, mer)
+		record(errs)
+		if len(rep.Success) != 1 {
+			return rep, tearhost.Assert("race-reject-merge-once", fmt.Sprintf("successes=%d errs=%v", len(rep.Success), rep.Errs))
+		}
+		final := a.txStatus(src)
+		ps := a.proposalStatusFor(src)
+		if errs[0] == nil && (final != "VOIDED" || ps == "MERGED") {
+			return rep, tearhost.Assert("race-reject-merge-final", fmt.Sprintf("reject won status=%s proposal=%s", final, ps))
+		}
+		if errs[1] == nil && (final != "VOIDED" || ps == "REJECTED") {
+			return rep, tearhost.Assert("race-reject-merge-final", fmt.Sprintf("merge won status=%s proposal=%s", final, ps))
+		}
+		if err := rdrcAssertMergeShape(a, src, tgt); err != nil {
+			return rep, err
+		}
 	case "dispute-double-resolve":
-		f := rdxSeedDispute(a, "race-dispute")
-		staged, item, req, err := rdxStage(a, f, f.category, false)
+		f := rdxSeedDispute(a, rdxAction{Rows: 1, Kind: "EXPENSE"})
+		staged, item, req, err := rdxStageForRace(a, f)
 		if err != nil {
 			return rep, tearhost.Assert("race-dispute-stage", err.Error())
 		}

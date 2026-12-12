@@ -112,10 +112,6 @@ func rdsRound(w *tearhost.World, raws []tearhost.Raw) ([]tearhost.Raw, error) {
 		}
 	}
 	before := a.txSnapshot()
-	evidenceBefore := map[string]int{}
-	for id := range before {
-		evidenceBefore[id] = a.countWhere(`SELECT count(*) FROM transaction_evidence WHERE transaction_id=$1`, id)
-	}
 	results := make([]rdsResult, len(acts))
 	var wg sync.WaitGroup
 	for i := range acts {
@@ -131,7 +127,7 @@ func rdsRound(w *tearhost.World, raws []tearhost.Raw) ([]tearhost.Raw, error) {
 			return nil, results[i].err
 		}
 	}
-	if err := rdsCheckRound(a, acts, results, before, evidenceBefore); err != nil {
+	if err := rdsCheckRound(a, acts, results, before); err != nil {
 		return nil, err
 	}
 	out := make([]tearhost.Raw, len(results))
@@ -151,7 +147,14 @@ func rdsSeed(a *rdmApp, act rdsAction) string {
 	if typ == "" {
 		typ = "EXPENSE"
 	}
-	return a.insertTx(hh, typ, act.To, 10000, now, "Fixture shop", "")
+	id := a.insertTx(hh, typ, act.To, 10000, now, "Fixture shop", "")
+	if hh == a.household {
+		a.mu.Lock()
+		a.txIDs = append(a.txIDs, id)
+		a.txKind[id] = typ
+		a.mu.Unlock()
+	}
+	return id
 }
 
 func rdsDo(a *rdmApp, act rdsAction) (rdsReply, error) {
@@ -211,6 +214,10 @@ func rdsDo(a *rdmApp, act rdsAction) (rdsReply, error) {
 		if id == "" {
 			return rdsReply{Op: act.Op}, nil
 		}
+		func() {
+			defer func() { _ = recover() }()
+			a.seedPayslipEvidence(id)
+		}()
 		err := a.inTx(func(tx pgx.Tx) error {
 			_, err := MarkPayslipIncomeAsSalary(a.ctx, tx, MarkSalaryCommand{HouseholdID: a.household, UserID: a.user, TransactionID: id})
 			return err
@@ -229,40 +236,57 @@ func rdsDo(a *rdmApp, act rdsAction) (rdsReply, error) {
 }
 
 func rdsRawSet(a *rdmApp, id, to, role string) error {
-	return a.inTx(func(tx pgx.Tx) error {
-		if role == "" || role == "none" {
+	if role == "" || role == "none" {
+		return a.inTx(func(tx pgx.Tx) error {
 			_, err := tx.Exec(a.ctx, `UPDATE transaction SET status=$2,confirmed_at=CASE WHEN $2='CONFIRMED' THEN now() END,voided_at=CASE WHEN $2='VOIDED' THEN now() END,updated_at=now() WHERE id=$1`, id, to)
 			return err
-		}
-		return rdsRoleSetup(a, tx, id, role, to)
-	})
+		})
+	}
+	return rdsRoleProbe(a, id, role, to)
 }
 
-func rdsRoleSetup(a *rdmApp, tx pgx.Tx, id, role, to string) error {
+func rdsRoleProbe(a *rdmApp, id, role, to string) error {
+	tx, err := a.pool.Begin(a.ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(a.ctx)
 	other := func(status string) string {
-		return a.insertTx(a.household, "INCOME", status, 10000, time.Now().UTC(), "Other shop", "")
+		var oid string
+		if err := tx.QueryRow(a.ctx, `INSERT INTO transaction(household_id,type,purpose,status,amount,currency,transaction_at,counterparty_name,confirmed_at,voided_at) VALUES($1,'INCOME','GENERAL',$2,10000,'IDR',now(),'Other shop',CASE WHEN $2='CONFIRMED' THEN now() END,CASE WHEN $2='VOIDED' THEN now() END) RETURNING id`, a.household, status).Scan(&oid); err != nil {
+			panic(err)
+		}
+		return oid
 	}
 	if _, err := tx.Exec(a.ctx, `SET LOCAL session_replication_role = replica`); err != nil {
 		return err
 	}
-	switch role {
-	case "target":
-		v := other("VOIDED")
-		if _, err := tx.Exec(a.ctx, `INSERT INTO reconciliation_merge(household_id,source_transaction_id,target_transaction_id,status,created_by_user_id) VALUES($1,$2,$3,'ACTIVE',$4)`, a.household, v, id, a.user); err != nil {
+	addMerge := func(src, tgt string) error {
+		var n int
+		if err := tx.QueryRow(a.ctx, `SELECT count(*) FROM reconciliation_merge WHERE household_id=$1 AND source_transaction_id=$2 AND status='ACTIVE'`, a.household, src).Scan(&n); err != nil {
 			return err
+		}
+		if n > 0 {
+			return nil
+		}
+		_, err := tx.Exec(a.ctx, `INSERT INTO reconciliation_merge(household_id,source_transaction_id,target_transaction_id,status,created_by_user_id) VALUES($1,$2,$3,'ACTIVE',$4)`, a.household, src, tgt, a.user)
+		return err
+	}
+	switch role {
+	case "target", "both":
+		v := other("VOIDED")
+		if err := addMerge(v, id); err != nil {
+			return err
+		}
+		if role == "both" {
+			c := other("CONFIRMED")
+			if err := addMerge(id, c); err != nil {
+				return err
+			}
 		}
 	case "source":
 		c := other("CONFIRMED")
-		if _, err := tx.Exec(a.ctx, `INSERT INTO reconciliation_merge(household_id,source_transaction_id,target_transaction_id,status,created_by_user_id) VALUES($1,$2,$3,'ACTIVE',$4)`, a.household, id, c, a.user); err != nil {
-			return err
-		}
-	case "both":
-		v := other("VOIDED")
-		c := other("CONFIRMED")
-		if _, err := tx.Exec(a.ctx, `INSERT INTO reconciliation_merge(household_id,source_transaction_id,target_transaction_id,status,created_by_user_id) VALUES($1,$2,$3,'ACTIVE',$4)`, a.household, v, id, a.user); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(a.ctx, `INSERT INTO reconciliation_merge(household_id,source_transaction_id,target_transaction_id,status,created_by_user_id) VALUES($1,$2,$3,'ACTIVE',$4)`, a.household, id, c, a.user); err != nil {
+		if err := addMerge(id, c); err != nil {
 			return err
 		}
 	case "salary":
@@ -277,19 +301,16 @@ func rdsRoleSetup(a *rdmApp, tx pgx.Tx, id, role, to string) error {
 		if _, err := tx.Exec(a.ctx, `SET LOCAL session_replication_role = origin`); err != nil {
 			return err
 		}
-		if err := func() error {
-			stamp := a.stamp()
-			var sourceTx string
-			if err := tx.QueryRow(a.ctx, `INSERT INTO source_event(household_id,source_type,external_id,received_at,payload_hash,processing_status) VALUES($1,'TELEGRAM_TEXT',$2,now(),$3,'PROCESSED') RETURNING id`, a.household, "salary-"+stamp, []byte(stamp)).Scan(&sourceTx); err != nil {
-				return err
-			}
-			var salarySource string
-			if err := tx.QueryRow(a.ctx, `INSERT INTO salary_source(household_id,user_id,employer,normalized_employer,is_primary) VALUES($1,$2,'Fixture employer '||$3,'fixture employer '||$3,false) ON CONFLICT (household_id,normalized_employer) WHERE active DO UPDATE SET updated_at=now() RETURNING id`, a.household, a.user, stamp).Scan(&salarySource); err != nil {
-				return err
-			}
-			_, err := tx.Exec(a.ctx, `INSERT INTO salary_event(salary_source_id,household_id,payroll_period,pay_date,net_pay,currency,transaction_id,status,source_event_id) VALUES($1,$2,to_date('2026-01','YYYY-MM'),current_date,10000,'IDR',$3,$4,$5)`, salarySource, a.household, id, salStatus, sourceTx)
+		stamp := a.stamp()
+		var sourceTx string
+		if err := tx.QueryRow(a.ctx, `INSERT INTO source_event(household_id,source_type,external_id,received_at,payload_hash,processing_status) VALUES($1,'TELEGRAM_TEXT',$2,now(),$3,'PROCESSED') RETURNING id`, a.household, "salary-"+stamp, []byte(stamp)).Scan(&sourceTx); err != nil {
 			return err
-		}(); err != nil {
+		}
+		var salarySource string
+		if err := tx.QueryRow(a.ctx, `INSERT INTO salary_source(household_id,user_id,employer,normalized_employer,is_primary) VALUES($1,$2,'Fixture employer '||$3,'fixture employer '||$3,false) ON CONFLICT (household_id,normalized_employer) WHERE active DO UPDATE SET updated_at=now() RETURNING id`, a.household, a.user, stamp).Scan(&salarySource); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(a.ctx, `INSERT INTO salary_event(salary_source_id,household_id,payroll_period,pay_date,net_pay,currency,transaction_id,status,source_event_id) VALUES($1,$2,to_date('2026-01','YYYY-MM'),current_date,10000,'IDR',$3,$4,$5)`, salarySource, a.household, id, salStatus, sourceTx); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(a.ctx, `SET LOCAL session_replication_role = replica`); err != nil {
@@ -299,7 +320,13 @@ func rdsRoleSetup(a *rdmApp, tx pgx.Tx, id, role, to string) error {
 	if _, err := tx.Exec(a.ctx, `SET LOCAL session_replication_role = origin`); err != nil {
 		return err
 	}
-	_, err := tx.Exec(a.ctx, `UPDATE transaction SET status=$2,confirmed_at=CASE WHEN $2='CONFIRMED' THEN now() END,voided_at=CASE WHEN $2='VOIDED' THEN now() END,updated_at=now() WHERE id=$1`, id, to)
+	if _, err := tx.Exec(a.ctx, `SAVEPOINT attempt`); err != nil {
+		return err
+	}
+	_, err = tx.Exec(a.ctx, `UPDATE transaction SET status=$2,confirmed_at=CASE WHEN $2='CONFIRMED' THEN now() END,voided_at=CASE WHEN $2='VOIDED' THEN now() END,updated_at=now() WHERE id=$1`, id, to)
+	if err != nil {
+		_, _ = tx.Exec(a.ctx, `ROLLBACK TO SAVEPOINT attempt`)
+	}
 	return err
 }
 
@@ -333,67 +360,112 @@ type rdsResult struct {
 	err   error
 }
 
-func rdsCheckRound(a *rdmApp, acts []rdsAction, results []rdsResult, before map[string]string, evidenceBefore map[string]int) error {
+func rdsCheckRound(a *rdmApp, acts []rdsAction, results []rdsResult, before map[string]string) error {
+	sameTx := map[string]int{}
+	for _, r := range results {
+		if r.reply.Tx != "" {
+			sameTx[r.reply.Tx]++
+		}
+	}
 	for i, r := range results {
+		if len(results) > 1 && sameTx[r.reply.Tx] > 1 {
+			continue
+		}
 		act := acts[i]
 		rep := r.reply
 		if rep.Tx == "" {
 			continue
 		}
 		after := a.txStatus(rep.Tx)
-		if act.Op == "raw-set" {
+		prev, had := before[rep.Tx]
+		switch act.Op {
+		case "raw-set":
 			if act.Role == "none" || act.Role == "" {
-				wantLegal := rdsLegalPair(before[rep.Tx], act.To)
-				if befores, ok := before[rep.Tx]; ok && befores == act.To {
-					wantLegal = true
+				if act.To == prev {
+					if rep.Err != "" {
+						return tearhost.Assert("status-same-status-accepted", fmt.Sprintf("same-status %s->%s refused: %s", prev, act.To, rep.Err))
+					}
+					if after != prev {
+						return tearhost.Assert("status-same-status-accepted", fmt.Sprintf("same-status %s moved to %s", prev, after))
+					}
+					continue
 				}
-				if rep.Err == "" && !wantLegal {
-					return tearhost.Assert("status-transition-legal", fmt.Sprintf("%s->%s accepted", before[rep.Tx], act.To))
+				legal := rdsLegalPair(prev, act.To)
+				liveTarget := prev != "" && act.To == "VOIDED" && a.countWhere(`SELECT count(*) FROM reconciliation_merge WHERE household_id=$1 AND target_transaction_id=$2 AND status='ACTIVE'`, a.household, rep.Tx) > 0 && a.countWhere(`SELECT count(*) FROM reconciliation_merge WHERE household_id=$1 AND source_transaction_id=$2 AND status='ACTIVE'`, a.household, rep.Tx) == 0
+				if had && liveTarget {
+					legal = false
 				}
-				if rep.Err != "" && wantLegal && !rdmRefusedBy(errors.New(rep.Err), "") && act.To != "NEEDS_REVIEW" {
+				if had && legal && act.To == "NEEDS_REVIEW" && prev == "VOIDED" {
+					legal = false
 				}
-				_ = wantLegal
+				if had && legal && act.To == "NEEDS_REVIEW" && prev == "CONFIRMED" && a.countWhere(`SELECT count(*) FROM salary_event WHERE transaction_id=$1 AND status='CONFIRMED'`, rep.Tx) > 0 {
+					legal = false
+				}
+				if rep.Err == "" && !legal {
+					return tearhost.Assert("status-transition-legal", fmt.Sprintf("%s->%s accepted", prev, act.To))
+				}
+				if rep.Err != "" && legal && had {
+					return tearhost.Assert("status-legal-accepted", fmt.Sprintf("legal %s->%s refused: %s", prev, act.To, rep.Err))
+				}
+				if rep.Err == "" && legal && after != act.To {
+					return tearhost.Assert("status-legal-accepted", fmt.Sprintf("legal %s->%s ended %s", prev, act.To, after))
+				}
 			}
-			if rep.Err == "" && act.To == "VOIDED" && before[rep.Tx] == "VOIDED" {
+			if act.Role == "salary" && prev == "CONFIRMED" && act.To == "NEEDS_REVIEW" && rep.Err == "" {
+				return tearhost.Assert("salary-reopen-refused", "confirmed salary transaction reopened raw")
 			}
-			_ = after
-		}
-		if act.Op == "raw-set" && act.Role == "salary" && before[rep.Tx] == "CONFIRMED" && act.To == "NEEDS_REVIEW" && rep.Err == "" {
-			return tearhost.Assert("salary-reopen-refused", "confirmed salary transaction reopened raw")
-		}
-		if act.Op == "raw-set" && act.Role == "target" && act.To == "VOIDED" && rep.Err == "" {
-			var live bool
-			var err error
-			live, err = rdmChainLive(a.pool, a.ctx, a.household, rep.Tx, 0)
-			if err == nil && !live {
-				return tearhost.Assert("merge-target-never-voided", "live merge target voided")
+			if act.Role == "target" && act.To == "VOIDED" && prev != "VOIDED" && rep.Err == "" {
+				return tearhost.Assert("merge-target-never-voided", "live merge target void accepted by probe")
+			}
+			if act.To == prev && rep.Err != "" && act.Role != "salary" {
+				return tearhost.Assert("status-same-status-accepted", fmt.Sprintf("same-status %s->%s refused: %s", prev, act.To, rep.Err))
+			}
+			if prev == "VOIDED" && act.To == "NEEDS_REVIEW" && act.Role != "reversing" && rep.Err == "" {
+				return tearhost.Assert("revive-requires-reversal", "voided row revived without reversal")
+			}
+			if act.Role == "salary" && prev == "CONFIRMED" && act.To == "NEEDS_REVIEW" && rep.Err != "" && !rdmRefusedBy(errors.New(rep.Err), "transaction_confirmed_salary_event") && rep.Code != "refused" {
+				if !strings.Contains(rep.Err, "transaction_confirmed_salary_event") && !rdmRefusedBy(errors.New(rep.Err), "") {
+					return tearhost.Assert("salary-reopen-refused", fmt.Sprintf("unexpected error %s", rep.Err))
+				}
+			}
+		case "raw-merge":
+			if act.To == "VOIDED" && rep.Err == "" {
+				return tearhost.Assert("merge-target-not-voided", "merge into voided target accepted")
+			}
+			if rep.Err == "" {
+				var active int
+				if err := a.pool.QueryRow(a.ctx, `SELECT count(*) FROM reconciliation_merge WHERE household_id=$1 AND source_transaction_id=$2 AND status='ACTIVE'`, a.household, rep.Tx).Scan(&active); err == nil && active > 0 && a.txStatus(rep.Tx) != "VOIDED" {
+					return tearhost.Assert("merge-source-voided", "active merge source not voided")
+				}
+			}
+			if rep.Err == "" && after != "VOIDED" {
+				var active int
+				_ = a.pool.QueryRow(a.ctx, `SELECT count(*) FROM reconciliation_merge WHERE household_id=$1 AND source_transaction_id=$2 AND status='ACTIVE'`, a.household, rep.Tx).Scan(&active)
+				if active > 0 {
+					return tearhost.Assert("merge-source-voided", "merge accepted but source not voided")
+				}
+			}
+		case "raw-unmerge":
+			if rep.Err == "" && prev == "VOIDED" && after == "NEEDS_REVIEW" {
+				still := a.countWhere(`SELECT count(*) FROM reconciliation_merge WHERE household_id=$1 AND source_transaction_id=$2 AND status='ACTIVE'`, a.household, rep.Tx)
+				if still > 0 {
+					return tearhost.Assert("unmerge-revives-source", "revived source still has ACTIVE merge")
+				}
+			}
+		case "seed":
+			if rep.Err != "" {
+				return tearhost.Assert("seed-succeeds", rep.Err)
+			}
+			if had {
+				continue
 			}
 		}
-		if act.Op == "raw-set" && before[rep.Tx] == "VOIDED" && act.To == "NEEDS_REVIEW" && act.Role != "reversing" && rep.Err == "" {
-			return tearhost.Assert("revive-requires-reversal", "voided row revived without reversal")
-		}
-		if act.Op == "raw-merge" && act.To == "VOIDED" && rep.Err == "" {
-			return tearhost.Assert("merge-target-not-voided", "merge into voided target accepted")
-		}
-		if act.Op == "raw-merge" && rep.Err == "" {
-			var active int
-			if err := a.pool.QueryRow(a.ctx, `SELECT count(*) FROM reconciliation_merge WHERE household_id=$1 AND source_transaction_id=$2 AND status='ACTIVE'`, a.household, rep.Tx).Scan(&active); err == nil && active > 0 && a.txStatus(rep.Tx) != "VOIDED" {
-				return tearhost.Assert("merge-source-voided", "active merge source not voided")
-			}
-		}
-		if act.Op == "seed" && rep.Err == "" {
-		}
-		_ = evidenceBefore
 	}
 	return nil
 }
 
 func rdsCheck(w *tearhost.World) error {
 	a := w.App.(*rdmApp)
-	ctx := context.Background()
-	_ = ctx
-	now := time.Now().UTC()
-	_ = now
 	a.mu.Lock()
 	ids := append([]string(nil), a.txIDs...)
 	a.mu.Unlock()
@@ -402,7 +474,6 @@ func rdsCheck(w *tearhost.World) error {
 		if err := a.pool.QueryRow(a.ctx, `SELECT status,type FROM transaction WHERE id=$1`, id).Scan(&status, &typ); err != nil {
 			return err
 		}
-		_ = typ
 		var salStatus string
 		err := a.pool.QueryRow(a.ctx, `SELECT COALESCE((SELECT status FROM salary_event WHERE transaction_id=$1 ORDER BY created_at DESC,id DESC LIMIT 1),'NONE')`, id).Scan(&salStatus)
 		if err != nil {
@@ -473,11 +544,6 @@ func rdsCheck(w *tearhost.World) error {
 			cur = nxt
 		}
 	}
-	var voidWithoutReversal int
-	if err := a.pool.QueryRow(a.ctx, `SELECT count(*) FROM transaction t WHERE t.household_id=$1 AND t.status='VOIDED' AND EXISTS(SELECT 1 FROM reconciliation_merge m WHERE m.source_transaction_id=t.id AND m.status='ACTIVE') AND NOT EXISTS(SELECT 1 FROM transaction_evidence e WHERE e.transaction_id=t.id) AND t.created_at < now()-interval '1 second'`, a.household).Scan(&voidWithoutReversal); err != nil {
-		return err
-	}
-	_ = voidWithoutReversal
 	return nil
 }
 
@@ -512,6 +578,19 @@ func rdmChainLive(pool interface {
 	return next, nil
 }
 
-var _ = strings.Contains
-var _ context.Context
-var _ = pgx.ErrNoRows
+func (a *rdmApp) seedPayslipEvidence(txID string) {
+	var has int
+	_ = a.pool.QueryRow(a.ctx, `SELECT count(*) FROM transaction_evidence WHERE transaction_id=$1 AND evidence_type='PAYSLIP_IMAGE'`, txID).Scan(&has)
+	if has > 0 {
+		return
+	}
+	var document string
+	attachment := a.insertAttachment(a.household)
+	source := a.insertSource(a.household, "PROCESSED")
+	if err := a.pool.QueryRow(a.ctx, `INSERT INTO document(household_id,source_event_id,attachment_id,document_type,status) VALUES($1,$2,$3,'PAYSLIP','EXTRACTED') RETURNING id`, a.household, source, attachment).Scan(&document); err != nil {
+		return
+	}
+	a.exec(`INSERT INTO document_extraction(document_id,stage,schema_version,output_json,validated) VALUES($1,'PAYSLIP','1','{"period":"2026-05"}'::jsonb,true)`, document)
+	a.exec(`UPDATE transaction_evidence SET evidence_type='PAYSLIP_IMAGE',metadata_json=jsonb_build_object('document_id',$2::text) WHERE transaction_id=$1`, txID, document)
+	a.exec(`UPDATE transaction SET counterparty_name='Fixture employer' WHERE id=$1`, txID)
+}

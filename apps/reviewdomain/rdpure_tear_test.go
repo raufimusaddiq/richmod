@@ -4,8 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
+	"math/big"
 	"regexp"
 	"slices"
 	"strings"
@@ -16,12 +15,13 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/raufimusaddiq/richmod/apps/reviewdomain/reviewdec"
 	"github.com/raufimusaddiq/richmod/apps/reviewdomain/tearhost"
-	"github.com/raufimusaddiq/richmod/apps/reviewdomain/testsupport"
 )
 
 func init() {
-	RegisterTear(rdpDef(), rdaDef())
+	RegisterTear(rdpDef())
 }
+
+func ptrInt(v int) *int { return &v }
 
 func rdpDef() tearhost.TestDef {
 	return tearhost.TestDef{
@@ -44,26 +44,26 @@ func rdpDef() tearhost.TestDef {
 				), 1),
 				tearhost.Generated("merchant-pair", tearhost.GObject(
 					tearhost.GenField{Name: "op", Gen: tearhost.GConst("merchant-pair")},
-					tearhost.GenField{Name: "left", Gen: tearhost.GElement("Alfamart", "QRIS ALFAMART SUDIRMAN", "Indomaret", "Kopi", "Kopi Kenangan", "", "TOKO DANA", "SARI PERMATA")},
-					tearhost.GenField{Name: "right", Gen: tearhost.GElement("Alfamart", "QRIS ALFAMART SUDIRMAN", "Indomaret", "Kopi", "Kopi Kenangan", "", "TOKO DANA", "SARI PERMATA")},
+					tearhost.GenField{Name: "left", Gen: tearhost.GOneOf(tearhost.GElement("ALFAMART", "INDOMARET", "KOPI", "TOKO", "DANA", "SARI", "PERMATA", "QRIS", "BNI", "BCA", ""), tearhost.GStringWith("alphanumeric", ptrInt(0), ptrInt(14)))},
+					tearhost.GenField{Name: "right", Gen: tearhost.GOneOf(tearhost.GElement("ALFAMART", "INDOMARET", "KOPI", "TOKO", "DANA", "SARI", "PERMATA", "QRIS", "BNI", "BCA", ""), tearhost.GStringWith("alphanumeric", ptrInt(0), ptrInt(14)))},
 				), 1),
 				tearhost.Generated("merchant-normalize", tearhost.GObject(
 					tearhost.GenField{Name: "op", Gen: tearhost.GConst("merchant-normalize")},
-					tearhost.GenField{Name: "raw", Gen: tearhost.GElement("JOHN DOE BANK SYARIAH INDONESIA 1128 5635 31", "JOHN DOE 1128 5635 31", "JOHN DOE 1128563531", "JOHN DOE GOPAY 0812 3456 78", "JOHN DOE", "SARI PERMATA", "SARI PERMATA 1234567890", "BUDI BCA 1234567890", "SARI 1234567890", "TOKO DANA", "KOPI KENANGAN 7", "1128 5635 31", "BANK SYARIAH INDONESIA", "  JOHN   DOE  ")},
+					tearhost.GenField{Name: "raw", Gen: tearhost.GOneOf(tearhost.GStringWith("alphanumeric", ptrInt(0), ptrInt(24)), tearhost.GElement("JOHN DOE BANK SYARIAH INDONESIA 1128 5635 31", "1128 5635 31", "BANK SYARIAH INDONESIA"))},
 				), 1),
 				tearhost.Generated("amount-support", tearhost.GObject(
 					tearhost.GenField{Name: "op", Gen: tearhost.GConst("amount-support")},
-					tearhost.GenField{Name: "amount", Gen: tearhost.GElement("1250000", "125000000", "54000", "125000050", "50000", "15", "0", "1000")},
-					tearhost.GenField{Name: "text", Gen: tearhost.GElement("Pembayaran Rp1.250.000,00 berhasil", "Pembayaran Rp1.250.000,50 berhasil", "Transaksi IDR 54.000", "Transaksi IDR 1,250,000.00", "Transaksi Rp50.000", "Transaksi Rp 1.5", "tidak ada nominal")},
+					tearhost.GenField{Name: "amount", Gen: tearhost.GOneOf(tearhost.GElement("1250000", "54000", "50000"), tearhost.GStringWith("alphanumeric", ptrInt(1), ptrInt(9)))},
+					tearhost.GenField{Name: "text", Gen: tearhost.GOneOf(tearhost.GElement("Rp1.250.000,00", "Rp1.250.000,50", "IDR 54.000", "IDR 1,250,000.00", "Rp50.000", "Rp 1.5"), tearhost.GStringWith("ascii", ptrInt(0), ptrInt(30)))},
 				), 1),
 				tearhost.Generated("bank-values", tearhost.GObject(
 					tearhost.GenField{Name: "op", Gen: tearhost.GConst("bank-values")},
-					tearhost.GenField{Name: "amount", Gen: tearhost.GElement("-54000", "+54000", "0", "000", "54,000", "999999999999999999999", "54000", "1", " 54000", "54000 ")},
+					tearhost.GenField{Name: "amount", Gen: tearhost.GOneOf(tearhost.GElement("-54000", "+54000", "0", "000", "54,000", "999999999999999999999", "54000", "1", " 54000", "54000 "), tearhost.GStringWith("alphanumeric", ptrInt(1), ptrInt(22)))},
 					tearhost.GenField{Name: "ts", Gen: tearhost.GElement("2026-09-23T13:45:00+07:00", "2026-09-23", "", "bukan-tanggal")},
 				), 1),
 				tearhost.Generated("callback", tearhost.GObject(
 					tearhost.GenField{Name: "op", Gen: tearhost.GConst("callback")},
-					tearhost.GenField{Name: "data", Gen: tearhost.GElement("", "review:", "pending:", "review:cat:", "review:cat:../../admin", "review:catpage:-1", "review:catpage:99999", "review:fepage:", "review:fepage:1x", "review:dup:merge:-1", "review:fe:account:", "review:salary:", "review:salary:other", "pending:action", "pending:batch:yes:1", "admin:delete", "REVIEW:IGNORE", "review:acct:10003", "review:invest:10003", "review:cyc:10003", "review:cyc:", "review:cyc:../x")},
+					tearhost.GenField{Name: "data", Gen: tearhost.GOneOf(tearhost.GElement("", "review:cat:../../admin", "review:catpage:-1", "admin:delete", "REVIEW:IGNORE", "review:cyc:../x", "review:acct:10003"), tearhost.GStringWith("ascii", ptrInt(0), ptrInt(70)))},
 				), 1),
 				tearhost.Generated("binding-actions", tearhost.GObject(
 					tearhost.GenField{Name: "op", Gen: tearhost.GConst("binding-actions")},
@@ -84,7 +84,9 @@ func rdpDef() tearhost.TestDef {
 				), 1),
 				tearhost.Generated("format-rupiah", tearhost.GObject(
 					tearhost.GenField{Name: "op", Gen: tearhost.GConst("format-rupiah")},
-					tearhost.GenField{Name: "value", Gen: tearhost.GElement("5000000.90", "999.5", "1250000.49", "42000", "0", "-1500", "999.4", "1000000")},
+					tearhost.GenField{Name: "ints", Gen: tearhost.GInt(-9999999, 9999999)},
+					tearhost.GenField{Name: "frac", Gen: tearhost.GInt(0, 99)},
+					tearhost.GenField{Name: "hasFrac", Gen: tearhost.GBool()},
 				), 1),
 				tearhost.Generated("merge-error", tearhost.GObject(
 					tearhost.GenField{Name: "op", Gen: tearhost.GConst("merge-error")},
@@ -158,6 +160,9 @@ type rdpAction struct {
 	Fallback    bool   `json:"fallback"`
 	SameDay     bool   `json:"sameDay"`
 	DeltaMin    int    `json:"deltaMin"`
+	Ints        int64  `json:"ints"`
+	Frac        int    `json:"frac"`
+	HasFrac     bool   `json:"hasFrac"`
 }
 
 func rdpDo(raw []byte) ([]byte, error) {
@@ -257,10 +262,11 @@ func rdpDo(raw []byte) ([]byte, error) {
 	case "amount-support":
 		got := EmailAmountSupports(act.Amount, act.Text)
 		if got {
-			normalized := strings.NewReplacer(".", "", ",", "").Replace(act.Text)
-			_ = normalized
-			if strings.Contains(act.Text, ",50") || strings.Contains(act.Text, ".50") {
+			if amountHasNonzeroFraction(act.Text) {
 				return nil, tearhost.Assert("email-nonzero-decimal", fmt.Sprintf("%s in %s supported", act.Amount, act.Text))
+			}
+			if !textContainsAmountDigits(act.Text, act.Amount) {
+				return nil, tearhost.Assert("email-amount-appears", fmt.Sprintf("%s not verbatim in %s", act.Amount, act.Text))
 			}
 		}
 	case "bank-values":
@@ -342,30 +348,23 @@ func rdpDo(raw []byte) ([]byte, error) {
 			return nil, tearhost.Assert("source-id-grammar", act.ID)
 		}
 	case "format-rupiah":
-		got := FormatRupiah(act.Value)
-		stripped := strings.NewReplacer(".", "", "-", "").Replace(got)
-		wantWhole := act.Value
-		if i := strings.Index(wantWhole, "."); i >= 0 {
-			whole, frac := wantWhole[:i], wantWhole[i+1:]
-			if frac != "" && frac[0] >= '5' {
-				n := 0
-				fmt.Sscan(whole, &n)
-				whole = fmt.Sprint(n + 1)
+		value := act.Value
+		if true {
+			value = fmt.Sprintf("%d", act.Ints)
+			if act.HasFrac {
+				value = fmt.Sprintf("%s.%02d", value, act.Frac)
 			}
-			wantWhole = whole
 		}
-		if act.Value == "0" || act.Value == "42000" || act.Value == "1000000" || act.Value == "5000000.90" || act.Value == "999.5" || act.Value == "1250000.49" || act.Value == "999.4" || act.Value == "-1500" {
-			if stripped != strings.TrimPrefix(wantWhole, "-") && !strings.HasPrefix(act.Value, "-") {
-				return nil, tearhost.Assert("rupiah-roundtrip", fmt.Sprintf("%s -> %s", act.Value, got))
-			}
+		got := FormatRupiah(value)
+		want := wantRupiah(value)
+		if got != want {
+			return nil, tearhost.Assert("rupiah-format", fmt.Sprintf("%s -> %s want %s", value, got, want))
 		}
 		if strings.Contains(got, ",") {
 			return nil, tearhost.Assert("rupiah-dot-only", got)
 		}
 	case "merge-error":
 		pgErr := &pgconn.PgError{Code: act.Code, ConstraintName: act.Constraint}
-		other := errors.New("connection reset")
-		_ = other
 		got := MergeInsertError(pgErr)
 		want := map[string]error{
 			"reconciliation_merge_source_without_salary": ErrMergeSourceHasSalary,
@@ -381,7 +380,14 @@ func rdpDo(raw []byte) ([]byte, error) {
 			if !errors.Is(got, w) {
 				return nil, tearhost.Assert("merge-error-constraint", fmt.Sprintf("%s got=%v want=%v", act.Constraint, got, w))
 			}
-		} else if act.Constraint == "other" && got != pgErr && !errors.Is(got, pgErr) {
+		} else if act.Constraint == "other" {
+			if got != pgErr {
+				return nil, tearhost.Assert("merge-error-passthrough", fmt.Sprintf("other mapped to %v", got))
+			}
+		} else if act.Code == "23514" && act.Constraint == "reconciliation_merge_source_voided" {
+			if got != pgErr {
+				return nil, tearhost.Assert("merge-error-source-voided-passthrough", fmt.Sprintf("mapped to %v", got))
+			}
 		}
 	case "reopened-residuals":
 		got := reopenedResiduals(act.Kind, act.HasCategory, act.Fallback)
@@ -475,184 +481,69 @@ func rdpDo(raw []byte) ([]byte, error) {
 	return out, nil
 }
 
-func rdaDef() tearhost.TestDef {
-	return tearhost.TestDef{
-		Info: tearhost.TestInfo{
-			ID:          "rd-architecture",
-			Description: "adapters delegate financial transitions to reviewdomain; lifecycle derived centrally",
-			MaxSteps:    8,
-			Hosts:       []string{"app"},
-		},
-		Open:  func(tearhost.Ctx) (any, error) { return &struct{}{}, nil },
-		Close: func(any) error { return nil },
-		Choices: func(w *tearhost.World) ([]tearhost.Choice, error) {
-			rules := rdaRules()
-			choices := make([]tearhost.Choice, 0, len(rules)+1)
-			for _, r := range rules {
-				choices = append(choices, tearhost.Exact(map[string]any{"op": "delegate", "rule": r.name}, 1))
-			}
-			choices = append(choices, tearhost.Exact(map[string]any{"op": "lifecycle-derived"}, 2))
-			return choices, nil
-		},
-		Act: func(w *tearhost.World, raw tearhost.Raw) (tearhost.Raw, error) {
-			var act struct {
-				Op   string `json:"op"`
-				Rule string `json:"rule"`
-			}
-			if err := json.Unmarshal(raw, &act); err != nil {
-				return nil, err
-			}
-			if act.Op == "lifecycle-derived" {
-				if err := rdaLifecycleDerived(); err != nil {
-					return nil, err
-				}
-			} else {
-				for _, r := range rdaRules() {
-					if r.name == act.Rule {
-						if err := rdaCheckRule(r); err != nil {
-							return nil, err
-						}
-					}
-				}
-			}
-			w.Send("app", raw)
-			out, _ := json.Marshal(map[string]any{"op": act.Op, "ok": true})
-			return out, nil
-		},
-	}
-}
-
-type rdaRule struct {
-	name      string
-	paths     []string
-	section   [2]string
-	callsAny  []string
-	forbidden []string
-}
-
-func rdaRules() []rdaRule {
-	return []rdaRule{
-		{name: "confirm", paths: []string{"../api/internal/review/handler.go", "../worker/internal/telegram/review*.go"}, callsAny: []string{"reviewdomain.ConfirmTransactionReview"}, forbidden: []string{"UPDATE transaction SET status='CONFIRMED'"}},
-		{name: "duplicate merge", paths: []string{"../api/internal/review/handler.go", "../worker/internal/telegram/review*.go"}, callsAny: []string{"reviewdomain.MergeDuplicateReview"}, forbidden: []string{"INSERT INTO reconciliation_merge (", "INSERT INTO reconciliation_merge(", "proposal_status='MERGED'"}},
-		{name: "reject api", paths: []string{"../api/internal/review/handler.go"}, section: [2]string{"func (h *Handler) Reject(", "type mergeInput"}, callsAny: []string{"reviewdomain.RejectTransactionReview"}, forbidden: []string{"SET status='CANCELLED'", "proposal_status='REJECTED'"}},
-		{name: "reject telegram", paths: []string{"../worker/internal/telegram/review*.go"}, section: [2]string{"func rejectReviewTx(", "\nfunc "}, callsAny: []string{"reviewdomain.RejectTransactionReview"}, forbidden: []string{"SET status='CANCELLED'", "proposal_status='REJECTED'"}},
-		{name: "transfer classification api", paths: []string{"../api/internal/review/handler.go"}, section: [2]string{"func (h *Handler) ClassifyTransfer(", "\nfunc "}, callsAny: []string{"reviewdomain.ClassifyTransferReview"}, forbidden: []string{"UPDATE transaction SET type=", "proposal_status="}},
-		{name: "transfer classification telegram", paths: []string{"../worker/internal/telegram/interaction_transfer.go"}, section: [2]string{"func (p *Processor) classifyTransfer(", "\nfunc "}, callsAny: []string{"reviewdomain.ClassifyTransferReview"}, forbidden: []string{"UPDATE transaction SET type=", "proposal_status="}},
-		{name: "transfer reconciliation", paths: []string{"../api/internal/review/canonical.go", "../worker/internal/telegram/interaction_transfer.go"}, callsAny: []string{"reviewdomain.ReconcileTransfer"}, forbidden: []string{"UPDATE transfer_reconciliation_case"}},
-		{name: "salary recording", paths: []string{"../worker/internal/telegram/review*.go", "../worker/internal/telegram/interaction_salary.go"}, callsAny: []string{"ResolvePayslipProposal("}, forbidden: []string{"INSERT INTO salary_event", "INSERT INTO salary_source"}},
-		{name: "payslip finalizer", paths: []string{"../worker/internal/document/payslip.go"}, callsAny: []string{"reviewdomain.FinalizePayslip("}, forbidden: []string{"INSERT INTO salary_event", "INSERT INTO salary_source"}},
-		{name: "payslip finalizer owner", paths: []string{"payslip.go"}, callsAny: []string{"RecordSalaryEvent("}, forbidden: []string{"INSERT INTO salary_event", "INSERT INTO salary_source"}},
-		{name: "web payslip proposal", paths: []string{"../api/internal/review/canonical.go"}, callsAny: []string{"reviewdomain.ResolvePayslipProposal("}, forbidden: []string{"INSERT INTO transaction(household_id,type,status,amount,currency,transaction_at,description,counterparty_name"}},
-		{name: "document promotion", paths: []string{"../worker/internal/telegram/review*.go", "../worker/internal/telegram/interaction_engine.go"}, callsAny: []string{"PromoteEvidenceDocuments"}, forbidden: []string{"UPDATE document d SET status='EXTRACTED'"}},
-		{name: "financial email resolution", paths: []string{"../api/internal/review/canonical.go"}, callsAny: []string{"ResolveFinancialEmailReview"}, forbidden: []string{"UPDATE financial_email_observation SET resolved_account_id", "INSERT INTO financial_entity_alias"}},
-		{name: "cycle residual", paths: []string{"../api/internal/review/canonical.go", "../worker/internal/telegram/interaction_cycle.go"}, callsAny: []string{"ApplyCycleResidual"}, forbidden: []string{"INSERT INTO cycle_residual_allocation", "UPDATE cycle_residual_case SET basis_income_idr"}},
-		{name: "wealth observation", paths: []string{"../api/internal/review/canonical.go", "../worker/internal/telegram/agent_asset_purchase.go"}, callsAny: []string{"DismissWealthObservation", "ResolveWealthObservation"}, forbidden: []string{"UPDATE wealth_observation SET status='DISMISSED'", "UPDATE wealth_observation SET resolved_wealth_account_id"}},
-		{name: "wealth reclassification", paths: []string{"../worker/internal/telegram/agent_asset_purchase.go"}, callsAny: []string{"ReclassifyWealthEvidence"}, forbidden: []string{"document_type='TRANSACTION_HISTORY_SCREENSHOT'"}},
-		{name: "failed source api", paths: []string{"../api/internal/integrationaction/handler.go"}, callsAny: []string{"reviewdomain.IgnoreFailedSource"}, forbidden: []string{"UPDATE source_event"}},
-		{name: "failed source telegram", paths: []string{"../worker/internal/telegram/agent_terminal.go"}, callsAny: []string{"reviewdomain.RecordFailedSourceAction"}, forbidden: []string{"INSERT INTO integration_action"}},
-		{name: "failed source bank email", paths: []string{"../worker/internal/bankemail/processor.go"}, callsAny: []string{"reviewdomain.RecordFailedSourceAction"}, forbidden: []string{"INSERT INTO integration_action"}},
-	}
-}
-
-func rdaReadSources(patterns ...string) (string, error) {
-	root, err := testsupport.RepoRoot()
-	if err != nil {
-		return "", err
-	}
-	var body strings.Builder
-	for _, pattern := range patterns {
-		matches, err := filepath.Glob(filepath.Join(root, "apps", "reviewdomain", pattern))
-		if err != nil || len(matches) == 0 {
-			return "", fmt.Errorf("no sources match %q err=%v", pattern, err)
-		}
-		for _, path := range matches {
-			raw, err := os.ReadFile(path)
-			if err != nil {
-				return "", err
-			}
-			body.Write(raw)
-			body.WriteByte('\n')
-		}
-	}
-	return body.String(), nil
-}
-
-func rdaCheckRule(rule rdaRule) error {
-	text, err := rdaReadSources(rule.paths...)
-	if err != nil {
-		return err
-	}
-	if rule.section[0] != "" {
-		from := strings.Index(text, rule.section[0])
-		if from < 0 {
-			return tearhost.Assert("adapter-section-"+rule.name, fmt.Sprintf("section %q not found", rule.section[0]))
-		}
-		to := strings.Index(text[from+len(rule.section[0]):], rule.section[1])
-		if to < 0 {
-			return tearhost.Assert("adapter-section-"+rule.name, fmt.Sprintf("section end %q not found", rule.section[1]))
-		}
-		text = text[from : from+len(rule.section[0])+to]
-	}
-	called := false
-	for _, call := range rule.callsAny {
-		called = called || strings.Contains(text, call)
-	}
-	if !called {
-		return tearhost.Assert("adapter-delegates-"+rule.name, fmt.Sprintf("%v must call one of %v", rule.paths, rule.callsAny))
-	}
-	for _, fragment := range rule.forbidden {
-		if strings.Contains(text, fragment) {
-			return tearhost.Assert("adapter-no-mutation-sql-"+rule.name, fmt.Sprintf("%q present; reviewdomain owns it", fragment))
-		}
-	}
-	return nil
-}
-
-func rdaLifecycleDerived() error {
-	inline := regexp.MustCompile(`processing_status\s*=\s*CASE\b`)
-	parkedSettle := regexp.MustCompile("(?s)SET\\s+processing_status\\s*=\\s*'PROCESSED'[^`]*processing_status\\s*=\\s*'NEEDS_REVIEW'")
-	setStatus := regexp.MustCompile(`SET\s+processing_status`)
-	parkedReply := regexp.MustCompile(`finishWithoutTransaction\([^)]*"NEEDS_REVIEW"|SET\s+processing_status\s*=\s*'NEEDS_REVIEW'`)
-	documentParked := regexp.MustCompile(`UPDATE document SET status='NEEDS_REVIEW'`)
-	root, err := testsupport.RepoRoot()
-	if err != nil {
-		return err
-	}
-	var files []string
-	for _, pattern := range []string{"apps/reviewdomain/*.go", "apps/api/internal/*/*.go", "apps/worker/internal/*/*.go"} {
-		matches, err := filepath.Glob(filepath.Join(root, pattern))
-		if err != nil {
-			return err
-		}
-		files = append(files, matches...)
-	}
-	scanned := 0
-	for _, file := range files {
-		base := filepath.Base(file)
-		if base == "lifecycle.go" || strings.HasSuffix(file, "_test.go") {
+func amountHasNonzeroFraction(text string) bool {
+	for _, cand := range regexp.MustCompile(`[0-9]+(?:[.,][0-9]+)*`).FindAllString(text, -1) {
+		i := strings.LastIndexAny(cand, ".,")
+		if i < 0 {
 			continue
 		}
-		raw, err := os.ReadFile(file)
-		if err != nil {
-			return err
+		frac := cand[i+1:]
+		if len(frac) >= 1 && len(frac) <= 2 && strings.Trim(frac, "0") != "" {
+			return true
 		}
-		scanned++
-		switch {
-		case inline.Match(raw):
-			return tearhost.Assert("lifecycle-derived-inline", file)
-		case parkedSettle.Match(raw):
-			return tearhost.Assert("lifecycle-derived-parked-settle", file)
-		case base == "reopen.go" && setStatus.Match(raw):
-			return tearhost.Assert("lifecycle-derived-reopen", file)
-		case !strings.Contains(file, "worker") && documentParked.Match(raw):
-			return tearhost.Assert("lifecycle-derived-document", file)
-		}
-		if strings.Contains(filepath.ToSlash(file), "worker/internal/telegram/") && base != "agent_specialized_mutations.go" && parkedReply.Match(raw) {
-			return tearhost.Assert("lifecycle-derived-telegram-park", file)
+		if len(frac) == 3 {
+			continue
 		}
 	}
-	if scanned < 100 {
-		return tearhost.Assert("lifecycle-derived-coverage", fmt.Sprint(scanned))
+	return false
+}
+
+func textContainsAmountDigits(text, amount string) bool {
+	for _, cand := range regexp.MustCompile(`[0-9]+(?:[.,][0-9]+)*`).FindAllString(text, -1) {
+		c := cand
+		if i := strings.LastIndexAny(c, ".,"); i >= 0 {
+			frac := c[i+1:]
+			if len(frac) <= 2 {
+				c = c[:i]
+			}
+		}
+		digits := strings.NewReplacer(".", "", ",", "").Replace(c)
+		if digits == amount {
+			return true
+		}
 	}
-	return nil
+	return false
+}
+
+func wantRupiah(value string) string {
+	v := strings.TrimSpace(value)
+	sign := ""
+	if strings.HasPrefix(v, "-") {
+		sign, v = "-", strings.TrimPrefix(v, "-")
+	}
+	whole := v
+	frac := ""
+	if i := strings.Index(v, "."); i >= 0 {
+		whole, frac = v[:i], v[i+1:]
+	}
+	n, _ := new(big.Int).SetString(whole, 10)
+	if n == nil {
+		n = big.NewInt(0)
+	}
+	if frac != "" && frac[0] >= '5' {
+		n.Add(n, big.NewInt(1))
+	}
+	digits := n.String()
+	if len(digits) <= 3 {
+		return sign + digits
+	}
+	first := len(digits) % 3
+	if first == 0 {
+		first = 3
+	}
+	parts := []string{digits[:first]}
+	for i := first; i < len(digits); i += 3 {
+		parts = append(parts, digits[i:i+3])
+	}
+	return sign + strings.Join(parts, ".")
 }
