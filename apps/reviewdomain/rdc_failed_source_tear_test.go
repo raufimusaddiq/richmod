@@ -1,26 +1,13 @@
 package reviewdomain
 
 import (
-	"context"
 	"fmt"
-	"os"
-	"testing"
 
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/raufimusaddiq/richmod/apps/reviewdomain/testsupport"
 )
 
-func TestSweepFailedSourcesAddsOneItemPerStuckSource(t *testing.T) {
-	url := os.Getenv("TEST_DATABASE_URL")
-	if url == "" {
-		t.Skip("TEST_DATABASE_URL is not configured")
-	}
-	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, url)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pool.Close()
+func rdcSweepFailedSourcesCase(t *rdcT, app *rdaApp) {
+	ctx, pool := app.ctx, app.pool
 	stamp := testsupport.UniqueStamp()
 	var household string
 	if err := pool.QueryRow(ctx, `INSERT INTO household(name) VALUES($1) RETURNING id`, fmt.Sprintf("Sweep %d", stamp)).Scan(&household); err != nil {
@@ -59,4 +46,8 @@ func TestSweepFailedSourcesAddsOneItemPerStuckSource(t *testing.T) {
 			}
 		}
 	}
+}
+
+func init() {
+	RegisterTear(rdcCaseDef("rdc-failed-source-sweep", []rdcCase{{"sweep-adds-one-item-per-stuck-source", rdcSweepFailedSourcesCase}}, 1, 8))
 }

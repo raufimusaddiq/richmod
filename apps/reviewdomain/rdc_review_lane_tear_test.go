@@ -1,31 +1,16 @@
 package reviewdomain
 
-import (
-	"context"
-	"os"
-	"testing"
+import ()
 
-	"github.com/jackc/pgx/v5/pgxpool"
-)
-
-func TestReviewItemResolutionCascadesToRequestAndConversation(t *testing.T) {
-	t.Parallel()
-	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("TEST_DATABASE_URL is not configured")
-	}
-	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, os.Getenv("TEST_DATABASE_URL"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pool.Close()
+func rdcReviewLaneCascadeCase(t *rdcT, app *rdaApp) {
+	ctx, pool := app.ctx, app.pool
 	must := func(err error) {
 		t.Helper()
 		if err != nil {
 			t.Fatal(err)
 		}
 	}
-	f := seedMergedScreenshot(t, ctx, pool, "review-cascade")
+	f := rdcSeedMergedScreenshot(t, ctx, pool, "review-cascade")
 	newReview := func(requestStatus string) (item, request string) {
 		must(pool.QueryRow(ctx, `INSERT INTO review_item(household_id,source_event_id,review_type,status,decision)
 			VALUES($1,$2,'DOCUMENT_CLASSIFICATION','OPEN',$3::jsonb) RETURNING id::text`,
@@ -53,7 +38,7 @@ func TestReviewItemResolutionCascadesToRequestAndConversation(t *testing.T) {
 		}
 	}
 	learnItem, learnRequest := newReview("OPEN")
-	_, err = pool.Exec(ctx, `UPDATE review_conversation SET state='AWAITING_MERCHANT_DECISION' WHERE review_request_id=$1`, learnRequest)
+	_, err := pool.Exec(ctx, `UPDATE review_conversation SET state='AWAITING_MERCHANT_DECISION' WHERE review_request_id=$1`, learnRequest)
 	must(err)
 	_, err = pool.Exec(ctx, `UPDATE review_item SET status='RESOLVED',resolved_at=now() WHERE id=$1`, learnItem)
 	must(err)
@@ -66,4 +51,8 @@ func TestReviewItemResolutionCascadesToRequestAndConversation(t *testing.T) {
 	if status, conversation := state(request); status != "CANCELLED" || conversation != "RESOLVED" {
 		t.Fatalf("cancelled request: %s/%s, want CANCELLED/RESOLVED", status, conversation)
 	}
+}
+
+func init() {
+	RegisterTear(rdcCaseDef("rdc-review-lane-cascade", []rdcCase{{"resolution-cascades-to-request-and-conversation", rdcReviewLaneCascadeCase}}, 1, 8))
 }

@@ -3,57 +3,40 @@ package reviewdomain
 import (
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
-	"testing"
 )
 
-const (
-	apiReviewHandler = "../api/internal/review/handler.go"
-	apiReviewCanon   = "../api/internal/review/canonical.go"
-	telegramReview   = "../worker/internal/telegram/review*.go"
-	agentAssetBuy    = "../worker/internal/telegram/agent_asset_purchase.go"
-)
-
-type adapterRule struct {
-	name      string
-	paths     []string
-	section   [2]string
-	callsAny  []string
-	forbidden []string
-}
-
-func TestSurfacesDelegateFinancialMutationsToReviewdomain(t *testing.T) {
-	rules := []adapterRule{
+func rdcArchitectureCases() []rdcCase {
+	rules := []rdcAdapterRule{
 		{
 			name:      "confirm",
-			paths:     []string{apiReviewHandler, telegramReview},
+			paths:     []string{rdcAPIReviewHandler, rdcTelegramReview},
 			callsAny:  []string{"reviewdomain.ConfirmTransactionReview"},
 			forbidden: []string{"UPDATE transaction SET status='CONFIRMED'"},
 		},
 		{
 			name:      "duplicate merge",
-			paths:     []string{apiReviewHandler, telegramReview},
+			paths:     []string{rdcAPIReviewHandler, rdcTelegramReview},
 			callsAny:  []string{"reviewdomain.MergeDuplicateReview"},
 			forbidden: []string{"INSERT INTO reconciliation_merge (", "INSERT INTO reconciliation_merge(", "proposal_status='MERGED'"},
 		},
 		{
 			name:      "reject api",
-			paths:     []string{apiReviewHandler},
+			paths:     []string{rdcAPIReviewHandler},
 			section:   [2]string{"func (h *Handler) Reject(", "type mergeInput"},
 			callsAny:  []string{"reviewdomain.RejectTransactionReview"},
 			forbidden: []string{"SET status='CANCELLED'", "proposal_status='REJECTED'"},
 		},
 		{
 			name:      "reject telegram",
-			paths:     []string{telegramReview},
+			paths:     []string{rdcTelegramReview},
 			section:   [2]string{"func rejectReviewTx(", "\nfunc "},
 			callsAny:  []string{"reviewdomain.RejectTransactionReview"},
 			forbidden: []string{"SET status='CANCELLED'", "proposal_status='REJECTED'"},
 		},
 		{
 			name:      "transfer classification api",
-			paths:     []string{apiReviewHandler},
+			paths:     []string{rdcAPIReviewHandler},
 			section:   [2]string{"func (h *Handler) ClassifyTransfer(", "\nfunc "},
 			callsAny:  []string{"reviewdomain.ClassifyTransferReview"},
 			forbidden: []string{"UPDATE transaction SET type=", "proposal_status="},
@@ -67,13 +50,13 @@ func TestSurfacesDelegateFinancialMutationsToReviewdomain(t *testing.T) {
 		},
 		{
 			name:      "transfer reconciliation",
-			paths:     []string{apiReviewCanon, "../worker/internal/telegram/interaction_transfer.go"},
+			paths:     []string{rdcAPIReviewCanon, "../worker/internal/telegram/interaction_transfer.go"},
 			callsAny:  []string{"reviewdomain.ReconcileTransfer"},
 			forbidden: []string{"UPDATE transfer_reconciliation_case"},
 		},
 		{
 			name:      "salary recording",
-			paths:     []string{telegramReview, "../worker/internal/telegram/interaction_salary.go"},
+			paths:     []string{rdcTelegramReview, "../worker/internal/telegram/interaction_salary.go"},
 			callsAny:  []string{"ResolvePayslipProposal("},
 			forbidden: []string{"INSERT INTO salary_event", "INSERT INTO salary_source"},
 		},
@@ -91,37 +74,37 @@ func TestSurfacesDelegateFinancialMutationsToReviewdomain(t *testing.T) {
 		},
 		{
 			name:      "web payslip proposal",
-			paths:     []string{apiReviewCanon},
+			paths:     []string{rdcAPIReviewCanon},
 			callsAny:  []string{"reviewdomain.ResolvePayslipProposal("},
 			forbidden: []string{"INSERT INTO transaction(household_id,type,status,amount,currency,transaction_at,description,counterparty_name"},
 		},
 		{
 			name:      "document promotion",
-			paths:     []string{telegramReview, "../worker/internal/telegram/interaction_engine.go"},
+			paths:     []string{rdcTelegramReview, "../worker/internal/telegram/interaction_engine.go"},
 			callsAny:  []string{"PromoteEvidenceDocuments"},
 			forbidden: []string{"UPDATE document d SET status='EXTRACTED'"},
 		},
 		{
 			name:      "financial email resolution",
-			paths:     []string{apiReviewCanon},
+			paths:     []string{rdcAPIReviewCanon},
 			callsAny:  []string{"ResolveFinancialEmailReview"},
 			forbidden: []string{"UPDATE financial_email_observation SET resolved_account_id", "INSERT INTO financial_entity_alias"},
 		},
 		{
 			name:      "cycle residual",
-			paths:     []string{apiReviewCanon, "../worker/internal/telegram/interaction_cycle.go"},
+			paths:     []string{rdcAPIReviewCanon, "../worker/internal/telegram/interaction_cycle.go"},
 			callsAny:  []string{"ApplyCycleResidual"},
 			forbidden: []string{"INSERT INTO cycle_residual_allocation", "UPDATE cycle_residual_case SET basis_income_idr"},
 		},
 		{
 			name:      "wealth observation",
-			paths:     []string{apiReviewCanon, agentAssetBuy},
+			paths:     []string{rdcAPIReviewCanon, rdcAgentAssetBuy},
 			callsAny:  []string{"DismissWealthObservation", "ResolveWealthObservation"},
 			forbidden: []string{"UPDATE wealth_observation SET status='DISMISSED'", "UPDATE wealth_observation SET resolved_wealth_account_id"},
 		},
 		{
 			name:      "wealth reclassification",
-			paths:     []string{agentAssetBuy},
+			paths:     []string{rdcAgentAssetBuy},
 			callsAny:  []string{"ReclassifyWealthEvidence"},
 			forbidden: []string{"document_type='TRANSACTION_HISTORY_SCREENSHOT'"},
 		},
@@ -144,9 +127,11 @@ func TestSurfacesDelegateFinancialMutationsToReviewdomain(t *testing.T) {
 			forbidden: []string{"INSERT INTO integration_action"},
 		},
 	}
+	cases := make([]rdcCase, 0, len(rules)+1)
 	for _, rule := range rules {
-		t.Run(rule.name, func(t *testing.T) {
-			text := readSources(t, rule.paths...)
+		rule := rule
+		cases = append(cases, rdcCase{"delegate/" + rule.name, func(t *rdcT, _ *rdaApp) {
+			text := rdcReadSources(t, rule.paths...)
 			if rule.section[0] != "" {
 				from := strings.Index(text, rule.section[0])
 				if from < 0 {
@@ -170,19 +155,22 @@ func TestSurfacesDelegateFinancialMutationsToReviewdomain(t *testing.T) {
 					t.Fatalf("%v must not own mutation SQL %q; reviewdomain does", rule.paths, fragment)
 				}
 			}
-		})
+		}})
 	}
+	cases = append(cases, rdcCase{"lifecycle-derived", rdcSourceLifecycleDerivedCase})
+	return cases
 }
 
-func TestSourceLifecycleIsDerivedOnlyByTheSharedRule(t *testing.T) {
-	inline := regexp.MustCompile(`processing_status\s*=\s*CASE\b`)
-	parkedSettle := regexp.MustCompile("(?s)SET\\s+processing_status\\s*=\\s*'PROCESSED'[^`]*processing_status\\s*=\\s*'NEEDS_REVIEW'")
-	setStatus := regexp.MustCompile(`SET\s+processing_status`)
-	parkedReply := regexp.MustCompile(`finishWithoutTransaction\([^)]*"NEEDS_REVIEW"|SET\s+processing_status\s*=\s*'NEEDS_REVIEW'`)
-	documentParked := regexp.MustCompile(`UPDATE document SET status='NEEDS_REVIEW'`)
+func rdcSourceLifecycleDerivedCase(t *rdcT, _ *rdaApp) {
+	inline := rdcInlineStatus
+	parkedSettle := rdcParkedSettle
+	setStatus := rdcSetStatus
+	parkedReply := rdcParkedReply
+	documentParked := rdcDocumentParked
 	var files []string
-	for _, pattern := range []string{"*.go", "../api/internal/*/*.go", "../worker/internal/*/*.go"} {
-		matches, err := filepath.Glob(pattern)
+	root := rdcRepoRoot(t)
+	for _, pattern := range []string{"apps/reviewdomain/*.go", "apps/api/internal/*/*.go", "apps/worker/internal/*/*.go"} {
+		matches, err := filepath.Glob(filepath.Join(root, pattern))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -218,22 +206,6 @@ func TestSourceLifecycleIsDerivedOnlyByTheSharedRule(t *testing.T) {
 	}
 }
 
-func readSources(t *testing.T, patterns ...string) string {
-	t.Helper()
-	var body strings.Builder
-	for _, pattern := range patterns {
-		paths, err := filepath.Glob(pattern)
-		if err != nil || len(paths) == 0 {
-			t.Fatalf("no sources match %q (err=%v)", pattern, err)
-		}
-		for _, path := range paths {
-			raw, err := os.ReadFile(path)
-			if err != nil {
-				t.Fatal(err)
-			}
-			body.Write(raw)
-			body.WriteByte('\n')
-		}
-	}
-	return body.String()
+func init() {
+	RegisterTear(rdcCaseDef("rdc-architecture", rdcArchitectureCases(), 6, 10))
 }
