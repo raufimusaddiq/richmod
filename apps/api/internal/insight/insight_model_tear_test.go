@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"sort"
 		"sync"
 	"time"
 
@@ -211,15 +210,20 @@ func imRound(w *tearhost.World, raws []tearhost.Raw) ([]tearhost.Raw, error) {
 	if low {
 		for _, act := range acts {
 			if act.Op == "generate" && (act.Query == "same" || act.Query == "selected") {
-				r := httptest.NewRequest(http.MethodPost, "/api/v1/insights/generate?period=cycle", nil)
-				r = r.WithContext(auth.ContextWithPrincipal(r.Context(), a.principal(false)))
-				rec := httptest.NewRecorder()
-				a.h.Generate(rec, r)
-				if rec.Code == 200 || rec.Code == 429 {
+				bi, bj, ba := imCounts(a)
+				code, _, _ := imProbeGenerate(a, "?period=cycle")
+				ai, aj, aa := imCounts(a)
+				if code == 422 {
+					if ai != bi || aj != bj || aa != ba {
+						return nil, tearhost.Assert("coverage-creates-nothing", fmt.Sprintf("422 created rows ins %d->%d jobs %d->%d audits %d->%d", bi, ai, bj, aj, ba, aa))
+					}
 					continue
 				}
-				if rec.Code != 422 {
-					return nil, tearhost.Assert("coverage-below-floor-422", fmt.Sprintf("low coverage generate got %d %s", rec.Code, rec.Body.String()))
+				if code != 200 && code != 429 {
+					return nil, tearhost.Assert("coverage-below-floor-422", fmt.Sprintf("low coverage generate got %d want 422 (or EXISTING/429 precedence)", code))
+				}
+				if code == 200 && (ai != bi || aj != bj || aa != ba) {
+					return nil, tearhost.Assert("coverage-creates-nothing", "EXISTING probe created rows")
 				}
 			}
 		}
@@ -469,6 +473,33 @@ func imCheck(w *tearhost.World) error {
 	return nil
 }
 
+func imProbeGenerate(a *imApp, suffix string) (int, string, string) {
+	r := httptest.NewRequest(http.MethodPost, "/api/v1/insights/generate"+suffix, nil)
+	r = r.WithContext(auth.ContextWithPrincipal(r.Context(), a.principal(false)))
+	w := httptest.NewRecorder()
+	a.h.Generate(w, r)
+	var body struct {
+		ID     string `json:"id"`
+		Status string `json:"status"`
+	}
+	_ = json.Unmarshal(w.Body.Bytes(), &body)
+	if w.Code == http.StatusAccepted && body.ID != "" {
+		a.mu.Lock()
+		a.ids = append(a.ids, body.ID)
+		a.mu.Unlock()
+	}
+	return w.Code, body.ID, body.Status
+}
+
+func imCounts(a *imApp) (int, int, int) {
+	ctx := context.Background()
+	var ins, jobs, audits int
+	_ = a.pool.QueryRow(ctx, `SELECT count(*) FROM insight WHERE household_id=$1`, a.household).Scan(&ins)
+	_ = a.pool.QueryRow(ctx, `SELECT count(*) FROM job WHERE type='GENERATE_INSIGHT' AND payload_json->>'insight_id' IN (SELECT id::text FROM insight WHERE household_id=$1)`, a.household).Scan(&jobs)
+	_ = a.pool.QueryRow(ctx, `SELECT count(*) FROM audit_log WHERE household_id=$1 AND entity_type='insight' AND action='REQUEST_INSIGHT'`, a.household).Scan(&audits)
+	return ins, jobs, audits
+}
+
 func imJudgeExisting(a *imApp, st *imState) error {
 	ctx := context.Background()
 	for id := range st.Stubbed {
@@ -489,14 +520,9 @@ func imJudgeExisting(a *imApp, st *imState) error {
 		if cutoff != wantCutoff {
 			continue
 		}
-		r := httptest.NewRequest(http.MethodPost, "/api/v1/insights/generate?period=cycle", nil)
-		r = r.WithContext(auth.ContextWithPrincipal(r.Context(), a.principal(false)))
-		w := httptest.NewRecorder()
-		a.h.Generate(w, r)
-		var body map[string]string
-		_ = json.Unmarshal(w.Body.Bytes(), &body)
-		if w.Code != 200 || body["status"] != "EXISTING" {
-			return tearhost.Assert("existing-reused", fmt.Sprintf("seeded %s (%s) regenerate got %d %s", id, status, w.Code, w.Body.String()))
+		code, _, st2 := imProbeGenerate(a, "?period=cycle")
+		if code != 200 || st2 != "EXISTING" {
+			return tearhost.Assert("existing-reused", fmt.Sprintf("seeded %s (%s) regenerate got %d %s", id, status, code, st2))
 		}
 	}
 	var recentSucceeded bool
@@ -505,12 +531,12 @@ func imJudgeExisting(a *imApp, st *imState) error {
 		advanced := a.advanced
 		a.mu.Unlock()
 		if advanced {
-			r := httptest.NewRequest(http.MethodPost, "/api/v1/insights/generate?period=cycle", nil)
-			r = r.WithContext(auth.ContextWithPrincipal(r.Context(), a.principal(false)))
-			w := httptest.NewRecorder()
-			a.h.Generate(w, r)
-			if w.Code != 429 && w.Code != 200 && w.Code != 202 {
-				return tearhost.Assert("hourly-limit", fmt.Sprintf("after succeeded+advance got %d", w.Code))
+			a.mu.Lock()
+			a.now = a.now.AddDate(0, 0, 2)
+			a.mu.Unlock()
+			code, id2, st2 := imProbeGenerate(a, "?period=cycle")
+			if code != 429 {
+				return tearhost.Assert("hourly-limit", fmt.Sprintf("succeeded<1h+different cutoff got %d id=%s status=%s want 429", code, id2, st2))
 			}
 		}
 	}
@@ -525,18 +551,12 @@ func imJudgeExisting(a *imApp, st *imState) error {
 		if prompt == insightPromptVersion {
 			continue
 		}
-		r := httptest.NewRequest(http.MethodPost, "/api/v1/insights/generate?period=cycle", nil)
-		r = r.WithContext(auth.ContextWithPrincipal(r.Context(), a.principal(false)))
-		w := httptest.NewRecorder()
-		a.h.Generate(w, r)
-		if w.Code == 200 {
-			var body map[string]string
-			_ = json.Unmarshal(w.Body.Bytes(), &body)
-			var bodyID string
-			_ = json.Unmarshal(w.Body.Bytes(), &struct{ ID *string } {ID: &bodyID})
-			if bodyID == id {
-				return tearhost.Assert("pending-conflict", fmt.Sprintf("legacy pending %s returned EXISTING", id))
-			}
+		code, bodyID, _ := imProbeGenerate(a, "?period=cycle")
+		if bodyID == id {
+			return tearhost.Assert("pending-conflict", fmt.Sprintf("legacy pending %s returned EXISTING code=%d", id, code))
+		}
+		if code == 202 {
+			return tearhost.Assert("pending-conflict", "second PENDING created beside legacy pending")
 		}
 	}
 	return nil
@@ -575,8 +595,6 @@ func imJudgeList(a *imApp, st *imState) error {
 			return tearhost.Assert("insight-list-filtered", fmt.Sprintf("%s period_start=%v", it.ID, it.Metrics["period_start"]))
 		}
 	}
-	sorted := sort.IsSorted(sort.Reverse(sort.StringSlice(append([]string(nil), created...))))
-	_ = sorted
 	for i := 1; i < len(created); i++ {
 		if created[i-1] < created[i] {
 			return tearhost.Assert("insight-list-newest-first", fmt.Sprintf("%s before %s", created[i-1], created[i]))

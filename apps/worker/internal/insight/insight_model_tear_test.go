@@ -33,6 +33,8 @@ type wmSeedInfo struct {
 	Completeness string `json:"completeness"`
 	BadCycle     bool   `json:"bad_cycle"`
 	SeedStatus   string `json:"seed_status"`
+	Cutoff       string `json:"cutoff"`
+	LateExpense  string `json:"late_expense"`
 }
 
 type wmState struct {
@@ -154,7 +156,7 @@ func wmChoices(w *tearhost.World) ([]tearhost.Choice, error) {
 			tearhost.GenField{Name: "completeness", Gen: tearhost.GElement("1", "0.6999", "0.7000", "0.60")},
 			tearhost.GenField{Name: "version", Gen: tearhost.GElement("current", "legacy")},
 			tearhost.GenField{Name: "slot", Gen: tearhost.GInt(0, 3)},
-			tearhost.GenField{Name: "query", Gen: tearhost.GElement("ok", "badcycle")},
+			tearhost.GenField{Name: "query", Gen: tearhost.GElement("ok", "badcycle", "frozen")},
 		), 3),
 	}
 	if len(st.IDs) > 0 {
@@ -332,7 +334,16 @@ func wmDo(a *wmApp, act wmAction) wmReply {
 		if act.Health == 4 {
 			status = "SUCCEEDED"
 		}
-		metrics := fmt.Sprintf(`{"period_kind":"CURRENT_CYCLE","period_start":%q,"period_end":"2026-08-11","facts_snapshot":{"generatedAt":"2026-08-10T23:59:59+07:00"}}`, start)
+		cutoff := "2026-08-10T23:59:59+07:00"
+		late := ""
+		if act.Query == "frozen" {
+			cutoff = "2026-08-06T12:00:00+07:00"
+			late = "2026-08-20"
+		}
+		if act.Query == "open" {
+			cutoff = "2026-08-06T12:00:00+07:00"
+		}
+		metrics := fmt.Sprintf(`{"period_kind":"CURRENT_CYCLE","period_start":%q,"period_end":"2026-08-11","facts_snapshot":{"generatedAt":%q}}`, start, cutoff)
 		a.mu.Lock()
 		a.next++
 		period := time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC).AddDate(0, a.next, 0).Format("2006-01-02")
@@ -355,12 +366,17 @@ func wmDo(a *wmApp, act wmAction) wmReply {
 				return wmReply{Op: act.Op, ID: id, Status: 500}
 			}
 		}
+		if late != "" {
+			if _, err := tx.Exec(ctx, `INSERT INTO transaction(household_id,type,status,amount,transaction_at,confirmed_at,created_by_user_id,purpose) VALUES($1,'EXPENSE','CONFIRMED',777777,($2::date::timestamp AT TIME ZONE 'Asia/Jakarta'),now(),$3,'GENERAL')`, a.household, late, a.user); err != nil {
+				return wmReply{Op: act.Op, Status: 500}
+			}
+		}
 		if err := tx.Commit(ctx); err != nil {
 			return wmReply{Op: act.Op, Status: 500}
 		}
 		a.mu.Lock()
 		a.ids = append(a.ids, id)
-		a.seedInfo[id] = wmSeedInfo{Version: version, Completeness: act.Completeness, BadCycle: act.Query == "badcycle", SeedStatus: status}
+		a.seedInfo[id] = wmSeedInfo{Version: version, Completeness: act.Completeness, BadCycle: act.Query == "badcycle", SeedStatus: status, Cutoff: cutoff, LateExpense: late}
 		a.mu.Unlock()
 		return wmReply{Op: act.Op, ID: id, Status: 201}
 	case "process":
@@ -662,11 +678,28 @@ func (g *failingGateway) AgentTurn(context.Context, string, gateway.AgentRequest
 
 func (g *failingGateway) stats() (int, bool, bool, int) { return 1, false, false, 0 }
 
+func wmJudgeFrozen(info wmSeedInfo, readsText string) error {
+	if info.LateExpense == "" {
+		return nil
+	}
+	if strings.Contains(readsText, "777777") {
+		return tearhost.Assert("measurements-frozen-at-cutoff", "late expense after cutoff leaked into reads")
+	}
+	cutoffDate := ""
+	if len(info.Cutoff) >= 10 {
+		cutoffDate = info.Cutoff[:10]
+	}
+	if cutoffDate != "" && !strings.Contains(readsText, "measuredUntil") {
+		return tearhost.Assert("measurements-frozen-at-cutoff", "reads carry no measuredUntil")
+	}
+	return nil
+}
+
 func wmCheck(w *tearhost.World) error {
 	a := w.App.(*wmApp)
 	st := w.State.(*wmState)
 	ctx := context.Background()
-	rows, err := a.pool.Query(ctx, `SELECT i.id,i.status,i.generated_text,i.confidence IS NULL,COALESCE(bool_or(l.action='COMPLETE_INSIGHT'),false),COALESCE(bool_or(l.action='FAIL_INSIGHT'),false),count(*) FILTER (WHERE l.action='COMPLETE_INSIGHT'),count(*) FILTER (WHERE l.action='FAIL_INSIGHT'),count(*) FILTER (WHERE l.action='FAIL_INSIGHT' AND l.after_json->>'reason' LIKE '%private%'),count(*) FILTER (WHERE l.action='FAIL_INSIGHT' AND l.after_json->>'reason'='orphaned_pending'),(SELECT after_json->>'reason' FROM audit_log WHERE entity_id=i.id AND action='FAIL_INSIGHT' ORDER BY created_at DESC LIMIT 1),i.input_metrics_json->'tool_reads' IS NOT NULL,jsonb_array_length(COALESCE(i.input_metrics_json->'tool_reads','[]'::jsonb)),i.input_metrics_json->>'tool_contract',i.created_at FROM insight i LEFT JOIN audit_log l ON l.entity_id=i.id AND l.household_id=i.household_id WHERE i.household_id=$1 GROUP BY i.id,i.status,i.generated_text,i.confidence,i.input_metrics_json,i.created_at`, a.household)
+	rows, err := a.pool.Query(ctx, `SELECT i.id,i.status,i.generated_text,i.confidence IS NULL,COALESCE(bool_or(l.action='COMPLETE_INSIGHT'),false),COALESCE(bool_or(l.action='FAIL_INSIGHT'),false),count(*) FILTER (WHERE l.action='COMPLETE_INSIGHT'),count(*) FILTER (WHERE l.action='FAIL_INSIGHT'),count(*) FILTER (WHERE l.action='FAIL_INSIGHT' AND l.after_json->>'reason' LIKE '%private%'),count(*) FILTER (WHERE l.action='FAIL_INSIGHT' AND l.after_json->>'reason'='orphaned_pending'),(SELECT after_json->>'reason' FROM audit_log WHERE entity_id=i.id AND action='FAIL_INSIGHT' ORDER BY created_at DESC LIMIT 1),i.input_metrics_json->'tool_reads' IS NOT NULL,jsonb_array_length(COALESCE(i.input_metrics_json->'tool_reads','[]'::jsonb)),i.input_metrics_json->>'tool_contract',i.created_at,COALESCE((i.input_metrics_json->'tool_reads')::text,'') FROM insight i LEFT JOIN audit_log l ON l.entity_id=i.id AND l.household_id=i.household_id WHERE i.household_id=$1 GROUP BY i.id,i.status,i.generated_text,i.confidence,i.input_metrics_json,i.created_at`, a.household)
 	if err != nil {
 		return err
 	}
@@ -679,13 +712,15 @@ func wmCheck(w *tearhost.World) error {
 		complete, fail, leaked, orphanFails int
 		hasReads                     bool
 		readsLen, createdUnix        int
+		readsText                    string
 	}
 	byID := map[string]wmRow{}
 	for rows.Next() {
 		var r wmRow
 		var reason, contract *string
 		var createdAt time.Time
-		if err := rows.Scan(&r.id, &r.status, &r.text, &r.confNull, &r.hasComplete, &r.hasFail, &r.complete, &r.fail, &r.leaked, &r.orphanFails, &reason, &r.hasReads, &r.readsLen, &contract, &createdAt); err != nil {
+		r.readsText = ""
+		if err := rows.Scan(&r.id, &r.status, &r.text, &r.confNull, &r.hasComplete, &r.hasFail, &r.complete, &r.fail, &r.leaked, &r.orphanFails, &reason, &r.hasReads, &r.readsLen, &contract, &createdAt, &r.readsText); err != nil {
 			return err
 		}
 		if reason != nil {
@@ -725,6 +760,11 @@ func wmCheck(w *tearhost.World) error {
 		if r.complete >= 1 {
 			if r.text == nil || strings.TrimSpace(*r.text) == "" || !r.hasReads || r.readsLen == 0 || r.contract != promptVersion || !r.confNull {
 				return tearhost.Assert("success-stored", fmt.Sprintf("%s text=%v reads=%v len=%d contract=%q confNull=%v", r.id, r.text != nil, r.hasReads, r.readsLen, r.contract, r.confNull))
+			}
+			if info := a.infoOf(r.id); info.Cutoff != "" {
+				if err := wmJudgeFrozen(info, r.readsText); err != nil {
+					return err
+				}
 			}
 		}
 	}
