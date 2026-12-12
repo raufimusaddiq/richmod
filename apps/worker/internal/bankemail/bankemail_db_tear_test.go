@@ -1,0 +1,807 @@
+package bankemail
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/raufimusaddiq/richmod/apps/reviewdomain"
+	"github.com/raufimusaddiq/richmod/apps/reviewdomain/reviewdec"
+	"github.com/raufimusaddiq/richmod/apps/reviewdomain/tearhost"
+	"github.com/raufimusaddiq/richmod/apps/reviewdomain/testsupport"
+	"github.com/raufimusaddiq/richmod/apps/worker/internal/gateway"
+)
+
+func init() { RegisterTear(bankDBDef()) }
+
+type beDBApp struct {
+	pool       *pgxpool.Pool
+	household  string
+	foreign    string
+	user       string
+	account    string
+	listenerID string
+	category   string
+	category2  string
+	stamp      int64
+	bg         context.Context
+	mu         sync.Mutex
+	srcSeq     int
+	sharedSrc  string
+}
+
+type beDBState struct {
+	NoticeSeen map[string]bool `json:"noticeSeen"`
+}
+
+type beDBAction struct {
+	Op       string `json:"op"`
+	Mode     int    `json:"mode"`
+	Same     bool   `json:"same"`
+	Raw      string `json:"raw"`
+	Merchant string `json:"merchant"`
+	Mismatch bool   `json:"mismatch"`
+	Inactive bool   `json:"inactive"`
+	Review   bool   `json:"review"`
+	Chat     bool   `json:"chat"`
+	Foreign  bool   `json:"foreign"`
+}
+
+type beDBReply struct {
+	Op       string `json:"op"`
+	Src      string `json:"src,omitempty"`
+	Status   string `json:"status,omitempty"`
+	Calls    int    `json:"calls,omitempty"`
+	Replay   int    `json:"replay,omitempty"`
+	Reviews  int    `json:"reviews,omitempty"`
+	Notices  int    `json:"notices,omitempty"`
+	Actor    string `json:"actor,omitempty"`
+	Err      string `json:"err,omitempty"`
+	Evidence int    `json:"evidence,omitempty"`
+	Props    int    `json:"props,omitempty"`
+	Txs      int    `json:"txs,omitempty"`
+}
+
+func bankDBDef() tearhost.TestDef {
+	return tearhost.TestDef{
+		Info: tearhost.TestInfo{ID: "bankemail-db", Description: "process evidence gate, replay once, shared-source race, persist notice-once, complete actor, failure dedupe, merchant identity, cross-lane link", MaxSteps: 10, Hosts: []string{"app"}, Concurrency: 2},
+		NewState: func() any { return &beDBState{NoticeSeen: map[string]bool{}} },
+		Open:     beDBOpen,
+		Close: func(app any) error {
+			app.(*beDBApp).pool.Close()
+			return nil
+		},
+		Observe: func(app any, _ tearhost.Ctx) tearhost.Raw {
+			b, _ := json.Marshal(map[string]any{"ok": true})
+			return b
+		},
+		Choices: func(w *tearhost.World) ([]tearhost.Choice, error) {
+			mk := func(op string) tearhost.Choice {
+				return tearhost.Generated(op, tearhost.GObject(
+					tearhost.GenField{Name: "op", Gen: tearhost.GConst(op)},
+					tearhost.GenField{Name: "mode", Gen: tearhost.GInt(0, 7)},
+					tearhost.GenField{Name: "same", Gen: tearhost.GBool()},
+					tearhost.GenField{Name: "raw", Gen: tearhost.GElement("", "bad", "mismatch", "shifted")},
+					tearhost.GenField{Name: "merchant", Gen: tearhost.GElement("", "Warung", "QRIS ALFAMART SUDIRMAN")},
+					tearhost.GenField{Name: "inactive", Gen: tearhost.GBool()},
+					tearhost.GenField{Name: "review", Gen: tearhost.GBool()},
+					tearhost.GenField{Name: "chat", Gen: tearhost.GBool()},
+					tearhost.GenField{Name: "foreign", Gen: tearhost.GBool()},
+					tearhost.GenField{Name: "mismatch", Gen: tearhost.GBool()},
+				), 1)
+			}
+			return []tearhost.Choice{mk("process"), mk("persist"), mk("merchant-resolve"), mk("incomplete-review"), mk("schema-failure"), mk("terminal-failure"), mk("complete"), mk("link")}, nil
+		},
+		Act: func(w *tearhost.World, raw tearhost.Raw) (tearhost.Raw, error) {
+			out, err := beDBRound(w, []tearhost.Raw{raw})
+			if err != nil {
+				return nil, err
+			}
+			return out[0], nil
+		},
+		Round: beDBRound,
+		Check: beDBCheck,
+	}
+}
+
+func beDBOpen(ctx tearhost.Ctx) (any, error) {
+	url := os.Getenv("TEST_DATABASE_URL")
+	if url == "" {
+		return nil, fmt.Errorf("TEST_DATABASE_URL is not configured")
+	}
+	bg := context.Background()
+	pool, err := pgxpool.New(bg, url)
+	if err != nil {
+		return nil, err
+	}
+	fail := func(err error) (any, error) { pool.Close(); return nil, err }
+	trial := testsupport.NewTrial(ctx, "bankemail-db")
+	stamp := testsupport.UniqueStamp()
+	a := &beDBApp{pool: pool, stamp: stamp, bg: bg}
+	q := func(sql string, args ...any) (string, error) {
+		var id string
+		e := pool.QueryRow(bg, sql, args...).Scan(&id)
+		return id, e
+	}
+	if a.household, err = q(`INSERT INTO household(name) VALUES($1) RETURNING id`, trial.Household); err != nil {
+		return fail(err)
+	}
+	if a.foreign, err = q(`INSERT INTO household(name) VALUES($1) RETURNING id`, trial.Household+"-foreign"); err != nil {
+		return fail(err)
+	}
+	if a.user, err = q(`INSERT INTO "user"(email,display_name,password_hash) VALUES($1,'Owner','unused') RETURNING id`, fmt.Sprintf("%s-%d@example.test", trial.Prefix, stamp)); err != nil {
+		return fail(err)
+	}
+	if _, err = pool.Exec(bg, `INSERT INTO household_member(household_id,user_id,role) VALUES($1,$2,'OWNER')`, a.household, a.user); err != nil {
+		return fail(err)
+	}
+	if _, err = pool.Exec(bg, `INSERT INTO telegram_identity(household_id,user_id,telegram_user_id,active) VALUES($1,$2,$3,true)`, a.household, a.user, stamp); err != nil {
+		return fail(err)
+	}
+	if a.account, err = q(`INSERT INTO account(household_id,name,account_type,tracking_policy) VALUES($1,'Rekening','BANK','FULL_LEDGER') RETURNING id`, a.household); err != nil {
+		return fail(err)
+	}
+	if a.listenerID, err = q(`INSERT INTO bank_email_listener(household_id,bank_name,sender_address,account_id,created_by_user_id) VALUES($1,'Synthetic Bank',$2,$3,$4) RETURNING id`, a.household, fmt.Sprintf("bank-%d@test.invalid", stamp), a.account, a.user); err != nil {
+		return fail(err)
+	}
+	if _, err = pool.Exec(bg, `INSERT INTO known_account(household_id,user_id,institution,display_name,match_hint,relationship) VALUES($1,$2,'Synthetic Bank','Tabungan','1234','OWN_ACCOUNT')`, a.household, a.user); err != nil {
+		return fail(err)
+	}
+	if a.category, err = q(`INSERT INTO category(household_id,name,slug) VALUES($1,'Food',$2) RETURNING id`, a.household, fmt.Sprintf("food-%d", stamp)); err != nil {
+		return fail(err)
+	}
+	if a.category2, err = q(`INSERT INTO category(household_id,name,slug) VALUES($1,'Other',$2) RETURNING id`, a.household, fmt.Sprintf("other-%d", stamp)); err != nil {
+		return fail(err)
+	}
+	merch := func(hh, name string) (string, error) {
+		return q(`INSERT INTO merchant(household_id,normalized_name) VALUES($1,$2) RETURNING id`, hh, name)
+	}
+	shortID, err := merch(a.household, "PAYEE SHORT")
+	if err != nil {
+		return fail(err)
+	}
+	if _, err = merch(a.household, "DIGITS TARGET"); err != nil {
+		return fail(err)
+	}
+	longID, err := merch(a.household, "PAYEE LONG")
+	if err != nil {
+		return fail(err)
+	}
+	sariID, err := merch(a.household, "SARI")
+	if err != nil {
+		return fail(err)
+	}
+	alias := func(hh, raw, mid, cat string) error {
+		_, e := pool.Exec(bg, `INSERT INTO merchant_alias(household_id,raw_name,normalized_merchant_id,default_category_id,auto_apply,created_from_user_confirmation) VALUES($1,$2,$3,NULLIF($4,'')::uuid,true,true)`, hh, raw, mid, cat)
+		return e
+	}
+	if err = alias(a.household, "JOHN DOE", shortID, a.category); err != nil {
+		return fail(err)
+	}
+	if err = alias(a.household, "JOHN DOE BANK MANDIRI 1128 5635 31", longID, a.category2); err != nil {
+		return fail(err)
+	}
+	if err = alias(a.household, "SARI", sariID, a.category); err != nil {
+		return fail(err)
+	}
+	if err = alias(a.household, "PAYEE DUPX", shortID, a.category); err != nil {
+		return fail(err)
+	}
+	foreignCat, err := q(`INSERT INTO category(household_id,name,slug) VALUES($1,'Foreign',$2) RETURNING id`, a.foreign, fmt.Sprintf("foreign-%d", stamp))
+	if err != nil {
+		return fail(err)
+	}
+	foreignID, err := merch(a.foreign, "OTHER PAYEE")
+	if err != nil {
+		return fail(err)
+	}
+	if err = alias(a.foreign, "JANE DOE", foreignID, foreignCat); err != nil {
+		return fail(err)
+	}
+	if a.sharedSrc, err = a.newSource(time.Date(2026, 9, 7, 10, 1, 0, 0, time.FixedZone("WIB", 7*60*60))); err != nil {
+		return fail(err)
+	}
+	return a, nil
+}
+
+func timeFixedWIB() *time.Location { return time.FixedZone("WIB", 7*60*60) }
+
+func (a *beDBApp) newSource(receivedAt time.Time) (string, error) {
+	a.mu.Lock()
+	a.srcSeq++
+	n := a.srcSeq
+	a.mu.Unlock()
+	var id string
+	err := a.pool.QueryRow(a.bg, `INSERT INTO source_event(household_id,source_type,external_id,received_at,payload_hash,processing_status) VALUES($1,'BANK_EMAIL',$2,$3,$4,'RECEIVED') RETURNING id`, a.household, fmt.Sprintf("bank-%d-%d", a.stamp, n), receivedAt, []byte(fmt.Sprintf("bank-%d-%d", a.stamp, n))).Scan(&id)
+	if err != nil {
+		return "", err
+	}
+	_, err = a.pool.Exec(a.bg, `INSERT INTO bank_email_event(source_event_id,listener_id,observed_sender,message_id,subject,body) VALUES($1,$2,'notifikasi@bank.test',$3,'Notifikasi',$4)`, id, a.listenerID, fmt.Sprintf("msg-%d-%d", a.stamp, n), "Bayar Rp54.000 di Warung")
+	return id, err
+}
+
+func (a *beDBApp) noticeCount(src string) int {
+	var n int
+	_ = a.pool.QueryRow(a.bg, `SELECT count(*) FROM job WHERE type='SEND_TELEGRAM_MESSAGE' AND payload_json->>'text' LIKE $1 AND NOT payload_json ? 'review_request_id'`, "%"+fmt.Sprintf("Persist fixture %d", a.stamp)+"%").Scan(&n)
+	_ = src
+	return n
+}
+
+func (a *beDBApp) noticeCountFor(src string) int {
+	var n int
+	_ = a.pool.QueryRow(a.bg, `SELECT count(*) FROM job WHERE type='SEND_TELEGRAM_MESSAGE' AND payload_json->>'text' LIKE $1 AND NOT payload_json ? 'review_request_id'`, "%"+src[:13]+"%").Scan(&n)
+	return n
+}
+
+func (a *beDBApp) countsFor(src string) (txs, props, ev int) {
+	_ = a.pool.QueryRow(a.bg, `SELECT (SELECT count(*) FROM transaction_proposal WHERE source_event_id=$1),(SELECT count(*) FROM transaction_evidence WHERE source_event_id=$1)`, src).Scan(&props, &ev)
+	_ = a.pool.QueryRow(a.bg, `SELECT count(*) FROM transaction WHERE household_id=$1 AND id IN (SELECT transaction_id FROM transaction_evidence WHERE source_event_id=$2)`, a.household, src).Scan(&txs)
+	return
+}
+
+func beDBRound(w *tearhost.World, raws []tearhost.Raw) ([]tearhost.Raw, error) {
+	a := w.App.(*beDBApp)
+	st := w.State.(*beDBState)
+	acts := make([]beDBAction, len(raws))
+	for i, r := range raws {
+		if err := json.Unmarshal(r, &acts[i]); err != nil {
+			return nil, err
+		}
+	}
+	replies := make([]beDBReply, len(acts))
+	var wg sync.WaitGroup
+	for i := range acts {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			replies[i] = beDBDo(a, acts[i])
+		}(i)
+	}
+	wg.Wait()
+	for i := range acts {
+		if err := beDBJudge(a, st, acts[i], replies[i]); err != nil {
+			return nil, err
+		}
+	}
+	out := make([]tearhost.Raw, len(replies))
+	for i, r := range replies {
+		out[i], _ = json.Marshal(r)
+	}
+	return out, nil
+}
+
+type beCountingGW struct {
+	raw   string
+	calls int
+	err   error
+}
+
+func (g *beCountingGW) NativeToolCall(context.Context, string, string, any, []gateway.ToolDefinition, ...gateway.NativeToolOptions) (gateway.ToolCall, gateway.Metadata, error) {
+	g.calls++
+	if g.err != nil {
+		return gateway.ToolCall{}, gateway.Metadata{}, g.err
+	}
+	return gateway.ToolCall{Name: "emit_bank_transaction", Arguments: json.RawMessage(g.raw)}, gateway.Metadata{Model: "test"}, nil
+}
+
+func beDBDo(a *beDBApp, act beDBAction) beDBReply {
+	ctx := a.bg
+	proc := &Processor{pool: a.pool}
+	fresh := func() string {
+		s, _ := a.newSource(time.Date(2026, 9, 7, 10, 1, 0, 0, timeFixedWIB()))
+		return s
+	}
+	switch act.Op {
+	case "process":
+		var src string
+		if act.Same {
+			src = a.sharedSrc
+		} else {
+			src = fresh()
+		}
+		raw := `{"kind":"TRANSACTION","direction":"OUTGOING","channel":"QR","amount_idr":"54000","transaction_at":"2026-09-07T10:00:00+07:00","merchant":"Warung","counterparty":null,"reference":null,"description":null,"missing_fields":[],"confidence":0.9}`
+		switch act.Raw {
+		case "mismatch":
+			raw = `{"kind":"TRANSACTION","direction":"OUTGOING","channel":"TRANSFER","amount_idr":"125000000","transaction_at":"2026-09-07T10:00:00+07:00","merchant":null,"counterparty":"Tujuan 1234","reference":null,"description":null,"missing_fields":[],"confidence":0.9}`
+		case "shifted":
+			raw = `{"kind":"TRANSACTION","direction":"OUTGOING","channel":"TRANSFER","amount_idr":"54000","transaction_at":"2026-09-07T23:30:00Z","merchant":null,"counterparty":"Tujuan 1234","reference":null,"description":null,"missing_fields":[],"confidence":0.9}`
+		case "bad":
+			raw = `{"kind":"TRANSACTION","direction":"OUTGOING","channel":"QR","amount_idr":"bad","transaction_at":null,"merchant":null,"counterparty":null,"reference":null,"description":null,"missing_fields":[],"confidence":0.9}`
+		}
+		if act.Inactive {
+			_, _ = a.pool.Exec(ctx, `UPDATE bank_email_listener SET active=false WHERE id=$1`, a.listenerID)
+			defer a.pool.Exec(ctx, `UPDATE bank_email_listener SET active=true WHERE id=$1`, a.listenerID)
+		}
+		g := &beCountingGW{raw: raw}
+		err := NewProcessor(a.pool, NewExtractor(g)).Process(ctx, Payload{SourceEventID: src})
+		var status string
+		_ = a.pool.QueryRow(ctx, `SELECT processing_status FROM source_event WHERE id=$1`, src).Scan(&status)
+		var reviews int
+		_ = a.pool.QueryRow(ctx, `SELECT count(*) FROM review_item WHERE source_event_id=$1`, src).Scan(&reviews)
+		_, props, ev := a.countsFor(src)
+		first := g.calls
+		replayCalls := 0
+		if first > 0 && !act.Inactive {
+			before := g.calls
+			_ = NewProcessor(a.pool, NewExtractor(g)).Process(ctx, Payload{SourceEventID: src})
+			replayCalls = g.calls - before
+		}
+		rep := beDBReply{Op: act.Op, Src: src, Status: status, Calls: first, Replay: replayCalls, Reviews: reviews, Props: props, Evidence: ev}
+		if err != nil {
+			rep.Err = err.Error()
+		}
+		return rep
+	case "persist":
+		src := fresh()
+		listener := Listener{ID: a.listenerID, HouseholdID: a.household, AccountID: a.account, TrackingPolicy: "SPENDING_ONLY", Active: true}
+		if act.Mismatch {
+			listener.HouseholdID = a.foreign
+		}
+		amount, merchant, desc := "54000", "Warung", fmt.Sprintf("Persist fixture %s", src[:13])
+		at := time.Date(2026, 9, 7, 10, 0, 0, 0, time.FixedZone("WIB", 7*60*60))
+		extraction := Extraction{Kind: "TRANSACTION", AmountIDR: &amount, Merchant: &merchant, Description: &desc, TransactionAt: &at, Confidence: 0.95}
+		result := PolicyResult{Type: "EXPENSE", Status: "CONFIRMED", AutoConfirm: true, CategoryID: a.category}
+		if act.Review {
+			result.Status, result.AutoConfirm, result.ReviewType = "NEEDS_REVIEW", false, "AMBIGUOUS_CATEGORY"
+		}
+		if _, err := a.pool.Exec(ctx, `INSERT INTO bank_email_extraction(source_event_id,listener_id,protocol,tool_schema_version,output_json,validation_status) VALUES($1,$2,'native_tool','1','{}','VALID') ON CONFLICT(source_event_id) DO NOTHING`, src, a.listenerID); err != nil {
+			return beDBReply{Op: act.Op, Src: src, Err: "seed extraction: " + err.Error()}
+		}
+		err := proc.persist(ctx, listener, src, extraction, result, "")
+		r := beDBReply{Op: act.Op, Src: src}
+		if err != nil {
+			r.Err = err.Error()
+		}
+		if err == nil && !act.Mismatch {
+			var wg sync.WaitGroup
+			errs := make([]error, 2)
+			for i := range 2 {
+				wg.Add(1)
+				go func(i int) { defer wg.Done(); errs[i] = proc.persist(ctx, listener, src, extraction, result, "") }(i)
+			}
+			wg.Wait()
+			_ = proc.persist(ctx, listener, src, extraction, result, "")
+		}
+		txs, props, ev := a.countsFor(src)
+		r.Txs, r.Props, r.Evidence = txs, props, ev
+		r.Notices = a.noticeCountFor(src)
+		_ = a.pool.QueryRow(ctx, `SELECT processing_status FROM source_event WHERE id=$1`, src).Scan(&r.Status)
+		if act.Mismatch {
+			var ownFK, foreignEv int
+			_ = a.pool.QueryRow(ctx, `SELECT count(*) FROM transaction_evidence WHERE source_event_id=$1`, src).Scan(&ownFK)
+			_ = a.pool.QueryRow(ctx, `SELECT count(*) FROM transaction WHERE household_id=$1 AND id IN (SELECT transaction_id FROM transaction_evidence WHERE source_event_id=$2)`, a.foreign, src).Scan(&foreignEv)
+			r.Evidence = ownFK + foreignEv
+			if err == nil {
+				r.Err = "mismatch persist unexpectedly succeeded"
+			}
+		}
+		return r
+	case "merchant-resolve":
+		cases := []string{
+			"JOHN DOE BANK SYARIAH INDONESIA 1128 5635 31",
+			"JOHN DOE BANK MANDIRI 1128 5635 31",
+			"1128 5635 31",
+			"JANE DOE BANK BCA 1128 5635 31",
+			"  john   doe  ",
+			"   ",
+			"SARI PERMATA",
+			"PAYEE DUPX",
+		}
+		raw := cases[act.Mode%len(cases)]
+		mem, err := loadMerchantMemory(ctx, a.pool, a.household, raw)
+		if err != nil {
+			return beDBReply{Op: act.Op, Err: err.Error()}
+		}
+		tx, err := a.pool.Begin(ctx)
+		if err != nil {
+			return beDBReply{Op: act.Op, Err: err.Error()}
+		}
+		defer tx.Rollback(ctx)
+		id, rerr := resolveMerchantID(ctx, tx, a.household, raw)
+		needsReview, nerr := reviewdomainMerchantLink(ctx, tx, a.household, raw)
+		if rerr != nil && !isMerchantProblem(rerr) {
+			return beDBReply{Op: act.Op, Err: rerr.Error()}
+		}
+		if nerr != nil && !isMerchantProblem(nerr) {
+			return beDBReply{Op: act.Op, Err: nerr.Error()}
+		}
+		var merchantCount int
+		_ = tx.QueryRow(ctx, `SELECT count(*) FROM merchant WHERE household_id=$1`, a.household).Scan(&merchantCount)
+		r := beDBReply{Op: act.Op, Status: fmt.Sprintf("%s|%s|%v|%d", mem.MerchantID, id, needsReview, merchantCount)}
+		switch act.Mode % 8 {
+		case 0:
+			if mem.MerchantID == "" || id == "" {
+				r.Err = "bank suffix should resolve"
+			}
+		case 1:
+			if mem.CategoryID == "" {
+				r.Err = "exact alias should win"
+			}
+		case 2:
+			if id != "" || mem.MerchantID != "" || mem.CategoryID != "" {
+				r.Err = "digits-only linked"
+			}
+		case 3:
+			if mem.MerchantID != "" {
+				r.Err = "cross-household leaked"
+			}
+		case 4:
+			if mem.MerchantID == "" || id == "" {
+				r.Err = "case/spacing insensitive should resolve"
+			}
+		case 5:
+			if id != "" || mem.MerchantID != "" {
+				r.Err = "empty-normalized linked"
+			}
+		case 6:
+			if id != "" && mem.MerchantID != "" {
+				r.Err = "institution remnant linked to short merchant"
+			}
+		case 7:
+			if needsReview {
+				r.Err = "single alias hit should not need merchant review"
+			}
+			if id == "" {
+				r.Err = "single alias hit should resolve"
+			}
+		}
+		return r
+	case "incomplete-review":
+		src := fresh()
+		err := proc.reviewIncompleteExtraction(ctx, a.household, src, ToolSchemaVersion, "DOCUMENT_EXTRACTION_LOW_CONFIDENCE", partialDecision(a.household, src, Extraction{}, "DOCUMENT_EXTRACTION_LOW_CONFIDENCE", []string{"amount"}, "test"))
+		if err != nil {
+			return beDBReply{Op: act.Op, Src: src, Err: err.Error()}
+		}
+		_ = proc.reviewIncompleteExtraction(ctx, a.household, src, ToolSchemaVersion, "DOCUMENT_EXTRACTION_LOW_CONFIDENCE", partialDecision(a.household, src, Extraction{}, "DOCUMENT_EXTRACTION_LOW_CONFIDENCE", []string{"amount"}, "test"))
+		var rt, status string
+		var rawDec []byte
+		_ = a.pool.QueryRow(ctx, `SELECT review_type,status,decision FROM review_item WHERE source_event_id=$1 AND review_type='DOCUMENT_EXTRACTION_LOW_CONFIDENCE'`, src).Scan(&rt, &status, &rawDec)
+		var dec reviewdec.Decision
+		_ = json.Unmarshal(rawDec, &dec)
+		var n int
+		_ = a.pool.QueryRow(ctx, `SELECT count(*) FROM review_item WHERE source_event_id=$1 AND review_type='DOCUMENT_EXTRACTION_LOW_CONFIDENCE'`, src).Scan(&n)
+		r := beDBReply{Op: act.Op, Src: src, Status: rt + "/" + status + "/" + dec.ReasonCode + "/" + dec.Subject.ID, Reviews: n}
+		if dec.Subject.ID != src || dec.ReasonCode != "DOCUMENT_EXTRACTION_LOW_CONFIDENCE" || len(dec.MissingFacts) == 0 {
+			r.Err = fmt.Sprintf("stored decision incomplete %+v subject=%s", dec, src)
+		}
+		return r
+	case "schema-failure":
+		src := fresh()
+		err := proc.persistExtractionFailure(ctx, src, a.listenerID, "stub", "INVALID", "REPAIR")
+		if err != nil {
+			return beDBReply{Op: act.Op, Src: src, Err: err.Error()}
+		}
+		_ = proc.persistExtractionFailure(ctx, src, a.listenerID, "stub", "INVALID", "REPAIR")
+		var status string
+		var reviews, actions int
+		var reason string
+		_ = a.pool.QueryRow(ctx, `SELECT processing_status FROM source_event WHERE id=$1`, src).Scan(&status)
+		_ = a.pool.QueryRow(ctx, `SELECT count(*) FROM review_item WHERE source_event_id=$1`, src).Scan(&reviews)
+		_ = a.pool.QueryRow(ctx, `SELECT count(*),COALESCE(max(metadata_json->>'reason'),'') FROM integration_action WHERE household_id=$1 AND integration_type='SOURCE_PROCESSING' AND action_type='SOURCE_FAILED' AND status='OPEN' AND dedupe_key=$2`, a.household, src).Scan(&actions, &reason)
+		if status != "FAILED" || reviews != 0 || actions != 1 || reason != "INVALID" {
+			return beDBReply{Op: act.Op, Src: src, Status: status, Reviews: reviews, Err: fmt.Sprintf("status=%s reviews=%d actions=%d reason=%s", status, reviews, actions, reason)}
+		}
+		return beDBReply{Op: act.Op, Src: src, Status: status}
+	case "terminal-failure":
+		src := fresh()
+		_ = proc.persistExtractionFailure(ctx, src, a.listenerID, "stub", "TRANSPORT_FAILED", "RETRY")
+		var before int
+		_ = a.pool.QueryRow(ctx, `SELECT count(*) FROM integration_action WHERE household_id=$1 AND dedupe_key=$2`, a.household, src).Scan(&before)
+		tx, err := a.pool.Begin(ctx)
+		if err != nil {
+			return beDBReply{Op: act.Op, Src: src, Err: err.Error()}
+		}
+		termErr := proc.TerminalFailureTx(ctx, tx, src)
+		_ = tx.Commit(ctx)
+		if termErr != nil {
+			return beDBReply{Op: act.Op, Src: src, Err: termErr.Error()}
+		}
+		var after int
+		_ = a.pool.QueryRow(ctx, `SELECT count(*) FROM integration_action WHERE household_id=$1 AND dedupe_key=$2`, a.household, src).Scan(&after)
+		var status string
+		_ = a.pool.QueryRow(ctx, `SELECT processing_status FROM source_event WHERE id=$1`, src).Scan(&status)
+		if before != 0 || after != 1 {
+			return beDBReply{Op: act.Op, Src: src, Status: status, Err: fmt.Sprintf("retryable announced early before=%d after=%d", before, after)}
+		}
+		tx2, _ := a.pool.Begin(ctx)
+		_ = proc.TerminalFailureTx(ctx, tx2, src)
+		_ = tx2.Commit(ctx)
+		var again int
+		_ = a.pool.QueryRow(ctx, `SELECT count(*) FROM integration_action WHERE household_id=$1 AND dedupe_key=$2`, a.household, src).Scan(&again)
+		if again != 1 {
+			return beDBReply{Op: act.Op, Src: src, Status: status, Err: "terminal replay duplicated"}
+		}
+		return beDBReply{Op: act.Op, Src: src, Status: status}
+	case "complete":
+		src := fresh()
+		if _, err := a.pool.Exec(ctx, `INSERT INTO bank_email_extraction(source_event_id,listener_id,protocol,tool_schema_version,output_json,validation_status) VALUES($1,$2,'native_tool','1','{}','VALID') ON CONFLICT(source_event_id) DO NOTHING`, src, a.listenerID); err != nil {
+			return beDBReply{Op: act.Op, Src: src, Err: "seed extraction: " + err.Error()}
+		}
+		if act.Mode == 7 {
+			if err := proc.reviewIncompleteExtraction(ctx, a.household, src, ToolSchemaVersion, "UNKNOWN_BANK_TEMPLATE", partialDecision(a.household, src, Extraction{}, "UNKNOWN_BANK_TEMPLATE", []string{"amount"}, "test")); err != nil {
+				return beDBReply{Op: act.Op, Src: src, Err: err.Error()}
+			}
+			var closedID string
+			_ = a.pool.QueryRow(ctx, `SELECT id FROM review_item WHERE source_event_id=$1 ORDER BY created_at DESC LIMIT 1`, src).Scan(&closedID)
+			_, _ = a.pool.Exec(ctx, `UPDATE review_item SET status='RESOLVED',resolved_at=now(),resolution_action='IGNORE' WHERE id=$1`, closedID)
+			amount, at := "54000", "2026-09-07T10:00:00+07:00"
+			payload := Payload{SourceEventID: src, ReviewID: closedID, AmountIDR: &amount, TransactionAt: &at, UserID: a.user}
+			_ = proc.Complete(ctx, payload)
+			var props int
+			_ = a.pool.QueryRow(ctx, `SELECT count(*) FROM transaction_proposal WHERE source_event_id=$1`, src).Scan(&props)
+			var txCount int
+			_, _, evCount := a.countsFor(src)
+			_ = a.pool.QueryRow(ctx, `SELECT count(*) FROM transaction_evidence WHERE source_event_id=$1`, src).Scan(&txCount)
+			r := beDBReply{Op: act.Op, Src: src, Status: "closed", Props: props, Evidence: evCount + txCount}
+			if props != 0 {
+				r.Err = fmt.Sprintf("closed review created proposal props=%d", props)
+			}
+			return r
+		}
+		err := proc.reviewIncompleteExtraction(ctx, a.household, src, ToolSchemaVersion, "UNKNOWN_BANK_TEMPLATE", partialDecision(a.household, src, Extraction{}, "UNKNOWN_BANK_TEMPLATE", []string{"amount", "transaction_at"}, "test"))
+		if err != nil {
+			return beDBReply{Op: act.Op, Src: src, Err: err.Error()}
+		}
+		var itemID string
+		_ = a.pool.QueryRow(ctx, `SELECT id FROM review_item WHERE source_event_id=$1 AND status IN ('OPEN','PENDING_SEND') ORDER BY created_at DESC LIMIT 1`, src).Scan(&itemID)
+		amount, at := "54000", "2026-09-07T10:00:00+07:00"
+		payload := Payload{SourceEventID: src, ReviewID: itemID, AmountIDR: &amount, TransactionAt: &at, UserID: a.user}
+		if act.Chat {
+			payload.TelegramChatID = a.stamp
+		}
+		beforeNotices := a.noticeCountFor(src)
+		if err = proc.Complete(ctx, payload); err != nil {
+			return beDBReply{Op: act.Op, Src: src, Err: err.Error()}
+		}
+		_ = proc.Complete(ctx, payload)
+		var itemStatus, resolution string
+		var proposals, txs2 int
+		var actor string
+		_ = a.pool.QueryRow(ctx, `SELECT status,resolution_action FROM review_item WHERE id=$1`, itemID).Scan(&itemStatus, &resolution)
+		_ = a.pool.QueryRow(ctx, `SELECT count(*) FROM transaction_proposal WHERE source_event_id=$1`, src).Scan(&proposals)
+		_ = a.pool.QueryRow(ctx, `SELECT count(*) FROM transaction WHERE household_id=$1 AND id IN (SELECT transaction_id FROM transaction_evidence WHERE source_event_id=$2)`, a.household, src).Scan(&txs2)
+		_ = a.pool.QueryRow(ctx, `SELECT COALESCE(actor_type,'') FROM audit_log WHERE entity_id=$1 AND action='RESOLVE_REVIEW' ORDER BY created_at DESC LIMIT 1`, itemID).Scan(&actor)
+		var proj int
+		_ = a.pool.QueryRow(ctx, `SELECT count(*) FROM review_request WHERE review_item_id=$1 AND status<>'RESOLVED'`, itemID).Scan(&proj)
+		afterNotices := a.noticeCountFor(src)
+		r := beDBReply{Op: act.Op, Src: src, Status: itemStatus + "/" + resolution, Props: proposals, Txs: txs2, Actor: actor, Reviews: proj}
+		if itemStatus != "RESOLVED" || proposals != 1 || txs2 != 1 {
+			r.Err = fmt.Sprintf("complete status=%s proposals=%d txs=%d", itemStatus, proposals, txs2)
+		}
+		wantActor := "USER"
+		if act.Chat {
+			wantActor = "TELEGRAM"
+		}
+		if actor != "" && actor != wantActor {
+			r.Err = fmt.Sprintf("complete actor=%s want %s chat=%v", actor, wantActor, act.Chat)
+		}
+		if afterNotices != beforeNotices {
+			r.Err = fmt.Sprintf("complete sent loose notice before=%d after=%d", beforeNotices, afterNotices)
+		}
+		return r
+	case "link":
+		src := fresh()
+		at := time.Date(2026, 9, 7, 10, 0, 0, 0, time.FixedZone("WIB", 7*60*60))
+		listener := Listener{ID: a.listenerID, HouseholdID: a.household, AccountID: a.account, TrackingPolicy: "SPENDING_ONLY", Active: true}
+		if _, err := a.pool.Exec(ctx, `INSERT INTO bank_email_extraction(source_event_id,listener_id,protocol,tool_schema_version,output_json,validation_status) VALUES($1,$2,'native_tool','1','{}','VALID') ON CONFLICT(source_event_id) DO NOTHING`, src, a.listenerID); err != nil {
+			return beDBReply{Op: act.Op, Src: src, Err: "seed extraction: " + err.Error()}
+		}
+		hh := a.household
+		if act.Foreign {
+			hh = a.foreign
+		}
+		var otherSrc, existing string
+		_ = a.pool.QueryRow(ctx, `INSERT INTO source_event(household_id,source_type,external_id,received_at,payload_hash,processing_status) VALUES($1,'TELEGRAM_IMAGE',$2,now(),$3,'PROCESSED') RETURNING id`, hh, fmt.Sprintf("link-%d-%s", a.stamp, src[:8]), []byte(src)).Scan(&otherSrc)
+		var merchantID *string
+		merchant := act.Merchant
+		if merchant == "" {
+			merchant = "QRIS ALFAMART " + src[:8]
+		}
+		if act.Mode%3 != 2 {
+			var mid string
+			if err := a.pool.QueryRow(ctx, `INSERT INTO merchant(household_id,normalized_name) VALUES($1,$2) RETURNING id`, hh, merchant).Scan(&mid); err == nil {
+				merchantID = &mid
+			} else {
+				var eid string
+				if e2 := a.pool.QueryRow(ctx, `SELECT id::text FROM merchant WHERE household_id=$1 AND lower(normalized_name)=lower($2) LIMIT 1`, hh, merchant).Scan(&eid); e2 == nil {
+					merchantID = &eid
+				}
+			}
+		}
+		offset := time.Duration(act.Mode%2) * 30 * time.Minute
+		if act.Mode%3 == 2 {
+			offset = 20 * time.Minute
+		}
+		linkAmount := 54000 + int64(src[0])*131 + int64(src[1])*17 + int64(act.Mode)
+		linkAmountStr := fmt.Sprintf("%d", linkAmount)
+		catForTx := a.category
+		if act.Foreign {
+			var fc string
+			if err := a.pool.QueryRow(ctx, `INSERT INTO category(household_id,name,slug) VALUES($1,'ForeignLink',$2) RETURNING id`, hh, fmt.Sprintf("flink-%d-%s", a.stamp, src[:8])).Scan(&fc); err != nil {
+				return beDBReply{Op: act.Op, Src: src, Err: "seed foreign category: " + err.Error()}
+			}
+			catForTx = fc
+		}
+		if err := a.pool.QueryRow(ctx, `INSERT INTO transaction(household_id,type,status,amount,currency,transaction_at,merchant_id,category_id,confirmed_at) VALUES($1,'EXPENSE','CONFIRMED',$5,'IDR',$2,$3,$4,now()) RETURNING id`, hh, at.Add(-offset), merchantID, catForTx, linkAmount).Scan(&existing); err != nil {
+			return beDBReply{Op: act.Op, Src: src, Err: "seed existing tx: " + err.Error()}
+		}
+		_, _ = a.pool.Exec(ctx, `INSERT INTO transaction_evidence(transaction_id,source_event_id,evidence_type,confidence) VALUES($1,$2,'RECEIPT_IMAGE',.9)`, existing, otherSrc)
+		amount, merchName, desc := linkAmountStr, merchant, "Belanja"
+		extraction := Extraction{Kind: "TRANSACTION", AmountIDR: &amount, Merchant: &merchName, Description: &desc, TransactionAt: &at, Confidence: 0.95}
+		result := PolicyResult{Type: "EXPENSE", Status: "CONFIRMED", AutoConfirm: true, CategoryID: a.category}
+		err := proc.persist(ctx, listener, src, extraction, result, "")
+		if err != nil {
+			return beDBReply{Op: act.Op, Src: src, Err: err.Error()}
+		}
+		var txCount int
+		_ = a.pool.QueryRow(ctx, `SELECT count(*) FROM transaction WHERE household_id=$1 AND amount=$2`, a.household, linkAmount).Scan(&txCount)
+		var propStatus string
+		_ = a.pool.QueryRow(ctx, `SELECT COALESCE(max(proposal_status),'') FROM transaction_proposal WHERE source_event_id=$1`, src).Scan(&propStatus)
+		var linked bool
+		_ = a.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM transaction_evidence WHERE transaction_id=$1 AND source_event_id=$2 AND evidence_type='BANK_EMAIL')`, existing, src).Scan(&linked)
+		var reviewType string
+		_ = a.pool.QueryRow(ctx, `SELECT COALESCE(max(review_type),'') FROM review_item WHERE household_id=$1 AND status IN ('OPEN','PENDING_SEND') AND transaction_id IN (SELECT id FROM transaction WHERE household_id=$1)`, a.household).Scan(&reviewType)
+		r := beDBReply{Op: act.Op, Src: src, Status: propStatus, Txs: txCount}
+		if linked {
+			r.Status = "LINKED"
+		}
+		if act.Foreign {
+			if linked {
+				r.Err = "foreign tx linked"
+			}
+			return r
+		}
+		if act.Mode%3 == 2 {
+			if propStatus == "MERGED" || linked {
+				r.Err = fmt.Sprintf("weak match linked prop=%s linked=%v", propStatus, linked)
+			}
+			if reviewType != "POSSIBLE_DUPLICATE" && txCount >= 2 && !linked {
+				if propStatus != "NEEDS_REVIEW" {
+					r.Err = fmt.Sprintf("weak match prop=%s review=%s txs=%d", propStatus, reviewType, txCount)
+				}
+			}
+		} else {
+			if !linked && propStatus != "MERGED" {
+				var dbg string
+				_ = a.pool.QueryRow(ctx, `SELECT t.status||'/'||t.type||'/'||COALESCE(t.merchant_id::text,'null')||'/'||COALESCE(m.normalized_name,'') FROM transaction t LEFT JOIN merchant m ON m.id=t.merchant_id WHERE t.id=$1`, existing).Scan(&dbg)
+				r.Err = fmt.Sprintf("strong match not linked prop=%s linked=%v txs=%d dbg=%s amt=%s merch=%q offset=%v", propStatus, linked, txCount, dbg, linkAmountStr, merchant, offset)
+			}
+		}
+		return r
+	}
+	return beDBReply{Op: act.Op}
+}
+
+func isMerchantProblem(err error) bool { return reviewdomain.IsMerchantLinkProblem(err) }
+
+func reviewdomainMerchantLink(ctx context.Context, tx pgx.Tx, hh, raw string) (bool, error) {
+	return reviewdomain.MerchantLinkNeedsReview(ctx, tx, hh, raw)
+}
+
+func beDBJudge(a *beDBApp, st *beDBState, act beDBAction, r beDBReply) error {
+	if act.Op == "persist" && act.Mismatch {
+		if r.Err == "" {
+			return tearhost.Assert("db-persist-mismatch-errors", "mismatch persist succeeded")
+		}
+		if !strings.Contains(r.Err, "household mismatch") {
+			return tearhost.Assert("db-persist-mismatch-errors", r.Err)
+		}
+		if r.Src != "" {
+			var ev, props, txOwn, txForeign int
+			_ = a.pool.QueryRow(a.bg, `SELECT count(*) FROM transaction_evidence WHERE source_event_id=$1`, r.Src).Scan(&ev)
+			_ = a.pool.QueryRow(a.bg, `SELECT count(*) FROM transaction_proposal WHERE source_event_id=$1`, r.Src).Scan(&props)
+			_ = a.pool.QueryRow(a.bg, `SELECT count(*) FROM transaction WHERE household_id=$1 AND id IN (SELECT transaction_id FROM transaction_evidence WHERE source_event_id=$2)`, a.household, r.Src).Scan(&txOwn)
+			_ = a.pool.QueryRow(a.bg, `SELECT count(*) FROM transaction WHERE household_id=$1 AND id IN (SELECT transaction_id FROM transaction_evidence WHERE source_event_id=$2)`, a.foreign, r.Src).Scan(&txForeign)
+			if ev != 0 || props != 0 || txOwn != 0 || txForeign != 0 {
+				return tearhost.Assert("db-persist-mismatch-no-writes", fmt.Sprintf("ev=%d props=%d own=%d foreign=%d src=%s", ev, props, txOwn, txForeign, r.Src))
+			}
+		}
+		return nil
+	}
+	if r.Err != "" {
+		name := "db-" + act.Op + "-ok"
+		if act.Op == "merchant-resolve" {
+			return tearhost.Assert("db-merchant-identity", fmt.Sprintf("mode=%d err=%s", act.Mode, r.Err))
+		}
+		if act.Op == "process" && act.Inactive && !act.Same {
+			if r.Status != "IGNORED" || r.Calls != 0 {
+				return tearhost.Assert("db-inactive-listener", fmt.Sprintf("status=%s calls=%d err=%s", r.Status, r.Calls, r.Err))
+			}
+			return nil
+		}
+		if act.Op == "process" && act.Same {
+			return tearhost.Assert("db-process-shared-source-once", fmt.Sprintf("err=%s status=%s", r.Err, r.Status))
+		}
+		return tearhost.Assert(name, fmt.Sprintf("op=%s err=%s status=%s src=%s", act.Op, r.Err, r.Status, r.Src))
+	}
+	switch act.Op {
+	case "process":
+		if act.Inactive && !act.Same {
+			if r.Status != "IGNORED" || r.Calls != 0 {
+				return tearhost.Assert("db-inactive-listener", fmt.Sprintf("status=%s calls=%d", r.Status, r.Calls))
+			}
+			return nil
+		}
+		if (act.Raw == "mismatch" || act.Raw == "shifted") && !act.Same && !act.Inactive {
+			var status, reviewType string
+			if r.Src != "" {
+				_ = a.pool.QueryRow(a.bg, `SELECT t.status FROM transaction t JOIN transaction_evidence e ON e.transaction_id=t.id WHERE e.source_event_id=$1 ORDER BY t.created_at DESC LIMIT 1`, r.Src).Scan(&status)
+				_ = a.pool.QueryRow(a.bg, `SELECT COALESCE(max(review_type),'') FROM review_item WHERE source_event_id=$1`, r.Src).Scan(&reviewType)
+				_ = reviewType
+			}
+			if status == "" {
+				var srcStatus string
+				_ = a.pool.QueryRow(a.bg, `SELECT processing_status FROM source_event WHERE id=$1`, r.Src).Scan(&srcStatus)
+				if srcStatus == "IGNORED" {
+					return nil
+				}
+				return tearhost.Assert("db-evidence-gate-reviews", fmt.Sprintf("src=%s status=%q srcStatus=%q", r.Src, status, srcStatus))
+			}
+			if status != "NEEDS_REVIEW" {
+				return tearhost.Assert("db-evidence-gate-reviews", fmt.Sprintf("src=%s status=%q", r.Src, status))
+			}
+		}
+		if act.Raw != "bad" && r.Replay != 0 {
+			return tearhost.Assert("db-process-replay-once", fmt.Sprintf("replayCalls=%d raw=%s", r.Replay, act.Raw))
+		}
+		if act.Same && r.Props > 1 {
+			return tearhost.Assert("db-process-shared-source-once", fmt.Sprintf("props=%d", r.Props))
+		}
+	case "persist":
+		if !act.Review && r.Txs != 1 {
+			return tearhost.Assert("db-persist-exactly-one", fmt.Sprintf("txs=%d props=%d ev=%d", r.Txs, r.Props, r.Evidence))
+		}
+		if !act.Review && !act.Mismatch && r.Evidence == 1 && r.Notices == 0 {
+			return tearhost.Assert("db-persist-notice-once", "auto-confirm sent no notice")
+		}
+		if !act.Review && !act.Mismatch && r.Notices > 1 {
+			return tearhost.Assert("db-persist-notice-once", fmt.Sprintf("notices=%d want exactly 1 recipient", r.Notices))
+		}
+		if act.Review && r.Notices > 0 {
+			return tearhost.Assert("db-persist-review-no-notice", fmt.Sprintf("notices=%d", r.Notices))
+		}
+	case "complete":
+		if act.Mode == 7 {
+			if r.Props != 0 {
+				return tearhost.Assert("db-complete-closed-no-write", fmt.Sprintf("props=%d", r.Props))
+			}
+			return nil
+		}
+		if r.Props != 1 || r.Txs != 1 {
+			return tearhost.Assert("db-complete-once", fmt.Sprintf("props=%d txs=%d", r.Props, r.Txs))
+		}
+		wantActor := "USER"
+		if act.Chat {
+			wantActor = "TELEGRAM"
+		}
+		if r.Actor != "" && r.Actor != wantActor {
+			return tearhost.Assert("db-complete-actor", fmt.Sprintf("actor=%s want %s", r.Actor, wantActor))
+		}
+	case "link":
+		if act.Foreign && r.Status == "LINKED" {
+			return tearhost.Assert("db-link-foreign-never-links", r.Status)
+		}
+		if !act.Foreign && act.Mode%3 != 2 && r.Status != "LINKED" && r.Status != "MERGED" {
+			return tearhost.Assert("db-link-strong-links", fmt.Sprintf("status=%s txs=%d", r.Status, r.Txs))
+		}
+	}
+	return nil
+}
+
+func beDBCheck(w *tearhost.World) error {
+	a := w.App.(*beDBApp)
+	ctx := a.bg
+	var leak int
+	_ = a.pool.QueryRow(ctx, `SELECT count(*) FROM transaction WHERE household_id=$1 AND id IN (SELECT transaction_id FROM transaction_evidence WHERE source_event_id IN (SELECT id FROM source_event WHERE household_id=$2))`, a.foreign, a.household).Scan(&leak)
+	if leak != 0 {
+		return tearhost.Assert("db-household-isolation", fmt.Sprintf("leak=%d", leak))
+	}
+	return nil
+}
+
