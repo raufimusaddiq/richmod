@@ -36,6 +36,7 @@ type wmApp struct {
 	accounts   []wmAcc
 	snapshots  []wmSnap
 	written    map[string]map[string]bool
+	roundRace  bool
 }
 
 type wmAcc struct {
@@ -317,9 +318,27 @@ func wmRound(w *tearhost.World, raws []tearhost.Raw) ([]tearhost.Raw, error) {
 		}(i)
 	}
 	wg.Wait()
+	corrVals := map[string]map[string]bool{}
+	for i := range acts {
+		if acts[i].Op == "correct-snapshot" && acts[i].Mode == "values" && replies[i].Status == 204 {
+			if corrVals[replies[i].ID] == nil {
+				corrVals[replies[i].ID] = map[string]bool{}
+			}
+			corrVals[replies[i].ID][acts[i].Value] = true
+		}
+	}
+	for i := range acts {
+		if acts[i].Op == "correct-snapshot" && acts[i].Mode == "values" && replies[i].Status == 204 && len(corrVals[replies[i].ID]) > 1 {
+			replies[i].ObsVal = "multi-corr"
+		}
+	}
 	a.mu.Lock()
-	if a.written == nil {
-		a.written = map[string]map[string]bool{}
+	a.written = map[string]map[string]bool{}
+	a.roundRace = false
+	for i := range acts {
+		if acts[i].Actor == "owner" && ((acts[i].Op == "create-account" && replies[i].Status == 201) || (acts[i].Op == "patch-account" && acts[i].Mode == "deactivate" && replies[i].Status == 204)) {
+			a.roundRace = true
+		}
 	}
 	for i := range acts {
 		if acts[i].Op == "correct-snapshot" && acts[i].Mode == "values" && replies[i].Status == 204 {
@@ -334,6 +353,24 @@ func wmRound(w *tearhost.World, raws []tearhost.Raw) ([]tearhost.Raw, error) {
 		if err := wmJudge(a, st, acts[i], replies[i]); err != nil {
 			return nil, err
 		}
+	}
+	for snapID, vals := range corrVals {
+		if len(vals) <= 1 {
+			continue
+		}
+		a.mu.Lock()
+		for si := range a.snapshots {
+			if a.snapshots[si].ID == snapID && len(a.snapshots[si].Members) > 0 {
+				var dbVal string
+				_ = a.pool.QueryRow(context.Background(), `SELECT value_idr::text FROM wealth_snapshot_item WHERE snapshot_id=$1 AND wealth_account_id=$2`, snapID, a.snapshots[si].Members[0]).Scan(&dbVal)
+				if dbVal != "" {
+					for k := range a.snapshots[si].Values {
+						a.snapshots[si].Values[k] = dbVal
+					}
+				}
+			}
+		}
+		a.mu.Unlock()
 	}
 	out := make([]tearhost.Raw, len(replies))
 	for i, r := range replies {
@@ -672,7 +709,7 @@ func wmJudge(a *wmApp, st *wmState, act wmAction, r smReply2) error {
 				return tearhost.Assert("snapshot-correction-audited", "no WEALTH_SNAPSHOT_UPDATE audit for member correction "+r.ID)
 			}
 		}
-		if act.Op == "correct-snapshot" && act.Mode == "values" && r.Status == 204 && wmMoneyValid(act.Value) {
+		if act.Op == "correct-snapshot" && act.Mode == "values" && r.Status == 204 && wmMoneyValid(act.Value) && r.ObsVal != "multi-corr" {
 			a.mu.Lock()
 			for i := range a.snapshots {
 				if a.snapshots[i].ID == r.ID {
@@ -791,7 +828,7 @@ func wmJudge(a *wmApp, st *wmState, act wmAction, r smReply2) error {
 				}
 			}
 		}
-		if act.Mode == "values" && r.Status == 204 && wmMoneyValid(act.Value) {
+		if act.Mode == "values" && r.Status == 204 && wmMoneyValid(act.Value) && r.ObsVal != "multi-corr" {
 			a.mu.Lock()
 			for i := range a.snapshots {
 				if a.snapshots[i].ID == r.ID {
@@ -886,7 +923,10 @@ func wmJudgeSnapshot(a *wmApp, st *wmState, act wmAction, r smReply2, member boo
 	} else if valid {
 		var pre int
 		_ = a.pool.QueryRow(bg, `SELECT count(*) FROM wealth_snapshot WHERE household_id=$1 AND observed_at=$2`, a.household, r.Observed).Scan(&pre)
-		if pre == 0 && !member && !strings.Contains(r.Body, "exactly every active") {
+		a.mu.Lock()
+		race := a.roundRace
+		a.mu.Unlock()
+		if pre == 0 && !member && !(race && strings.Contains(r.Body, "exactly every active")) {
 			return tearhost.Assert("snapshot-create-valid", fmt.Sprintf("valid snapshot at %s refused %d body=%s", r.Observed, r.Status, r.Body))
 		}
 		if pre == 0 {
