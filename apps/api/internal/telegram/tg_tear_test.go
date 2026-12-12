@@ -332,11 +332,8 @@ func tgDo(a *tgApp, act tgAction) tgReply {
 		} else if act.Unauth {
 			err = ErrUnauthorized
 		}
-		a.fake.mu.Lock()
-		a.fake.err = err
-		a.fake.calls = 0
-		a.fake.kind = ""
-		a.fake.mu.Unlock()
+		fake := &tgFake{err: err}
+		h := NewHandler(fake, "webhook-secret")
 		body, _ := tgBody(a, act)
 		secretVal := "webhook-secret"
 		if act.Secret == "wrong" {
@@ -349,11 +346,12 @@ func tgDo(a *tgApp, act tgAction) tgReply {
 			req.Header.Set("X-Telegram-Bot-Api-Secret-Token", secretVal)
 		}
 		rec := httptest.NewRecorder()
-		a.h.Webhook(rec, req)
-		a.fake.mu.Lock()
-		kind := a.fake.kind
-		a.fake.mu.Unlock()
-		return tgReply{Op: act.Op, Status: rec.Code, Kind: kind, Body: rec.Body.String()}
+		h.Webhook(rec, req)
+		fake.mu.Lock()
+		kind := fake.kind
+		fimg := fake.image.FileID
+		fake.mu.Unlock()
+		return tgReply{Op: act.Op, Status: rec.Code, Kind: kind + "|" + fimg, Body: rec.Body.String()}
 	case "callback-validity":
 		ok := validCallbackAction(act.Data)
 		return tgReply{Op: act.Op, Status: boolInt(ok), Kind: act.Data}
@@ -398,13 +396,13 @@ func tgJudge(a *tgApp, act tgAction, r tgReply) error {
 	switch act.Op {
 	case "webhook-route":
 		if act.Secret == "wrong" {
-			if r.Status != http.StatusUnauthorized || r.Kind != "" {
+			if r.Status != http.StatusUnauthorized || strings.SplitN(r.Kind, "|", 2)[0] != "" {
 				return tearhost.Assert("tg-secret-required", "wrong secret accepted")
 			}
 			return nil
 		}
 		if act.Secret == "" {
-			if r.Status != http.StatusUnauthorized || r.Kind != "" {
+			if r.Status != http.StatusUnauthorized || strings.SplitN(r.Kind, "|", 2)[0] != "" {
 				return tearhost.Assert("tg-secret-required", "missing secret accepted")
 			}
 			return nil
@@ -428,7 +426,7 @@ func tgJudge(a *tgApp, act tgAction, r tgReply) error {
 			}
 		}
 		if act.Kind == "callback-valid" || act.Kind == "callback-invalid" {
-			if r.Status != http.StatusOK || (validCallbackAction(act.Data) && act.Kind == "callback-valid" && r.Kind != "callback") {
+			if r.Status != http.StatusOK || (validCallbackAction(act.Data) && act.Kind == "callback-valid" && !strings.HasPrefix(r.Kind, "callback")) {
 				return tearhost.Assert("tg-callback-routing", fmt.Sprintf("data=%q kind=%s status=%d", act.Data, r.Kind, r.Status))
 			}
 			if act.Kind == "callback-valid" && validCallbackAction(act.Data) && !strings.Contains(r.Body, "answerCallbackQuery") {
@@ -436,11 +434,12 @@ func tgJudge(a *tgApp, act tgAction, r tgReply) error {
 			}
 			return nil
 		}
-		if r.Kind != wantKind || r.Status != wantStatus {
+		gotKind := strings.SplitN(r.Kind, "|", 2)[0]
+		if gotKind != wantKind || r.Status != wantStatus {
 			return tearhost.Assert("tg-webhook-routing", fmt.Sprintf("kind=%s tokenLen=%d got kind=%q status=%d want %q/%d", act.Kind, act.TokenLen, r.Kind, r.Status, wantKind, wantStatus))
 		}
-		if act.Kind == "photo" && a.fake.image.FileID != "large" {
-			return tearhost.Assert("tg-photo-largest", "file="+a.fake.image.FileID)
+		if act.Kind == "photo" && !strings.HasSuffix(r.Kind, "|large") {
+			return tearhost.Assert("tg-photo-largest", "file="+r.Kind)
 		}
 	case "callback-validity":
 		want := tgCallbackWant(act.Data)
@@ -472,7 +471,7 @@ func tgJudge(a *tgApp, act tgAction, r tgReply) error {
 				return tearhost.Assert("tg-link-binds", fmt.Sprintf("kind=%s %s", act.Kind, r.Body))
 			}
 		} else if r.Status != 401 {
-			return tearhost.Assert("tg-link-refused", fmt.Sprintf("kind=%s status=%d", act.Kind, r.Status))
+			return tearhost.Assert("tg-link-refused", fmt.Sprintf("kind=%s status=%d body=%s", act.Kind, r.Status, r.Body))
 		}
 	case "live-card-reply":
 		want := "PROCESS_TELEGRAM_TEXT"
@@ -480,7 +479,7 @@ func tgJudge(a *tgApp, act tgAction, r tgReply) error {
 			want = "PROCESS_TELEGRAM_CARD_ANSWER"
 		}
 		if r.Kind != want {
-			return tearhost.Assert("tg-live-card-job", fmt.Sprintf("kind=%s got %s want %s", act.Kind, r.Kind, want))
+			return tearhost.Assert("tg-live-card-job", fmt.Sprintf("kind=%s got %q want %s status=%d body=%s", act.Kind, r.Kind, want, r.Status, r.Body))
 		}
 	}
 	return nil
@@ -587,8 +586,8 @@ func tgLinkLifecycle(a *tgApp, act tgAction) tgReply {
 
 func tgLiveCardReply(a *tgApp, act tgAction) tgReply {
 	ctx := context.Background()
-	uid := int64(940000 + time.Now().UnixNano()%100000)
-	msgID := int64(880000 + time.Now().UnixNano()%100000)
+	uid := int64(940000000 + time.Now().UnixNano()%90000000)
+	msgID := int64(880000000 + time.Now().UnixNano()%90000000)
 	replyTo := int64(0)
 	var itemID, reqID, srcID string
 	_ = a.pool.QueryRow(ctx, `INSERT INTO source_event(household_id,source_type,external_id,received_at,payload_hash,processing_status) VALUES($1,'TELEGRAM_TEXT',$2,now(),$3,'NEEDS_REVIEW') RETURNING id`, a.hh, fmt.Sprintf("tg-live-%d", uid), []byte(fmt.Sprint(uid))).Scan(&srcID)
@@ -596,14 +595,22 @@ func tgLiveCardReply(a *tgApp, act tgAction) tgReply {
 	if act.Kind == "finished" {
 		itemStatus = "RESOLVED"
 	}
-	if err := a.pool.QueryRow(ctx, `INSERT INTO review_item(household_id,source_event_id,review_type,status,decision) VALUES($1,$2,'AMBIGUOUS_CATEGORY',$3,'{"version":1,"reasonCode":"AMBIGUOUS_CATEGORY","allowedActions":["CONFIRM_REVIEW","IGNORE"]}'::jsonb) RETURNING id`, a.hh, srcID, itemStatus).Scan(&itemID); err != nil {
+	resolvedAt := "NULL"
+	if itemStatus == "RESOLVED" {
+		resolvedAt = "now()"
+	}
+	if err := a.pool.QueryRow(ctx, `INSERT INTO review_item(household_id,source_event_id,review_type,status,resolved_at,decision) VALUES($1,$2,'AMBIGUOUS_CATEGORY',$3,`+resolvedAt+`,'{"version":1,"reasonCode":"AMBIGUOUS_CATEGORY","allowedActions":["CONFIRM_REVIEW","IGNORE"]}'::jsonb) RETURNING id`, a.hh, srcID, itemStatus).Scan(&itemID); err != nil {
 		return tgReply{Op: act.Op, Status: 500, Body: err.Error()}
 	}
 	reqStatus := "OPEN"
 	if act.Kind == "finished" {
 		reqStatus = "RESOLVED"
 	}
-	if err := a.pool.QueryRow(ctx, `INSERT INTO review_request(review_item_id,household_id,review_type,status) VALUES($1,$2,'AMBIGUOUS_CATEGORY',$3) RETURNING id`, itemID, a.hh, reqStatus).Scan(&reqID); err != nil {
+	reqResolved := "NULL"
+	if reqStatus == "RESOLVED" {
+		reqResolved = "now()"
+	}
+	if err := a.pool.QueryRow(ctx, `INSERT INTO review_request(review_item_id,household_id,review_type,status,resolved_at) VALUES($1,$2,'AMBIGUOUS_CATEGORY',$3,`+reqResolved+`) RETURNING id`, itemID, a.hh, reqStatus).Scan(&reqID); err != nil {
 		return tgReply{Op: act.Op, Status: 500, Body: err.Error()}
 	}
 	var recipID string
@@ -647,7 +654,11 @@ func tgLiveCardReply(a *tgApp, act tgAction) tgReply {
 		_ = a.pool.QueryRow(ctx, `SELECT type FROM job WHERE payload_json->>'source_event_id'=$1 ORDER BY created_at DESC LIMIT 1`, srcID2).Scan(&jobType)
 	}
 	if jobType == "" {
-		return tgReply{Op: act.Op, Status: 500, Body: "no job for update " + strconv.FormatInt(uid, 10) + " src=" + srcID2}
+		var cnt int
+		_ = a.pool.QueryRow(ctx, `SELECT count(*) FROM job WHERE payload_json->>'source_event_id'=$1`, srcID2).Scan(&cnt)
+		var raw2 string
+		_ = a.pool.QueryRow(ctx, `SELECT payload_json::text FROM source_event_payload WHERE source_event_id=$1`, srcID2).Scan(&raw2)
+		return tgReply{Op: act.Op, Status: 500, Body: fmt.Sprintf("no job uid=%d src=%s cnt=%d raw=%s update=%s", uid, srcID2, cnt, raw2[:min(120, len(raw2))], string(raw))}
 	}
 	return tgReply{Op: act.Op, Status: 200, Kind: jobType}
 }

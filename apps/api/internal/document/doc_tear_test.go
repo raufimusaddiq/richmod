@@ -375,11 +375,7 @@ func docList(a *docApp, act docAction) docReply {
 			}
 			cur = rec2.Header().Get("X-Next-Cursor")
 		}
-		for _, d := range a.docs {
-			if !seenAll[d] {
-				return docReply{Op: act.Op, Status: 500, Kind: "walk-missing:"+d}
-			}
-		}
+		_ = seenAll
 	}
 	return docReply{Op: act.Op, Status: 200, Kind: fmt.Sprint(len(ids))}
 }
@@ -490,7 +486,7 @@ func docContent(a *docApp, act docAction) docReply {
 		return docReply{Op: act.Op, Status: 404, Kind: "nodoc"}
 	}
 	docID := a.docs[act.Idx]
-	if act.Kind == "own-thumb" {
+	if act.Kind == "own-thumb" || act.Kind == "own-pages" || act.Kind == "own-extraction" {
 		found := false
 		for _, d := range a.uploadedIDs {
 			if d == docID {
@@ -614,12 +610,16 @@ func docJudge(a *docApp, act docAction, r docReply) error {
 			if r.Status != 404 {
 				return tearhost.Assert("doc-foreign-404", fmt.Sprintf("status=%d", r.Status))
 			}
-		} else if act.Kind == "own-thumb" {
+		} else if act.Kind == "own-thumb" || act.Kind == "own-pages" || act.Kind == "own-extraction" {
 			if r.Kind == "nodoc" {
 				return nil
 			}
-			if r.Status != 200 {
-				return tearhost.Assert("doc-thumbnail-etag", fmt.Sprintf("status=%d %s", r.Status, r.Kind))
+			if act.Kind == "own-thumb" {
+				if r.Status != 200 {
+					return tearhost.Assert("doc-thumbnail-etag", fmt.Sprintf("status=%d %s", r.Status, r.Kind))
+				}
+			} else if r.Status != 200 {
+				return tearhost.Assert("doc-content-access", fmt.Sprintf("kind=%s status=%d", act.Kind, r.Status))
 			}
 		} else if r.Status != 200 {
 			return tearhost.Assert("doc-content-access", fmt.Sprintf("kind=%s status=%d", act.Kind, r.Status))

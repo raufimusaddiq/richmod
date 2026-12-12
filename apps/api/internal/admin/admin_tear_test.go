@@ -300,7 +300,7 @@ func (a *adApp) auditCount(ctx context.Context, target string) int {
 
 func adCreateHousehold(a *adApp, act adAction) adReply {
 	stamp := a.stamp
-	email := fmt.Sprintf("new-owner-%s@example.test", stamp)
+	email := fmt.Sprintf("new-owner-%s-%d@example.test", stamp, time.Now().UnixNano())
 	body := fmt.Sprintf(`{"householdName":"Keluarga %s","ownerName":"Pemilik","ownerEmail":%q}`, stamp, email)
 	caller := a.adminP
 	switch act.Kind {

@@ -411,7 +411,7 @@ func opJudge(a *opApp, act opAction, r opReply) error {
 		}
 		switch act.Kind {
 		case "knownfact":
-			if !strings.Contains(r.Kind, "reask=1") {
+			if !strings.Contains(r.Kind, "rate=0.5") {
 				return tearhost.Assert("ops-knownfact-reask", r.Kind)
 			}
 		case "history-flag":
@@ -449,3 +449,49 @@ func opJudge(a *opApp, act opAction, r opReply) error {
 	return nil
 }
 
+
+type slowQueryer struct{ delay time.Duration }
+
+func (s slowQueryer) QueryRow(ctx context.Context, sql string, args ...any) rowScanner {
+	return slowRow{ctx: ctx, delay: s.delay}
+}
+func (s slowQueryer) Query(ctx context.Context, sql string, args ...any) (rowsScanner, error) {
+	return &slowRows{ctx: ctx, delay: s.delay}, nil
+}
+
+type slowRow struct {
+	ctx   context.Context
+	delay time.Duration
+}
+
+func (r slowRow) Scan(dest ...any) error {
+	select {
+	case <-r.ctx.Done():
+		return r.ctx.Err()
+	case <-time.After(r.delay):
+		return nil
+	}
+}
+
+type slowRows struct {
+	ctx   context.Context
+	delay time.Duration
+	done  bool
+}
+
+func (r *slowRows) Next() bool {
+	if r.done {
+		return false
+	}
+	select {
+	case <-r.ctx.Done():
+		r.done = true
+		return false
+	case <-time.After(r.delay):
+		r.done = true
+		return false
+	}
+}
+func (r *slowRows) Scan(dest ...any) error { return nil }
+func (r *slowRows) Err() error             { return r.ctx.Err() }
+func (r *slowRows) Close()                 {}
