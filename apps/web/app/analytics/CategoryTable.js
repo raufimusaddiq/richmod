@@ -118,7 +118,7 @@ export default function CategoryTable({ facts, step, selected = "", select, pale
     </div>
     <details id="changes" className="review-daily" open={step === "changes" || undefined}>
       <summary>Perbandingan kategori yang berubah › <small>median, persentase &amp; kontribusi</small></summary>
-      <p className="dash-caption">Pembanding: {changes.baseline}. Panah menunjukkan apakah pengeluaran lebih tinggi atau lebih rendah.</p>
+      <p className="dash-caption">Urutan dari server, bukan penilaian baik atau buruk. Merah dan hijau hanya menunjukkan arah pengeluaran. Satu pembanding: {changes.baseline}.</p>
       <ComparisonContext comparison={facts.comparison} period={facts.period}/>
       <ChangesTable items={nonZeroCategoryChanges(facts)} comparison={facts.comparison} selected={selected} select={select} colors={colorMap.colors}/>
     </details>
@@ -146,7 +146,7 @@ export function CalendarCategoryTable({ items = [], total = null, rangeHref = ""
         {rows.map(row => <li key={row.key}><div className="cat-row"><RowCells row={row} showDelta={false}/></div></li>)}
       </ol>
     </>}
-    <p className="dash-caption">Kategori diurutkan dari pengeluaran bersih terbesar setelah pengembalian dana.</p>
+    <p className="dash-caption">Pengeluaran bersih setelah refund, diurutkan dari server menurut jumlah.</p>
     <div className="card-foot">
       {rangeHref && <a className="card-link" href={rangeHref}>Semua transaksi →</a>}
       {total != null && <p className="cat-total"><span>Total</span><strong>{money(total)}</strong></p>}

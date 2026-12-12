@@ -16,7 +16,7 @@ import { dayLabel, elapsedDaily } from "./lib/chartData";
 import { money, dateTime, amountTone } from "./lib/format";
 import { cycleRangeLabel } from "./lib/cycleDates";
 import { categoryColorMap } from "./lib/categoryColors";
-import { comparisonLine, dayLedgerHref, homeState, spendingShare, toRupiahInt } from "./lib/home";
+import { comparisonLine, dayLedgerHref, homeState, spendingShare } from "./lib/home";
 import LandingPage from "./components/LandingPage";
 import NoHouseholdIntro from "./components/NoHouseholdIntro";
 
@@ -94,7 +94,7 @@ export default function Home() {
   const owner = user?.household?.role === "OWNER";
   const compare = comparison && <span className={`home-compare ${comparison.direction}`}>{arrow(comparison.direction)} {comparison.direction !== "same" && <b>{money(comparison.amount)}</b>} {comparison.text}</span>;
   const wealthCard = <Link className="surface home-card overview-wealth" href={latestWealth?.id ? `/wealth?snapshotId=${latestWealth.id}` : "/wealth"}><div><span className="eyebrow">Posisi kekayaan</span><h2>Kekayaan bersih</h2></div><strong>{latestWealth ? <CountUp text={money(latestWealth.netWorthIdr)}/> : "—"}</strong>{latestWealth && <div className="wealth-account-list" aria-label="Ringkasan aset dan kewajiban"><div className="wealth-account-row"><div><b>Total aset</b><small>{wealthAssetCount} akun</small></div><strong className={amountTone(latestWealth.assetTotalIdr)}><CountUp text={money(latestWealth.assetTotalIdr)}/></strong></div><div className="wealth-account-row"><div><b>Total kewajiban</b><small>{wealthLiabilityCount} akun</small></div><strong className={amountTone(latestWealth.liabilityTotalIdr, true)}><CountUp text={money(latestWealth.liabilityTotalIdr)}/></strong></div></div>}<small>{wealthDate ? `Diamati ${wealthDate}` : "Kekayaan belum diinisialisasi"}</small><span className="overview-wealth-link">Buka Kekayaan <ArrowRight aria-hidden="true"/></span></Link>;
-  return <AppShell ledger user={user} title="Keuangan keluarga">
+  return <AppShell user={user} eyebrow="Ringkasan" title="Keuangan keluarga">
     <ErrorNotice message={error} retry={load}/>
     {owner && actionCount > 0 && <Link className="home-notice" href="/household?tab=sumber#tindakan"><WarningCircle aria-hidden="true" weight="fill"/><span>{actionCount} langkah setup atau pemrosesan butuh perhatian</span><strong>Buka <ArrowRight aria-hidden="true"/></strong></Link>}
     {loading && <Skeleton label="Memuat ringkasan keuangan"/>}
@@ -108,72 +108,32 @@ export default function Home() {
       <section className="overview-lower home-lower-single">{wealthCard}</section>
     </>}
     {!loading && state !== "empty" && <>
-    {overview && <section className="surface home-hero home-balance" aria-labelledby="overview-cashflow-title">
-      <div className="home-balance-summary">
+    <section className="surface home-hero" aria-labelledby="overview-cashflow-title">
       <header className="home-hero-head">
-        <h2 id="overview-cashflow-title">{state === "expenses-only" ? `Pengeluaran ${periodLabel}` : `Sisa ${periodLabel}`}</h2>
+        <span className="eyebrow">{state === "expenses-only" ? `Pengeluaran ${periodLabel}` : `Sisa ${periodLabel}`}</span>
+        <div className="overview-period"><CalendarBlank aria-hidden="true"/><div><span>{cycleName}</span><small>{cycleDates}</small></div></div>
       </header>
       {state === "expenses-only"
         ? <div className="home-hero-main">
+          <h2 id="overview-cashflow-title" className="visually-hidden">Pengeluaran {periodLabel}</h2>
           <strong className="home-hero-amount"><CountUp text={money(overview?.expense)}/></strong>
           {comparison && <p className="home-share-label">{compare}</p>}
           <p className="home-hero-prompt">Belum ada pemasukan tercatat {periodLabel}. Catat gaji atau pemasukan lain supaya sisa uang terlihat.</p>
           <div className="home-hero-actions"><button type="button" onClick={() => openQuickRecord()}><Plus aria-hidden="true"/> Catat pemasukan</button></div>
         </div>
-        : <div className="home-hero-main">
-            <strong className="home-hero-amount"><CountUp text={money(overview.netCashflow)}/></strong>
-            {toRupiahInt(overview.income) > 0n && <>
-              <div className="home-share" aria-hidden="true"><span key={share} style={{ width: `${share}%` }}/></div>
-              <p className="home-share-label">{toRupiahInt(overview.expense) > toRupiahInt(overview.income) ? "Pengeluaran melebihi pemasukan" : `Pengeluaran ${share}% dari pemasukan`}</p>
-            </>}
-            {comparison && <p className="home-share-label">{compare}</p>}
-          </div>}
-      </div>
-      {state !== "expenses-only" && <dl className="home-figures">
-        <div><dt>Pemasukan</dt><dd><CountUp text={money(overview.income)}/></dd></div>
-        <div><dt>Pengeluaran</dt><dd><CountUp text={money(overview.expense)}/></dd></div>
-        <div><dt>Sudah ditabung</dt><dd><CountUp text={money(overview.savingsAllocated)}/></dd></div>
-        <div><dt>Belum dialokasikan</dt><dd><CountUp text={money(overview.unallocatedSurplus)}/></dd></div>
-      </dl>}
-      <Link className="home-period-link" href="/analytics">
-        <CalendarBlank aria-hidden="true"/><span>{cycleName} · {cycleDates}</span>
-        <b>Lihat laporan</b><ArrowRight aria-hidden="true"/>
-      </Link>
-    </section>}
-    {overview?.reviewCount > 0 && <Link className="review-alert" href="/inbox?view=transactions"><WarningCircle aria-hidden="true" weight="fill"/><div><b>{overview.reviewCount} transaksi perlu ditinjau</b><small>Transaksi ini masuk laporan setelah kamu konfirmasi.</small></div><strong>Buka tinjauan <ArrowRight aria-hidden="true"/></strong></Link>}
-    <div className="home-panels">
-    <section className="overview-insights">
-      <article className="surface home-card overview-trend">
-        <div className="section-title"><h2>Pengeluaran harian</h2></div>
-        <DashboardDailySpendingChart items={cashflow}/>
-        {cashflow.length > 0 && <details className="review-daily">
-          <summary>Lihat nilai pengeluaran harian</summary>
-          <div className="review-table-wrap" tabIndex={0} role="region" aria-label="Nilai pengeluaran harian, geser untuk semua kolom">
-            <table>
-              <caption className="visually-hidden">Pengeluaran bersih harian</caption>
-              <thead><tr><th scope="col">Tanggal</th><th scope="col">Pengeluaran</th><th scope="col">Pengembalian dana</th></tr></thead>
-              <tbody>{cashflow.map(item => <tr key={item.period}>
-                <th scope="row">{Number(item.expense) > 0 ? <Link href={dayLedgerHref(item.period)}>{dayLabel(item.period)}</Link> : dayLabel(item.period)}</th>
-                <td data-label="Pengeluaran">{money(item.expense)}</td>
-                <td data-label="Pengembalian dana">{money(item.refund)}</td>
-              </tr>)}</tbody>
-            </table>
+        : <>
+          <div className="home-hero-main">
+            <h2 id="overview-cashflow-title" className="visually-hidden">Sisa {periodLabel}</h2>
+            <strong className="home-hero-amount"><CountUp text={money(overview?.netCashflow)}/></strong>
+            <div className="home-share" role="img" aria-label={`Pengeluaran ${share}% dari pemasukan`}><span key={share} style={{ width: `${share}%` }}/></div>
+            <p className="home-share-label">Keluar {share}% dari pemasukan{comparison && <> · {compare}</>}</p>
           </div>
-        </details>}
-      </article>
-      <article className="surface home-card overview-categories">
-        <div className="section-title"><h2>Pengeluaran per kategori</h2></div>
-        <CategoryBars items={categories} window={categoryWindow} palette={palette}/>
-      </article>
+          <dl className="home-figures"><div><dt>Masuk</dt><dd><CountUp text={money(overview?.income)}/></dd></div><div><dt>Keluar</dt><dd><CountUp text={money(overview?.expense)}/></dd></div><div><dt>Sudah ditabung</dt><dd><CountUp text={money(overview?.savingsAllocated)}/></dd></div><div><dt>Belum dialokasikan</dt><dd><CountUp text={money(overview?.unallocatedSurplus)}/></dd></div></dl>
+        </>}
     </section>
-    <section className="overview-lower">
-      <article className="surface home-card overview-activity">
-        <div className="section-title"><h2>Transaksi terbaru</h2><Link href="/transactions">Lihat semua <ArrowRight aria-hidden="true"/></Link></div>
-        <TransactionList compact items={transactions.slice(0, 8)} categoryColors={categoryColors}/>
-      </article>
-      {wealthCard}
-    </section>
-    </div></>}
+    {overview?.reviewCount > 0 && <Link className="review-alert" href="/inbox?view=transactions"><WarningCircle aria-hidden="true" weight="fill"/><div><b>{overview.reviewCount} transaksi membutuhkan keputusan</b><small>Belum masuk analisis sampai kamu mengonfirmasi interpretasinya.</small></div><strong>Buka tinjauan <ArrowRight aria-hidden="true"/></strong></Link>}
+    <section className="overview-insights"><article className="surface home-card overview-trend"><div className="section-title"><div><span className="eyebrow">{overview?.periodKind === "CURRENT_CYCLE" ? "Siklus gaji · harian" : "Bulan ini · harian"}</span><h2>Pengeluaran harian</h2></div><Link href="/analytics">Lihat analisis <ArrowRight aria-hidden="true"/></Link></div><DashboardDailySpendingChart items={cashflow}/>{cashflow.length > 0 && <details className="review-daily"><summary>Lihat nilai pengeluaran harian</summary><div className="review-table-wrap" tabIndex={0} role="region" aria-label="Nilai pengeluaran harian, geser untuk semua kolom"><table><caption className="visually-hidden">Pengeluaran bersih harian</caption><thead><tr><th scope="col">Tanggal</th><th scope="col">Pengeluaran</th><th scope="col">Refund</th></tr></thead><tbody>{cashflow.map(item => <tr key={item.period}><th scope="row">{Number(item.expense) > 0 ? <Link href={dayLedgerHref(item.period)}>{dayLabel(item.period)}</Link> : dayLabel(item.period)}</th><td data-label="Pengeluaran">{money(item.expense)}</td><td data-label="Refund">{money(item.refund)}</td></tr>)}</tbody></table></div></details>}</article><article className="surface home-card overview-categories"><div className="section-title"><div><span className="eyebrow">{overview?.periodKind === "CURRENT_CYCLE" ? "Siklus gaji ini" : "Bulan ini"}</span><h2>Ke mana uangnya</h2></div></div><CategoryBars items={categories} window={categoryWindow} palette={palette}/></article></section>
+    <section className="overview-lower"><article className="surface home-card overview-activity"><div className="section-title"><div><span className="eyebrow">Catatan transaksi</span><h2>Terbaru</h2></div><Link href="/transactions">Lihat semua <ArrowRight aria-hidden="true"/></Link></div><TransactionList compact items={transactions.slice(0, 8)} categoryColors={categoryColors}/></article>{wealthCard}</section></>}
   </AppShell>;
 }
 

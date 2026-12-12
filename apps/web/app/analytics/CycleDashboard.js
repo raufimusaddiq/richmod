@@ -21,7 +21,7 @@ export function NoticeStrip({ facts }) {
     <ul>
       {calendar && <li><span>Menampilkan bulan kalender sementara. Belum ada gaji utama terkonfirmasi untuk menentukan siklus.</span></li>}
       {blocking.map(blocker => {
-        const [label, action] = qualityCopy[blocker.kind] || ["Data tinjauan perlu dilengkapi", "Buka Kotak Tinjauan"];
+        const [label, action] = qualityCopy[blocker.kind] || ["Data tinjauan perlu dilengkapi", "Buka Inbox"];
         return <li key={blocker.kind}><span>{counted.includes(blocker.kind) ? `${blocker.count} ` : ""}{label}{blocker.amount != null && ` (${money(blocker.amount)})`}</span><a href={qualityHref(blocker, facts.period)}>{action}</a></li>;
       })}
     </ul>
@@ -65,7 +65,7 @@ export function QualityFooter({ facts, step, openTrigger = 0 }) {
       <summary><h2 id="quality-title" tabIndex={-1}>Kelengkapan data</h2><span>{summaryNote}</span></summary>
       <div className="report-disclosure-body">
         {totalCount === 0
-          ? <p>Tidak ada kendala yang tercatat untuk periode ini.</p>
+          ? <p>Tidak ada kendala yang tercatat untuk periode ini. Hal yang mengubah angka tetap terlihat di bagian atas; tidak ada skor kepercayaan dari model.</p>
           : <>
             <ul className="review-quality">
               {calendar && <li>
@@ -73,7 +73,7 @@ export function QualityFooter({ facts, step, openTrigger = 0 }) {
                 <a href="/settings">Buka pengaturan</a>
               </li>}
               {items.map(item => {
-                const [label, action] = qualityCopy[item.kind] || ["Data tinjauan perlu dilengkapi", "Buka Kotak Tinjauan"];
+                const [label, action] = qualityCopy[item.kind] || ["Data tinjauan perlu dilengkapi", "Buka Inbox"];
                 const block = isBlockingQuality(item.kind);
                 return <li key={item.kind}>
                   <div>
@@ -84,7 +84,7 @@ export function QualityFooter({ facts, step, openTrigger = 0 }) {
                 </li>;
               })}
             </ul>
-            <p className="dash-caption">Angka laporan bisa berubah setelah kamu menyelesaikan tinjauan atau melengkapi kategori.</p>
+            <p className="dash-caption">Hal yang mengubah angka (tinjauan terbuka, belum dikategorikan) tampil sebagai banner di atas.</p>
           </>}
       </div>
     </details>
@@ -101,7 +101,7 @@ export function LastCycleCard({ facts, meeting = false, onReviewPrevious }) {
     <div className="dash-card-head">
       <div>
         <SectionTitle id="last-cycle-title" title="Siklus lalu sudah ditutup"/>
-        <p className="takeaway">{range}</p>
+        <p className="takeaway">Minggu pertama siklus baru: tutup dulu siklus {range}.</p>
       </div>
     </div>
     <dl className="last-cycle-facts">
@@ -124,11 +124,12 @@ export function LastCycleCard({ facts, meeting = false, onReviewPrevious }) {
       <div>
         <dt>Sisa belum dialokasikan</dt>
         <dd>{money(prev.unallocatedSurplus)}</dd>
-        <small><a className="last-cycle-link" href="/inbox">Buka Kotak Tinjauan →</a></small>
+        <small><a className="last-cycle-link" href="/inbox">Putuskan di Inbox →</a></small>
       </div>
     </dl>
     <div className="last-cycle-actions">
       <button type="button" onClick={() => onReviewPrevious(prev.start)}>Tinjau siklus lalu · 7 langkah</button>
+      <span className="kpi-sub">Kartu ini tampil di hari ke-1 sampai ke-7.</span>
     </div>
   </section>;
 }
@@ -136,13 +137,8 @@ export function LastCycleCard({ facts, meeting = false, onReviewPrevious }) {
 export function KpiStrip({ facts, updated = 0, meeting = false, onStartReview }) {
   const cells = kpiCells(facts);
   const showReviewCta = facts.period.kind === "SALARY_CYCLE" && facts.period.state === "CLOSED" && !meeting && Boolean(onStartReview);
-  return <ReportFigures cells={cells} updated={updated} action={showReviewCta && <button type="button" onClick={onStartReview}>Mulai tinjauan · 7 langkah</button>}/>;
-}
-
-export function ReportFigures({ cells, updated, action, calendar = false, loading = false }) {
-  const titleId = calendar ? "calendar-position-title" : "position-title";
-  return <section id="position" className={calendar ? "kpi-strip calendar-section" : "kpi-strip"} aria-labelledby={titleId} data-updated={updated || undefined} data-stale={loading || undefined} aria-busy={loading || undefined}>
-    <h2 id={titleId} className="visually-hidden" tabIndex={-1}>{calendar ? "Ringkasan rentang kalender" : "Posisi siklus"}</h2>
+  return <section id="position" className="kpi-strip" aria-labelledby="position-title" data-updated={updated || undefined}>
+    <h2 id="position-title" className="visually-hidden" tabIndex={-1}>Posisi siklus</h2>
     <dl key={updated} className="surface">
       {cells.map(cell => <div key={cell.key} className="kpi-cell" data-lead={cell.lead || undefined}>
         <dt>{cell.label}</dt>
@@ -158,7 +154,7 @@ export function ReportFigures({ cells, updated, action, calendar = false, loadin
         {cell.emptyComparison && <p className="kpi-sub">{cell.emptyComparison}</p>}
         {cell.sub && <p className="kpi-sub">{cell.sub}</p>}
         {cell.footnote && <p className="kpi-sub">{cell.footnote}</p>}
-        {cell.lead && action && <div className="kpi-cta">{action}</div>}
+        {cell.lead && showReviewCta && <div className="kpi-cta"><button type="button" onClick={onStartReview}>Mulai tinjauan · 7 langkah</button></div>}
       </div>)}
     </dl>
   </section>;
@@ -177,6 +173,7 @@ export function PaceCard({ facts, step }) {
     <div className="dash-card-head">
       <div>
         <SectionTitle id="shape-title" title="Laju pengeluaran"/>
+        {facts.takeaways?.pace && <p className="takeaway">{facts.takeaways.pace}</p>}
       </div>
       <ul className="dash-legend" aria-label="Keterangan grafik">
         <li data-series="current"><i aria-hidden="true"/>Siklus ini{closed && spendingShape?.days ? ` (${spendingShape.days} hari)` : ""}</li>
@@ -185,8 +182,7 @@ export function PaceCard({ facts, step }) {
       </ul>
     </div>
     <CyclePaceChart items={facts.daily} references={paceReferences(facts)} pace={pace} period={period} height={210}/>
-    <details className="review-daily" open={step === "spending-shape" || undefined}><summary>Tabel laju <small>Akumulasi pengeluaran harian</small></summary>
-      {facts.takeaways?.pace && <p className="takeaway">{facts.takeaways.pace}</p>}
+    <details className="review-daily" open={step === "spending-shape" || undefined}><summary>Tabel laju › <small>kumulatif per hari</small></summary>
       <p className="dash-caption">Total pengeluaran bersih kumulatif sejak awal siklus, setelah refund, dalam Rp juta; transfer tidak termasuk. Garis berhenti di data terakhir dan tidak ada proyeksi.{!comparison.median3Available && ` Median 3 siklus tampil setelah 3 siklus penuh (${comparison.eligibleCycles}/3).`}</p>
       <div className="review-table-wrap" tabIndex={0} role="region" aria-label="Nilai laju pengeluaran, geser untuk semua kolom"><table>
         <caption className="visually-hidden">Total pengeluaran bersih sampai setiap hari siklus</caption>
