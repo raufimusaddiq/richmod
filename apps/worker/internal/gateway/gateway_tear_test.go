@@ -46,9 +46,7 @@ type gwCaptured struct {
 	Raw    string           `json:"raw"`
 }
 
-type gwState struct {
-	Seeded bool `json:"seeded"`
-}
+type gwState struct{}
 
 type gwAction struct {
 	Op       string `json:"op"`
@@ -103,7 +101,6 @@ type gwMetric struct {
 	Source  string `json:"source"`
 	Purpose string `json:"purpose"`
 	Task    string `json:"task"`
-	HasBody bool   `json:"hasBody"`
 }
 
 const gwSecret = "test-secret-api-key"
@@ -113,7 +110,9 @@ func gwResponsesBody(kind, tool, args, callID, text string) string {
 	msg := map[string]any{"type": "message", "content": []any{map[string]any{"type": "output_text", "text": text}}}
 	var out []any
 	switch kind {
-	case "tool", "named", "parallel":
+	case "parallel":
+		out = []any{call, map[string]any{"type": "function_call", "name": "read_other", "call_id": "c2", "arguments": `{"period":"THIS_MONTH"}`}}
+	case "tool", "named":
 		out = []any{call}
 	case "prose-tool":
 		out = []any{msg, call}
@@ -133,13 +132,20 @@ func gwChatBody(kind, tool, args, callID, text string) string {
 	var calls []any
 	calls = []any{}
 	var content any = text
-	if kind == "tool" || kind == "prose-tool" || kind == "two" || kind == "named" || kind == "parallel" {
+	if kind == "parallel" {
+		calls = []any{
+			map[string]any{"id": callID, "type": "function", "function": map[string]any{"name": tool, "arguments": args}},
+			map[string]any{"id": "c2", "type": "function", "function": map[string]any{"name": "read_other", "arguments": `{"period":"THIS_MONTH"}`}},
+		}
+		content = nil
+	}
+	if kind == "tool" || kind == "prose-tool" || kind == "two" || kind == "named" {
 		c := map[string]any{"id": callID, "type": "function", "function": map[string]any{"name": tool, "arguments": args}}
 		calls = []any{c}
 		if kind == "two" {
 			calls = append(calls, c)
 		}
-		if kind == "tool" || kind == "named" || kind == "parallel" {
+		if kind == "tool" || kind == "named" {
 			content = nil
 		}
 	}
@@ -275,7 +281,7 @@ func gwOpen(_ tearhost.Ctx) (any, error) {
 		w.WriteHeader(rep.Status)
 		_, _ = io.WriteString(w, rep.Body)
 	}))
-	recorder := func(task string) Recorder {
+	recorder := func() Recorder {
 		return func(_ context.Context, m CallMetric) {
 			key := m.SourceEventID
 			a.mu.Lock()
@@ -283,8 +289,8 @@ func gwOpen(_ tearhost.Ctx) (any, error) {
 			a.mu.Unlock()
 		}
 	}
-	a.client = NewWithProtocol(a.srv.URL, gwSecret, "configured-model", "responses").WithRecorder("BANK_EXTRACTION", recorder("BANK_EXTRACTION"))
-	a.chat = NewWithProtocol(a.srv.URL, gwSecret, "configured-model", "chat_completions").WithRecorder("BANK_EXTRACTION", recorder("BANK_EXTRACTION"))
+	a.client = NewWithProtocol(a.srv.URL, gwSecret, "configured-model", "responses").WithRecorder("BANK_EXTRACTION", recorder())
+	a.chat = NewWithProtocol(a.srv.URL, gwSecret, "configured-model", "chat_completions").WithRecorder("BANK_EXTRACTION", recorder())
 	return a, nil
 }
 
@@ -303,8 +309,6 @@ func (a *gwApp) pick(key string, keys ...string) (int, []gwMetric, []gwCaptured)
 	for _, k := range keys {
 		hits += a.hits[k]
 		for _, m := range a.metrics[k] {
-			hasBody := m.ToolName != "" && false
-			_ = hasBody
 			metrics = append(metrics, gwMetric{Status: m.Status, Class: m.ErrorClass, Model: m.Model, In: m.InputTokens, Out: m.OutputTokens, Cost: m.Cost, Kind: m.CallKind, Source: m.SourceEventID, Purpose: m.Purpose, Task: m.Task})
 		}
 		if capd, ok := a.reqs[k]; ok {
@@ -312,6 +316,14 @@ func (a *gwApp) pick(key string, keys ...string) (int, []gwMetric, []gwCaptured)
 		}
 	}
 	return hits, metrics, reqs
+}
+
+func gwToMetrics(in []CallMetric) []gwMetric {
+	out := []gwMetric{}
+	for _, m := range in {
+		out = append(out, gwMetric{Status: m.Status, Class: m.ErrorClass, Model: m.Model, In: m.InputTokens, Out: m.OutputTokens, Cost: m.Cost, Kind: m.CallKind, Source: m.SourceEventID, Purpose: m.Purpose, Task: m.Task})
+	}
+	return out
 }
 
 func gwClassify(err error) (unavail, rejected, deadline, shape bool) {
@@ -323,11 +335,8 @@ func gwClassify(err error) (unavail, rejected, deadline, shape bool) {
 }
 
 func gwReplyFor(act gwAction) gwReply {
-	if act.Op == "deadline-call" || act.Op == "midstream" {
+	if act.Op == "deadline-call" {
 		return gwReply{Status: 200, Body: gwResponsesBody("tool", act.Tool, act.Args, act.CallID, act.Text), DelayMs: 400}
-	}
-	if act.Op == "midstream" {
-		return gwReply{Reset: true}
 	}
 	if act.Status != 0 && act.Status != 200 {
 		return gwReply{Status: act.Status, Retry: act.Retry, Body: "provider leaked " + gwSecret + " body"}
@@ -393,13 +402,13 @@ func gwDo(a *gwApp, act gwAction, key string) gwResp {
 			resp.CallID = call.CallID
 			resp.Args = string(call.Arguments)
 		}
-	case "agent", "agent-text":
+	case "agent", "agent-text", "agent-sse-text":
 		c := a.client
 		if act.Proto == "chat" {
 			c = a.chat
 		}
 		req := AgentRequest{SystemPrompt: "system", Content: "x"}
-		if act.Op == "agent" {
+		if act.Op == "agent" || act.Op == "agent-sse-text" {
 			req.Tools = tools
 			req.AllowParallel = act.Kind == "parallel"
 			if act.Kind == "named" {
@@ -487,7 +496,13 @@ func gwDo(a *gwApp, act gwAction, key string) gwResp {
 		resp.Class = metricErrorClass(err)
 		resp.Unavail, resp.Rejected, _, _ = gwClassify(err)
 	case "source":
-		c := a.client
+		var local []CallMetric
+		var lmu sync.Mutex
+		c := NewWithProtocol(a.srv.URL, gwSecret, "configured-model", "responses").WithRecorder("BANK_EXTRACTION", func(_ context.Context, m CallMetric) {
+			lmu.Lock()
+			local = append(local, m)
+			lmu.Unlock()
+		})
 		reqCtx := ctx
 		switch act.Kind {
 		case "explicit":
@@ -495,12 +510,11 @@ func gwDo(a *gwApp, act gwAction, key string) gwResp {
 		case "nonsource":
 			reqCtx = WithNonSourceRequest(WithSourceEvent(ctx, "event-2"))
 		}
-		metricKeys = []string{"event-1", ""}
-		if act.Kind == "" {
-			metricKeys = []string{key + "-n", key + "-a"}
-		}
+		metricKeys = []string{key + "-n", key + "-a"}
 		_, _, _ = c.NativeToolCall(reqCtx, key+"-n", "system", "x", tools)
 		_, _ = c.AgentTurn(reqCtx, key+"-a", AgentRequest{SystemPrompt: "s", Content: "x", Tools: tools})
+		resp.Metrics = gwToMetrics(local)
+		metricKeys = nil
 	case "deadline-call", "midstream":
 		c := a.client
 		if act.Proto == "chat" {
@@ -526,8 +540,15 @@ func gwDo(a *gwApp, act gwAction, key string) gwResp {
 	}
 	hits, metrics, reqs := a.pick(key, metricKeys...)
 	resp.Hits = hits
-	resp.Metrics = metrics
+	if act.Op != "source" {
+		resp.Metrics = metrics
+	}
 	resp.Reqs = reqs
+	if act.Op == "source" {
+		_, _, reqs2 := a.pick(key, key+"-n", key+"-a")
+		resp.Reqs = reqs2
+		resp.Hits = hits
+	}
 	return resp
 }
 
@@ -552,14 +573,10 @@ func gwRound(w *tearhost.World, raws []tearhost.Raw) ([]tearhost.Raw, error) {
 				rep = gwReply{Reset: true}
 			}
 			a.script(key, rep)
-			if act.Op == "source" && act.Kind != "" {
-				sk := "event-1"
-				if act.Kind == "nonsource" {
-					sk = ""
-				}
-				a.script(key+"-n", rep)
-				a.script(key+"-a", rep)
-				_ = sk
+			if act.Op == "source" {
+				valid := gwReply{Status: 200, Body: gwResponsesBody("tool", "emit_tool", `{}`, "c1", "")}
+				a.script(key+"-n", valid)
+				a.script(key+"-a", valid)
 			}
 			replies[i] = gwDo(a, act, key)
 		}(i)
@@ -673,24 +690,20 @@ func gwJudgeReply(act gwAction, r gwResp) error {
 	argsOK := act.Args != "" && json.Unmarshal([]byte(act.Args), &probe) == nil
 	retryable := effStatus == 408 || effStatus == 429 || effStatus >= 500
 	switch act.Op {
-	case "native", "agent", "agent-text", "source", "transport":
-		if act.Op == "native" || act.Op == "agent" || act.Op == "agent-text" {
-			if len(r.Reqs) > 0 && act.Kind != "unconfigured" && act.Kind != "badpart" {
+	case "native", "agent", "agent-text", "agent-sse-text", "source", "transport":
+		if act.Op == "native" || act.Op == "agent" || act.Op == "agent-text" || act.Op == "agent-sse-text" {
+			if len(r.Reqs) > 0 && act.Kind != "unconfigured" && act.Kind != "badpart" && act.Kind != "sse-truncated" && act.Kind != "sse-failed" && !strings.HasPrefix(act.Kind, "sse-") && act.Reply != "sse" {
 				wantStrict := act.Kind != "nostrict"
 				wantChoice := ""
 				wantTools := act.Op != "agent-text"
 				if act.Op == "native" {
 					if act.Kind == "required" {
-						if act.Proto == "chat" {
-							wantChoice = "required"
-						} else {
-							wantChoice = "required"
-						}
+						wantChoice = "required"
 					} else {
 						wantChoice = "auto"
 					}
 				}
-				if act.Op == "agent" {
+				if act.Op == "agent" || act.Op == "agent-sse-text" {
 					if act.Kind == "named" {
 						wantChoice = "named:emit_tool"
 					} else {
@@ -737,6 +750,12 @@ func gwJudgeReply(act gwAction, r gwResp) error {
 		if act.Op == "agent-text" {
 			wantValid = false
 		}
+		if act.Op == "agent-sse-text" {
+			wantValid = match && effStatus == 200
+			if r.Err == "" && r.Text != "halo" {
+				return tearhost.Assert("sse-streamed-text-kept", fmt.Sprintf("text=%q want halo (no duplication from completed envelope)", r.Text))
+			}
+		}
 		if act.Cont == "good" && act.Op == "agent" {
 			if err := gwContinuationOK(act, r); err != nil {
 				return err
@@ -761,18 +780,44 @@ func gwJudgeReply(act gwAction, r gwResp) error {
 			if !jsonEqualStr(r.Args, act.Args) {
 				return tearhost.Assert("arguments-roundtrip", fmt.Sprintf("args=%q want %q", r.Args, act.Args))
 			}
-			if act.Kind == "parallel" && act.Op == "agent" && r.Calls < 1 {
-				return tearhost.Assert("agent-parallel-allowed", "parallel calls rejected")
+			if act.Kind == "parallel" && act.Op == "agent" {
+				if r.Calls != 2 {
+					return tearhost.Assert("agent-parallel-allowed", fmt.Sprintf("parallel calls=%d want 2", r.Calls))
+				}
+				for _, capd := range r.Reqs {
+					if capd.Body["parallel_tool_calls"] != true {
+						return tearhost.Assert("parallel-flag-sent", fmt.Sprintf("parallel_tool_calls=%v raw=%.200s", capd.Body["parallel_tool_calls"], capd.Raw))
+					}
+				}
+			}
+			if act.Kind != "parallel" && act.Op == "agent" {
+				for _, capd := range r.Reqs {
+					if capd.Body["parallel_tool_calls"] == true {
+						return tearhost.Assert("parallel-flag-off-by-default", fmt.Sprintf("raw=%.200s", capd.Raw))
+					}
+				}
 			}
 			for _, m := range r.Metrics {
 				if m.Status == "SUCCEEDED" && m.Model != "actual-model" {
 					return tearhost.Assert("recorder-reports-actual-model", fmt.Sprintf("model=%q", m.Model))
 				}
-				if m.Status == "SUCCEEDED" && (m.In != 21 || m.Out != 8) {
-					return tearhost.Assert("recorder-reports-tokens", fmt.Sprintf("in=%d out=%d", m.In, m.Out))
+				if m.Status == "SUCCEEDED" && (m.In != 21 || m.Out != 8 || m.Cost != "0.004") {
+					return tearhost.Assert("recorder-reports-tokens", fmt.Sprintf("in=%d out=%d cost=%q", m.In, m.Out, m.Cost))
 				}
 			}
 		} else {
+			if effStatus == 200 && match && act.Op != "source" && act.Kind != "unconfigured" && act.Kind != "badpart" && act.Kind != "sse-truncated" && act.Kind != "sse-failed" && !strings.HasPrefix(act.Kind, "sse-") && act.Reply != "sse" {
+				for _, m := range r.Metrics {
+					if m.Status == "FAILED" {
+						if m.Model != "actual-model" || m.In != 21 || m.Out != 8 || m.Cost != "0.004" {
+							return tearhost.Assert("validation-failure-reports-spend", fmt.Sprintf("op=%s kind=%s model=%q in=%d out=%d cost=%q", act.Op, act.Kind, m.Model, m.In, m.Out, m.Cost))
+						}
+						if m.Class != "INVALID_RESPONSE" && act.Op == "native" && act.Kind != "empty" && act.Kind != "two" {
+							return tearhost.Assert("validation-failure-metric-class", fmt.Sprintf("op=%s kind=%s class=%q want INVALID_RESPONSE", act.Op, act.Kind, m.Class))
+						}
+					}
+				}
+			}
 			if r.HasCall && act.Op != "agent-text" {
 				if act.CallID == "" && act.Op == "agent" {
 					return tearhost.Assert("agent-call-without-id-rejected", fmt.Sprintf("call %q args=%q accepted without call id", r.Name, r.Args))
@@ -833,21 +878,32 @@ func gwJudgeReply(act gwAction, r gwResp) error {
 		}
 		if act.Op == "native" && act.Kind == "structured" {
 			for _, capd := range r.Reqs {
-				if capd.Path == "/chat/completions" || strings.Contains(capd.Raw, `"messages"`) {
-					if !strings.Contains(capd.Raw, "makan 50rb") {
-						return tearhost.Assert("structured-content-serialized", fmt.Sprintf("raw=%.300s", capd.Raw))
+				var contentStr string
+				if msgs, ok := capd.Body["messages"].([]any); ok && len(msgs) > 1 {
+					if mm, ok := msgs[1].(map[string]any); ok {
+						contentStr, _ = mm["content"].(string)
 					}
-				} else if !strings.Contains(capd.Raw, "makan 50rb") {
-					return tearhost.Assert("structured-content-serialized", fmt.Sprintf("raw=%.300s", capd.Raw))
+				}
+				if contentStr == "" {
+					if inp, ok := capd.Body["input"].([]any); ok {
+						for _, in := range inp {
+							if mm, ok := in.(map[string]any); ok {
+								if cs, ok := mm["content"].(string); ok {
+									contentStr = cs
+								}
+							}
+						}
+					}
+				}
+				var parsed map[string]any
+				if contentStr == "" || json.Unmarshal([]byte(contentStr), &parsed) != nil || parsed["message"] != "makan 50rb" {
+					return tearhost.Assert("structured-content-serialized", fmt.Sprintf("content=%q raw=%.300s", contentStr, capd.Raw))
 				}
 			}
 		}
 		if act.Op == "source" {
-			if len(r.Metrics) < 2 {
+			if len(r.Metrics) != 2 {
 				return tearhost.Assert("source-metrics-recorded", fmt.Sprintf("kind=%s metrics=%d hits=%d", act.Kind, len(r.Metrics), r.Hits))
-			}
-			if len(r.Metrics) > 2 {
-				r.Metrics = r.Metrics[len(r.Metrics)-2:]
 			}
 			var wants []string
 			if act.Kind == "explicit" {
@@ -859,16 +915,24 @@ func gwJudgeReply(act gwAction, r gwResp) error {
 				for _, m := range r.Metrics {
 					wants = append(wants, m.Source)
 				}
-				for _, s := range wants {
-					if s == "" || strings.HasPrefix(s, "event-") {
+				for _, sv := range wants {
+					if sv == "" || strings.HasPrefix(sv, "event-") {
 						return tearhost.Assert("source-event-binding-fallback", fmt.Sprintf("sources=%v", wants))
+					}
+				}
+				for _, m := range r.Metrics {
+					if m.Status != "SUCCEEDED" {
+						return tearhost.Assert("source-call-succeeded", fmt.Sprintf("status=%q class=%q", m.Status, m.Class))
 					}
 				}
 				return nil
 			}
 			for i, m := range r.Metrics {
-				if i < len(wants) && m.Source != wants[i] {
+				if m.Source != wants[i] {
 					return tearhost.Assert("source-event-binding", fmt.Sprintf("kind=%s metric %d source=%q want %q", act.Kind, i, m.Source, wants[i]))
+				}
+				if m.Status != "SUCCEEDED" {
+					return tearhost.Assert("source-call-succeeded", fmt.Sprintf("kind=%s metric %d status=%q class=%q", act.Kind, i, m.Status, m.Class))
 				}
 			}
 		}
@@ -902,8 +966,15 @@ func gwJudgeReply(act gwAction, r gwResp) error {
 				return tearhost.Assert("email-body-clean", fmt.Sprintf("out=%q contains %q", r.Out, bad))
 			}
 		}
-		if strings.Contains(act.Value, "&nbsp;") && !strings.Contains(r.Out, "Rp 50.000") && strings.Contains(act.Value, "Rp") {
-			return tearhost.Assert("email-body-entity-unescaped", fmt.Sprintf("out=%q", r.Out))
+		if strings.Contains(act.Value, "Rp&nbsp;") {
+			want := "Rp 50.000"
+			cap := act.MaxBytes
+			if cap <= 0 || cap > len(want) {
+				cap = len(want)
+			}
+			if !strings.HasPrefix(want, r.Out) || len(r.Out) > cap {
+				return tearhost.Assert("email-body-entity-unescaped", fmt.Sprintf("out=%q want-prefix-of %q cap=%d", r.Out, want, cap))
+			}
 		}
 		if strings.Contains(r.Out, "  ") {
 			return tearhost.Assert("email-body-collapsed", fmt.Sprintf("out=%q", r.Out))
@@ -1145,6 +1216,17 @@ func gwDef() tearhost.TestDef {
 					tearhost.GenField{Name: "callID", Gen: tearhost.GConst("call-1")},
 					tearhost.GenField{Name: "text", Gen: tearhost.GConst("")},
 				), 2),
+				tearhost.Generated("agent-sse-text", tearhost.GObject(
+					tearhost.GenField{Name: "op", Gen: tearhost.GConst("agent-sse-text")},
+					tearhost.GenField{Name: "proto", Gen: tearhost.GConst("responses")},
+					tearhost.GenField{Name: "reply", Gen: tearhost.GConst("sse")},
+					tearhost.GenField{Name: "kind", Gen: tearhost.GConst("sse-text")},
+					tearhost.GenField{Name: "tool", Gen: tearhost.GConst("emit_tool")},
+					tearhost.GenField{Name: "args", Gen: tearhost.GConst(`{}`)},
+					tearhost.GenField{Name: "callID", Gen: tearhost.GConst("call-1")},
+					tearhost.GenField{Name: "text", Gen: tearhost.GConst("")},
+					tearhost.GenField{Name: "cont", Gen: tearhost.GConst("")},
+				), 1),
 				tearhost.Generated("untrusted", tearhost.GObject(
 					tearhost.GenField{Name: "op", Gen: tearhost.GConst("untrusted")},
 					tearhost.GenField{Name: "tag", Gen: tearhost.GElement("untrusted_email_body", "untrusted_user_message", "evidence", "custom_note")},

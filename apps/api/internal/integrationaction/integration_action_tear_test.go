@@ -36,7 +36,6 @@ type iaSource struct {
 	ID      string
 	Status  string
 	Jobs    []string
-	Household string
 }
 
 type iaActionRow struct {
@@ -45,7 +44,6 @@ type iaActionRow struct {
 	Type     string
 	Kind     string
 	Status   string
-	Household string
 }
 
 type iaState struct {
@@ -117,7 +115,7 @@ func (a *iaApp) addSource(status string, jobs []string) (string, error) {
 			return "", err
 		}
 	}
-	a.sources = append(a.sources, iaSource{ID: id, Status: status, Jobs: jobs, Household: a.hh})
+	a.sources = append(a.sources, iaSource{ID: id, Status: status, Jobs: jobs})
 	return id, nil
 }
 
@@ -132,7 +130,7 @@ func (a *iaApp) recordActionTyped(srcID, status, itype, kind string) (string, er
 	if err != nil {
 		return "", err
 	}
-	a.actions = append(a.actions, iaActionRow{ID: id, SourceID: srcID, Type: itype, Kind: kind, Status: status, Household: a.hh})
+	a.actions = append(a.actions, iaActionRow{ID: id, SourceID: srcID, Type: itype, Kind: kind, Status: status})
 	return id, nil
 }
 
@@ -156,13 +154,13 @@ func (a *iaApp) auditCount(entityID, action string) int {
 
 func (a *iaApp) resolveAuditCount(actionID string) int {
 	var n int
-	_ = a.pool.QueryRow(context.Background(), `SELECT count(*) FROM audit_log WHERE household_id=$1 AND entity_id=$2::uuid AND action='RESOLVE_INTEGRATION_ACTION'`, a.hh, actionID).Scan(&n)
+	_ = a.pool.QueryRow(context.Background(), `SELECT count(*) FROM audit_log WHERE household_id=$1 AND entity_id=$2::uuid AND action='RESOLVE_INTEGRATION_ACTION' AND actor_type='USER'`, a.hh, actionID).Scan(&n)
 	return n
 }
 
 func (a *iaApp) autoAuditCount(actionID string) int {
 	var n int
-	_ = a.pool.QueryRow(context.Background(), `SELECT count(*) FROM audit_log WHERE household_id=$1 AND entity_id=$2::uuid AND action='AUTO_RESOLVE_INTEGRATION_ACTION'`, a.hh, actionID).Scan(&n)
+	_ = a.pool.QueryRow(context.Background(), `SELECT count(*) FROM audit_log WHERE household_id=$1 AND entity_id=$2::uuid AND action='AUTO_RESOLVE_INTEGRATION_ACTION' AND actor_type='SYSTEM'`, a.hh, actionID).Scan(&n)
 	return n
 }
 
@@ -221,11 +219,10 @@ func iaOpen(ctx tearhost.Ctx) (any, error) {
 		{"IGNORED", nil},
 	}
 	for _, sp := range specs {
-		id, err := a.addSource(sp.status, sp.jobs)
+		_, err := a.addSource(sp.status, sp.jobs)
 		if err != nil {
 			return fail(err)
 		}
-		_ = id
 	}
 	procSrc := a.sources[4].ID
 	if _, err := a.recordAction(procSrc, "RESOLVED", reviewdomain.FailedSourceActionType); err != nil {
@@ -299,13 +296,6 @@ func iaDo(a *iaApp, act iaAct) iaReply {
 		_ = a.pool.QueryRow(bg, `SELECT count(*) FROM integration_action WHERE household_id=$1 AND integration_type=$2 AND action_type=$3 AND status='OPEN'`, a.hh, reviewdomain.FailedSourceIntegrationType, reviewdomain.FailedSourceActionType).Scan(&cnt)
 		return iaReply{Op: act.Op, Status: 200, Count: cnt}
 	case "auto":
-		preOpen := map[string]bool{}
-		for _, row := range a.actions {
-			if a.actionStatus(row.ID) == "OPEN" {
-				preOpen[row.ID] = true
-			}
-		}
-		_ = preOpen
 		tx, err := a.pool.Begin(bg)
 		if err != nil {
 			return iaReply{Op: act.Op, Status: 500}
@@ -567,7 +557,6 @@ func iaJudge(a *iaApp, st *iaState, act iaAct, r iaReply, preResolved, preSource
 				}
 			}
 		}
-	case "add-action":
 	}
 	return nil
 }
@@ -669,7 +658,7 @@ func (a *iaApp) muRefresh() {
 			continue
 		}
 		if !seen[id] {
-			a.actions = append(a.actions, iaActionRow{ID: id, SourceID: src, Type: itype, Kind: atype, Status: status, Household: a.hh})
+			a.actions = append(a.actions, iaActionRow{ID: id, SourceID: src, Type: itype, Kind: atype, Status: status})
 			seen[id] = true
 		}
 	}
