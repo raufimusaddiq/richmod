@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/raufimusaddiq/richmod/apps/api/internal/integrationaction"
 )
@@ -266,6 +267,16 @@ func (s *Service) Provision(ctx context.Context, householdID, userID string) (Ad
 }
 
 func (s *Service) Rotate(ctx context.Context, householdID, userID string) (Address, error) {
+	for attempt := 0; ; attempt++ {
+		address, err := s.rotateOnce(ctx, householdID, userID)
+		var pgErr *pgconn.PgError
+		if !(attempt < 5 && errors.As(err, &pgErr) && pgErr.Code == "23505") {
+			return address, err
+		}
+	}
+}
+
+func (s *Service) rotateOnce(ctx context.Context, householdID, userID string) (Address, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return Address{}, err
