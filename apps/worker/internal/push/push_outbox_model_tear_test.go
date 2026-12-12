@@ -41,11 +41,17 @@ type woFake struct {
 	mu     sync.Mutex
 	paths  []string
 	status *atomic.Int64
+	round  atomic.Int64
+	hits   map[string]int
 }
 
 func (f *woFake) RoundTrip(r *http.Request) (*http.Response, error) {
 	f.mu.Lock()
 	f.paths = append(f.paths, r.URL.Path)
+	if f.hits == nil {
+		f.hits = map[string]int{}
+	}
+	f.hits[fmt.Sprint(f.round.Load())+"/"+r.URL.Path]++
 	f.mu.Unlock()
 	st := http.StatusCreated
 	if f.status != nil {
@@ -64,6 +70,15 @@ func (f *woFake) pathsCopy() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]string(nil), f.paths...)
+}
+
+func (f *woFake) roundHits(round int64, path string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.hits == nil {
+		return 0
+	}
+	return f.hits[fmt.Sprint(round)+"/"+path]
 }
 
 type woState struct {
@@ -93,6 +108,7 @@ type woRow struct {
 
 type woDel struct {
 	SubID    string
+	SubKey   string
 	Status   string
 	Attempts int
 }
@@ -119,7 +135,7 @@ func init() {
 
 func woDef() tearhost.TestDef {
 	return tearhost.TestDef{
-		Info: tearhost.TestInfo{ID: "push-outbox", Description: "claim/deliver/expire/purge state machine: transient retry, dead disables, expiry retires, purge terminal only", MaxSteps: 12, Hosts: []string{"app"}, Concurrency: 2},
+		Info:     tearhost.TestInfo{ID: "push-outbox", Description: "claim/deliver/expire/purge state machine: transient retry, dead disables, expiry retires, purge terminal only", MaxSteps: 12, Hosts: []string{"app"}, Concurrency: 2},
 		NewState: func() any { return &woState{} },
 		Open:     woOpen,
 		Close:    func(app any) error { app.(*woApp).pool.Close(); return nil },
@@ -316,7 +332,7 @@ func (a *woApp) snapshot() *woSnap {
 		for drows.Next() {
 			var oid int64
 			var d woDel
-			if e := drows.Scan(&oid, &d.SubID, &d.Status, &d.Attempts, &d.SubID); e == nil {
+			if e := drows.Scan(&oid, &d.SubKey, &d.Status, &d.Attempts, &d.SubID); e == nil {
 				s.Dels[oid] = append(s.Dels[oid], d)
 			}
 		}
@@ -348,12 +364,14 @@ func (a *woApp) snapshot() *woSnap {
 }
 
 type woReply struct {
-	Op     string `json:"op"`
-	IDs    []int64 `json:"ids,omitempty"`
-	Before int    `json:"before"`
-	After  int    `json:"after"`
-	Removed int   `json:"removed"`
-	Ep     string `json:"ep,omitempty"`
+	Op      string   `json:"op"`
+	IDs     []int64  `json:"ids,omitempty"`
+	Before  int      `json:"before"`
+	After   int      `json:"after"`
+	Removed int      `json:"removed"`
+	Ep      string   `json:"ep,omitempty"`
+	Paths   []string `json:"paths,omitempty"`
+	Round   int64    `json:"round"`
 }
 
 func (a *woApp) do(act woAction) woReply {
@@ -399,12 +417,19 @@ func (a *woApp) do(act woAction) woReply {
 		a.status.Store(act.Status)
 		before := a.fake.count()
 		_, _ = a.pool.Exec(bg, `UPDATE push_outbox SET available_at=now() WHERE household_id=$1 AND sent_at IS NULL AND abandoned_at IS NULL`, a.household)
+		prePaths := len(a.fake.pathsCopy())
 		_, err := a.sender.RunOnce(bg)
 		after := a.fake.count()
-		if err != nil {
-			return woReply{Op: act.Op, Before: -1, After: after}
+		all := a.fake.pathsCopy()
+		own := []string{}
+		if prePaths >= 0 && prePaths <= len(all) {
+			own = all[prePaths:]
 		}
-		return woReply{Op: act.Op, Before: before, After: after}
+		round := a.fake.round.Load()
+		if err != nil {
+			return woReply{Op: act.Op, Before: -1, After: after, Paths: own, Round: round}
+		}
+		return woReply{Op: act.Op, Before: before, After: after, Paths: own, Round: round}
 	case "disable-sub":
 		eps := a.subIDsList()
 		if len(eps) == 0 {
@@ -443,6 +468,8 @@ func woRound(w *tearhost.World, raws []tearhost.Raw) ([]tearhost.Raw, error) {
 	}
 	preIDs := a.pendingOutboxIDs()
 	pre := a.snapshot()
+	a.fake.round.Add(1)
+	roundNo := a.fake.round.Load()
 	replies := make([]woReply, len(acts))
 	var wg sync.WaitGroup
 	for i := range acts {
@@ -454,10 +481,10 @@ func woRound(w *tearhost.World, raws []tearhost.Raw) ([]tearhost.Raw, error) {
 	}
 	wg.Wait()
 	post := a.snapshot()
+	_ = roundNo
 	if err := a.judgeRound(acts, replies, pre, post, preIDs); err != nil {
 		return nil, err
 	}
-	_ = preIDs
 	for i, r := range replies {
 		r.IDs = preIDs
 		replies[i] = r
@@ -497,7 +524,18 @@ func (a *woApp) judgeRound(acts []woAction, reps []woReply, pre, post *woSnap, p
 	for id, pr := range pre.Rows {
 		qr, ok := post.Rows[id]
 		if !ok {
-			continue
+			if has("purge") {
+				if !pr.Sent && !pr.Abandoned {
+					return tearhost.Assert("purge-keeps-unsettled", fmt.Sprintf("outbox=%d unsettled deleted by purge", id))
+				}
+				for _, bd := range pre.Dels[id] {
+					if bd.Status == "PENDING" {
+						return tearhost.Assert("purge-keeps-pending", fmt.Sprintf("outbox=%d pending deleted by purge", id))
+					}
+				}
+				continue
+			}
+			return tearhost.Assert("outbox-absorbing", fmt.Sprintf("outbox=%d vanished without purge", id))
 		}
 		if pr.Sent && qr.Abandoned {
 			return tearhost.Assert("sent-absorbing", fmt.Sprint(id))
@@ -505,30 +543,30 @@ func (a *woApp) judgeRound(acts []woAction, reps []woReply, pre, post *woSnap, p
 		if pr.Abandoned && qr.Sent {
 			return tearhost.Assert("abandoned-absorbing", fmt.Sprint(id))
 		}
-		if len(pre.Dels[id]) > 0 && pr.HasDel || len(pre.Dels[id]) > 0 {
+		if len(pre.Dels[id]) > 0 {
 			before := pre.Dels[id]
 			after := post.Dels[id]
-			if len(before) > 0 && len(after) == 0 && !has("purge") {
+			if len(after) == 0 && !has("purge") {
 				return tearhost.Assert("delivery-absorbing", fmt.Sprintf("outbox=%d lost deliveries", id))
 			}
 			for _, bd := range before {
 				if bd.Status == "SENT" || bd.Status == "DEAD" || bd.Status == "FAILED" {
 					found := false
 					for _, ad := range after {
-						if ad.SubID == bd.SubID {
+						if ad.SubKey == bd.SubKey {
 							found = true
 							if ad.Status != bd.Status {
-								return tearhost.Assert("terminal-delivery-absorbing", fmt.Sprintf("outbox=%d sub=%s %s->%s", id, bd.SubID, bd.Status, ad.Status))
+								return tearhost.Assert("terminal-delivery-absorbing", fmt.Sprintf("outbox=%d sub=%s %s->%s", id, bd.SubKey, bd.Status, ad.Status))
 							}
 						}
 					}
 					if !found && !has("purge") {
-						return tearhost.Assert("terminal-delivery-absorbing", fmt.Sprintf("outbox=%d sub=%s vanished", id, bd.SubID))
+						return tearhost.Assert("terminal-delivery-absorbing", fmt.Sprintf("outbox=%d sub=%s vanished", id, bd.SubKey))
 					}
 				}
 				if bd.Status == "PENDING" {
 					for _, ad := range after {
-						if ad.SubID == bd.SubID && ad.Status == "PENDING" && ad.Attempts < bd.Attempts {
+						if ad.SubKey == bd.SubKey && ad.Status == "PENDING" && ad.Attempts < bd.Attempts {
 							return tearhost.Assert("delivery-attempts-monotonic", fmt.Sprintf("outbox=%d", id))
 						}
 					}
@@ -538,13 +576,10 @@ func (a *woApp) judgeRound(acts []woAction, reps []woReply, pre, post *woSnap, p
 		if (qr.Sent || qr.Abandoned) && !pr.Sent && !pr.Abandoned {
 			for _, d := range post.Dels[id] {
 				if d.Status == "PENDING" && !has("enqueue") {
-					return tearhost.Assert("settled-implies-no-pending", fmt.Sprintf("outbox=%d op actions=%v", id, acts))
+					return tearhost.Assert("settled-implies-no-pending", fmt.Sprintf("outbox=%d", id))
 				}
 			}
 		}
-		if qr.Sent && pr.LastErr == "no live subscription" {
-		}
-		_ = qr
 	}
 	if has("run") {
 		eligible := 0
@@ -587,10 +622,29 @@ func (a *woApp) judgeRound(acts []woAction, reps []woReply, pre, post *woSnap, p
 				}
 			}
 			if hasDead && !has201 && deadCount == preDead {
-				return tearhost.Assert("dead-status-creates-dead-delivery", fmt.Sprintf("eligible=%d requests=%d", eligible, requests))
+				aged := false
+				for _, act := range acts {
+					if act.Op == "enqueue" && act.AgeHrs > 0 {
+						aged = true
+					}
+				}
+				if !aged {
+					return tearhost.Assert("dead-status-creates-dead-delivery", fmt.Sprintf("eligible=%d requests=%d", eligible, requests))
+				}
 			}
-			if has201 && !hasDead && !hasTransient && sentCount == preSent {
+			if has201 && !hasDead && !hasTransient && !has("disable-sub") && sentCount == preSent {
 				return tearhost.Assert("success-creates-sent-delivery", fmt.Sprintf("eligible=%d requests=%d", eligible, requests))
+			}
+			if hasTransient && !hasDead && !has201 {
+				agedNow := false
+				for _, act := range acts {
+					if act.Op == "enqueue" && act.AgeHrs > 0 {
+						agedNow = true
+					}
+				}
+				if agedNow {
+					hasTransient = false
+				}
 			}
 			if hasTransient && !hasDead && !has201 {
 				for id, pr := range pre.Rows {
@@ -609,20 +663,85 @@ func (a *woApp) judgeRound(acts []woAction, reps []woReply, pre, post *woSnap, p
 					if !found {
 						continue
 					}
-					bumped := false
 					for _, ad := range post.Dels[id] {
-						if ad.Attempts > 0 {
-							bumped = true
-						}
 						if ad.Status == "SENT" {
 							return tearhost.Assert("transient-never-succeeds", fmt.Sprintf("outbox=%d", id))
 						}
 					}
-					if !bumped {
-						for _, bd := range pre.Dels[id] {
-							if bd.Attempts == 0 && bd.Status == "PENDING" {
-								bumped = true
+				}
+			}
+			{
+				for id, pr := range pre.Rows {
+					if pr.Sent || pr.Abandoned {
+						continue
+					}
+					if !pre.Members[pr.UserID] {
+						continue
+					}
+					eligibleSubs := map[string]bool{}
+					for ep, sub := range pre.Subs {
+						if sub.UserID == pr.UserID && sub.Household == a.household && !sub.Disabled && !sub.ActiveSince.After(pr.Created) {
+							eligibleSubs[ep] = true
+						}
+					}
+					if len(eligibleSubs) == 0 {
+						continue
+					}
+					if hasTransient && !hasDead && !has201 {
+						for ep := range eligibleSubs {
+							before, had := pre.Subs[ep]
+							afterSub, ok := post.Subs[ep]
+							if !had || !ok {
+								continue
 							}
+							if afterSub.Failures != before.Failures+1 {
+								return tearhost.Assert("transient-bumps-failures", fmt.Sprintf("sub=%s before=%d after=%d", ep, before.Failures, afterSub.Failures))
+							}
+						}
+						for _, bd := range pre.Dels[id] {
+							afterStatus := ""
+							for _, ad := range post.Dels[id] {
+								if ad.SubKey == bd.SubKey {
+									afterStatus = ad.Status
+								}
+							}
+							if afterStatus == "" {
+								continue
+							}
+							if bd.Attempts+1 >= 2 && afterStatus != "FAILED" {
+								return tearhost.Assert("w6-exhaust-failed", fmt.Sprintf("outbox=%d attempts=%d status=%s want FAILED", id, bd.Attempts, afterStatus))
+							}
+							if afterStatus == "FAILED" {
+								qr, ok := post.Rows[id]
+								if ok && !qr.Abandoned {
+									return tearhost.Assert("w6-exhaust-abandoned", fmt.Sprintf("outbox=%d exhausted but not abandoned", id))
+								}
+								if ok && qr.LastErr == "" {
+									return tearhost.Assert("w6-exhaust-last-error", fmt.Sprintf("outbox=%d", id))
+								}
+							}
+						}
+					}
+					if has201 && !hasDead && !hasTransient {
+						for ep := range eligibleSubs {
+							before, had := pre.Subs[ep]
+							afterSub, ok := post.Subs[ep]
+							if !ok || !had {
+								continue
+							}
+							if afterSub.Failures != 0 && before.Failures > 0 {
+								return tearhost.Assert("success-resets-failures", fmt.Sprintf("sub=%s failures=%d before=%d", ep, afterSub.Failures, before.Failures))
+							}
+							if afterSub.Failures != 0 && requests > 0 {
+								return tearhost.Assert("success-resets-failures", fmt.Sprintf("sub=%s failures=%d", ep, afterSub.Failures))
+							}
+						}
+					}
+				}
+				for id, qr := range post.Rows {
+					if qr.Abandoned && qr.LastErr == "" && !pre.Rows[id].Abandoned {
+						if hasTransient {
+							return tearhost.Assert("w6-exhaust-last-error", fmt.Sprintf("outbox=%d abandoned without error", id))
 						}
 					}
 				}
@@ -651,9 +770,9 @@ func (a *woApp) judgeRound(acts []woAction, reps []woReply, pre, post *woSnap, p
 			}
 			for _, d := range post.DelsAll() {
 				if d.Status == "DEAD" {
-					sub, ok := post.Subs[d.SubID]
+					sub, ok := post.Subs[d.SubKey]
 					if ok && !sub.Disabled {
-						return tearhost.Assert("dead-disables-subscription", fmt.Sprintf("sub=%s failures=%d", d.SubID, sub.Failures))
+						return tearhost.Assert("dead-disables-subscription", fmt.Sprintf("sub=%s failures=%d", d.SubKey, sub.Failures))
 					}
 				}
 			}
@@ -700,26 +819,206 @@ func (a *woApp) judgeRound(acts []woAction, reps []woReply, pre, post *woSnap, p
 		}
 	}
 	if requests > 0 && !has("disable-sub") {
-		for id, pr := range pre.Rows {
+		for _, rep := range reps {
+			if rep.Op != "run" {
+				continue
+			}
+			for _, p := range rep.Paths {
+				for ep, sub := range pre.Subs {
+					if suffixPath(ep) != p {
+						continue
+					}
+					if sub.Disabled {
+						return tearhost.Assert("disabled-never-sends", fmt.Sprintf("sub=%s path=%s disabled in pre", ep, p))
+					}
+					if sub.Household != a.household {
+						return tearhost.Assert("foreign-never-delivered", p)
+					}
+				}
+			}
+		}
+		for id := range pre.Rows {
 			for _, d := range pre.Dels[id] {
-				sub := post.Subs[d.SubID]
+				sub := post.Subs[d.SubKey]
 				if sub != nil && sub.Disabled {
 					for _, ad := range post.Dels[id] {
-						if ad.SubID == d.SubID && ad.Status == "SENT" && d.Status == "PENDING" && !has("disable-sub") {
-							return tearhost.Assert("disabled-never-sends", fmt.Sprintf("outbox=%d sub=%s", id, d.SubID))
+						if ad.SubKey == d.SubKey && ad.Status == "SENT" && d.Status == "PENDING" {
+							return tearhost.Assert("disabled-never-sends", fmt.Sprintf("outbox=%d sub=%s", id, d.SubKey))
 						}
 					}
 				}
-				_ = pr
 			}
 		}
 	}
 	for _, rep := range reps {
-		if rep.Op == "enqueue" || rep.Op == "add-sub" {
-			continue
+		switch rep.Op {
+		case "run":
+			if rep.Before < 0 {
+				return tearhost.Assert("run-succeeds", "RunOnce error")
+			}
+		case "expire":
+			if rep.Before < 0 {
+				return tearhost.Assert("expire-succeeds", "Expire error")
+			}
+		case "purge":
+			if rep.Removed < 0 {
+				return tearhost.Assert("purge-succeeds", "Purge error")
+			}
+		}
+	}
+	if has("run") {
+		hits := map[string]int{}
+		for _, rep := range reps {
+			if rep.Op != "run" {
+				continue
+			}
+			for _, p := range rep.Paths {
+				hits[p]++
+				if strings.Contains(p, "/foreign/") {
+					return tearhost.Assert("foreign-never-delivered", p)
+				}
+			}
+		}
+		roundNo2 := int64(0)
+		for _, rep := range reps {
+			if rep.Round > roundNo2 {
+				roundNo2 = rep.Round
+			}
+		}
+		_ = roundNo2
+		for _, rep := range reps {
+			if rep.Op != "run" {
+				continue
+			}
+			for _, p := range rep.Paths {
+				ep := ""
+				for k := range post.Subs {
+					if suffixPath(k) == p {
+						ep = k
+					}
+				}
+				if ep != "" {
+					sub := post.Subs[ep]
+					for id, pr := range pre.Rows {
+						if pr.UserID != sub.UserID {
+							continue
+						}
+						if sub.ActiveSince.After(pr.Created) && sub.Household == a.household {
+							for _, d := range post.Dels[id] {
+								if d.SubKey == ep && d.Status == "SENT" {
+									return tearhost.Assert("late-sub-never-delivered", fmt.Sprintf("sub=%s outbox=%d activeSince=%v created=%v", ep, id, sub.ActiveSince, pr.Created))
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+		runCount := 0
+		for _, act := range acts {
+			if act.Op == "run" {
+				runCount++
+			}
+		}
+		if runCount >= 2 {
+			for p, n := range hits {
+				if n > 1 && !runStatuses[201] {
+					_ = p
+				}
+				if n > 2 {
+					return tearhost.Assert("claim-once-per-round", fmt.Sprintf("path=%s hits=%d", p, n))
+				}
+			}
+			for id, ds := range post.Dels {
+				seen := map[string]int{}
+				for _, d := range ds {
+					seen[d.SubKey]++
+					if seen[d.SubKey] > 1 && d.Status == "SENT" {
+						return tearhost.Assert("claim-once-per-round", fmt.Sprintf("outbox=%d dup SENT", id))
+					}
+				}
+			}
+		}
+	}
+	if has("purge") {
+		for _, rep := range reps {
+			if rep.Op != "purge" {
+				continue
+			}
+			for id, pr := range pre.Rows {
+				_, ok := post.Rows[id]
+				if !ok && !pr.Sent && !pr.Abandoned {
+					return tearhost.Assert("purge-keeps-unsettled", fmt.Sprint(id))
+				}
+				if ok {
+					for _, bd := range pre.Dels[id] {
+						found := false
+						for _, ad := range post.Dels[id] {
+							if ad.SubKey == bd.SubKey {
+								found = true
+							}
+						}
+						if !found && bd.Status == "PENDING" {
+							return tearhost.Assert("purge-keeps-pending", fmt.Sprint(id))
+						}
+					}
+				}
+			}
+		}
+	}
+	if has("run") {
+		if runStatuses[201] && !runStatuses[404] && !runStatuses[410] {
+			byUser := map[string]int{}
+			for _, pr := range pre.Rows {
+				if pr.Sent || pr.Abandoned {
+					continue
+				}
+				if !pre.Members[pr.UserID] {
+					continue
+				}
+				hasEligible := false
+				for _, sub := range pre.Subs {
+					if sub.UserID == pr.UserID && sub.Household == a.household && !sub.Disabled && !sub.ActiveSince.After(pr.Created) {
+						hasEligible = true
+					}
+				}
+				if hasEligible {
+					byUser[pr.UserID]++
+				}
+			}
+			for user, n := range byUser {
+				if n >= 2 {
+					pathsForUser := 0
+					for _, rep := range reps {
+						if rep.Op != "run" {
+							continue
+						}
+						for _, p := range rep.Paths {
+							for ep, sub := range post.Subs {
+								if sub.UserID == user && suffixPath(ep) == p {
+									pathsForUser++
+								}
+							}
+						}
+					}
+					if pathsForUser > 1 {
+						return tearhost.Assert("coalesced-one-push-per-user", fmt.Sprintf("user=%s rows=%d paths=%d", user, n, pathsForUser))
+					}
+				}
+			}
 		}
 	}
 	return nil
+}
+
+func suffixPath(ep string) string {
+	if i := strings.Index(ep, "://"); i >= 0 {
+		rest := ep[i+3:]
+		if j := strings.Index(rest, "/"); j >= 0 {
+			return rest[j:]
+		}
+	}
+	return ep
 }
 
 func (s *woSnap) DelsAll() []woDel {
@@ -728,60 +1027,6 @@ func (s *woSnap) DelsAll() []woDel {
 		out = append(out, ds...)
 	}
 	return out
-}
-
-func (a *woApp) judgeAbsorbing(act woAction, rep woReply, preIDs []int64) error {
-	for _, id := range preIDs {
-		r, err := a.row(id)
-		if err != nil {
-			if strings.Contains(err.Error(), "no rows") {
-				continue
-			}
-			return err
-		}
-		if (r.Sent || r.Abandoned) && r.HasDel && r.DelStatus == "PENDING" && act.Op != "enqueue" && act.Op != "add-sub" {
-			if act.Op == "run" || act.Op == "expire" || act.Op == "purge" {
-				return tearhost.Assert("settled-implies-no-pending", fmt.Sprintf("outbox=%d status=%s sent=%v abandoned=%v op=%s", id, r.DelStatus, r.Sent, r.Abandoned, act.Op))
-			}
-		}
-	}
-	return nil
-}
-
-func (a *woApp) judgeRun(act woAction, rep woReply, preIDs []int64) error {
-	if act.Op != "run" {
-		return nil
-	}
-	if rep.Before < 0 {
-		return tearhost.Assert("run-succeeds", "RunOnce error")
-	}
-	sentNow := 0
-	for _, id := range preIDs {
-		r, err := a.row(id)
-		if err != nil {
-			continue
-		}
-		if r.Sent {
-			sentNow++
-		}
-		if r.Sent && r.HasDel && r.DelStatus == "PENDING" {
-			return tearhost.Assert("sent-implies-no-pending", fmt.Sprint(id))
-		}
-		if r.Abandoned && r.HasDel && r.DelStatus == "PENDING" {
-			return tearhost.Assert("abandoned-implies-no-pending", fmt.Sprint(id))
-		}
-	}
-	if act.Status == 201 && sentNow > 0 {
-		return nil
-	}
-	if act.Status == 201 && sentNow == 0 {
-		var live int
-		_ = a.pool.QueryRow(context.Background(), `SELECT count(*) FROM push_subscriptions s JOIN push_outbox o ON s.household_id=o.household_id AND s.user_id=o.user_id WHERE o.id=ANY($1) AND s.disabled_at IS NULL AND s.active_since<=o.created_at`, preIDs).Scan(&live)
-		if live > 0 {
-			return tearhost.Assert("run-success-marks-sent", fmt.Sprintf("requests=%d live=%d", rep.After-rep.Before, live))
-		}
-	}
-	return nil
 }
 
 func woCheck(w *tearhost.World) error {

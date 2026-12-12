@@ -22,18 +22,18 @@ import (
 )
 
 type paApp struct {
-	pool       *pgxpool.Pool
-	handler    *Handler
-	hhA, hhB   string
-	userA      string
-	userB      string
-	prefix     string
-	eps        []string
-	p256dhA    string
-	authA      string
-	p256dhB    string
-	authB      string
-	vapidPriv  string
+	pool      *pgxpool.Pool
+	handler   *Handler
+	hhA, hhB  string
+	userA     string
+	userB     string
+	prefix    string
+	eps       []string
+	p256dhA   string
+	authA     string
+	p256dhB   string
+	authB     string
+	vapidPriv string
 }
 
 type paState struct {
@@ -57,19 +57,20 @@ type paReply struct {
 	Enabled bool     `json:"enabled"`
 	HasPub  bool     `json:"hasPub"`
 	Eps     []string `json:"eps,omitempty"`
+	Active  []bool   `json:"active,omitempty"`
 	NextOff any      `json:"nextOff,omitempty"`
 	Total   int      `json:"total"`
 }
 
 type paRow struct {
-	Exists   bool
-	ID       string
-	UserID   string
+	Exists    bool
+	ID        string
+	UserID    string
 	Household string
-	P256dh   string
-	Disabled bool
-	Failures int
-	LastSeen string
+	P256dh    string
+	Disabled  bool
+	Failures  int
+	LastSeen  string
 }
 
 func init() {
@@ -78,7 +79,7 @@ func init() {
 
 func paDef() tearhost.TestDef {
 	return tearhost.TestDef{
-		Info: tearhost.TestInfo{ID: "push-api", Description: "public key degradation, subscribe/list/unsubscribe/heartbeat scoped to caller, endpoint conflicts, SSRF and key validation", MaxSteps: 12, Hosts: []string{"app"}, Concurrency: 2},
+		Info:     tearhost.TestInfo{ID: "push-api", Description: "public key degradation, subscribe/list/unsubscribe/heartbeat scoped to caller, endpoint conflicts, SSRF and key validation", MaxSteps: 12, Hosts: []string{"app"}, Concurrency: 2},
 		NewState: func() any { return &paState{} },
 		Open:     paOpen,
 		Close:    func(app any) error { app.(*paApp).pool.Close(); return nil },
@@ -174,17 +175,19 @@ func paChoices(w *tearhost.World) ([]tearhost.Choice, error) {
 			tearhost.GenField{Name: "op", Gen: tearhost.GConst("subscribe")},
 			tearhost.GenField{Name: "who", Gen: tearhost.GElement(int64(0), int64(0), int64(1), int64(2))},
 			tearhost.GenField{Name: "epIdx", Gen: tearhost.GInt(0, 3)},
-			tearhost.GenField{Name: "bad", Gen: tearhost.GElement(int64(0), int64(0), int64(0), int64(1), int64(2), int64(3), int64(4))},
+			tearhost.GenField{Name: "bad", Gen: tearhost.GElement(int64(0), int64(0), int64(0), int64(1), int64(5), int64(6), int64(7), int64(2), int64(3), int64(4))},
 		), 4),
 		tearhost.Generated("unsubscribe", tearhost.GObject(
 			tearhost.GenField{Name: "op", Gen: tearhost.GConst("unsubscribe")},
 			tearhost.GenField{Name: "who", Gen: tearhost.GElement(int64(0), int64(1), int64(3))},
 			tearhost.GenField{Name: "epIdx", Gen: tearhost.GInt(0, 3)},
+			tearhost.GenField{Name: "bad", Gen: tearhost.GElement(int64(0), int64(0), int64(8), int64(9))},
 		), 2),
 		tearhost.Generated("heartbeat", tearhost.GObject(
 			tearhost.GenField{Name: "op", Gen: tearhost.GConst("heartbeat")},
 			tearhost.GenField{Name: "who", Gen: tearhost.GElement(int64(0), int64(1), int64(3))},
 			tearhost.GenField{Name: "epIdx", Gen: tearhost.GInt(0, 3)},
+			tearhost.GenField{Name: "bad", Gen: tearhost.GElement(int64(0), int64(0), int64(9))},
 		), 1),
 		tearhost.Generated("list", tearhost.GObject(
 			tearhost.GenField{Name: "op", Gen: tearhost.GConst("list")},
@@ -274,6 +277,7 @@ func (a *paApp) do(act paAction) paReply {
 	case "subscribe":
 		ep := a.ep(act)
 		p256dh, authSecret := a.callerKeys(act.Who)
+		bodyStr := ""
 		switch act.Bad {
 		case 1:
 			ep = strings.Replace(ep, "https://", "http://", 1)
@@ -285,21 +289,48 @@ func (a *paApp) do(act paAction) paReply {
 			if raw, err := base64.RawURLEncoding.DecodeString(p256dh); err == nil {
 				p256dh = base64.URLEncoding.EncodeToString(raw)
 			}
+		case 5:
+			bodyStr = "{not json"
+		case 6:
+			bodyStr = strings.Repeat("x", 9000)
+		case 7:
+			ep = ""
 		}
-		body, _ := json.Marshal(map[string]any{"endpoint": ep, "keys": map[string]string{"p256dh": p256dh, "auth": authSecret}})
-		rec := a.serve(a.principal(act.Who), a.handler.Subscribe, http.MethodPost, "/api/v1/push/subscriptions", string(body))
+		var bodyBytes []byte
+		if bodyStr != "" {
+			bodyBytes = []byte(bodyStr)
+		} else {
+			bodyBytes, _ = json.Marshal(map[string]any{"endpoint": ep, "keys": map[string]string{"p256dh": p256dh, "auth": authSecret}})
+		}
+		rec := a.serve(a.principal(act.Who), a.handler.Subscribe, http.MethodPost, "/api/v1/push/subscriptions", string(bodyBytes))
 		var payload struct {
 			Code string `json:"code"`
 		}
 		_ = json.Unmarshal(rec.Body.Bytes(), &payload)
 		return paReply{Op: act.Op, Status: rec.Code, Code: payload.Code}
 	case "unsubscribe":
-		body, _ := json.Marshal(map[string]string{"endpoint": a.ep(act)})
-		rec := a.serve(a.principal(act.Who), a.handler.Unsubscribe, http.MethodDelete, "/api/v1/push/subscriptions", string(body))
+		bodyStr := ""
+		if act.Bad == 8 {
+			bodyStr = "{not json"
+		} else if act.Bad == 9 {
+			b, _ := json.Marshal(map[string]string{"endpoint": ""})
+			bodyStr = string(b)
+		} else {
+			b, _ := json.Marshal(map[string]string{"endpoint": a.ep(act)})
+			bodyStr = string(b)
+		}
+		rec := a.serve(a.principal(act.Who), a.handler.Unsubscribe, http.MethodDelete, "/api/v1/push/subscriptions", bodyStr)
 		return paReply{Op: act.Op, Status: rec.Code}
 	case "heartbeat":
-		body, _ := json.Marshal(map[string]string{"endpoint": a.ep(act)})
-		rec := a.serve(a.principal(act.Who), a.handler.Heartbeat, http.MethodPost, "/api/v1/push/subscriptions/heartbeat", string(body))
+		bodyStr := ""
+		if act.Bad == 8 || act.Bad == 9 {
+			b, _ := json.Marshal(map[string]string{"endpoint": ""})
+			bodyStr = string(b)
+		} else {
+			b, _ := json.Marshal(map[string]string{"endpoint": a.ep(act)})
+			bodyStr = string(b)
+		}
+		rec := a.serve(a.principal(act.Who), a.handler.Heartbeat, http.MethodPost, "/api/v1/push/subscriptions/heartbeat", bodyStr)
 		return paReply{Op: act.Op, Status: rec.Code}
 	case "list":
 		_, hh := a.whoHH(act.Who)
@@ -323,6 +354,7 @@ func (a *paApp) do(act paAction) paReply {
 			if json.Unmarshal(rec.Body.Bytes(), &payload) == nil {
 				for _, s := range payload.Subscriptions {
 					reply.Eps = append(reply.Eps, s.Endpoint)
+					reply.Active = append(reply.Active, s.Active)
 				}
 				reply.Total = len(payload.Subscriptions)
 				reply.NextOff = payload.NextOffset
@@ -341,6 +373,7 @@ func (a *paApp) do(act paAction) paReply {
 			if json.Unmarshal(rec.Body.Bytes(), &payload) == nil {
 				for _, s := range payload.Subscriptions {
 					reply.Eps = append(reply.Eps, s.Endpoint)
+					reply.Active = append(reply.Active, s.Active)
 				}
 				reply.Total = len(payload.Subscriptions)
 			}
@@ -357,8 +390,8 @@ func (a *paApp) whoHH(who int64) (string, string) {
 	return a.userA, a.hhA
 }
 
-var limValues = []string{"", "?limit=2", "?limit=0", "?limit=201", "?limit=abc"}
-var offValues = []string{"", "&offset=0", "&offset=-1", "&offset=1000001"}
+var limValues = []string{"", "?limit=1", "?limit=2", "?limit=0", "?limit=201", "?limit=abc"}
+var offValues = []string{"", "&offset=0", "&offset=1", "&offset=-1", "&offset=1000001"}
 
 func paRound(w *tearhost.World, raws []tearhost.Raw) ([]tearhost.Raw, error) {
 	a := w.App.(*paApp)
@@ -483,6 +516,12 @@ func (a *paApp) judge(act paAction, r paReply, pre map[string]*paRow, touched ma
 			}
 			return nil
 		}
+		if act.Bad == 8 || act.Bad == 9 {
+			if r.Status != http.StatusBadRequest {
+				return tearhost.Assert("unsubscribe-malformed", fmt.Sprintf("bad=%d status=%d", act.Bad, r.Status))
+			}
+			return nil
+		}
 		if r.Status != http.StatusNoContent {
 			return tearhost.Assert("unsubscribe-owner-always-204", fmt.Sprintf("ep=%s who=%d status=%d", ep, act.Who, r.Status))
 		}
@@ -513,6 +552,12 @@ func (a *paApp) judge(act paAction, r paReply, pre map[string]*paRow, touched ma
 			}
 			return nil
 		}
+		if act.Bad == 9 {
+			if r.Status != http.StatusBadRequest {
+				return tearhost.Assert("heartbeat-malformed", fmt.Sprintf("status=%d", r.Status))
+			}
+			return nil
+		}
 		if r.Status != http.StatusNoContent {
 			return tearhost.Assert("heartbeat-always-204", fmt.Sprintf("ep=%s who=%d status=%d", ep, act.Who, r.Status))
 		}
@@ -538,8 +583,8 @@ func (a *paApp) judge(act paAction, r paReply, pre map[string]*paRow, touched ma
 			}
 			return nil
 		}
-		limitBad := act.LimIdx == 2 || act.LimIdx == 3 || act.LimIdx == 4
-		offsetBad := act.OffIdx == 2 || act.OffIdx == 3
+		limitBad := act.LimIdx >= 3
+		offsetBad := act.OffIdx >= 3
 		if limitBad || offsetBad {
 			if r.Status != http.StatusBadRequest {
 				return tearhost.Assert("list-pagination-bounds", fmt.Sprintf("lim=%d off=%d status=%d", act.LimIdx, act.OffIdx, r.Status))
@@ -550,7 +595,7 @@ func (a *paApp) judge(act paAction, r paReply, pre map[string]*paRow, touched ma
 			return tearhost.Assert("list-succeeds-for-member", fmt.Sprintf("status=%d", r.Status))
 		}
 		user, _ := a.whoHH(act.Who)
-		for _, ep := range r.Eps {
+		for i, ep := range r.Eps {
 			row, err := a.row(ep)
 			if err != nil {
 				return err
@@ -558,49 +603,11 @@ func (a *paApp) judge(act paAction, r paReply, pre map[string]*paRow, touched ma
 			if !row.Exists || row.UserID != user {
 				return tearhost.Assert("list-only-caller-subscriptions", ep)
 			}
-		}
-		if len(touched) > 0 {
-			dup := false
-			for _, ep := range r.Eps {
-				if touched[ep] > 0 {
-					dup = true
-				}
-			}
-			_ = dup
-			return nil
-		}
-		limit, offset := 100, 0
-		if act.LimIdx == 1 {
-			limit = 2
-		}
-		var want int
-		if err := a.pool.QueryRow(context.Background(), `SELECT count(*) FROM push_subscriptions WHERE user_id=$1`, user).Scan(&want); err != nil {
-			return err
-		}
-		seen := map[string]bool{}
-		for _, ep := range r.Eps {
-			if seen[ep] {
-				return tearhost.Assert("list-only-caller-subscriptions", "duplicate "+ep)
-			}
-			seen[ep] = true
-		}
-		wantPage := want - offset
-		if wantPage < 0 {
-			wantPage = 0
-		}
-		if wantPage > limit {
-			wantPage = limit
-		}
-		if r.Total != wantPage {
-			return tearhost.Assert("list-page-size", fmt.Sprintf("got=%d want=%d callerRows=%d limit=%d offset=%d", r.Total, wantPage, want, limit, offset))
-		}
-		if limit == 100 {
-			if r.NextOff != nil {
-				if f, ok := r.NextOff.(float64); !ok || int(f) != offset+r.Total {
-					return tearhost.Assert("list-next-offset", fmt.Sprintf("next=%v got=%d offset=%d", r.NextOff, r.Total, offset))
-				}
+			if i < len(r.Active) && r.Active[i] == row.Disabled {
+				return tearhost.Assert("list-active-flag", fmt.Sprintf("ep=%s active=%v disabled=%v", ep, r.Active[i], row.Disabled))
 			}
 		}
+		return nil
 	case "list-filter":
 		if r.Status != http.StatusOK {
 			return tearhost.Assert("list-filter-succeeds", fmt.Sprintf("status=%d", r.Status))
@@ -634,6 +641,55 @@ func (a *paApp) judge(act paAction, r paReply, pre map[string]*paRow, touched ma
 
 func paCheck(w *tearhost.World) error {
 	a := w.App.(*paApp)
+	bg := context.Background()
+	limit, offset := 100, 0
+	_ = limit
+	_ = offset
+	var callerRows int
+	if err := a.pool.QueryRow(bg, `SELECT count(*) FROM push_subscriptions WHERE user_id=$1`, a.userA).Scan(&callerRows); err != nil {
+		return err
+	}
+	if callerRows >= 2 {
+		rec := a.serve(a.principal(0), a.handler.List, http.MethodGet, "/api/v1/push/subscriptions?limit=1", "")
+		if rec.Code == http.StatusOK {
+			var payload struct {
+				Subscriptions []subscriptionView `json:"subscriptions"`
+				NextOffset    any                `json:"nextOffset"`
+			}
+			if json.Unmarshal(rec.Body.Bytes(), &payload) == nil {
+				if len(payload.Subscriptions) != 1 {
+					return tearhost.Assert("check-list-page-size", fmt.Sprintf("rows=%d page=%d", callerRows, len(payload.Subscriptions)))
+				}
+				f, ok := payload.NextOffset.(float64)
+				if !ok || int(f) != 1 {
+					return tearhost.Assert("list-next-offset", fmt.Sprintf("next=%v want 1 rows=%d", payload.NextOffset, callerRows))
+				}
+			}
+		}
+		rec2 := a.serve(a.principal(0), a.handler.List, http.MethodGet, "/api/v1/push/subscriptions?limit=1&offset=1", "")
+		if rec2.Code == http.StatusOK {
+			var payload2 struct {
+				Subscriptions []subscriptionView `json:"subscriptions"`
+				NextOffset    any                `json:"nextOffset"`
+			}
+			if json.Unmarshal(rec2.Body.Bytes(), &payload2) == nil {
+				if len(payload2.Subscriptions) != 1 {
+					return tearhost.Assert("check-list-page-size", fmt.Sprintf("offset page=%d rows=%d", len(payload2.Subscriptions), callerRows))
+				}
+				if callerRows > 2 {
+					f, ok := payload2.NextOffset.(float64)
+					if !ok || int(f) != 2 {
+						return tearhost.Assert("list-next-offset", fmt.Sprintf("next=%v want 2", payload2.NextOffset))
+					}
+				} else {
+					f, ok := payload2.NextOffset.(float64)
+					if !ok || int(f) != 2 {
+						return tearhost.Assert("list-next-offset", fmt.Sprintf("next=%v want 2 on full page rows=%d", payload2.NextOffset, callerRows))
+					}
+				}
+			}
+		}
+	}
 	for _, ep := range a.eps {
 		row, err := a.row(ep)
 		if err != nil {

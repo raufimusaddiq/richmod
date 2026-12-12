@@ -5,7 +5,9 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/ecdh"
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
@@ -25,42 +27,46 @@ func init() {
 
 type psState struct {
 	Rounds int `json:"rounds"`
-	Seq    int `json:"seq"`
 }
 
 type psAction struct {
-	Op       string `json:"op"`
-	Status   int64  `json:"status"`
-	Ep       int64  `json:"ep"`
-	Key      int64  `json:"key"`
-	Mut      int64  `json:"mut"`
-	Payload  string `json:"payload"`
+	Op      string `json:"op"`
+	Status  int64  `json:"status"`
+	Ep      int64  `json:"ep"`
+	Key     int64  `json:"key"`
+	Mut     int64  `json:"mut"`
+	Payload string `json:"payload"`
 }
 
 type psReply struct {
-	Op       string `json:"op"`
-	Status   int    `json:"status"`
-	Dead     bool   `json:"dead"`
-	HasErr   bool   `json:"hasErr"`
-	Msg      string `json:"msg,omitempty"`
-	Paths    []string `json:"paths,omitempty"`
-	AuthOK   bool   `json:"authOk"`
-	EncOK    bool   `json:"encOk"`
-	Roundtrip bool  `json:"roundtrip"`
-	Pub      string `json:"pub,omitempty"`
-	PlainLen int    `json:"plainLen"`
-	IVecOK   bool   `json:"iVecOk"`
+	Op        string   `json:"op"`
+	Status    int      `json:"status"`
+	Dead      bool     `json:"dead"`
+	HasErr    bool     `json:"hasErr"`
+	Msg       string   `json:"msg,omitempty"`
+	Paths     []string `json:"paths,omitempty"`
+	AuthOK    bool     `json:"authOk"`
+	EncOK     bool     `json:"encOk"`
+	TTL       string   `json:"ttl"`
+	CT        string   `json:"ct"`
+	Aud       string   `json:"aud"`
+	K         string   `json:"k"`
+	SendDecOk bool     `json:"sendDecOk"`
+	Roundtrip bool     `json:"roundtrip"`
+	Pub       string   `json:"pub,omitempty"`
+	PlainLen  int      `json:"plainLen"`
+	IVecOK    bool     `json:"iVecOk"`
 }
 
 type psTap struct {
-	mu          sync.Mutex
-	paths       []string
-	auths       []string
-	encs        []string
-	ctls        []string
-	ttls        []string
-	status      atomic.Int64
-	bodies      [][]byte
+	mu     sync.Mutex
+	paths  []string
+	auths  []string
+	encs   []string
+	ctls   []string
+	ttls   []string
+	status atomic.Int64
+	bodies [][]byte
 }
 
 func (t *psTap) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -80,11 +86,9 @@ func (t *psTap) RoundTrip(r *http.Request) (*http.Response, error) {
 	return &http.Response{StatusCode: st, Body: io.NopCloser(strings.NewReader("")), Header: make(http.Header), Request: r}, nil
 }
 
-var psTapGlobal = &psTap{}
-
 func psDef() tearhost.TestDef {
 	return tearhost.TestDef{
-		Info: tearhost.TestInfo{ID: "push-send", Description: "VAPID send guards, status mapping, aes128gcm crypto round-trip, public-key derivation", MaxSteps: 10, Hosts: []string{"app"}, Concurrency: 2},
+		Info:     tearhost.TestInfo{ID: "push-send", Description: "VAPID send guards, status mapping, aes128gcm crypto round-trip, public-key derivation", MaxSteps: 10, Hosts: []string{"app"}, Concurrency: 2},
 		NewState: func() any { return &psState{} },
 		Open: func(ctx tearhost.Ctx) (any, error) {
 			return &psTap{}, nil
@@ -110,6 +114,7 @@ func psDef() tearhost.TestDef {
 					tearhost.GenField{Name: "mut", Gen: tearhost.GFrequency(
 						tearhost.GenWeighted{Weight: 2, Gen: tearhost.GConst(int64(0))},
 						tearhost.GenWeighted{Weight: 1, Gen: tearhost.GConst(int64(1))},
+						tearhost.GenWeighted{Weight: 1, Gen: tearhost.GConst(int64(2))},
 					)},
 					tearhost.GenField{Name: "payload", Gen: tearhost.GElement("hello richmod", `{"title":"Tinju","count":3}`, "")},
 				), 3),
@@ -241,6 +246,9 @@ func psDo(vapid *VAPID, act psAction) psReply {
 		}
 		return psReply{Op: act.Op, Status: 200, Pub: PublicKey(priv)}
 	case "crypto":
+		if act.Mut == 2 {
+			return psRFCVector()
+		}
 		p256dh, authB64, priv, authRaw := psKeys(0)
 		_ = p256dh
 		_ = authB64
@@ -274,7 +282,7 @@ func psDo(vapid *VAPID, act psAction) psReply {
 		tap := &psTap{}
 		tap.status.Store(act.Status)
 		client := &http.Client{Transport: tap}
-		p256dh, authB64, _, _ := psKeys(act.Key)
+		p256dh, authB64, uaPriv, uaAuth := psKeys(act.Key)
 		sub := psSub(psEndpoint(act.Ep), p256dh, authB64)
 		sendErr := vapid.Send(context.Background(), client, sub, []byte(act.Payload))
 		reply := psReply{Op: "send"}
@@ -283,6 +291,27 @@ func psDo(vapid *VAPID, act psAction) psReply {
 		if len(tap.auths) > 0 {
 			reply.AuthOK = strings.HasPrefix(tap.auths[0], "vapid t=") && strings.Contains(tap.auths[0], ", k=")
 			reply.EncOK = tap.encs[0] == "aes128gcm"
+			reply.TTL = tap.ttls[0]
+			reply.CT = tap.ctls[0]
+			parts := strings.SplitN(strings.TrimPrefix(tap.auths[0], "vapid t="), ", k=", 2)
+			if len(parts) == 2 {
+				reply.K = parts[1]
+				segs := strings.Split(parts[0], ".")
+				if len(segs) == 3 {
+					if raw, err := base64.RawURLEncoding.DecodeString(segs[1]); err == nil {
+						var claims struct {
+							Aud string `json:"aud"`
+						}
+						_ = json.Unmarshal(raw, &claims)
+						reply.Aud = claims.Aud
+					}
+				}
+			}
+			if len(tap.bodies) > 0 && act.Ep == 0 && act.Key == 0 {
+				if dec, err := psDecrypt(tap.bodies[0], uaPriv, uaAuth); err == nil && string(dec) == act.Payload {
+					reply.SendDecOk = true
+				}
+			}
 		}
 		tap.mu.Unlock()
 		if sendErr == nil {
@@ -317,7 +346,7 @@ func psDecrypt(body []byte, uaPriv *ecdh.PrivateKey, authSecret []byte) ([]byte,
 	}
 	salt := body[:16]
 	rs := binary.BigEndian.Uint32(body[16:20])
-	if rs != recordSize {
+	if rs != 4096 {
 		return nil, fmt.Errorf("record size %d", rs)
 	}
 	klen := int(body[20])
@@ -335,13 +364,13 @@ func psDecrypt(body []byte, uaPriv *ecdh.PrivateKey, authSecret []byte) ([]byte,
 		return nil, err
 	}
 	uaPublic := uaPriv.PublicKey().Bytes()
-	prkKey := hmacSHA256(authSecret, shared)
+	prkKey := psHMAC(authSecret, shared)
 	keyInfo := append([]byte("WebPush: info\x00"), uaPublic...)
 	keyInfo = append(keyInfo, asPublic...)
-	ikm := hmacSHA256(prkKey, append(keyInfo, 1))
-	prk := hmacSHA256(salt, ikm)
-	cek := hmacSHA256(prk, append([]byte("Content-Encoding: aes128gcm\x00"), 1))[:16]
-	nonce := hmacSHA256(prk, append([]byte("Content-Encoding: nonce\x00"), 1))[:12]
+	ikm := psHMAC(prkKey, append(keyInfo, 1))
+	prk := psHMAC(salt, ikm)
+	cek := psHMAC(prk, append([]byte("Content-Encoding: aes128gcm\x00"), 1))[:16]
+	nonce := psHMAC(prk, append([]byte("Content-Encoding: nonce\x00"), 1))[:12]
 	block, err := aes.NewCipher(cek)
 	if err != nil {
 		return nil, err
@@ -360,6 +389,33 @@ func psDecrypt(body []byte, uaPriv *ecdh.PrivateKey, authSecret []byte) ([]byte,
 	return pt[:len(pt)-1], nil
 }
 
+func psHMAC(key, data []byte) []byte {
+	mac := hmac.New(sha256.New, key)
+	mac.Write(data)
+	return mac.Sum(nil)
+}
+
+func psRFCVector() psReply {
+	uaPublic, err1 := base64.RawURLEncoding.DecodeString("BFFcPW6545a5BNP-yn9U_c0MwemXvzddylFa0KbDtANfRTa-OlDzGPv5pUdZAqIhUCvvDVfgjFOyzApW8X2fk1Q")
+	auth, err2 := base64.RawURLEncoding.DecodeString("AAECAwQFBgcICQoLDA0ODw")
+	ephRaw, err3 := base64.RawURLEncoding.DecodeString("ISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0-P0A")
+	salt, err4 := base64.RawURLEncoding.DecodeString("ZGVmZ2hpamtsbW5vcHFycw")
+	if err1 != nil || err2 != nil || err3 != nil || err4 != nil {
+		return psReply{Op: "crypto", Status: 500, IVecOK: false}
+	}
+	eph, err := ecdh.P256().NewPrivateKey(ephRaw)
+	if err != nil {
+		return psReply{Op: "crypto", Status: 500, IVecOK: false}
+	}
+	body, err := encryptRecord([]byte("hello richmod"), uaPublic, auth, eph, salt)
+	if err != nil {
+		return psReply{Op: "crypto", Status: 500, IVecOK: false}
+	}
+	want := "6465666768696a6b6c6d6e6f707172730000100041041f140146bfb1b251f84f4ddbe0d4cdcfd77afd984a9520e35794021f8312bb9eec995a08b1fa7704df3dcc0b50a9665263fb7711f95f9f8a449c5096e47c892b08c7c0aa4af0d883e17f192b0124c8a4d6d4f0154a7cc2d8a6c71720a87e"
+	got := fmt.Sprintf("%x", body)
+	return psReply{Op: "crypto", Status: 200, IVecOK: got == want, PlainLen: len(body)}
+}
+
 func psJudge(act psAction, r psReply) error {
 	switch act.Op {
 	case "pubkey":
@@ -371,6 +427,12 @@ func psJudge(act psAction, r psReply) error {
 			return tearhost.Assert("pubkey-derivation", fmt.Sprintf("key=%d got=%q want=%q", act.Key, r.Pub, want))
 		}
 	case "crypto":
+		if act.Mut == 2 {
+			if !r.IVecOK {
+				return tearhost.Assert("rfc8291-vector", "exact bytes mismatch")
+			}
+			return nil
+		}
 		if act.Mut == 0 && !r.Roundtrip {
 			return tearhost.Assert("crypto-roundtrip", act.Payload)
 		}
@@ -397,6 +459,25 @@ func psJudge(act psAction, r psReply) error {
 		}
 		if !r.AuthOK {
 			return tearhost.Assert("send-vapid-authorization", "missing vapid auth")
+		}
+		if r.TTL != "86400" {
+			return tearhost.Assert("send-ttl-header", r.TTL)
+		}
+		if r.CT != "application/octet-stream" {
+			return tearhost.Assert("send-content-type", r.CT)
+		}
+		if r.Aud != "https://1.1.1.1" {
+			return tearhost.Assert("send-jwt-aud", r.Aud)
+		}
+		wantPub := ""
+		if cfg, err := NewVAPID(psVapidKey(), "mailto:test@example.invalid"); err == nil {
+			wantPub = cfg.PublicKey()
+		}
+		if wantPub != "" && r.K != wantPub {
+			return tearhost.Assert("send-jwt-k", r.K)
+		}
+		if !r.SendDecOk {
+			return tearhost.Assert("send-body-decrypts", act.Payload)
 		}
 		if !r.EncOK {
 			return tearhost.Assert("send-aes128gcm-header", "content-encoding")
