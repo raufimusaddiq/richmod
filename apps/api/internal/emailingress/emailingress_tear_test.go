@@ -587,9 +587,6 @@ func eiPureInbound(kind int) (int, bool) {
 	}
 	rec := httptest.NewRecorder()
 	h.Inbound(rec, req)
-	if kind == 0 || kind == 4 {
-		return rec.Code, read
-	}
 	return rec.Code, read
 }
 
@@ -1666,10 +1663,55 @@ func eiWalkDeliveries(a *eiApp, hh string) error {
 	return nil
 }
 
+func (a *eiApp) fwdVisible(hh string) (string, string, bool) {
+	var code, url string
+	var has bool
+	err := a.pool.QueryRow(context.Background(), `SELECT EXISTS(SELECT 1 FROM integration_action ia WHERE ia.household_id=$1 AND ia.status='OPEN' AND EXISTS(SELECT 1 FROM email_ingress_delivery d JOIN email_ingress_address ad ON ad.id=d.address_id WHERE d.id=ia.source_delivery_id AND ad.status IN ('PROVISIONED','ACTIVE')))`, hh).Scan(&has)
+	if err != nil || !has {
+		return "", "", false
+	}
+	_ = a.pool.QueryRow(context.Background(), `SELECT COALESCE(action_code,''),COALESCE(action_url,'') FROM integration_action ia WHERE ia.household_id=$1 AND ia.status='OPEN' AND EXISTS(SELECT 1 FROM email_ingress_delivery d JOIN email_ingress_address ad ON ad.id=d.address_id WHERE d.id=ia.source_delivery_id AND ad.status IN ('PROVISIONED','ACTIVE')) ORDER BY ia.created_at DESC,ia.id DESC LIMIT 1`, hh).Scan(&code, &url)
+	return code, url, true
+}
+
+func (a *eiApp) integrationFwdPresent(pr auth.Principal) (bool, string, string) {
+	r := httptest.NewRequest(http.MethodGet, "/api/v1/integrations/email-ingress", nil)
+	r = r.WithContext(auth.ContextWithPrincipal(context.Background(), pr))
+	rec := httptest.NewRecorder()
+	a.h.Integration(rec, r)
+	if rec.Code != http.StatusOK {
+		return false, "", ""
+	}
+	var body map[string]any
+	if json.Unmarshal(rec.Body.Bytes(), &body) != nil {
+		return false, "", ""
+	}
+	fa, ok := body["forwardingAction"].(map[string]any)
+	if !ok || fa == nil {
+		return false, "", ""
+	}
+	code, _ := fa["actionCode"].(string)
+	url, _ := fa["actionUrl"].(string)
+	return true, code, url
+}
+
 func eiCheck(w *tearhost.World) error {
 	a := w.App.(*eiApp)
 	st := w.State.(*eiState)
 	ctx := context.Background()
+	for i, hh := range []string{a.household, a.otherHH} {
+		code, url, visible := a.fwdVisible(hh)
+		if !visible {
+			continue
+		}
+		if present, _, _ := a.integrationFwdPresent(a.principal(1, i)); present {
+			return tearhost.Assert("forwarding-action-owner-only", "member saw the forwarding action")
+		}
+		present, oCode, oURL := a.integrationFwdPresent(a.principal(0, i))
+		if !present || oCode != code || oURL != url {
+			return tearhost.Assert("forwarding-action-owner-only", fmt.Sprintf("owner view present=%v code=%q/%q want %q/%q", present, oCode, oURL, code, url))
+		}
+	}
 	for _, hh := range []string{a.household, a.otherHH} {
 		var live int
 		if err := a.pool.QueryRow(ctx, `SELECT count(*) FROM email_ingress_address WHERE household_id=$1 AND status IN ('PROVISIONED','ACTIVE')`, hh).Scan(&live); err != nil {
