@@ -562,6 +562,9 @@ func (h *Handler) ClassifyTransfer(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, reviewdomain.ErrExpenseCategoryRequired):
 		writeJSON(w, 400, map[string]string{"error": "expense category is required"})
 		return
+	case errors.Is(err, reviewdomain.ErrInvalidCandidate):
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "choose an active household category", "missingFacts": []string{"category"}})
+		return
 	case errors.Is(err, reviewdomain.ErrWealthAccountRequired):
 		writeJSON(w, 400, map[string]string{"error": "asset purchase requires a Wealth Account"})
 		return
