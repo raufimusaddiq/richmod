@@ -118,19 +118,22 @@ test("a failed list can be retried and a failed drawer load says so", { tag: "@d
   await expect(page.getByRole("dialog", { name: "Detail dokumen" }).getByRole("alert")).toBeVisible();
 });
 
-test("a card title names the merchant and amount, counts extra rows, and falls back to source and date", { tag: "@desktop-only" }, async ({ page, api }) => {
+test("evidence shows each amount once, distinguishes the first transaction and retains the source and date", async ({ page, api }) => {
   documentsApi(api, [
     document(1, { documentType: "EWALLET_SCREENSHOT", summary: { transactions: [{ merchant: "Kopi Kenangan", amount: "45000" }, { merchant: "X", amount: "1" }] } }),
-    document(2, { summary: { merchant: "Toko", total: "45000.00" } }),
+    document(2, { summary: { merchant: "Toko", total: "45000.00", payment_status: "PAID" } }),
     document(3, { summary: { merchant: "Toko tanpa jumlah", total: "abc" } }),
     document(4, { status: "FAILED", summary: { transactions: [{ merchant: "Z" }] } }),
   ]);
   await page.goto("/documents", { waitUntil: "networkidle" });
-  const titles = (await page.locator(".document-card h2").allTextContents()).map(text => text.replace(/\s/g, " "));
-  expect(titles[0]).toBe("Kopi Kenangan · Rp 45.000 · 2 transaksi");
-  expect(titles[1]).toBe("Toko · Rp 45.000");
-  expect(titles[2]).toBe("Toko tanpa jumlah");
-  expect(titles[3], "a failed card ignores its summary").toMatch(/^Unggahan web 6 Sep 2026/);
+  const cards = page.locator(".document-card");
+  await expect(cards.locator("h2")).toHaveText(["Kopi Kenangan", "Toko", "Toko tanpa jumlah", "Unggahan web"]);
+  await expect(cards.first()).toContainText("2 transaksi");
+  await expect(cards.first().locator("strong")).toHaveText("Transaksi pertama Rp 45.000");
+  expect((await cards.nth(1).innerText()).match(/Rp\s*45\.000/g)).toHaveLength(1);
+  await expect(cards.nth(1)).toContainText("Lunas");
+  await expect(cards.nth(2).locator("strong")).toHaveCount(0);
+  await expect(cards.nth(3)).toContainText("6 Sep 2026");
 });
 
 test("Bukti is an ordinary destination from Transaksi by keyboard, and the status tabs separate failures from processing", { tag: "@desktop-only" }, async ({ page, api }) => {
@@ -235,7 +238,8 @@ test("the drawer shows a payment-neutral summary line and the shared labels", { 
   documentsApi(api, [document(1, { status: "NEEDS_REVIEW", needsReview: true, summary: { merchant: "Indomaret", total: "34000" } })]);
   await page.goto("/documents", { waitUntil: "networkidle" });
   const card = page.locator(".document-card").first();
-  await expect(card).toContainText("Indomaret · Rp 34.000");
+  await expect(card.locator("h2")).toHaveText("Indomaret");
+  await expect(card.locator("strong")).toHaveText("Rp 34.000");
   await expect(card.locator(".status")).toHaveText("Perlu diperiksa");
   await expect(card.getByText("Perlu diperiksa"), "no second label under the badge").toHaveCount(1);
 });

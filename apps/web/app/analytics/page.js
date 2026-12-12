@@ -1,5 +1,5 @@
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
-import { CalendarBlank, CaretDown } from "@phosphor-icons/react";
+import { CalendarBlank, CaretDown, WarningCircle } from "@phosphor-icons/react";
 import { usePathname, useSearchParams } from "../router";
 import AppShell from "../components/AppShell";
 import { useCategoryPalette } from "../components/CategoryPaletteProvider";
@@ -308,14 +308,15 @@ function AnalyticsReview() {
     <div className="analytics-flow pola-flow">
       {wealthView ? <div className="analytics-panel" id="laporan-panel"><WealthWorkspace user={user} updateSignal={updateSignal}/></div> :
       <div id="laporan-panel" role="tabpanel" aria-labelledby={`laporan-tab-${meeting || reviewOpen ? "review" : selection.view === "calendar" ? "calendar" : "cycle"}`} className="cycle-review" data-meeting-step={step || undefined} data-stale={refreshing ? "true" : undefined} aria-busy={refreshing || undefined}>
-      <ReportSwitch selection={selection} meeting={meeting} reviewOpen={reviewOpen} choose={chooseReport}/>
-      {!pickerOnly && (meeting || selection.view === "calendar" || wealthNotices.length > 0) && <div className="range-controls">
-        {selection.view === "cycle" && visibleFacts && !error && <div className="cycle-status" aria-live="polite">
-          {meeting && <strong>{statusLine}</strong>}
-          {wealthNotices.length > 0 && <a className="quality-chip" href={meeting ? selectionHref({ ...selection, step: "quality" }) : "#quality"} onClick={jumpToQuality}>{wealthNotices.length} perlu dilengkapi</a>}
-        </div>}
-        {selection.view === "calendar" && <CalendarRangeControls selection={selection} navigate={navigate}/>}
-      </div>}
+      <div className="report-toolbar">
+        <ReportSwitch selection={selection} meeting={meeting} reviewOpen={reviewOpen} choose={chooseReport}/>
+        {!pickerOnly && selection.view === "cycle" && visibleFacts && !error && wealthNotices.length > 0 &&
+          <a className="quality-chip" href={meeting ? selectionHref({ ...selection, step: "quality" }) : "#quality"} onClick={jumpToQuality}>
+            <WarningCircle size={17} aria-hidden="true"/>{wealthNotices.length} perlu dilengkapi
+          </a>}
+      </div>
+      {meeting && <div className="cycle-status" aria-live="polite"><strong>{statusLine}</strong></div>}
+      {selection.view === "calendar" && <div className="range-controls"><CalendarRangeControls selection={selection} navigate={navigate}/></div>}
       {selection.view === "calendar" ? <CalendarReview selection={selection} palette={palette}/> : pickerOnly ? <>
         <ErrorNotice message={error} retry={() => setReload(value => value + 1)}/>
         {error && <button type="button" className="secondary" onClick={() => navigate({ cycle: "", category: "" })}>Siklus berjalan</button>}

@@ -1,7 +1,9 @@
 .home-page { min-width: 0; }
-.home-meta { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; }
-.home-period-chip { display: inline-flex; min-height: 44px; align-items: center; gap: 8px; padding: 8px 14px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface-muted); color: var(--ink); font-size: 13px; font-weight: var(--weight-semibold); text-decoration: none; }
-.home-period-chip svg { width: 17px; height: 17px; color: var(--muted); }
+.home-meta { display: flex; min-width: 0; }
+.home-period-chip { display: inline-flex; min-height: var(--control-height); align-items: center; gap: 8px; padding: 8px 10px; border-radius: var(--radius-sm); color: var(--muted); font-size: var(--text-base); font-weight: 450; line-height: 1.4; text-decoration: none; }
+.home-period-chip:hover { color: var(--ink); background: var(--surface-muted); }
+.home-period-chip svg { flex: none; width: 16px; height: 16px; }
+.home-period-chip svg:last-child { width: 13px; }
 .home-open { display: grid; grid-template-columns: minmax(0, 1.95fr) minmax(0, 1fr); margin-bottom: 20px; border-top: 1px solid var(--line); }
 .home-open-cell { min-width: 0; padding: 28px 44px 28px 0; }
 .home-open-cell:nth-child(even) { padding: 28px 0 28px 44px; border-left: 1px solid var(--line); }
@@ -107,9 +109,7 @@
   .home-open-cell:nth-child(2) { order: 3; }
   .home-open-cell:nth-child(3) { order: 4; }
   .home-meta { justify-content: flex-start; width: 100%; }
-  .home-period-chip { flex: 1 1 auto; justify-content: space-between; text-align: left; font-size: 12px; }
-  .home-period-chip svg { flex: none; }
-  .home-period-chip span { max-width: 20ch; }
+  .home-period-chip { padding-inline: 0; font-size: var(--text-md); }
   .home-open-balance { font-size: clamp(30px, 8.7vw, 42px); }
   .home-balance-title { font-size: 14px; }
   .home-balance-calc-label { padding-left: 0; }

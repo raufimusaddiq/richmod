@@ -131,7 +131,7 @@ dialog[open]::backdrop { opacity: 1; transition-duration: var(--motion-emphasis)
 }
 :is(.report-switch, .settings-tabs, .admin-tabs, .inbox-tabs, .ledger-tabs) :is(button, a):hover:not(:disabled):not(.active):not([aria-selected="true"]):not([aria-pressed="true"]) { background: var(--surface-strong); color: var(--ink); }
 :is(.report-switch, .settings-tabs, .admin-tabs, .inbox-tabs, .ledger-tabs) :is(button, a):is(.active, [aria-selected="true"], [aria-pressed="true"]) { color: var(--ink); }
-.report-switch { margin-bottom: 22px; }
+.report-toolbar .report-switch { margin: 0; }
 .range-control-group { --slide-border: 2px solid var(--line); }
 .filter-chips { --slide-bg: var(--ink); --slide-border: 2px solid var(--ink); --slide-shadow: none; }
 .segmented { --slide-bg: var(--surface); --slide-border: 1px solid var(--line-strong); --slide-shadow: none; --slide-radius: calc(var(--radius-sm) - 2px); }

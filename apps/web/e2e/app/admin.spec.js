@@ -14,6 +14,25 @@ test.beforeEach(({ api }) => {
   api.on("/api/v1/admin/users", () => users(), { method: "GET" });
 });
 
+test("the owner reset action has room below the household member list inside the drawer", async ({ page, api }) => {
+  const family = { id: "family-1", name: "Keluarga Contoh", members: 1, transactions: 1, openReviews: 0 };
+  api.on("/api/v1/admin/households", () => [family]);
+  api.on("/api/v1/admin/households/family-1/overview", () => ({
+    ...family, integrations: {}, memberItems: [{ ...users()[0], role: "OWNER", enrolled: true }],
+  }));
+  await page.goto("/admin?tab=households");
+  await page.getByRole("button", { name: "Detail keluarga Keluarga Contoh" }).click();
+  const drawer = page.getByRole("dialog", { name: "Detail keluarga" });
+  const reset = drawer.getByRole("button", { name: "Atur ulang kata sandi pemilik" });
+  await expect(reset).toBeVisible();
+  const list = drawer.locator(".admin-table-wrap").first();
+  const bounds = await list.boundingBox();
+  const action = await reset.boundingBox();
+  expect(action.y - (bounds.y + bounds.height)).toBeGreaterThanOrEqual(12);
+  expect(action.height).toBeGreaterThanOrEqual(44);
+  expect(await list.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+});
+
 test("the console keeps its eight tabs as a real tablist with arrow and Home/End keys", { tag: "@desktop-only" }, async ({ page }) => {
   await page.goto("/admin", { waitUntil: "networkidle" });
   const tabs = page.getByRole("tablist").getByRole("tab");
