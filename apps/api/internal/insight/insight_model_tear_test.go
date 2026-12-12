@@ -2,19 +2,19 @@ package insight
 
 import (
 	"context"
-	"strings"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
-		"sync"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/raufimusaddiq/richmod/apps/api/internal/auth"
-	"github.com/raufimusaddiq/richmod/apps/reviewdomain/testsupport"
 	"github.com/raufimusaddiq/richmod/apps/reviewdomain/tearhost"
+	"github.com/raufimusaddiq/richmod/apps/reviewdomain/testsupport"
 )
 
 type imApp struct {
@@ -538,25 +538,45 @@ func imJudgeExisting(a *imApp, st *imState) error {
 			if code != 429 {
 				return tearhost.Assert("hourly-limit", fmt.Sprintf("succeeded<1h+different cutoff got %d id=%s status=%s want 429", code, id2, st2))
 			}
+		} else {
+			if _, err := a.pool.Exec(ctx, `INSERT INTO insight(household_id,period,status,input_metrics_json,prompt_version,data_completeness,requested_by_user_id,created_at,completed_at) VALUES($1,'2026-08-24','SUCCEEDED',$2::jsonb,$3,1,$4,now(),now()) ON CONFLICT DO NOTHING`, a.household, `{"period_kind":"CURRENT_CYCLE","period_start":"2026-08-24","period_end":"2026-08-31"}`, insightPromptVersion, a.user); err == nil {
+				a.mu.Lock()
+				a.now = a.now.AddDate(0, 0, 2)
+				a.mu.Unlock()
+				code, id2, st2 := imProbeGenerate(a, "?period=cycle")
+				if code != 429 {
+					return tearhost.Assert("hourly-limit", fmt.Sprintf("seeded succeeded<1h+different cutoff got %d id=%s status=%s want 429", code, id2, st2))
+				}
+			}
 		}
 	}
 	for id := range st.Stubbed {
-		var status, prompt string
-		if err := a.pool.QueryRow(ctx, `SELECT status,prompt_version FROM insight WHERE id=$1`, id).Scan(&status, &prompt); err != nil {
+		var status, prompt, pstart string
+		if err := a.pool.QueryRow(ctx, `SELECT status,prompt_version,input_metrics_json->>'period_start' FROM insight WHERE id=$1`, id).Scan(&status, &prompt, &pstart); err != nil {
 			continue
 		}
-		if status != "PENDING" {
+		if status != "PENDING" || pstart != "2026-08-24" {
 			continue
 		}
 		if prompt == insightPromptVersion {
 			continue
 		}
-		code, bodyID, _ := imProbeGenerate(a, "?period=cycle")
+		before := 0
+		_ = a.pool.QueryRow(ctx, `SELECT count(*) FROM insight WHERE household_id=$1 AND status='PENDING' AND input_metrics_json->>'period_start'='2026-08-24'`, a.household).Scan(&before)
+		code, bodyID, _ := imProbeGenerate(a, "?period=cycle&cycle_start=2026-08-24")
+		after := 0
+		_ = a.pool.QueryRow(ctx, `SELECT count(*) FROM insight WHERE household_id=$1 AND status='PENDING' AND input_metrics_json->>'period_start'='2026-08-24'`, a.household).Scan(&after)
 		if bodyID == id {
-			return tearhost.Assert("pending-conflict", fmt.Sprintf("legacy pending %s returned EXISTING code=%d", id, code))
+			return tearhost.Assert("pending-conflict", fmt.Sprintf("legacy pending %s returned code=%d", id, code))
 		}
-		if code == 202 {
+		if after != before {
+			return tearhost.Assert("pending-conflict", fmt.Sprintf("legacy pending probe changed pending count %d->%d code=%d", before, after, code))
+		}
+		if code == 202 && bodyID != "" && bodyID != id {
 			return tearhost.Assert("pending-conflict", "second PENDING created beside legacy pending")
+		}
+		if code != 409 && code != 422 && code != 429 && code != 200 {
+			return tearhost.Assert("pending-conflict", fmt.Sprintf("legacy pending probe got %d want 409/422/429/200 precedence", code))
 		}
 	}
 	return nil

@@ -13,29 +13,29 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/raufimusaddiq/richmod/apps/api/internal/auth"
-	"github.com/raufimusaddiq/richmod/apps/reviewdomain/testsupport"
 	"github.com/raufimusaddiq/richmod/apps/reviewdomain/tearhost"
+	"github.com/raufimusaddiq/richmod/apps/reviewdomain/testsupport"
 )
 
 type dmApp struct {
-	pool     *pgxpool.Pool
-	h        *Handler
-	household string
-	other    string
-	user      string
+	pool        *pgxpool.Pool
+	h           *Handler
+	household   string
+	other       string
+	user        string
 	foreignUser string
-	source    string
-	now       time.Time
-	mu        sync.Mutex
-	ids       []string
-	saved     map[string]string
-	revoked   map[string]bool
-	txBefore  int
+	source      string
+	now         time.Time
+	mu          sync.Mutex
+	ids         []string
+	saved       map[string]string
+	revoked     map[string]bool
+	txBefore    int
 	deactivated bool
 }
 
 type dmState struct {
-	Kept  map[string]bool `json:"kept"`
+	Kept map[string]bool `json:"kept"`
 }
 
 type dmAction struct {
@@ -396,7 +396,7 @@ func dmCheck(w *tearhost.World) error {
 	var list struct {
 		Items              []struct{ ID string } `json:"items"`
 		Previous           []struct{ ID string } `json:"previous"`
-		PreviousCycleStart *string              `json:"previousCycleStart"`
+		PreviousCycleStart *string               `json:"previousCycleStart"`
 	}
 	if err := json.Unmarshal(w2.Body.Bytes(), &list); err != nil {
 		return err

@@ -4,8 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/http"
 	"math/big"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"regexp"
@@ -16,8 +16,8 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/raufimusaddiq/richmod/apps/api/internal/auth"
-	"github.com/raufimusaddiq/richmod/apps/reviewdomain/testsupport"
 	"github.com/raufimusaddiq/richmod/apps/reviewdomain/tearhost"
+	"github.com/raufimusaddiq/richmod/apps/reviewdomain/testsupport"
 )
 
 var amCanonicalAmount = regexp.MustCompile(`^-?[0-9]+$`)
@@ -43,20 +43,20 @@ type amApp struct {
 }
 
 type amTx struct {
-	ID        string
-	At        time.Time
-	Type      string
-	Status    string
-	Amount    string
-	CatIdx    int
-	Foreign   bool
-	Purpose   string
-	NeedsRev  bool
-	HasCat    bool
-	CatID     string
-	Merchant  string
-	Counter   string
-	MemberID  string
+	ID       string
+	At       time.Time
+	Type     string
+	Status   string
+	Amount   string
+	CatIdx   int
+	Foreign  bool
+	Purpose  string
+	NeedsRev bool
+	HasCat   bool
+	CatID    string
+	Merchant string
+	Counter  string
+	MemberID string
 }
 
 type amState struct {
@@ -385,7 +385,7 @@ func amDo(a *amApp, act amAction) amReply {
 			var id string
 			if err := a.pool.QueryRow(ctx, `INSERT INTO category(household_id,name,slug) VALUES($1,$2,$3) ON CONFLICT (household_id,slug) WHERE parent_id IS NULL DO UPDATE SET name=EXCLUDED.name RETURNING id`, a.household, name, strings.ToLower(name)).Scan(&id); err == nil {
 				cat = &id
-					}
+			}
 		}
 		purpose := "GENERAL"
 		if typ == "TRANSFER" {
@@ -501,9 +501,9 @@ func amVerify(a *amApp, what string) amReply {
 			return amReply{Op: "verify", Status: w.Code, Body: w.Body.String()}
 		}
 		var d struct {
-			Configured bool              `json:"configured"`
+			Configured bool                `json:"configured"`
 			Daily      []map[string]string `json:"daily"`
-			Spent      string            `json:"spent"`
+			Spent      string              `json:"spent"`
 		}
 		if err := json.Unmarshal(w.Body.Bytes(), &d); err != nil {
 			return amReply{Op: "verify", Status: 500, Body: err.Error()}
@@ -579,7 +579,6 @@ func amVerify(a *amApp, what string) amReply {
 	return amReply{Op: "verify", Status: 400}
 }
 
-
 func amBig(raw string) *big.Int {
 	v, _ := new(big.Int).SetString(raw, 10)
 	if v == nil {
@@ -650,15 +649,15 @@ func amJudgeOverview(a *amApp, reviewWanted int) error {
 		return tearhost.Assert("overview-ok", fmt.Sprintf("status %d", w.Code))
 	}
 	var ov struct {
-		Income            string  `json:"income"`
-		Expense           string  `json:"expense"`
-		NetCashflow       string  `json:"netCashflow"`
-		SavingsRate       *string `json:"savingsRate"`
-		SavingsAllocated  string  `json:"savingsAllocated"`
-		Unallocated       string  `json:"unallocatedSurplus"`
-		ReviewCount       int     `json:"reviewCount"`
-		PeriodKind        string  `json:"periodKind"`
-		ConfirmedCount    int     `json:"confirmedCount"`
+		Income           string  `json:"income"`
+		Expense          string  `json:"expense"`
+		NetCashflow      string  `json:"netCashflow"`
+		SavingsRate      *string `json:"savingsRate"`
+		SavingsAllocated string  `json:"savingsAllocated"`
+		Unallocated      string  `json:"unallocatedSurplus"`
+		ReviewCount      int     `json:"reviewCount"`
+		PeriodKind       string  `json:"periodKind"`
+		ConfirmedCount   int     `json:"confirmedCount"`
 	}
 	if err := json.Unmarshal(w.Body.Bytes(), &ov); err != nil {
 		return err
@@ -726,13 +725,8 @@ func amJudgeRankings(a *amApp, wantExpense *big.Int) error {
 		if i > 0 && amBig(mems[i-1].Amount).Cmp(amBig(m.Amount)) < 0 {
 			return tearhost.Assert("members-desc", "member order not descending")
 		}
-		if m.Name == "Otomatis / rumah tangga" {
-			if m.ID != nil {
-				return tearhost.Assert("members-automatic-noid", "automatic bucket carries id")
-			}
-			if i != 0 && false {
-				return tearhost.Assert("members-automatic-first", "automatic bucket not first")
-			}
+		if m.Name == "Otomatis / rumah tangga" && m.ID != nil {
+			return tearhost.Assert("members-automatic-noid", "automatic bucket carries id")
 		}
 	}
 	merW := a.serve(a.mine, a.h.Merchants, "merchants?range=3")
@@ -745,41 +739,88 @@ func amJudgeRankings(a *amApp, wantExpense *big.Int) error {
 		return tearhost.Assert("merchant-top10", fmt.Sprintf("len=%d", len(mers)))
 	}
 	seenNames := map[string]bool{}
-	positiveTotal := big.NewInt(0)
+	aliasRows := 0
 	for _, m := range mers {
 		if m.ID != nil && *m.ID == a.aliasMerchant {
+			aliasRows++
+			if strings.TrimSpace(strings.ToLower(m.Name)) != strings.TrimSpace(strings.ToLower("Orang Tua Payee")) {
+				return tearhost.Assert("merchant-alias-merged", "alias row name mismatch: "+m.Name)
+			}
 		}
 		key := strings.ToLower(strings.Join(strings.Fields(m.Name), " "))
-		if key == "tanpa merchant" {
-			if m.ID != nil {
-				return tearhost.Assert("merchant-none-noid", "Tanpa merchant carries id")
-			}
+		if key == "tanpa merchant" && m.ID != nil {
+			return tearhost.Assert("merchant-none-noid", "Tanpa merchant carries id")
 		}
 		if seenNames[key] {
 			return tearhost.Assert("merchant-alias-merged", "duplicate merged merchant "+m.Name)
 		}
 		seenNames[key] = true
-		positiveTotal.Add(positiveTotal, amBig(m.Amount))
+	}
+	if aliasRows > 1 {
+		return tearhost.Assert("merchant-alias-merged", fmt.Sprintf("alias merchant rows=%d", aliasRows))
 	}
 	for i := range mers {
 		if i > 0 && amBig(mers[i-1].Amount).Cmp(amBig(mers[i].Amount)) < 0 {
 			return tearhost.Assert("merchant-desc", "merchant order not descending")
 		}
-		if mers[i].Share != "" && positiveTotal.Sign() > 0 {
-			want, _ := new(big.Rat).SetString(mers[i].Share)
-			_ = want
-		}
 	}
-	if len(mers) >= 10 {
-		shareSum := big.NewRat(0, 1)
-		for _, m := range mers {
-			r, ok := new(big.Rat).SetString(m.Share)
-			if ok {
-				shareSum.Add(shareSum, r)
+	loc := time.FixedZone("Asia/Jakarta", 7*60*60)
+	nowL := a.now.In(loc)
+	winStart := time.Date(nowL.Year(), nowL.Month(), 1, 0, 0, 0, 0, loc).AddDate(0, -2, 0)
+	winEnd := time.Date(nowL.Year(), nowL.Month(), 1, 0, 0, 0, 0, loc).AddDate(0, 1, 0)
+	a.mu.Lock()
+	stxs := make([]amTx, len(a.txs))
+	copy(stxs, a.txs)
+	a.mu.Unlock()
+	netByKey := map[string]*big.Int{}
+	for _, tx := range stxs {
+		if tx.Status != "CONFIRMED" || (tx.Type != "EXPENSE" && tx.Type != "REFUND") {
+			continue
+		}
+		at := tx.At.In(loc)
+		if at.Before(winStart) || !at.Before(winEnd) {
+			continue
+		}
+		key := "tanpa merchant"
+		if tx.Counter != "" {
+			key = strings.ToLower(strings.Join(strings.Fields(tx.Counter), " "))
+			if strings.Contains(key, "orang") {
+				key = "orang tua payee"
+			}
+			if strings.HasPrefix(key, "catalog") {
+				key = strings.ToLower(strings.Join(strings.Fields(tx.Counter), " "))
 			}
 		}
-		if shareSum.Cmp(big.NewRat(1, 1)) > 0 {
-			return tearhost.Assert("merchant-share-denominator", fmt.Sprintf("share sum %s > 1", shareSum.FloatString(4)))
+		if netByKey[key] == nil {
+			netByKey[key] = big.NewInt(0)
+		}
+		amt := amBig(tx.Amount)
+		if tx.Type == "REFUND" {
+			amt.Neg(amt)
+		}
+		netByKey[key].Add(netByKey[key], amt)
+	}
+	fullPositive := big.NewInt(0)
+	for _, v := range netByKey {
+		if v.Sign() > 0 {
+			fullPositive.Add(fullPositive, v)
+		}
+	}
+	if fullPositive.Sign() > 0 && len(mers) > 0 {
+		for _, m := range mers {
+			want := new(big.Rat).SetFrac(amBig(m.Amount), fullPositive)
+			if m.Share == "" {
+				continue
+			}
+			got, ok := new(big.Rat).SetString(m.Share)
+			if !ok {
+				return tearhost.Assert("merchant-share-denominator", "unparseable share "+m.Share)
+			}
+			diff := new(big.Rat).Sub(got, want)
+			diff.Abs(diff)
+			if diff.Cmp(new(big.Rat).SetFrac(big.NewInt(1), big.NewInt(10000))) > 0 {
+				return tearhost.Assert("merchant-share-denominator", fmt.Sprintf("%s share=%s want ~%s full=%s", m.Name, m.Share, want.FloatString(4), fullPositive))
+			}
 		}
 	}
 	return nil
@@ -800,17 +841,26 @@ func amJudgeCycle(a *amApp) error {
 		return err
 	}
 	a.mu.Lock()
-	hasAnchor := len(a.anchors) > 0
+	anchorsCopy := make([]string, len(a.anchors))
+	copy(anchorsCopy, a.anchors)
 	a.mu.Unlock()
-	if hasAnchor {
-		want := "CURRENT_CYCLE"
-		if cyc.Kind != want || !cyc.Configured {
-			return tearhost.Assert("cycle-configured", fmt.Sprintf("kind=%s configured=%v", cyc.Kind, cyc.Configured))
+	nowDate := a.now.In(time.FixedZone("Asia/Jakarta", 7*60*60)).Format("2006-01-02")
+	due := ""
+	for _, an := range anchorsCopy {
+		if an <= nowDate && an > due {
+			due = an
 		}
-	} else {
+	}
+	if due != "" {
+		if cyc.Kind != "CURRENT_CYCLE" || !cyc.Configured || cyc.Start != due {
+			return tearhost.Assert("cycle-configured", fmt.Sprintf("kind=%s configured=%v start=%s want %s", cyc.Kind, cyc.Configured, cyc.Start, due))
+		}
+	} else if len(anchorsCopy) > 0 {
 		if cyc.Kind != "CALENDAR_MONTH" || cyc.Configured {
 			return tearhost.Assert("cycle-calendar-fallback", fmt.Sprintf("kind=%s configured=%v", cyc.Kind, cyc.Configured))
 		}
+	} else if cyc.Kind != "CALENDAR_MONTH" || cyc.Configured {
+		return tearhost.Assert("cycle-calendar-fallback", fmt.Sprintf("kind=%s configured=%v", cyc.Kind, cyc.Configured))
 	}
 	return nil
 }
@@ -825,8 +875,8 @@ func amJudgeReview(a *amApp) error {
 			Expense string `json:"expense"`
 		} `json:"cashflow"`
 		CategoryRanking struct {
-			Rows []struct{ Amount string } `json:"rows"`
-			Other struct{ Amount string } `json:"other"`
+			Rows  []struct{ Amount string } `json:"rows"`
+			Other struct{ Amount string }   `json:"other"`
 		} `json:"categoryRanking"`
 		MerchantRanking struct {
 			Total struct{ Amount string } `json:"total"`
@@ -836,9 +886,9 @@ func amJudgeReview(a *amApp) error {
 			Expense string `json:"expense"`
 		} `json:"history"`
 		CategoryHistory struct {
-			Totals []string `json:"totals"`
-			Rows []struct{ Amounts []string } `json:"rows"`
-			Other struct{ Amounts []string } `json:"other"`
+			Totals []string                     `json:"totals"`
+			Rows   []struct{ Amounts []string } `json:"rows"`
+			Other  struct{ Amounts []string }   `json:"other"`
 		} `json:"categoryHistory"`
 	}
 	if err := json.Unmarshal(w.Body.Bytes(), &facts); err != nil {

@@ -3,7 +3,7 @@ package insight
 import (
 	"context"
 	"encoding/json"
-		"fmt"
+	"fmt"
 	"math/big"
 	"os"
 	"strings"
@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/raufimusaddiq/richmod/apps/reviewdomain/testsupport"
 	"github.com/raufimusaddiq/richmod/apps/reviewdomain/tearhost"
+	"github.com/raufimusaddiq/richmod/apps/reviewdomain/testsupport"
 	"github.com/raufimusaddiq/richmod/apps/worker/internal/gateway"
 	"github.com/raufimusaddiq/richmod/apps/worker/internal/queue"
 )
@@ -70,7 +70,7 @@ func wmDef() tearhost.TestDef {
 		NewState: func() any {
 			return &wmState{IDs: map[string]bool{}, LastOutcome: map[string]string{}, LastTurns: map[string]int{}, Terminal: map[string]string{}, HookFailed: map[string]bool{}}
 		},
-		Open:     wmOpen,
+		Open: wmOpen,
 		Close: func(app any) error {
 			app.(*wmApp).pool.Close()
 			return nil
@@ -534,8 +534,8 @@ func wmOverviewQuality(prefix string) []gateway.ToolCall {
 }
 
 type wmScript struct {
-	responses  []gateway.AgentResponse
-	firstErr   error
+	responses   []gateway.AgentResponse
+	firstErr    error
 	checkBudget bool
 }
 
@@ -682,14 +682,10 @@ func wmJudgeFrozen(info wmSeedInfo, readsText string) error {
 	if info.LateExpense == "" {
 		return nil
 	}
-	if strings.Contains(readsText, "777777") {
-		return tearhost.Assert("measurements-frozen-at-cutoff", "late expense after cutoff leaked into reads")
+	if !strings.Contains(readsText, `"grossExpense": "1400000"`) || strings.Contains(readsText, "2177777") || strings.Contains(readsText, `"amount": "777777"`) {
+		return tearhost.Assert("measurements-frozen-at-cutoff", "reads do not freeze at cutoff gross 1400000: "+readsText)
 	}
-	cutoffDate := ""
-	if len(info.Cutoff) >= 10 {
-		cutoffDate = info.Cutoff[:10]
-	}
-	if cutoffDate != "" && !strings.Contains(readsText, "measuredUntil") {
+	if !strings.Contains(readsText, "measuredUntil") {
 		return tearhost.Assert("measurements-frozen-at-cutoff", "reads carry no measuredUntil")
 	}
 	return nil
@@ -705,14 +701,14 @@ func wmCheck(w *tearhost.World) error {
 	}
 	defer rows.Close()
 	type wmRow struct {
-		id, status, reason, contract string
-		text                         *string
-		confNull                     bool
-		hasComplete, hasFail         bool
+		id, status, reason, contract        string
+		text                                *string
+		confNull                            bool
+		hasComplete, hasFail                bool
 		complete, fail, leaked, orphanFails int
-		hasReads                     bool
-		readsLen, createdUnix        int
-		readsText                    string
+		hasReads                            bool
+		readsLen, createdUnix               int
+		readsText                           string
 	}
 	byID := map[string]wmRow{}
 	for rows.Next() {
