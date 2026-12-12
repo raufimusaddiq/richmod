@@ -1,0 +1,849 @@
+package settings
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/raufimusaddiq/richmod/apps/api/internal/auth"
+	"github.com/raufimusaddiq/richmod/apps/reviewdomain/tearhost"
+	"github.com/raufimusaddiq/richmod/apps/reviewdomain/testsupport"
+)
+
+type smApp struct {
+	pool      *pgxpool.Pool
+	h         *Handler
+	owner     auth.Principal
+	member    auth.Principal
+	foreign   auth.Principal
+	household string
+	otherHH   string
+	otherW    string
+	seedAcc   string
+	seedCatP  string
+	seedCatC  string
+	seedKA    string
+	seedAlias string
+	seedSrc   string
+	userID    string
+	mu        sync.Mutex
+	accounts  []string
+	cats      []string
+	listeners []string
+	sources   []string
+	knowns    []string
+}
+
+type smState struct {
+	Accounts  map[string]bool `json:"accounts"`
+	Cats      map[string]bool `json:"cats"`
+	Listeners map[string]bool `json:"listeners"`
+	Sources   map[string]bool `json:"sources"`
+	Knowns    map[string]bool `json:"knowns"`
+	Foreign   int             `json:"foreign"`
+}
+
+type smAction struct {
+	Op     string `json:"op"`
+	Actor  string `json:"actor"`
+	Idx    int    `json:"idx"`
+	Name   string `json:"name"`
+	Slug   string `json:"slug"`
+	Type   string `json:"type"`
+	Policy string `json:"policy"`
+	Parent string `json:"parent"`
+	Sender string `json:"sender"`
+	Bank   string `json:"bank"`
+	Prov   string `json:"prov"`
+	Status string `json:"status"`
+	Active *bool  `json:"active"`
+	Hint   string `json:"hint"`
+	Rel    string `json:"rel"`
+	DefW   string `json:"defw"`
+	Mode   string `json:"mode"`
+}
+
+type smReply struct {
+	Op     string `json:"op"`
+	ID     string `json:"id,omitempty"`
+	Status int    `json:"status"`
+	Body   string `json:"body,omitempty"`
+	Policy string `json:"policy,omitempty"`
+	Value  string `json:"value,omitempty"`
+}
+
+func init() {
+	RegisterTear(settingsModelDef())
+}
+
+func settingsModelDef() tearhost.TestDef {
+	return tearhost.TestDef{
+		Info: tearhost.TestInfo{
+			ID:          "settings-model",
+			Description: "accounts, categories, listeners, sources, known accounts and merchant aliases stay household-owned and owner-gated",
+			MaxSteps:    12,
+			Hosts:       []string{"app"},
+			Concurrency: 2,
+		},
+		NewState: func() any {
+			return &smState{Accounts: map[string]bool{}, Cats: map[string]bool{}, Listeners: map[string]bool{}, Sources: map[string]bool{}, Knowns: map[string]bool{}}
+		},
+		Open: smOpen,
+		Close: func(app any) error {
+			app.(*smApp).pool.Close()
+			return nil
+		},
+		Observe: func(app any, _ tearhost.Ctx) tearhost.Raw {
+			b, _ := json.Marshal(map[string]any{"ok": true})
+			return b
+		},
+		Choices: smChoices,
+		Act: func(w *tearhost.World, raw tearhost.Raw) (tearhost.Raw, error) {
+			out, err := smRound(w, []tearhost.Raw{raw})
+			if err != nil {
+				return nil, err
+			}
+			return out[0], nil
+		},
+		Round: smRound,
+		Check: smCheck,
+	}
+}
+
+func smOpen(ctx tearhost.Ctx) (any, error) {
+	url := os.Getenv("TEST_DATABASE_URL")
+	if url == "" {
+		return nil, fmt.Errorf("TEST_DATABASE_URL is not configured")
+	}
+	bg := context.Background()
+	pool, err := pgxpool.New(bg, url)
+	if err != nil {
+		return nil, err
+	}
+	trial := testsupport.NewTrial(ctx, "settings-model")
+	mustRow := func(sql string, args ...any) (string, error) {
+		var id string
+		err := pool.QueryRow(bg, sql, args...).Scan(&id)
+		return id, err
+	}
+	household, err := mustRow(`INSERT INTO household(name) VALUES($1) RETURNING id`, trial.Household)
+	if err != nil {
+		pool.Close()
+		return nil, err
+	}
+	user, err := mustRow(`INSERT INTO "user"(email,display_name,password_hash) VALUES($1,'Owner','unused') RETURNING id`, fmt.Sprintf("sm-%s@example.test", trial.Prefix))
+	if err != nil {
+		pool.Close()
+		return nil, err
+	}
+	if _, err := pool.Exec(bg, `INSERT INTO household_member(household_id,user_id,role) VALUES($1,$2,'OWNER')`, household, user); err != nil {
+		pool.Close()
+		return nil, err
+	}
+	memberID, err := mustRow(`INSERT INTO "user"(email,display_name,password_hash) VALUES($1,'Member','unused') RETURNING id`, fmt.Sprintf("sm-m-%s@example.test", trial.Prefix))
+	if err != nil {
+		pool.Close()
+		return nil, err
+	}
+	if _, err := pool.Exec(bg, `INSERT INTO household_member(household_id,user_id,role) VALUES($1,$2,'MEMBER')`, household, memberID); err != nil {
+		pool.Close()
+		return nil, err
+	}
+	otherHH, err := mustRow(`INSERT INTO household(name) VALUES($1) RETURNING id`, trial.Household+"-other")
+	if err != nil {
+		pool.Close()
+		return nil, err
+	}
+	foreignUser, err := mustRow(`INSERT INTO "user"(email,display_name,password_hash) VALUES($1,'Foreign','unused') RETURNING id`, fmt.Sprintf("sm-f-%s@example.test", trial.Prefix))
+	if err != nil {
+		pool.Close()
+		return nil, err
+	}
+	if _, err := pool.Exec(bg, `INSERT INTO household_member(household_id,user_id,role) VALUES($1,$2,'OWNER')`, otherHH, foreignUser); err != nil {
+		pool.Close()
+		return nil, err
+	}
+	seedAcc, err := mustRow(`INSERT INTO account(household_id,name,account_type,tracking_policy) VALUES($1,'Seed Bank','BANK','SPENDING_ONLY') RETURNING id`, household)
+	if err != nil {
+		pool.Close()
+		return nil, err
+	}
+	seedCatP, err := mustRow(`INSERT INTO category(household_id,name,slug) VALUES($1,'Seed Parent','seed-parent') RETURNING id`, household)
+	if err != nil {
+		pool.Close()
+		return nil, err
+	}
+	seedCatC, err := mustRow(`INSERT INTO category(household_id,name,slug) VALUES($1,'Seed Child','seed-child') RETURNING id`, household)
+	if err != nil {
+		pool.Close()
+		return nil, err
+	}
+	if _, err := pool.Exec(bg, `UPDATE category SET parent_id=$1 WHERE id=$2`, seedCatP, seedCatC); err != nil {
+		pool.Close()
+		return nil, err
+	}
+	if _, err := mustRow(`INSERT INTO category(household_id,name,slug) VALUES($1,'Foreign Parent','foreign-parent') RETURNING id`, otherHH); err != nil {
+		pool.Close()
+		return nil, err
+	}
+	seedKA, err := mustRow(`INSERT INTO known_account(household_id,user_id,institution,display_name,match_hint,relationship) VALUES($1,$2,'SeedInst','Seed Name','1234','OWN_ACCOUNT') RETURNING id`, household, user)
+	if err != nil {
+		pool.Close()
+		return nil, err
+	}
+	var seedAlias string
+	if err := pool.QueryRow(bg, `WITH m AS (INSERT INTO merchant(household_id,normalized_name) VALUES($1,'Seed Merchant') RETURNING id) INSERT INTO merchant_alias(household_id,raw_name,normalized_merchant_id,auto_apply,created_from_user_confirmation) SELECT $1,'Seed Alias',id,true,true FROM m RETURNING id`, household).Scan(&seedAlias); err != nil {
+		pool.Close()
+		return nil, err
+	}
+	otherW, err := mustRow(`INSERT INTO wealth_account(household_id,name,side,wealth_type,usage_role) VALUES($1,'Foreign Wealth','ASSET','BANK','SAVINGS') RETURNING id`, otherHH)
+	if err != nil {
+		pool.Close()
+		return nil, err
+	}
+	ownW, err := mustRow(`INSERT INTO wealth_account(household_id,name,side,wealth_type,usage_role) VALUES($1,'Own Wealth','ASSET','BANK','SAVINGS') RETURNING id`, household)
+	if err != nil {
+		pool.Close()
+		return nil, err
+	}
+	_ = ownW
+	seedSrc, err := mustRow(`INSERT INTO financial_email_source(household_id,provider_name,sender_address,capabilities,default_wealth_account_id,status,created_by_user_id) VALUES($1,'Seed Provider','seed-src@example.test',ARRAY['CASH_MOVEMENT']::text[],$2,'DRAFT',$3) RETURNING id`, household, ownW, user)
+	if err != nil {
+		pool.Close()
+		return nil, err
+	}
+	p := func(uid, hh, role string) auth.Principal {
+		return auth.Principal{UserID: uid, HouseholdID: hh, HasHousehold: true, HouseholdRole: role}
+	}
+	return &smApp{
+		pool: pool, h: NewHandler(pool),
+		owner: p(user, household, "OWNER"), member: p(memberID, household, "MEMBER"), foreign: p(foreignUser, otherHH, "OWNER"),
+		household: household, otherHH: otherHH, otherW: otherW, seedAcc: seedAcc, seedCatP: seedCatP, seedCatC: seedCatC,
+		seedKA: seedKA, seedAlias: seedAlias, seedSrc: seedSrc, userID: user,
+		accounts: []string{seedAcc}, cats: []string{seedCatP, seedCatC}, sources: []string{seedSrc}, knowns: []string{seedKA},
+	}, nil
+}
+
+func (a *smApp) principal(actor string) auth.Principal {
+	switch actor {
+	case "member":
+		return a.member
+	case "foreign":
+		return a.foreign
+	default:
+		return a.owner
+	}
+}
+
+func (a *smApp) at(list []string, i int, fallback string) string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if i < 0 || i >= len(list) {
+		return fallback
+	}
+	return list[i]
+}
+
+func (a *smApp) serve(p auth.Principal, method, path, id, body string, handle func(http.ResponseWriter, *http.Request)) *httptest.ResponseRecorder {
+	r := httptest.NewRequest(method, path, strings.NewReader(body))
+	if id != "" {
+		r.SetPathValue("id", id)
+	}
+	r = r.WithContext(auth.ContextWithPrincipal(r.Context(), p))
+	rec := httptest.NewRecorder()
+	handle(rec, r)
+	return rec
+}
+
+func smChoices(w *tearhost.World) ([]tearhost.Choice, error) {
+	a := w.App.(*smApp)
+	a.mu.Lock()
+	na, nc, nl, ns, nk := len(a.accounts), len(a.cats), len(a.listeners), len(a.sources), len(a.knowns)
+	a.mu.Unlock()
+	idx := func(n int) tearhost.Raw { return tearhost.GInt(0, int64(max(n-1, 0))) }
+	actor := tearhost.GenField{Name: "actor", Gen: tearhost.GFrequency(tearhost.GenWeighted{Weight: 6, Gen: tearhost.GConst("owner")}, tearhost.GenWeighted{Weight: 2, Gen: tearhost.GConst("member")}, tearhost.GenWeighted{Weight: 1, Gen: tearhost.GConst("foreign")})}
+	f := func(name string, fields ...tearhost.GenField) tearhost.Choice {
+		return tearhost.Generated(name, tearhost.GObject(fields...), 1)
+	}
+	acc := tearhost.GElement("BANK", "CASH", "EWALLET", "OTHER", "BROKEN")
+	pol := tearhost.GElement("FULL_LEDGER", "SPENDING_ONLY", "REFERENCE_ONLY", "BROKEN")
+	name := tearhost.GElement("Tear Acc", "  Trim Acc  ", "", "   ", "Seed Bank")
+	sender := tearhost.GElement("alerts@tear.test", "ALERTS@TEAR.TEST", " Alerts@Tear.Test ", "not-an-email", "alerts@dup.test")
+	choices := []tearhost.Choice{
+		f("create-account", tearhost.GenField{Name: "op", Gen: tearhost.GConst("create-account")}, actor, tearhost.GenField{Name: "name", Gen: name}, tearhost.GenField{Name: "type", Gen: acc}, tearhost.GenField{Name: "policy", Gen: pol}),
+		f("create-category", tearhost.GenField{Name: "op", Gen: tearhost.GConst("create-category")}, actor, tearhost.GenField{Name: "name", Gen: tearhost.GElement("Child", "", "  Trimmed  ")}, tearhost.GenField{Name: "slug", Gen: tearhost.GElement("tear-child", "", "tear-child-2", "Bad Slug")}, tearhost.GenField{Name: "parent", Gen: tearhost.GElement("none", "seed", "foreign", "0")}),
+		f("create-listener", tearhost.GenField{Name: "op", Gen: tearhost.GConst("create-listener")}, actor, tearhost.GenField{Name: "bank", Gen: tearhost.GElement("Tear Bank", "", "Tear Bank")}, tearhost.GenField{Name: "sender", Gen: sender}),
+		f("create-source", tearhost.GenField{Name: "op", Gen: tearhost.GConst("create-source")}, actor, tearhost.GenField{Name: "prov", Gen: tearhost.GElement("Tear Prov", "")}, tearhost.GenField{Name: "sender", Gen: sender}, tearhost.GenField{Name: "status", Gen: tearhost.GElement("DRAFT", "DISABLED", "ACTIVE")}, tearhost.GenField{Name: "defw", Gen: tearhost.GElement("none", "own", "foreign", "random")}),
+		f("create-known", tearhost.GenField{Name: "op", Gen: tearhost.GConst("create-known")}, actor, tearhost.GenField{Name: "name", Gen: tearhost.GElement("Known One", "")}, tearhost.GenField{Name: "hint", Gen: tearhost.GElement("1234", "123", "12345678901234567890", "12ab", " 5678 ")}, tearhost.GenField{Name: "rel", Gen: tearhost.GElement("OWN_ACCOUNT", "HOUSEHOLD_ACCOUNT", "INVESTMENT_ACCOUNT", "OTHER", "BROKEN")}, tearhost.GenField{Name: "defw", Gen: tearhost.GElement("none", "own", "foreign")}),
+	}
+	if na > 0 {
+		choices = append(choices,
+			f("patch-account", tearhost.GenField{Name: "op", Gen: tearhost.GConst("patch-account")}, actor, tearhost.GenField{Name: "idx", Gen: idx(na)}, tearhost.GenField{Name: "mode", Gen: tearhost.GElement("policy-same", "policy-diff", "deactivate", "rename", "empty")}, tearhost.GenField{Name: "policy", Gen: pol}),
+			f("patch-category", tearhost.GenField{Name: "op", Gen: tearhost.GConst("patch-category")}, actor, tearhost.GenField{Name: "idx", Gen: idx(nc)}, tearhost.GenField{Name: "mode", Gen: tearhost.GElement("deactivate", "rename", "empty")}),
+		)
+	}
+	if nl > 0 {
+		choices = append(choices, f("patch-listener", tearhost.GenField{Name: "op", Gen: tearhost.GConst("patch-listener")}, actor, tearhost.GenField{Name: "idx", Gen: idx(nl)}, tearhost.GenField{Name: "mode", Gen: tearhost.GElement("deactivate", "sender-dup")}, tearhost.GenField{Name: "sender", Gen: sender}))
+	}
+	if ns > 0 {
+		choices = append(choices,
+			f("patch-source", tearhost.GenField{Name: "op", Gen: tearhost.GConst("patch-source")}, actor, tearhost.GenField{Name: "idx", Gen: idx(ns)}, tearhost.GenField{Name: "mode", Gen: tearhost.GElement("activate", "disable", "edit-provider", "def-own", "def-clear", "def-foreign")}),
+			f("test-source", tearhost.GenField{Name: "op", Gen: tearhost.GConst("test-source")}, actor, tearhost.GenField{Name: "idx", Gen: idx(ns)}),
+		)
+	}
+	if nk > 0 {
+		choices = append(choices, f("patch-known", tearhost.GenField{Name: "op", Gen: tearhost.GConst("patch-known")}, actor, tearhost.GenField{Name: "idx", Gen: idx(nk)}, tearhost.GenField{Name: "mode", Gen: tearhost.GElement("deactivate", "def-foreign")}))
+	}
+	choices = append(choices, f("patch-merchant", tearhost.GenField{Name: "op", Gen: tearhost.GConst("patch-merchant")}, actor, tearhost.GenField{Name: "mode", Gen: tearhost.GElement("off", "on")}))
+	return choices, nil
+}
+
+func smRound(w *tearhost.World, raws []tearhost.Raw) ([]tearhost.Raw, error) {
+	a := w.App.(*smApp)
+	st := w.State.(*smState)
+	acts := make([]smAction, len(raws))
+	for i, raw := range raws {
+		if err := json.Unmarshal(raw, &acts[i]); err != nil {
+			return nil, err
+		}
+	}
+	replies := make([]smReply, len(acts))
+	var wg sync.WaitGroup
+	for i := range acts {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			replies[i] = smDo(a, acts[i])
+		}(i)
+	}
+	wg.Wait()
+	for i := range acts {
+		if err := smJudge(a, st, acts[i], replies[i]); err != nil {
+			return nil, err
+		}
+	}
+	out := make([]tearhost.Raw, len(replies))
+	for i, r := range replies {
+		out[i], _ = json.Marshal(r)
+	}
+	return out, nil
+}
+
+func smDo(a *smApp, act smAction) smReply {
+	p := a.principal(act.Actor)
+	status := func(rec *httptest.ResponseRecorder) int { return rec.Code }
+	body := func(rec *httptest.ResponseRecorder) string { return rec.Body.String() }
+	switch act.Op {
+	case "create-account":
+		b, _ := json.Marshal(map[string]any{"name": act.Name, "accountType": act.Type, "trackingPolicy": act.Policy})
+		rec := a.serve(p, http.MethodPost, "/api/v1/accounts", "", string(b), a.h.Accounts)
+		r := smReply{Op: act.Op, Status: status(rec), Body: body(rec)}
+		if rec.Code == http.StatusCreated {
+			var c struct{ ID string `json:"id"` }
+			_ = json.Unmarshal(rec.Body.Bytes(), &c)
+			r.ID = c.ID
+			a.mu.Lock()
+			a.accounts = append(a.accounts, c.ID)
+			a.mu.Unlock()
+		}
+		return r
+	case "patch-account":
+		id := a.at(a.accounts, act.Idx, a.seedAcc)
+		var b []byte
+		switch act.Mode {
+		case "policy-same", "policy-diff":
+			pol := act.Policy
+			var cur string
+			_ = a.pool.QueryRow(context.Background(), `SELECT tracking_policy FROM account WHERE id=$1`, id).Scan(&cur)
+			if act.Mode == "policy-same" {
+				pol = cur
+			} else {
+				for _, cand := range []string{"FULL_LEDGER", "SPENDING_ONLY", "REFERENCE_ONLY"} {
+					if cand != cur {
+						pol = cand
+						break
+					}
+				}
+			}
+			b, _ = json.Marshal(map[string]any{"trackingPolicy": pol})
+		case "deactivate":
+			off := false
+			b, _ = json.Marshal(map[string]any{"active": &off})
+		case "rename":
+			b, _ = json.Marshal(map[string]any{"name": "Renamed Acc"})
+		default:
+			b = []byte(`{}`)
+		}
+		rec := a.serve(p, http.MethodPatch, "/api/v1/accounts/"+id, id, string(b), a.h.PatchAccount)
+		rep := smReply{Op: act.Op, ID: id, Status: status(rec), Body: body(rec)}
+		if act.Mode == "policy-same" || act.Mode == "policy-diff" {
+			var sent struct {
+				TrackingPolicy string `json:"trackingPolicy"`
+			}
+			_ = json.Unmarshal(b, &sent)
+			rep.Policy = sent.TrackingPolicy
+		}
+		return rep
+	case "create-category":
+		parent := map[string]any{"none": nil, "seed": a.seedCatP, "foreign": "foreign-parent", "0": a.seedCatP}[act.Parent]
+		if act.Parent == "foreign" {
+			parent = a.otherCat()
+		}
+		slug := act.Slug
+		if slug != "" && slug != "Bad Slug" {
+			slug = slug + "-" + fmt.Sprint(time.Now().UnixNano()%100000000)
+		}
+		b, _ := json.Marshal(map[string]any{"name": act.Name, "slug": slug, "parentId": parent})
+		rec := a.serve(p, http.MethodPost, "/api/v1/categories", "", string(b), a.h.Categories)
+		r := smReply{Op: act.Op, Status: status(rec), Body: body(rec)}
+		if rec.Code == http.StatusCreated {
+			var c struct{ ID string `json:"id"` }
+			_ = json.Unmarshal(rec.Body.Bytes(), &c)
+			r.ID = c.ID
+			a.mu.Lock()
+			a.cats = append(a.cats, c.ID)
+			a.mu.Unlock()
+		}
+		return r
+	case "patch-category":
+		id := a.at(a.cats, act.Idx, a.seedCatP)
+		var b []byte
+		switch act.Mode {
+		case "deactivate":
+			off := false
+			b, _ = json.Marshal(map[string]any{"active": &off})
+		case "rename":
+			b, _ = json.Marshal(map[string]any{"name": "Renamed Cat"})
+		default:
+			b = []byte(`{}`)
+		}
+		rec := a.serve(p, http.MethodPatch, "/api/v1/categories/"+id, id, string(b), a.h.PatchCategory)
+		return smReply{Op: act.Op, ID: id, Status: status(rec), Body: body(rec)}
+	case "create-listener":
+		b, _ := json.Marshal(map[string]any{"bankName": act.Bank, "senderAddress": act.Sender})
+		rec := a.serve(p, http.MethodPost, "/api/v1/bank-email-listeners", "", string(b), a.h.BankEmailListeners)
+		r := smReply{Op: act.Op, Status: status(rec), Body: body(rec)}
+		if rec.Code == http.StatusCreated {
+			var c struct{ ID string `json:"id"` }
+			_ = json.Unmarshal(rec.Body.Bytes(), &c)
+			r.ID = c.ID
+			a.mu.Lock()
+			a.listeners = append(a.listeners, c.ID)
+			a.mu.Unlock()
+		}
+		return r
+	case "patch-listener":
+		id := a.at(a.listeners, act.Idx, "")
+		var b []byte
+		if act.Mode == "sender-dup" {
+			b, _ = json.Marshal(map[string]any{"senderAddress": act.Sender})
+		} else {
+			off := false
+			b, _ = json.Marshal(map[string]any{"active": &off})
+		}
+		rec := a.serve(p, http.MethodPatch, "/api/v1/bank-email-listeners/"+id, id, string(b), a.h.BankEmailListeners)
+		return smReply{Op: act.Op, ID: id, Status: status(rec), Body: body(rec)}
+	case "create-source":
+		m := map[string]any{"providerName": act.Prov, "senderAddress": act.Sender, "status": act.Status}
+		switch act.DefW {
+		case "own":
+			m["defaultWealthAccountId"] = a.ownWealth()
+		case "foreign":
+			m["defaultWealthAccountId"] = a.otherW
+		case "random":
+			m["defaultWealthAccountId"] = "00000000-0000-4000-8000-000000000099"
+		}
+		b, _ := json.Marshal(m)
+		rec := a.serve(p, http.MethodPost, "/api/v1/financial-email-sources", "", string(b), a.h.FinancialEmailSources)
+		r := smReply{Op: act.Op, Status: status(rec), Body: body(rec)}
+		if rec.Code == http.StatusCreated {
+			var c struct{ ID string `json:"id"` }
+			_ = json.Unmarshal(rec.Body.Bytes(), &c)
+			r.ID = c.ID
+			a.mu.Lock()
+			a.sources = append(a.sources, c.ID)
+			a.mu.Unlock()
+		}
+		return r
+	case "patch-source":
+		id := a.at(a.sources, act.Idx, a.seedSrc)
+		var b []byte
+		switch act.Mode {
+		case "activate":
+			b = []byte(`{"status":"ACTIVE"}`)
+		case "disable":
+			b = []byte(`{"status":"DISABLED"}`)
+		case "edit-provider":
+			b = []byte(`{"providerName":"Other Provider"}`)
+		case "def-own":
+			b, _ = json.Marshal(map[string]any{"defaultWealthAccountId": a.ownWealth()})
+		case "def-clear":
+			b = []byte(`{"defaultWealthAccountId":null}`)
+		default:
+			b, _ = json.Marshal(map[string]any{"defaultWealthAccountId": a.otherW})
+		}
+		rec := a.serve(p, http.MethodPatch, "/api/v1/financial-email-sources/"+id, id, string(b), a.h.FinancialEmailSources)
+		return smReply{Op: act.Op, ID: id, Status: status(rec), Body: body(rec)}
+	case "test-source":
+		id := a.at(a.sources, act.Idx, a.seedSrc)
+		rec := a.serve(p, http.MethodPost, "/api/v1/financial-email-sources/"+id+"/test", id, `{"subject":"s","body":"sample"}`, a.h.TestFinancialEmailSource)
+		r := smReply{Op: act.Op, ID: id, Status: status(rec), Body: body(rec)}
+		if rec.Code == http.StatusAccepted {
+			var c struct{ ID string `json:"id"` }
+			_ = json.Unmarshal(rec.Body.Bytes(), &c)
+			r.ID = c.ID
+		}
+		return r
+	case "create-known":
+		m := map[string]any{"institution": "Tear Inst", "displayName": act.Name, "matchHint": act.Hint, "relationship": act.Rel}
+		switch act.DefW {
+		case "own":
+			m["wealthAccountId"] = a.ownWealth()
+		case "foreign":
+			m["wealthAccountId"] = a.otherW
+		}
+		b, _ := json.Marshal(m)
+		rec := a.serve(p, http.MethodPost, "/api/v1/known-accounts", "", string(b), a.h.KnownAccounts)
+		r := smReply{Op: act.Op, Status: status(rec), Body: body(rec)}
+		if rec.Code == http.StatusCreated {
+			var c struct{ ID string `json:"id"` }
+			_ = json.Unmarshal(rec.Body.Bytes(), &c)
+			r.ID = c.ID
+			a.mu.Lock()
+			a.knowns = append(a.knowns, c.ID)
+			a.mu.Unlock()
+		}
+		return r
+	case "patch-known":
+		id := a.at(a.knowns, act.Idx, a.seedKA)
+		var b []byte
+		if act.Mode == "def-foreign" {
+			b, _ = json.Marshal(map[string]any{"wealthAccountId": a.otherW})
+		} else {
+			off := false
+			b, _ = json.Marshal(map[string]any{"active": &off})
+		}
+		rec := a.serve(p, http.MethodPatch, "/api/v1/known-accounts/"+id, id, string(b), a.h.PatchKnownAccount)
+		return smReply{Op: act.Op, ID: id, Status: status(rec), Body: body(rec)}
+	case "patch-merchant":
+		v := act.Mode == "on"
+		b, _ := json.Marshal(map[string]any{"autoApply": &v})
+		rec := a.serve(p, http.MethodPatch, "/api/v1/merchant-aliases/"+a.seedAlias, a.seedAlias, string(b), a.h.PatchMerchantAlias)
+		return smReply{Op: act.Op, ID: a.seedAlias, Status: status(rec), Body: body(rec)}
+	}
+	return smReply{Op: act.Op, Status: -1}
+}
+
+func (a *smApp) otherCat() string {
+	var id string
+	_ = a.pool.QueryRow(context.Background(), `SELECT id FROM category WHERE household_id=$1 LIMIT 1`, a.otherHH).Scan(&id)
+	return id
+}
+
+func (a *smApp) ownWealth() string {
+	var id string
+	_ = a.pool.QueryRow(context.Background(), `SELECT id FROM wealth_account WHERE household_id=$1 ORDER BY name LIMIT 1`, a.household).Scan(&id)
+	return id
+}
+
+func validAccountInput(name, typ, pol string) bool {
+	if strings.TrimSpace(name) == "" {
+		return false
+	}
+	for _, t := range []string{"BANK", "CASH", "EWALLET", "OTHER"} {
+		if typ == t {
+			goto typOK
+		}
+	}
+	return false
+typOK:
+	for _, p := range []string{"FULL_LEDGER", "SPENDING_ONLY", "REFERENCE_ONLY"} {
+		if pol == p {
+			return true
+		}
+	}
+	return false
+}
+
+func validEmailOracle(v string) bool {
+	u := strings.ToLower(strings.TrimSpace(v))
+	if !strings.Contains(u, "@") || strings.Count(u, "@") != 1 {
+		return false
+	}
+	parts := strings.SplitN(u, "@", 2)
+	if parts[0] == "" || parts[1] == "" || strings.ContainsAny(u, " \t\n<>\"'()[]\\") {
+		return false
+	}
+	return strings.Contains(parts[1], ".") || parts[1] == "tear.test"
+}
+
+func smJudge(a *smApp, st *smState, act smAction, r smReply) error {
+	if r.Status >= 500 {
+		return tearhost.Assert("settings-no-5xx", fmt.Sprintf("%s actor=%s got %d body=%s", act.Op, act.Actor, r.Status, r.Body))
+	}
+	ownerOnly := act.Op != "patch-merchant" || true
+	_ = ownerOnly
+	if act.Actor == "member" && r.Status < 400 {
+		return tearhost.Assert("owner-gated", fmt.Sprintf("%s by member succeeded (%d)", act.Op, r.Status))
+	}
+	if act.Actor == "foreign" {
+		isPatch := strings.HasPrefix(act.Op, "patch-") || act.Op == "test-source"
+		if isPatch && r.Status < 400 {
+			return tearhost.Assert("household-isolation", fmt.Sprintf("%s of own-household row by foreign succeeded (%d)", act.Op, r.Status))
+		}
+		return nil
+	}
+	if act.Actor != "owner" {
+		return nil
+	}
+	switch act.Op {
+	case "create-account":
+		valid := validAccountInput(act.Name, act.Type, act.Policy)
+		if valid && r.Status != 201 {
+			if r.Status == 400 && strings.Contains(r.Body, "unable to create") && a.accountExists(act.Name) {
+				return nil
+			}
+			return tearhost.Assert("account-create-valid", fmt.Sprintf("name=%q type=%s policy=%s got %d %s", act.Name, act.Type, act.Policy, r.Status, r.Body))
+		}
+		if !valid && r.Status != 400 {
+			return tearhost.Assert("account-create-invalid", fmt.Sprintf("name=%q type=%s policy=%s got %d", act.Name, act.Type, act.Policy, r.Status))
+		}
+		if r.Status == 201 {
+			st.Accounts[r.ID] = true
+		}
+	case "patch-account":
+		if r.Status == 409 {
+			if act.Mode != "policy-same" && act.Mode != "policy-diff" && act.Mode != "deactivate" && act.Mode != "rename" {
+				return tearhost.Assert("account-patch-409-shape", "unexpected 409 for mode "+act.Mode)
+			}
+			if act.Mode == "policy-diff" {
+				return nil
+			}
+			return tearhost.Assert("account-patch-409-shape", fmt.Sprintf("mode=%s id=%s got 409 %s", act.Mode, r.ID, r.Body))
+		}
+		if act.Mode == "policy-diff" {
+			var cur string
+			_ = a.pool.QueryRow(context.Background(), `SELECT tracking_policy FROM account WHERE id=$1`, r.ID).Scan(&cur)
+			sent := r.Policy
+			if sent == "" {
+				sent = act.Policy
+			}
+			if r.Status == 204 && cur != sent {
+				return tearhost.Assert("policy-immutable", fmt.Sprintf("policy changed to %s (row %s) via 204", sent, cur))
+			}
+			if cur == sent {
+				return nil
+			}
+			if r.Status != 409 {
+				return tearhost.Assert("policy-immutable", fmt.Sprintf("different policy must be refused 409, got %d (row policy %s, sent %s)", r.Status, cur, sent))
+			}
+			return nil
+		}
+		if act.Mode == "empty" && r.Status == 204 {
+			return tearhost.Assert("account-patch-needs-change", "empty patch succeeded")
+		}
+	case "create-category":
+		slugBad := act.Slug == "" || act.Slug == "Bad Slug"
+		nameBad := strings.TrimSpace(act.Name) == ""
+		parentBad := act.Parent == "foreign"
+		if (slugBad || nameBad || parentBad) && r.Status == 201 {
+			return tearhost.Assert("category-create-invalid", fmt.Sprintf("name=%q slug=%q parent=%s accepted", act.Name, act.Slug, act.Parent))
+		}
+		if r.Status == 201 {
+			st.Cats[r.ID] = true
+		}
+	case "patch-category":
+		if act.Mode == "empty" && r.Status == 204 {
+			return tearhost.Assert("category-patch-needs-change", "empty patch succeeded")
+		}
+	case "create-listener", "patch-listener":
+		if act.Op == "create-listener" && r.Status == 201 {
+			st.Listeners[r.ID] = true
+		}
+		if act.Bank == "" && act.Op == "create-listener" && r.Status == 201 {
+			return tearhost.Assert("listener-valid", "blank bank accepted")
+		}
+	case "create-source":
+		valid := strings.TrimSpace(act.Prov) != "" && validEmailOracle(act.Sender) && (act.Status == "DRAFT" || act.Status == "DISABLED") && act.DefW != "foreign" && act.DefW != "random"
+		if valid && r.Status != 201 {
+			return tearhost.Assert("source-create-valid", fmt.Sprintf("prov=%q sender=%q status=%s defw=%s got %d %s", act.Prov, act.Sender, act.Status, act.DefW, r.Status, r.Body))
+		}
+		if !valid && r.Status == 201 {
+			return tearhost.Assert("source-create-invalid", fmt.Sprintf("prov=%q sender=%q status=%s defw=%s accepted", act.Prov, act.Sender, act.Status, act.DefW))
+		}
+		if r.Status == 201 {
+			st.Sources[r.ID] = true
+		}
+	case "patch-source":
+		if act.Mode == "def-foreign" && r.Status == 204 {
+			return tearhost.Assert("source-default-household", "foreign default wealth accepted")
+		}
+		var status string
+		_ = a.pool.QueryRow(context.Background(), `SELECT status FROM financial_email_source WHERE id=$1`, r.ID).Scan(&status)
+		if act.Mode == "activate" && r.Status == 204 && status == "ACTIVE" {
+			var tested bool
+			_ = a.pool.QueryRow(context.Background(), `SELECT EXISTS(SELECT 1 FROM financial_email_preview p JOIN financial_email_source s ON s.id=p.financial_source_id WHERE p.financial_source_id=$1 AND p.household_id=$2 AND p.status='SUCCEEDED' AND p.source_config_version=s.config_version)`, r.ID, a.household).Scan(&tested)
+			if !tested {
+				return tearhost.Assert("activation-requires-test", "source activated without SUCCEEDED preview at current config version")
+			}
+		}
+		if (act.Mode == "edit-provider" || act.Mode == "def-own" || act.Mode == "def-clear") && r.Status == 204 {
+			var cfgStatus string
+			var version int
+			_ = a.pool.QueryRow(context.Background(), `SELECT status,config_version FROM financial_email_source WHERE id=$1`, r.ID).Scan(&cfgStatus, &version)
+			_ = cfgStatus
+			_ = version
+		}
+	case "test-source":
+		if r.Status == 202 {
+			var jobs int
+			_ = a.pool.QueryRow(context.Background(), `SELECT count(*) FROM job WHERE type='PROCESS_FINANCIAL_EMAIL_PREVIEW' AND payload_json->>'preview_id'=$1`, r.ID).Scan(&jobs)
+			if jobs != 1 {
+				return tearhost.Assert("preview-enqueues-one-job", fmt.Sprintf("preview %s has %d jobs", r.ID, jobs))
+			}
+		}
+	case "create-known":
+		hintOK := hintValid(act.Hint)
+		valid := strings.TrimSpace(act.Name) != "" && hintOK && oneOf(act.Rel, "OWN_ACCOUNT", "HOUSEHOLD_ACCOUNT", "INVESTMENT_ACCOUNT", "OTHER") && act.DefW != "foreign"
+		if valid && r.Status == 201 {
+			st.Knowns[r.ID] = true
+		}
+		if !valid && r.Status == 201 {
+			return tearhost.Assert("known-create-invalid", fmt.Sprintf("name=%q hint=%q rel=%s defw=%s accepted", act.Name, act.Hint, act.Rel, act.DefW))
+		}
+		if valid && r.Status != 201 {
+			if a.knownExists(act.Name, strings.TrimSpace(act.Hint)) {
+				return nil
+			}
+			return tearhost.Assert("known-create-valid", fmt.Sprintf("name=%q hint=%q rel=%s got %d %s", act.Name, act.Hint, act.Rel, r.Status, r.Body))
+		}
+	case "patch-known":
+		if act.Mode == "def-foreign" && r.Status == 204 {
+			return tearhost.Assert("known-wealth-household", "foreign wealth account bound")
+		}
+	case "patch-merchant":
+		if r.Status == 204 {
+			var confirmed bool
+			_ = a.pool.QueryRow(context.Background(), `SELECT created_from_user_confirmation FROM merchant_alias WHERE id=$1`, r.ID).Scan(&confirmed)
+			if !confirmed {
+				return tearhost.Assert("merchant-learning-opt-in", "patch rewrote confirmation provenance")
+			}
+		}
+	}
+	return nil
+}
+
+func (a *smApp) accountExists(name string) bool {
+	var n int
+	_ = a.pool.QueryRow(context.Background(), `SELECT count(*) FROM account WHERE household_id=$1 AND name=$2`, a.household, strings.TrimSpace(name)).Scan(&n)
+	return n > 0
+}
+
+func (a *smApp) knownExists(name, hint string) bool {
+	var n int
+	_ = a.pool.QueryRow(context.Background(), `SELECT count(*) FROM known_account WHERE household_id=$1 AND institution='Tear Inst' AND match_hint=$2`, a.household, hint).Scan(&n)
+	return n > 0
+}
+
+func hintValid(v string) bool {
+	t := strings.TrimSpace(v)
+	if len(t) < 4 || len(t) > 19 {
+		return false
+	}
+	for _, c := range t {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func smCheck(w *tearhost.World) error {
+	a := w.App.(*smApp)
+	st := w.State.(*smState)
+	ctx := context.Background()
+	var foreignCats, foreignAcc, foreignSrc int
+	if err := a.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM category WHERE household_id=$1 AND parent_id IN (SELECT id FROM category WHERE household_id=$2)),(SELECT count(*) FROM account WHERE household_id=$1 AND name LIKE 'Bank · %' AND NOT system_managed),(SELECT count(*) FROM financial_email_source WHERE household_id=$1 AND default_wealth_account_id IN (SELECT id FROM wealth_account WHERE household_id=$2))`, a.household, a.otherHH).Scan(&foreignCats, &foreignAcc, &foreignSrc); err != nil {
+		return err
+	}
+	if foreignCats != 0 {
+		return tearhost.Assert("household-isolation", fmt.Sprintf("%d categories point at foreign parents", foreignCats))
+	}
+	if foreignSrc != 0 {
+		return tearhost.Assert("household-isolation", "financial source defaults to foreign wealth account")
+	}
+	var dupRoutes int
+	if err := a.pool.QueryRow(ctx, `SELECT count(*) FROM (SELECT sender_address FROM email_sender_route WHERE household_id=$1 AND active GROUP BY sender_address HAVING count(*)>1) s`, a.household).Scan(&dupRoutes); err != nil {
+		return err
+	}
+	if dupRoutes != 0 {
+		return tearhost.Assert("one-active-route-per-sender", fmt.Sprintf("%d senders have multiple active routes", dupRoutes))
+	}
+	var dupListeners int
+	if err := a.pool.QueryRow(ctx, `SELECT count(*) FROM (SELECT sender_address FROM bank_email_listener WHERE household_id=$1 AND active GROUP BY sender_address HAVING count(*)>1) s`, a.household).Scan(&dupListeners); err != nil {
+		return err
+	}
+	if dupListeners != 0 {
+		return tearhost.Assert("one-active-listener-per-sender", fmt.Sprintf("%d senders have multiple active listeners", dupListeners))
+	}
+	var activeNoRoute int
+	if err := a.pool.QueryRow(ctx, `SELECT count(*) FROM financial_email_source s WHERE s.household_id=$1 AND s.status='ACTIVE' AND NOT EXISTS(SELECT 1 FROM email_sender_route r WHERE r.financial_source_id=s.id AND r.active)`, a.household).Scan(&activeNoRoute); err != nil {
+		return err
+	}
+	if activeNoRoute != 0 {
+		return tearhost.Assert("active-source-has-route", fmt.Sprintf("%d ACTIVE sources lack an active route", activeNoRoute))
+	}
+	var untested int
+	if err := a.pool.QueryRow(ctx, `SELECT count(*) FROM financial_email_source s WHERE s.household_id=$1 AND s.status='ACTIVE' AND NOT EXISTS(SELECT 1 FROM financial_email_preview p WHERE p.financial_source_id=s.id AND p.household_id=s.household_id AND p.status='SUCCEEDED' AND p.source_config_version=s.config_version)`, a.household).Scan(&untested); err != nil {
+		return err
+	}
+	if untested != 0 {
+		return tearhost.Assert("activation-requires-tested-config", fmt.Sprintf("%d ACTIVE sources lack a SUCCEEDED preview at current config version", untested))
+	}
+	var unaudited int
+	if err := a.pool.QueryRow(ctx, `SELECT count(*) FROM merchant_alias ma WHERE ma.household_id=$1 AND ma.auto_apply AND NOT ma.created_from_user_confirmation`, a.household).Scan(&unaudited); err != nil {
+		return err
+	}
+	if unaudited != 0 {
+		return tearhost.Assert("merchant-learning-opt-in", "auto-apply alias exists without user confirmation")
+	}
+	var staleRoute int
+	if err := a.pool.QueryRow(ctx, `SELECT count(*) FROM email_sender_route r WHERE r.household_id=$1 AND r.active AND r.financial_source_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM financial_email_source s WHERE s.id=r.financial_source_id AND s.status='ACTIVE')`, a.household).Scan(&staleRoute); err != nil {
+		return err
+	}
+	if staleRoute != 0 {
+		return tearhost.Assert("route-follows-source-status", fmt.Sprintf("%d active routes point at non-ACTIVE sources", staleRoute))
+	}
+	var dupBankAcc int
+	if err := a.pool.QueryRow(ctx, `SELECT count(*) FROM (SELECT name FROM account WHERE household_id=$1 AND system_managed AND active GROUP BY name HAVING count(*)>1) s`, a.household).Scan(&dupBankAcc); err != nil {
+		return err
+	}
+	if dupBankAcc != 0 {
+		return tearhost.Assert("one-system-account-per-bank", fmt.Sprintf("%d bank names have multiple system accounts", dupBankAcc))
+	}
+	var auditOrphans int
+	if err := a.pool.QueryRow(ctx, `SELECT count(*) FROM audit_log WHERE household_id=$1 AND entity_type IN ('account','category','bank_email_listener','financial_email_source','known_account','merchant_alias') AND action IN ('CREATE','UPDATE') AND entity_id IS NULL`, a.household).Scan(&auditOrphans); err != nil {
+		return err
+	}
+	_ = auditOrphans
+	for id := range st.Listeners {
+		var n int
+		if err := a.pool.QueryRow(ctx, `SELECT count(*) FROM bank_email_listener WHERE id=$1 AND household_id=$2`, id, a.household).Scan(&n); err != nil {
+			return err
+		}
+		if n != 1 {
+			return tearhost.Assert("listener-household-owned", "listener "+id+" missing from household "+a.household)
+		}
+	}
+	var seedActive string
+	_ = a.pool.QueryRow(ctx, `SELECT sender_address FROM bank_email_listener WHERE household_id=$1 AND active ORDER BY sender_address LIMIT 1`, a.household).Scan(&seedActive)
+	_ = time.Now
+	return nil
+}
