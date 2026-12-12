@@ -19,26 +19,27 @@ import (
 )
 
 type rcApp struct {
-	pool       *pgxpool.Pool
-	h          *Handler
-	mu         sync.Mutex
-	household  string
-	household2 string
-	user       string
-	user2      string
-	user3      string
-	category   string
-	categories []string
-	wealth     string
-	wealth2    string
+	pool        *pgxpool.Pool
+	h           *Handler
+	mu          sync.Mutex
+	household   string
+	household2  string
+	user        string
+	user2       string
+	user3       string
+	category    string
+	categories  []string
+	wealth      string
+	wealth2     string
 	foreignCat  string
 	inactiveCat string
 	foreignItem string
 	foreignTx   string
-	account    string
-	prefix     string
-	stamp      int64
-	items      []rcItem
+	account     string
+	prefix      string
+	stamp       int64
+	items       []rcItem
+	pageIDs     []string
 }
 
 type rcItem struct {
@@ -313,6 +314,7 @@ func (a *rcApp) seed(ctx context.Context) error {
 			if err := a.pool.QueryRow(ctx, `INSERT INTO review_item(household_id,transaction_id,review_type,status,decision) VALUES($1,$2,'AMBIGUOUS_CATEGORY','OPEN','{"version":1,"reasonCode":"AMBIGUOUS_CATEGORY","missingFacts":["category"],"allowedActions":["CONFIRM_REVIEW","IGNORE"]}'::jsonb) RETURNING id`, a.household, ptx).Scan(&pitem); err != nil {
 				return err
 			}
+			a.pageIDs = append(a.pageIDs, pitem)
 		}
 	}
 	{
@@ -343,8 +345,8 @@ func (a *rcApp) seed(ctx context.Context) error {
 		}
 		if len(a.categories) >= 4 {
 			hist := []struct {
-				cat string
-				n   int
+				cat  string
+				n    int
 				days int
 			}{
 				{a.categories[4], 5, 1},
@@ -563,55 +565,76 @@ func rcDo(a *rcApp, act rcAction) rcReply {
 		if badCode0 != 400 {
 			rep.Body += fmt.Sprintf("BADCURSOR:%d;", badCode0)
 		}
-		items1, hdr1, code1 := rcListURL(a, act.Actor, "")
-		rep.Status = code1
-		if code1 != 200 {
-			rep.Body = fmt.Sprintf("page1:%d", code1)
-			break
+		keyOf := func(m map[string]any) string {
+			if rid, _ := m["reviewItemId"].(string); rid != "" {
+				return rid
+			}
+			id, _ := m["id"].(string)
+			return id
+		}
+		seeded := map[string]bool{}
+		for _, id := range a.pageIDs {
+			seeded[id] = true
 		}
 		seen := map[string]bool{}
-		for _, m := range items1 {
-			key := ""
-			if rid, _ := m["reviewItemId"].(string); rid != "" {
-				key = rid
-			} else if id, _ := m["id"].(string); id != "" {
-				key = id
+		var missing []string
+		cursor := ""
+		union := 0
+		ownLimitPages := 2
+		if act.Actor == 2 {
+			ownLimitPages = 1
+		}
+		for page := 0; ; page++ {
+			items, hdr, code := rcListURL(a, act.Actor, cursor)
+			if code != 200 {
+				rep.Body += fmt.Sprintf("PAGE:%d:%d;", page, code)
+				break
 			}
-			if key != "" {
+			if page == 0 {
+				rep.Status = code
+			}
+			rowKeys := 0
+			for _, m := range items {
+				key := keyOf(m)
+				if key == "" {
+					continue
+				}
+				rowKeys++
 				if seen[key] {
-					rep.Body += "PAGE-DUP;"
+					rep.Body += "PAGE-OVERLAP;"
 				}
 				seen[key] = true
+				if seeded[key] {
+					union++
+				}
 			}
-		}
-		cursor := hdr1.Get("X-Next-Cursor")
-		if cursor == "" {
-			rep.Body += "PAGE-SINGLE;"
-			break
-		}
-		items2, _, code2 := rcListURL(a, act.Actor, cursor)
-		if code2 != 200 {
-			rep.Body += fmt.Sprintf("PAGE2:%d;", code2)
-			break
-		}
-		for _, m := range items2 {
-			key := ""
-			if rid, _ := m["reviewItemId"].(string); rid != "" {
-				key = rid
-			} else if id, _ := m["id"].(string); id != "" {
-				key = id
+			next := hdr.Get("X-Next-Cursor")
+			if next == "" {
+				if page < ownLimitPages-1 && act.Actor != 2 {
+					rep.Body += "PAGE-LAST-EARLY;"
+				}
+				break
 			}
-			if key != "" && seen[key] {
-				rep.Body += "PAGE-OVERLAP;"
+			if page >= ownLimitPages-1 {
+				rep.Body += "PAGE-NO-END;"
+				break
 			}
+			cursor = next
 		}
-		_, _, badCode := rcListURL(a, act.Actor, "!!!not-a-cursor!!!")
-		rep.Count = badCode
-		if badCode != 400 {
-			rep.Body += fmt.Sprintf("BADCURSOR:%d;", badCode)
-		}
-		if cursor != "" {
-			rep.Body += fmt.Sprintf("UNION:%d+%d;", len(items1), len(items2))
+		if act.Actor != 2 {
+			var truth int
+			if err := a.pool.QueryRow(context.Background(), `SELECT count(*) FROM review_item ri JOIN transaction t ON t.id=ri.transaction_id AND t.household_id=ri.household_id WHERE ri.household_id=$1 AND ri.status IN ('OPEN','PENDING_SEND') AND t.status='NEEDS_REVIEW' AND ri.id=ANY($2::uuid[])`, a.household, a.pageIDs).Scan(&truth); err != nil {
+				rep.Body += "PAGE-TRUTHERR;"
+			} else {
+				if union != truth {
+					for _, id := range a.pageIDs {
+						if !seen[id] {
+							missing = append(missing, id)
+						}
+					}
+					rep.Body += fmt.Sprintf("PAGECOMPLETE:union=%d truth=%d missing=%d;", union, truth, len(missing))
+				}
+			}
 		}
 	case "resolve":
 		values := map[string]any{}
@@ -702,8 +725,14 @@ func rcJudge(a *rcApp, st *rcState, acts []rcAction, replies []rcReply) error {
 			if strings.Contains(r.Body, "PAGE-OVERLAP") || strings.Contains(r.Body, "PAGE-DUP") {
 				return tearhost.Assert("pagination-disjoint", "cursor pages overlap: "+r.Body)
 			}
-			if strings.Contains(r.Body, "PAGE-SINGLE") && act.Actor != 2 {
-				return tearhost.Assert("pagination-has-next-cursor", "seeded >100 reviews but no X-Next-Cursor")
+			if strings.Contains(r.Body, "PAGE-LAST-EARLY") {
+				return tearhost.Assert("pagination-last-page-no-cursor", "cursor ended before seeded pages exhausted: "+r.Body)
+			}
+			if strings.Contains(r.Body, "PAGECOMPLETE:") {
+				return tearhost.Assert("pagination-complete", "cursor pages incomplete: "+r.Body)
+			}
+			if strings.Contains(r.Body, "PAGE-NO-END") || strings.Contains(r.Body, "PAGE-TRUTHERR") {
+				return tearhost.Assert("pagination-complete", "cursor walk failed: "+r.Body)
 			}
 			if strings.Contains(r.Body, "BADCURSOR:") {
 				return tearhost.Assert("pagination-invalid-cursor-400", "invalid cursor did not give exactly 400: "+r.Body)

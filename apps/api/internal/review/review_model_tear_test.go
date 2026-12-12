@@ -32,11 +32,11 @@ type rxApp struct {
 }
 
 type rxSubject struct {
-	Kind       string `json:"kind"`
-	TxID       string `json:"txId"`
-	ReviewID   string `json:"reviewId"`
-	SourceID   string `json:"sourceId"`
-	ProposalID string `json:"proposalId"`
+	Kind           string `json:"kind"`
+	TxID           string `json:"txId"`
+	ReviewID       string `json:"reviewId"`
+	SourceID       string `json:"sourceId"`
+	ProposalID     string `json:"proposalId"`
 	TargetID       string `json:"targetId,omitempty"`
 	MerchantID     string `json:"merchantId,omitempty"`
 	RecallCategory string `json:"recallCategory,omitempty"`

@@ -11,20 +11,20 @@ import (
 type rpState struct{}
 
 type rpAction struct {
-	Op       string `json:"op"`
-	Decision string `json:"decision"`
-	Reason   string `json:"reason"`
+	Op       string   `json:"op"`
+	Decision string   `json:"decision"`
+	Reason   string   `json:"reason"`
 	Missing  []string `json:"missingFacts"`
-	Date     bool   `json:"date"`
-	Category bool   `json:"category"`
-	Merchant bool   `json:"merchant"`
-	Text     string `json:"text"`
-	Limit    int    `json:"limit"`
+	Date     bool     `json:"date"`
+	Category bool     `json:"category"`
+	Merchant bool     `json:"merchant"`
+	Text     string   `json:"text"`
+	Limit    int      `json:"limit"`
 }
 
 type rpReply struct {
-	Op       string   `json:"op"`
-	Missing  []string `json:"missing,omitempty"`
+	Op      string   `json:"op"`
+	Missing []string `json:"missing,omitempty"`
 }
 
 func init() { RegisterTear(rpDef()) }
@@ -36,8 +36,8 @@ func rpDef() tearhost.TestDef {
 			MaxSteps: 6, Hosts: []string{"app"},
 		},
 		NewState: func() any { return &rpState{} },
-		Open: func(ctx tearhost.Ctx) (any, error) { return &struct{}{}, nil },
-		Close: func(app any) error { return nil },
+		Open:     func(ctx tearhost.Ctx) (any, error) { return &struct{}{}, nil },
+		Close:    func(app any) error { return nil },
 		Choices: func(w *tearhost.World) ([]tearhost.Choice, error) {
 			facts := []any{"category", "transaction_at", "merchant", "amount_idr", "account", "transfer_relationship", "wealth_account", "", "CATEGORY", " category ", "category"}
 			missingGen := tearhost.GArray(tearhost.GElement(facts...), ptrInt(0), ptrInt(4))
