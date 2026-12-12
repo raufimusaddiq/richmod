@@ -35,14 +35,11 @@
 }
 
 .cycle-review .review-section:not(.card) { display: block; min-width: 0; padding: var(--space-4) 0; border-top: 1px solid var(--line-strong); scroll-margin-top: var(--space-6); }
-.cycle-review .review-stack { padding: 0; overflow: hidden; }
+.cycle-review .review-stack { padding: 0; overflow: visible; }
 .cycle-review .review-stack > .review-section { padding: 0; border-top: 1px solid var(--line); }
 .cycle-review .review-stack > .review-section:first-child { border-top: 0; }
-.cycle-review .review-stack .report-disclosure > summary { padding: 14px 16px; color: var(--ink); }
-.cycle-review .review-stack .report-disclosure > summary h2 { margin: 0; color: var(--ink); font-family: var(--font-display); font-size: 17px; font-weight: var(--weight-semibold); line-height: 1.25; }
-.cycle-review .review-stack .report-disclosure > summary > span { color: var(--muted); font-size: var(--text-md); line-height: 1.4; }
-.cycle-review .review-stack .report-disclosure[open] > summary { margin-bottom: 0; }
-.cycle-review .review-stack .report-disclosure-body { padding: 0 16px 16px; }
+.cycle-review .report-more > .review-section:has(> .report-disclosure) { padding: 0; border-color: var(--line); }
+.cycle-review .report-disclosure-body { padding-bottom: var(--space-4); }
 .family-talk-sections { display: grid; gap: var(--space-5); }
 .family-talk-part { min-width: 0; padding-top: var(--space-4); border-top: 1px solid var(--line); }
 .family-talk-part:first-child { padding-top: 0; border-top: 0; }
@@ -68,8 +65,6 @@
 .cycle-review[data-meeting-step] > div:has(.meeting-controls) { max-width: 880px; margin-inline: auto; }
 .cycle-review[data-meeting-step] :is(h2,h3)[tabindex] { scroll-margin-top: 100px; }
 .cycle-review .review-start { margin: 0 16px 18px; }
-.cycle-review .report-more { border-block: 1px solid var(--line); }
-.cycle-review details.report-more > summary { width: 100%; min-height: 58px; font-size: var(--text-lg); }
 .meeting-controls { margin-bottom: var(--space-6); }
 .meeting-controls ol { display: flex; flex-wrap: wrap; gap: var(--space-2); padding: 0; list-style: none; }
 .meeting-controls button, .decision-form button, .decision-list button { min-height: 44px; }

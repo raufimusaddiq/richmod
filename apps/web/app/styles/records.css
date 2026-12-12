@@ -25,6 +25,8 @@
 .detail-evidence article small, .change-history article small { display: block; margin-top: 4px; color: var(--muted); font-size: var(--text-xs); overflow-wrap: anywhere; }
 .detail-evidence > div { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; padding: 11px 0; border-top: 1px solid var(--line); font-size: var(--text-sm); }
 .detail-evidence > div > span { color: var(--muted); }
+.detail-evidence > div > a { display: inline-flex; align-items: center; min-height: var(--control-height); }
+.change-history > .timeline { margin: 0; }
 .document-linked { display: grid; gap: 8px; margin-top: 16px; }
 .document-linked a { display: inline-flex; align-items: center; min-height: 44px; color: var(--accent); font-weight: var(--weight-semibold); text-underline-offset: 3px; }
 .review-evidence-link { display: inline-flex; align-items: center; min-height: 44px; padding: 0 4px; color: var(--accent); font-weight: var(--weight-semibold); }

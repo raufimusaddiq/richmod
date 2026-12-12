@@ -9,7 +9,6 @@ export default function HomeWealth({ latestWealth }) {
   const wealthAssetCount = wealthItems.filter(item => item.side === "ASSET").length;
   const wealthLiabilityCount = wealthItems.filter(item => item.side === "LIABILITY").length;
   return <Link className="home-wealth-open overview-wealth" href={latestWealth?.id ? `/wealth?snapshotId=${latestWealth.id}` : "/wealth"} aria-labelledby="home-wealth-title">
-    <div className="home-cell-head no-link"><h2 id="home-wealth-title">Posisi kekayaan</h2></div>
     <strong className="home-wealth-total">{latestWealth ? <CountUp text={money(latestWealth.netWorthIdr)}/> : "—"}</strong>
     {latestWealth && <div className="home-wealth-rows" aria-label="Ringkasan aset dan kewajiban">
       <div><div><b>Total aset</b><small>{wealthAssetCount} akun</small></div><strong className={amountTone(latestWealth.assetTotalIdr)}><CountUp text={money(latestWealth.assetTotalIdr)}/></strong></div>

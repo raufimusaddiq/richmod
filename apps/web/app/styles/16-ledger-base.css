@@ -21,11 +21,10 @@ button, .button, summary, a, input, select, textarea { touch-action: manipulatio
 dialog { color: var(--ink); }
 dialog::backdrop, .drawer-backdrop { background: rgb(0 0 0 / .56); }
 .toast, .toast .toast-undo { color: var(--canvas); }
-.toast .toast-undo { border-color: currentColor; }
 .toast .toast-undo:hover:not(:disabled) { background: var(--canvas); color: var(--ink); }
 .app-main .eyebrow { text-transform: none; letter-spacing: normal; }
 .build-update, .empty-state > span, .chart-tooltip, .filter-chip select, .document-card,
-.file-picker-button, .transaction-icon, .answer, .category-bars-name i, .quick-record.create-dialog,
+.file-picker-button, .transaction-icon, .answer, .category-bars-name i,
 .calendar-range-popover, .cat-stack, .kpi-strip dl, .cat-swatch, .history-bar {
   border-color: var(--line);
   border-width: 1px;
@@ -34,8 +33,6 @@ dialog::backdrop, .drawer-backdrop { background: rgb(0 0 0 / .56); }
 .calendar-range-popover, .chart-tooltip { box-shadow: var(--shadow-float); }
 .household-avatar, .decision-avatar { color: #181818; }
 .decision-list button.decision-revoke { color: var(--danger); }
-.quick-body .segmented { --slide-border: 1px solid var(--line-strong); --slide-shadow: none; }
-.quick-body .segmented button.active { box-shadow: none; }
 .quick-record button[type="submit"], .auth-card button[type="submit"] {
   background: var(--accent);
   color: var(--on-accent);
@@ -44,7 +41,7 @@ dialog::backdrop, .drawer-backdrop { background: rgb(0 0 0 / .56); }
 @media (max-width: 719px) {
   dialog:not(.create-dialog), .create-dialog { border-top: 1px solid var(--line); }
   input:not([type="checkbox"], [type="radio"]), select, textarea { font-size: 16px; }
-  .section-title > button[aria-label="Tutup"], .drawer-close { min-width: 44px; min-height: 44px; }
+  .section-title > button[aria-label="Tutup"] { min-width: var(--control-height); min-height: var(--control-height); }
 }
 
 .login-shell, .auth-page, .public-legal, .not-found {

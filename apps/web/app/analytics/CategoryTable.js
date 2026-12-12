@@ -195,7 +195,7 @@ export default function CategoryTable({ facts, step, selected = "", select, pale
   return <section id="where" className="surface dash-card category-card" aria-labelledby="where-title">
     <div className="dash-card-head">
       <div>
-        <SectionTitle id="where-title" title={step === "drivers" ? "Pengeluaran per kategori" : "Perubahan per kategori"}/>
+        <SectionTitle id="where-title" title={step === "changes" ? "Perubahan per kategori" : "Pengeluaran per kategori"}/>
         {takeaway && <p className="takeaway">{takeaway}</p>}
       </div>
       <div className="segmented" data-slide role="group" aria-label="Urutan kategori">
