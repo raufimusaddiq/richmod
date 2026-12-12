@@ -49,9 +49,9 @@ type lmReply struct {
 	Token  string `json:"token,omitempty"`
 }
 
-var lmCanonicalAmount = regexp.MustCompile(`^[1-9][0-9]*$`)
+var lmCanonicalAmount = regexp.MustCompile(`^[1-9][0-9]{0,19}$`)
 
-var lmAmounts = []any{"1", "25000", "9223372036854775807", "9223372036854775808", "99999999999999999999", "0", "-5", "1.5", "01", " 7"}
+var lmAmounts = []any{"1", "25000", "9223372036854775807", "9223372036854775808", "99999999999999999999", "100000000000000000000", "0", "-5", "1.5", "01", " 7"}
 
 func init() {
 	RegisterTear(ledgerModelDef())
@@ -268,9 +268,6 @@ func lmJudge(st *lmState, acts []lmAction, replies []lmReply) error {
 		switch r.Op {
 		case "create":
 			valid := lmCanonicalAmount.MatchString(act.Amount)
-			if valid && len(act.Amount) > 20 && r.Status == http.StatusInternalServerError {
-				return tearhost.KnownBug("amount-over-numeric-20-is-500")
-			}
 			if valid && r.Status != http.StatusCreated {
 				return tearhost.Assert("create-accepts-valid-amount", fmt.Sprintf("amount %q got %d", act.Amount, r.Status))
 			}
@@ -281,9 +278,6 @@ func lmJudge(st *lmState, acts []lmAction, replies []lmReply) error {
 				st.Amount[r.ID] = act.Amount
 			}
 		case "edit-amount", "edit-desc":
-			if r.Op == "edit-amount" && len(strings.TrimSpace(act.Amount)) > 20 && r.Status == http.StatusInternalServerError {
-				return tearhost.KnownBug("amount-over-numeric-20-is-500")
-			}
 			if r.Status >= 500 {
 				return tearhost.Assert("edit-no-5xx", fmt.Sprintf("%s got %d code=%s", r.Op, r.Status, r.Code))
 			}
