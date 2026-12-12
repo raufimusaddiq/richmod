@@ -12,17 +12,21 @@ import (
 )
 
 type acIntentOp struct {
-	Op         string `json:"op"`
-	A          int64  `json:"a"`
-	B          int64  `json:"b"`
-	C          int64  `json:"c"`
-	D          int64  `json:"d"`
-	Flag       bool   `json:"flag"`
-	Tool       string `json:"tool"`
-	Args       string `json:"args"`
-	Ref        string `json:"ref"`
-	Text       string `json:"text"`
-	DeltaSign  int64  `json:"deltaSign"`
+	Op        string `json:"op"`
+	A         int64  `json:"a"`
+	B         int64  `json:"b"`
+	C         int64  `json:"c"`
+	D         int64  `json:"d"`
+	E         int64  `json:"e"`
+	F         int64  `json:"f"`
+	Flag      bool   `json:"flag"`
+	Tool      string `json:"tool"`
+	Args      string `json:"args"`
+	Ref       string `json:"ref"`
+	Text      string `json:"text"`
+	DeltaSign int64  `json:"deltaSign"`
+	N         int64  `json:"n"`
+	M         int64  `json:"m"`
 }
 
 func acAmt(name string) tearhost.GenField {
@@ -181,28 +185,37 @@ func init() {
 				}
 				return nil
 			}),
-		acDefIntent("ac-intent-ranking", "category ranking reconciles to expense and history matrices reconcile per column",
+		acDefIntent("ac-intent-ranking", "category ranking top-8 folds rest/negatives/uncategorized into other and reconciles exactly; history deltas reconcile",
 			tearhost.GObject(
 				tearhost.GenField{Name: "op", Gen: tearhost.GConst("ranking")},
 				acAmt("a"), acAmt("b"), acAmt("c"), acAmt("d"),
+				tearhost.GenField{Name: "e", Gen: tearhost.GInt(-1000000, 20000000)},
+				tearhost.GenField{Name: "f", Gen: tearhost.GInt(-1000000, 20000000)},
 			),
 			func(o acIntentOp) (map[string]any, acIntentOp) {
-				mk := func(start string, amounts [3]int64) cycleMeasure {
+				amounts := []int64{o.A, o.B, o.C, o.D, o.E, o.F, 300000, 200000, 100000}
+				names := []string{"Makan", "Bensin", "Kopi", "Transport", "Rumah", "Hiburan", "Sehat", "Lain", "Kecil"}
+				mk := func(start string, amts []int64, shift int) cycleMeasure {
 					m := newCycleMeasure(reviewPeriod{Kind: "SALARY_CYCLE", State: "CLOSED", Start: start})
-					names := [3]string{"Makan", "Bensin", "Kopi"}
-					total := int64(0)
-					for i, amt := range amounts {
-						m.categories[fmt.Sprint(i)] = reviewValue{ID: fmt.Sprint(i), Name: names[i], Amount: fmt.Sprint(amt), Count: 1}
-						total += amt
+					total := big.NewInt(0)
+					for i, amt := range amts {
+						v := amt
+						if shift > 0 {
+							v = amts[(i+shift)%len(amts)]
+						}
+						m.categories[fmt.Sprint(i)] = reviewValue{ID: fmt.Sprint(i), Name: names[i], Amount: fmt.Sprint(v), Count: 1}
+						total.Add(total, big.NewInt(v))
 					}
-					m.cash.Expense = fmt.Sprint(total)
+					m.categories[""] = reviewValue{ID: "", Name: "Belum dikategorikan", Amount: fmt.Sprint(-50000), Count: 1}
+					total.Add(total, big.NewInt(-50000))
+					m.cash.Expense = total.String()
 					return m
 				}
-				cur := mk("2026-10-01", [3]int64{o.A, o.B, o.C})
-				base := mk("2026-09-01", [3]int64{o.D, o.B, o.A})
+				cur := mk("2026-10-01", amounts, 0)
+				base := mk("2026-09-01", amounts, 1)
 				rank := buildCategoryRanking(cur, &base, "FULL_CYCLE")
 				hist, matrix := buildHistory([]cycleMeasure{cur, base}, []int{1, 0}, nil, "2026-10-01")
-				return map[string]any{"rank": rank, "hist": hist, "matrix": matrix, "expense": cur.cash.Expense}, o
+				return map[string]any{"rank": rank, "hist": hist, "matrix": matrix, "expense": cur.cash.Expense, "amounts": amounts}, o
 			},
 			func(o acIntentOp, got map[string]any) error {
 				raw, _ := json.Marshal(got["rank"])
@@ -230,6 +243,24 @@ func init() {
 				if new(big.Int).Add(sum, other).String() != got["expense"] {
 					return tearhost.Assert("ranking-reconciles-to-expense", "rows+other != expense")
 				}
+				if len(rank.Rows) > 8 {
+					return tearhost.Assert("ranking-top8-rows", fmt.Sprint(len(rank.Rows)))
+				}
+				for _, r := range rank.Rows {
+					if mustBI(r.Amount).Sign() <= 0 {
+						return tearhost.Assert("ranking-rows-positive-only", r.Name+"="+r.Amount)
+					}
+				}
+				restSum := big.NewInt(0)
+				for _, r := range rank.Other.Rows {
+					restSum.Add(restSum, mustBI(r.Amount))
+				}
+				if restSum.String() != other.String() {
+					return tearhost.Assert("ranking-other-folds-rest", fmt.Sprintf("rest %s other %s", restSum, other))
+				}
+				if rank.Other.CategoryCount != len(rank.Other.Rows) {
+					return tearhost.Assert("ranking-other-count", "categoryCount mismatch")
+				}
 				rawH, _ := json.Marshal(got["hist"])
 				var hist []historyCycle
 				_ = json.Unmarshal(rawH, &hist)
@@ -241,14 +272,68 @@ func init() {
 				}
 				return nil
 			}),
-		acDefIntent("ac-intent-takeaways", "takeaways name the drivers and direction without judgmental copy",
-			tearhost.GObject(
-				tearhost.GenField{Name: "op", Gen: tearhost.GConst("takeaways")},
-				tearhost.GenField{Name: "a", Gen: tearhost.GInt(1, 50000000)},
-				tearhost.GenField{Name: "b", Gen: tearhost.GInt(1, 50000000)},
-				tearhost.GenField{Name: "deltaSign", Gen: tearhost.GInt(-1, 1)},
+		acDefIntent("ac-intent-takeaways", "median3/cohort, history window bounds, millions text, and takeaways name drivers without judgment",
+			tearhost.GOneOf(
+				tearhost.GObject(
+					tearhost.GenField{Name: "op", Gen: tearhost.GConst("takeaways")},
+					tearhost.GenField{Name: "a", Gen: tearhost.GInt(1, 50000000)},
+					tearhost.GenField{Name: "b", Gen: tearhost.GInt(1, 50000000)},
+					tearhost.GenField{Name: "deltaSign", Gen: tearhost.GInt(-1, 1)},
+				),
+				tearhost.GObject(
+					tearhost.GenField{Name: "op", Gen: tearhost.GConst("median")},
+					acAmt("a"), acAmt("b"), acAmt("c"),
+					tearhost.GenField{Name: "d", Gen: tearhost.GFrequency(
+						tearhost.GenWeighted{Weight: 2, Gen: tearhost.GInt(0, 999999)},
+						tearhost.GenWeighted{Weight: 2, Gen: tearhost.GInt(1000000, 500000000)},
+					)},
+				),
+				tearhost.GObject(
+					tearhost.GenField{Name: "op", Gen: tearhost.GConst("window")},
+					tearhost.GenField{Name: "n", Gen: tearhost.GInt(-1, 6)},
+					tearhost.GenField{Name: "m", Gen: tearhost.GInt(0, 8)},
+					tearhost.GenField{Name: "d", Gen: tearhost.GInt(0, 200000000)},
+				),
 			),
 			func(o acIntentOp) (map[string]any, acIntentOp) {
+				if o.Op == "median" {
+					vals := []string{fmt.Sprint(o.A), fmt.Sprint(o.B), fmt.Sprint(o.C)}
+					got := median3(vals)
+					sorted := append([]int64(nil), o.A, o.B, o.C)
+					sort.Slice(sorted, func(i, j int) bool { return sorted[i] < sorted[j] })
+					ms := []cycleMeasure{
+						newCycleMeasure(reviewPeriod{Kind: "SALARY_CYCLE", State: "ACTIVE", Start: "2026-10-01", MeasuredUntil: "2026-10-11"}),
+						newCycleMeasure(reviewPeriod{Kind: "SALARY_CYCLE", State: "CLOSED", Start: "2026-09-01", MeasuredUntil: "2026-09-11"}),
+						newCycleMeasure(reviewPeriod{Kind: "SALARY_CYCLE", State: "CLOSED", Start: "2026-08-01", MeasuredUntil: "2026-08-11"}),
+						newCycleMeasure(reviewPeriod{Kind: "SALARY_CYCLE", State: "CLOSED", Start: "2026-07-01", MeasuredUntil: "2026-07-15"}),
+					}
+					return map[string]any{"median": strOrEmpty(got), "wantMedian": fmt.Sprint(sorted[1]), "cohortShortLast": medianCohort(ms), "millions": millionsText(fmt.Sprint(o.D))}, o
+				}
+				if o.Op == "window" {
+					periods := []reviewPeriod{}
+					base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+					for i := 0; i < 5; i++ {
+						s := base.AddDate(0, i, 0).Format("2006-01-02")
+						e := base.AddDate(0, i+1, 0).Format("2006-01-02")
+						st := "CLOSED"
+						if i == 4 {
+							st = "ACTIVE"
+							e = ""
+						}
+						p := reviewPeriod{Kind: "SALARY_CYCLE", State: st, Start: s, MeasuredUntil: base.AddDate(0, i, 10).Format("2006-01-02")}
+						if e != "" {
+							ee := e
+							p.End = &ee
+						}
+						periods = append(periods, p)
+					}
+					win := historyWindow(periods, int(o.N), int(o.M))
+					starts := []string{}
+					for _, p := range win {
+						starts = append(starts, p.Start)
+					}
+					return map[string]any{"starts": starts, "len": len(win), "millions": millionsText(fmt.Sprint(o.D)), "millionsBad": millionsText("bad")}, o
+				}
 				if o.A == 0 {
 					o.A = 1000000
 				}
@@ -297,6 +382,52 @@ func init() {
 				return map[string]any{"where": t.Where, "changes": t.Changes, "pace": t.Pace, "verdict": t.Verdict, "delta": delta}, o
 			},
 			func(o acIntentOp, got map[string]any) error {
+				if o.Op == "median" {
+					if got["median"] != got["wantMedian"] {
+						return tearhost.Assert("median3-middle", fmt.Sprint(got["median"], got["wantMedian"]))
+					}
+					if got["cohortShortLast"] == true {
+						return tearhost.Assert("median-cohort-needs-equal-elapsed", "short last cycle accepted")
+					}
+					if err := checkMillions(o.D, got["millions"].(string)); err != nil {
+						return err
+					}
+					return nil
+				}
+				if o.Op == "window" {
+					n, m := int(o.N), int(o.M)
+					if n < 0 || n >= 5 || m <= 0 {
+						if int(got["len"].(float64)) != 0 {
+							return tearhost.Assert("history-window-invalid-empty", fmt.Sprint(got["len"]))
+						}
+						return nil
+					}
+					from := 0
+					if n >= m {
+						from = n
+					}
+					to := from + m
+					if to > 5 {
+						to = 5
+					}
+					if int(got["len"].(float64)) != to-from {
+						return tearhost.Assert("history-window-length", fmt.Sprint(got["len"], to-from))
+					}
+					for i, s := range got["starts"].([]any) {
+						wantIdx := to - 1 - i
+						wantStart := time.Date(2026, time.Month(1+wantIdx), 1, 0, 0, 0, 0, time.UTC).Format("2006-01-02")
+						if s != wantStart {
+							return tearhost.Assert("history-window-newest-first", fmt.Sprint(s, wantStart))
+						}
+					}
+					if got["millionsBad"] != "" {
+						return tearhost.Assert("millions-bad-empty", got["millionsBad"].(string))
+					}
+					if err := checkMillions(o.D, got["millions"].(string)); err != nil {
+						return err
+					}
+					return nil
+				}
 				blob := fmt.Sprint(got["where"], got["changes"], got["pace"], got["verdict"])
 				for _, bad := range []string{"boros", "hemat", "buruk", "baik sekali", "gagal"} {
 					if strings.Contains(strings.ToLower(blob), bad) {
@@ -333,4 +464,61 @@ func mustBI(s string) *big.Int {
 		return big.NewInt(0)
 	}
 	return v
+}
+
+func strOrEmpty(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
+}
+
+func checkMillions(v int64, got string) error {
+	amt := big.NewInt(v)
+	want := ""
+	if v >= 0 && v < 1000000 {
+		want = "Rp " + thousandsWant(v)
+	} else if v >= 1000000 {
+		hundredths := new(big.Int).Add(big.NewInt(v), big.NewInt(5000))
+		hundredths.Div(hundredths, big.NewInt(10000))
+		whole, frac := new(big.Int).DivMod(hundredths, big.NewInt(100), new(big.Int))
+		want = fmt.Sprintf("Rp %s,%02d jt", thousandsWantBig(whole), frac.Int64())
+	} else {
+		sign := "-"
+		abs := new(big.Int).Abs(amt)
+		if abs.Cmp(big.NewInt(1000000)) < 0 {
+			want = sign + "Rp " + thousandsWantBig(abs)
+		} else {
+			hundredths := new(big.Int).Add(abs, big.NewInt(5000))
+			hundredths.Div(hundredths, big.NewInt(10000))
+			whole, frac := new(big.Int).DivMod(hundredths, big.NewInt(100), new(big.Int))
+			want = fmt.Sprintf("%sRp %s,%02d jt", sign, thousandsWantBig(whole), frac.Int64())
+		}
+	}
+	if got != want {
+		return tearhost.Assert("millions-text", fmt.Sprintf("got %q want %q for %d", got, want, v))
+	}
+	return nil
+}
+
+func thousandsWant(v int64) string {
+	return thousandsWantBig(big.NewInt(v))
+}
+
+func thousandsWantBig(n *big.Int) string {
+	s := n.String()
+	parts := []string{}
+	for len(s) > 3 {
+		parts = append([]string{s[len(s)-3:]}, parts...)
+		s = s[:len(s)-3]
+	}
+	parts = append([]string{s}, parts...)
+	out := ""
+	for i, p := range parts {
+		if i > 0 {
+			out += "."
+		}
+		out += p
+	}
+	return out
 }

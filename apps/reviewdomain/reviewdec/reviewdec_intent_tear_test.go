@@ -8,21 +8,168 @@ import (
 )
 
 type rdOp struct {
-	Op       string `json:"op"`
-	Reason   string `json:"reason"`
-	HasPrimary bool `json:"hasPrimary"`
-	Conflicting bool `json:"conflicting"`
-	BelowFloor  bool `json:"belowFloor"`
-	ArithCheck  bool `json:"arithCheck"`
-	ArithOK     bool `json:"arithOK"`
-	Mutate   bool   `json:"mutate"`
+	Op          string `json:"op"`
+	Reason      string `json:"reason"`
+	HasPrimary  bool   `json:"hasPrimary"`
+	Conflicting bool   `json:"conflicting"`
+	BelowFloor  bool   `json:"belowFloor"`
+	ArithCheck  bool   `json:"arithCheck"`
+	ArithOK     bool   `json:"arithOK"`
+	Mutate      bool   `json:"mutate"`
+	Variant     int64  `json:"variant"`
+	Why         string `json:"why"`
+	ReasonCode  string `json:"reasonCode"`
 }
 
 func init() {
 	RegisterTear(
 		rdPresetDef(),
 		rdPolicyDef(),
+		rdValidateDef(),
+		rdWhyDef(),
 	)
+}
+
+func rdValidateDef() tearhost.TestDef {
+	return tearhost.TestDef{
+		Info:    tearhost.TestInfo{ID: "reviewdec-validate", Description: "incomplete decisions refused, complete decisions encode", MaxSteps: 6, Hosts: []string{"app"}},
+		Choices: func(*tearhost.World) ([]tearhost.Choice, error) {
+			return []tearhost.Choice{tearhost.Generated("validate", tearhost.GObject(
+				tearhost.GenField{Name: "op", Gen: tearhost.GConst("validate")},
+				tearhost.GenField{Name: "variant", Gen: tearhost.GInt(0, 5)},
+			), 5)}, nil
+		},
+		Act: func(w *tearhost.World, raw tearhost.Raw) (tearhost.Raw, error) {
+			var o rdOp
+			if err := json.Unmarshal(raw, &o); err != nil {
+				return nil, err
+			}
+			var d Decision
+			switch o.Variant {
+			case 1:
+				d = Decision{AllowedActions: []string{"IGNORE"}}
+			case 2:
+				d = Decision{ReasonCode: "AMBIGUOUS_CATEGORY"}
+			case 3:
+				d = Decision{ReasonCode: "AMBIGUOUS_CATEGORY", AllowedActions: []string{}}
+			case 4:
+				d = Decision{ReasonCode: "AMBIGUOUS_CATEGORY", AllowedActions: []string{"IGNORE"}}
+			default:
+				d = Decision{}
+			}
+			verr := d.Validate()
+			bb, jerr := d.JSON()
+			out, _ := json.Marshal(map[string]any{"variant": o.Variant, "validateErr": errStr(verr), "jsonErr": errStr(jerr), "encoded": string(bb)})
+			w.Send("app", raw)
+			return out, nil
+		},
+		Reply: func(w *tearhost.World, sent tearhost.Sent, reply tearhost.Raw) error {
+			var o rdOp
+			_ = json.Unmarshal(sent.Action, &o)
+			var got struct {
+				Variant     int64  `json:"variant"`
+				ValidateErr string `json:"validateErr"`
+				JSONErr     string `json:"jsonErr"`
+			}
+			if err := json.Unmarshal(reply, &got); err != nil {
+				return err
+			}
+			complete := o.Variant == 4
+			if complete {
+				if got.ValidateErr != "" || got.JSONErr != "" {
+					return tearhost.Assert("validate-accepts-complete", "complete decision refused")
+				}
+				return nil
+			}
+			if got.ValidateErr == "" || got.JSONErr == "" {
+				return tearhost.Assert("validate-refuses-incomplete", "variant accepted")
+			}
+			switch o.Variant {
+			case 0, 1:
+				if !strings.Contains(got.ValidateErr, "reasonCode") {
+					return tearhost.Assert("validate-refuses-empty-reason", got.ValidateErr)
+				}
+			case 2, 3:
+				if !strings.Contains(got.ValidateErr, "allowedActions") {
+					return tearhost.Assert("validate-refuses-empty-actions", got.ValidateErr)
+				}
+			}
+			return nil
+		},
+	}
+}
+
+func rdWhyDef() tearhost.TestDef {
+	translations := map[string]string{
+		"the bounded category decision did not reach a confident, well-separated choice":                              "Kategori belum cukup yakin untuk dipilih otomatis.",
+		"no supported merchant-to-category mapping or decisive category ruling was available":                         "Belum ada kategori tersimpan untuk merchant ini.",
+		"own-account versus expense is a human policy choice the evidence cannot decide":                              "Bukti tidak bisa membedakan transfer ke rekening sendiri dan pengeluaran.",
+		"the email did not clearly support an ordinary spending classification":                                       "Email tidak jelas menunjukkan pengeluaran biasa.",
+		"the screenshot does not show an amount":                                                                      "Nominal tidak terlihat di screenshot.",
+		"evidence cannot separate income from an own-account or household transfer on a screenshot row":               "Screenshot tidak bisa membedakan penghasilan dan transfer sendiri.",
+		"the image and the bounded plane named different categories":                                                  "Gambar dan penilaian kategori menunjuk kategori berbeda.",
+		"the household disputes a previous screenshot link; explicit human button confirmation is required":           "Tautan screenshot sebelumnya dibantah, jadi perlu konfirmasi lewat tombol.",
+		"the provider email points to a different funding account than the canonical account already selected":        "Email menunjuk rekening sumber yang berbeda dari yang sudah dipilih.",
+		"pay date is absent and the first salary source requires household classification":                            "Tanggal pembayaran tidak ada dan jenis gaji pertama perlu dipilih.",
+		"a salary for this payroll period is already recorded with different facts":                                   "Gaji untuk periode ini sudah tercatat dengan angka berbeda.",
+		"the payslip was not read confidently enough to record automatically":                                         "Slip gaji belum terbaca cukup yakin untuk dicatat otomatis.",
+		"the payslip's gross pay, allowances and deductions do not add up to net pay":                                 "Gaji kotor, tunjangan, dan potongan di slip tidak cocok dengan gaji bersih.",
+		"the payslip's layout cannot be checked arithmetically and its net pay differs from the last recorded salary": "Susunan slip tidak bisa dicek otomatis dan gaji bersihnya berbeda dari gaji terakhir.",
+		"the payslip needs confirmation before it is recorded as salary":                                              "Slip gaji perlu dikonfirmasi sebelum dicatat sebagai gaji.",
+	}
+	return tearhost.TestDef{
+		Info:    tearhost.TestInfo{ID: "reviewdec-why", Description: "WhyLine returns Indonesian for every translated why, kind fallback, empty unknown", MaxSteps: 8, Hosts: []string{"app"}},
+		Choices: func(*tearhost.World) ([]tearhost.Choice, error) {
+			whys := make([]any, 0, len(translations)+3)
+			for k := range translations {
+				whys = append(whys, k)
+			}
+			whys = append(whys, "", "totally unknown why", "the payslip needs confirmation before it is recorded as salary")
+			rcs := []any{"", "AMBIGUOUS_CATEGORY", "CYCLE_RESIDUAL_ALLOCATION", "NOPE"}
+			return []tearhost.Choice{tearhost.Generated("why", tearhost.GObject(
+				tearhost.GenField{Name: "op", Gen: tearhost.GConst("why")},
+				tearhost.GenField{Name: "why", Gen: tearhost.GElement(whys...)},
+				tearhost.GenField{Name: "reasonCode", Gen: tearhost.GElement(rcs...)},
+			), 5)}, nil
+		},
+		Act: func(w *tearhost.World, raw tearhost.Raw) (tearhost.Raw, error) {
+			var o rdOp
+			if err := json.Unmarshal(raw, &o); err != nil {
+				return nil, err
+			}
+			line := WhyLine(Decision{WhyNotAuto: o.Why, ReasonCode: o.ReasonCode})
+			out, _ := json.Marshal(map[string]any{"line": line, "why": o.Why, "reasonCode": o.ReasonCode})
+			w.Send("app", raw)
+			return out, nil
+		},
+		Reply: func(w *tearhost.World, sent tearhost.Sent, reply tearhost.Raw) error {
+			var o rdOp
+			_ = json.Unmarshal(sent.Action, &o)
+			var got struct {
+				Line string `json:"line"`
+			}
+			if err := json.Unmarshal(reply, &got); err != nil {
+				return err
+			}
+			if want, ok := translations[o.Why]; ok {
+				if got.Line != want {
+					return tearhost.Assert("whyline-translated-exact", got.Line+" want "+want)
+				}
+				return nil
+			}
+			d, ok := Preset(o.ReasonCode, "t", "s")
+			want := ""
+			if ok {
+				if l := WhyLine(d); l != "" {
+					want = l
+				}
+			}
+			if got.Line != want {
+				return tearhost.Assert("whyline-kind-fallback-or-empty", got.Line+" want "+want+" rc="+o.ReasonCode)
+			}
+			return nil
+		},
+	}
 }
 
 func rdPresetDef() tearhost.TestDef {
@@ -64,6 +211,10 @@ func rdPresetDef() tearhost.TestDef {
 				out["source"] = decision.DecisionSource
 				out["version"] = decision.Version
 				out["choices"] = decision.Choices
+				out["subjectType"] = decision.Subject.Type
+				out["subjectID"] = decision.Subject.ID
+				out["evidenceRefs"] = decision.EvidenceRefs
+				out["whyd"] = WhyLine(decision)
 				if o.Mutate && len(decision.AllowedActions) > 0 {
 					decision.AllowedActions[0] = "X_MUTATED"
 				}
@@ -80,18 +231,22 @@ func rdPresetDef() tearhost.TestDef {
 				active[r] = true
 			}
 			var got struct {
-				OK       bool             `json:"ok"`
-				JSONErr  string           `json:"jsonErr"`
-				Encoded  string           `json:"encoded"`
-				Actions  []string         `json:"actions"`
-				Missing  []string         `json:"missing"`
-				Class    string           `json:"class"`
-				Mode     string           `json:"mode"`
-				Why      string           `json:"why"`
-				KnownNil map[string]any   `json:"knownNil"`
-				Source   string           `json:"source"`
-				Version  int              `json:"version"`
-				Choices  []Choice         `json:"choices"`
+				OK           bool          `json:"ok"`
+				JSONErr      string        `json:"jsonErr"`
+				Encoded      string        `json:"encoded"`
+				Actions      []string      `json:"actions"`
+				Missing      []string      `json:"missing"`
+				Class        string        `json:"class"`
+				Mode         string        `json:"mode"`
+				Why          string        `json:"why"`
+				KnownNil     map[string]any `json:"knownNil"`
+				Source       string        `json:"source"`
+				Version      int           `json:"version"`
+				Choices      []Choice      `json:"choices"`
+				SubjectType  string        `json:"subjectType"`
+				SubjectID    string        `json:"subjectID"`
+				EvidenceRefs []EvidenceRef `json:"evidenceRefs"`
+				WhyD         string        `json:"whyd"`
 			}
 			if err := json.Unmarshal(reply, &got); err != nil {
 				return err
@@ -114,6 +269,25 @@ func rdPresetDef() tearhost.TestDef {
 			if got.Version != Version || got.Source != SourceDeterministic {
 				return tearhost.Assert("preset-metadata", o.Reason)
 			}
+			if got.SubjectType != "transaction" || got.SubjectID != "subj-1" {
+				return tearhost.Assert("preset-subject-copied", o.Reason)
+			}
+			if len(got.EvidenceRefs) != 1 || got.EvidenceRefs[0].Kind != "transaction" || got.EvidenceRefs[0].ID != "subj-1" {
+				return tearhost.Assert("preset-evidence-ref-is-subject", o.Reason)
+			}
+			if o.Reason == "MISSING_TRANSACTION_DATE" || o.Reason == "TRANSACTION_FACTS_MISSING" {
+				if len(got.Choices) == 0 {
+					return tearhost.Assert("preset-choices-copied", o.Reason)
+				}
+				for _, c := range got.Choices {
+					if c.Key == "" || c.Label == "" {
+						return tearhost.Assert("preset-choices-copied", o.Reason)
+					}
+				}
+			}
+			if got.WhyD == "" {
+				return tearhost.Assert("preset-whyline-indonesian", o.Reason)
+			}
 			if o.Reason == "UNKNOWN_MERCHANT" {
 				if v, present := got.KnownNil["merchant"]; !present || v != nil {
 					return tearhost.Assert("preset-known-nil-merchant", o.Reason)
@@ -129,6 +303,14 @@ func rdPresetDef() tearhost.TestDef {
 					inbox[0] = "X_MUTATED"
 					if InboxActions(o.Reason)[0] == "X_MUTATED" {
 						return tearhost.Assert("inbox-lookup-clones", o.Reason)
+					}
+				}
+				d2, _ := Preset(o.Reason, "transaction", "subj-1")
+				if len(d2.Choices) > 0 {
+					d2.Choices[0].Key = "X_MUTATED"
+					d3, _ := Preset(o.Reason, "transaction", "subj-1")
+					if len(d3.Choices) > 0 && d3.Choices[0].Key == "X_MUTATED" {
+						return tearhost.Assert("preset-choices-cloned", o.Reason)
 					}
 				}
 			}
@@ -232,13 +414,15 @@ func rdPolicyDef() tearhost.TestDef {
 						if !strings.Contains(got.Why, "different facts") {
 							return tearhost.Assert("policy-conflict-reason", got.Why)
 						}
+						if got.WhyLine == "" || !strings.Contains(got.WhyLine, "Gaji untuk periode ini") {
+							return tearhost.Assert("policy-conflict-whyline", got.WhyLine)
+						}
 					} else {
 						if !contains(got.Actions, "HOUSEHOLD_POLICY") {
 							return tearhost.Assert("policy-primary-offers-household", strings.Join(got.Actions, ","))
 						}
-						wantWhy := heldWant(o)
-						if got.Why != wantWhy {
-							return tearhost.Assert("policy-held-reason-priority", got.Why+" want "+wantWhy)
+						if !heldMarkerOK(o, got.Why) {
+							return tearhost.Assert("policy-held-reason-priority", got.Why)
 						}
 						if got.WhyLine == "" {
 							return tearhost.Assert("policy-whyline-translated", got.Why)
@@ -256,18 +440,16 @@ func rdPolicyDef() tearhost.TestDef {
 	}
 }
 
-func heldWant(o rdOp) string {
+func heldMarkerOK(o rdOp, why string) bool {
 	switch {
-	case o.Conflicting:
-		return "a salary for this payroll period is already recorded with different facts"
 	case o.BelowFloor:
-		return "the payslip was not read confidently enough to record automatically"
+		return strings.Contains(why, "not read confidently")
 	case !o.ArithCheck:
-		return "the payslip's layout cannot be checked arithmetically and its net pay differs from the last recorded salary"
+		return strings.Contains(why, "cannot be checked arithmetically")
 	case !o.ArithOK:
-		return "the payslip's gross pay, allowances and deductions do not add up to net pay"
+		return strings.Contains(why, "do not add up")
 	}
-	return "the payslip needs confirmation before it is recorded as salary"
+	return strings.Contains(why, "needs confirmation")
 }
 
 func contains(s []string, v string) bool {

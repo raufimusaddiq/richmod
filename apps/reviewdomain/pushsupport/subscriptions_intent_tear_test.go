@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -22,24 +23,23 @@ type subApp struct {
 	otherUser string
 	mu        sync.Mutex
 	endpoints []string
+	seq       atomic.Uint64
 }
 
 type subState struct {
-	Subs map[string]bool `json:"subs"`
+	Rounds int `json:"rounds"`
 }
 
 type subOp struct {
-	Op      string `json:"op"`
-	Who     int64  `json:"who"`
-	Idx     int64  `json:"idx"`
-	Reuse   bool   `json:"reuse"`
-	Disable bool   `json:"disable"`
+	Op  string `json:"op"`
+	Who int64  `json:"who"`
+	Idx int64  `json:"idx"`
 }
 
 func init() {
 	RegisterTear(tearhost.TestDef{
-		Info:        tearhost.TestInfo{ID: "push-subscription", Description: "upsert only for active members, re-enable revives and deads pending outbox once", MaxSteps: 12, Hosts: []string{"app"}, Concurrency: 2},
-		NewState:    func() any { return &subState{Subs: map[string]bool{}} },
+		Info:        tearhost.TestInfo{ID: "push-subscription", Description: "upsert only for active members; re-enable revives and deads pending outbox; non-member reuse leaves row unchanged", MaxSteps: 12, Hosts: []string{"app"}, Concurrency: 2},
+		NewState:    func() any { return &subState{} },
 		Open:        subOpen,
 		Close:       func(app any) error { app.(*subApp).pool.Close(); return nil },
 		Choices:     subChoices,
@@ -89,7 +89,7 @@ func subChoices(w *tearhost.World) ([]tearhost.Choice, error) {
 	choices := []tearhost.Choice{
 		tearhost.Generated("upsert", tearhost.GObject(
 			tearhost.GenField{Name: "op", Gen: tearhost.GConst("upsert")},
-			tearhost.GenField{Name: "who", Gen: tearhost.GElement(int64(0), int64(1), int64(2))},
+			tearhost.GenField{Name: "who", Gen: tearhost.GElement(int64(0), int64(0), int64(1), int64(2))},
 			tearhost.GenField{Name: "idx", Gen: tearhost.GInt(0, 3)},
 		), 4),
 	}
@@ -97,6 +97,12 @@ func subChoices(w *tearhost.World) ([]tearhost.Choice, error) {
 		choices = append(choices,
 			tearhost.Generated("disable", tearhost.GObject(
 				tearhost.GenField{Name: "op", Gen: tearhost.GConst("disable")},
+				tearhost.GenField{Name: "who", Gen: tearhost.GConst(int64(0))},
+				tearhost.GenField{Name: "idx", Gen: tearhost.GInt(0, int64(n-1))},
+			), 2),
+			tearhost.Generated("arm", tearhost.GObject(
+				tearhost.GenField{Name: "op", Gen: tearhost.GConst("arm")},
+				tearhost.GenField{Name: "who", Gen: tearhost.GConst(int64(0))},
 				tearhost.GenField{Name: "idx", Gen: tearhost.GInt(0, int64(n-1))},
 			), 2),
 		)
@@ -104,13 +110,10 @@ func subChoices(w *tearhost.World) ([]tearhost.Choice, error) {
 	return choices, nil
 }
 
-func (a *subApp) endpoint(i int) string {
+func (a *subApp) snapshotEndpoints() []string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if i < 0 || i >= len(a.endpoints) {
-		return ""
-	}
-	return a.endpoints[i]
+	return append([]string(nil), a.endpoints...)
 }
 
 func (a *subApp) who(n int64) (user, hh string) {
@@ -124,13 +127,70 @@ func (a *subApp) who(n int64) (user, hh string) {
 	}
 }
 
+type subRow struct {
+	ID        string
+	UserID    string
+	Household string
+	P256dh    string
+	Auth      string
+	Disabled  bool
+	Failures  int
+	Pending   int
+	Dead      int
+}
+
+func (a *subApp) row(ep string) (*subRow, error) {
+	var r subRow
+	err := a.pool.QueryRow(context.Background(), `SELECT s.id,s.user_id,s.household_id,s.p256dh,s.auth,s.disabled_at IS NOT NULL,s.failure_count,
+		(SELECT count(*) FROM push_outbox_delivery d WHERE d.subscription_id=s.id AND d.status='PENDING'),
+		(SELECT count(*) FROM push_outbox_delivery d WHERE d.subscription_id=s.id AND d.status='DEAD')
+		FROM push_subscriptions s WHERE endpoint=$1`, ep).Scan(&r.ID, &r.UserID, &r.Household, &r.P256dh, &r.Auth, &r.Disabled, &r.Failures, &r.Pending, &r.Dead)
+	if err != nil {
+		return nil, err
+	}
+	return &r, nil
+}
+
 func subRound(w *tearhost.World, raws []tearhost.Raw) ([]tearhost.Raw, error) {
 	a := w.App.(*subApp)
-	st := w.State.(*subState)
+	w.State.(*subState).Rounds++
+	bg := context.Background()
 	ops := make([]subOp, len(raws))
 	for i, raw := range raws {
 		if err := json.Unmarshal(raw, &ops[i]); err != nil {
 			return nil, err
+		}
+	}
+	preEps := a.snapshotEndpoints()
+	resolve := func(op subOp, i int) string {
+		if op.Op == "upsert" {
+			if len(preEps) > 0 && op.Idx%2 == 0 {
+				return preEps[int(op.Idx)%len(preEps)]
+			}
+			return ""
+		}
+		if int(op.Idx) < len(preEps) && op.Idx >= 0 {
+			return preEps[op.Idx]
+		}
+		return ""
+	}
+	touched := map[string]int{}
+	for i, op := range ops {
+		if ep := resolve(op, i); ep != "" {
+			touched[ep]++
+		}
+	}
+	pre := map[string]*subRow{}
+	for ep := range touched {
+		if r, err := a.row(ep); err == nil {
+			pre[ep] = r
+		}
+	}
+	eps := make([]string, len(ops))
+	for i, op := range ops {
+		eps[i] = resolve(op, i)
+		if ops[i].Op == "upsert" && eps[i] == "" {
+			eps[i] = fmt.Sprintf("https://push.example.com/%s-%d-%d", a.trial.Prefix, op.Who, a.seq.Add(1))
 		}
 	}
 	type res struct {
@@ -144,45 +204,40 @@ func subRound(w *tearhost.World, raws []tearhost.Raw) ([]tearhost.Raw, error) {
 		go func(i int) {
 			defer wg.Done()
 			op := ops[i]
-			bg := context.Background()
-			if op.Op == "disable" {
-				ep := a.endpoint(int(op.Idx))
+			ep := eps[i]
+			switch op.Op {
+			case "disable":
 				if ep != "" {
 					_, _ = a.pool.Exec(bg, `UPDATE push_subscriptions SET disabled_at=now(),failure_count=3 WHERE endpoint=$1`, ep)
 					_, _ = a.pool.Exec(bg, `INSERT INTO push_outbox_delivery(subscription_id,status) SELECT id,'PENDING' FROM push_subscriptions WHERE endpoint=$1`, ep)
 				}
-				results[i] = res{}
-				return
-			}
-			user, hh := a.who(op.Who)
-			ep := ""
-			a.mu.Lock()
-			if len(a.endpoints) > 0 && ops[i].Idx%2 == 0 {
-				ep = a.endpoints[int(ops[i].Idx)%len(a.endpoints)]
-			}
-			a.mu.Unlock()
-			if ep == "" {
-				ep = fmt.Sprintf("https://push.example.com/%s-%d-%d", a.trial.Prefix, ops[i].Who, time.Now().UnixNano()+int64(i))
-			}
-			id, err := UpsertSubscription(bg, a.pool, user, hh, ep, "p256dh-key", "auth-val", "ua-test")
-			a.mu.Lock()
-			if err == nil && id != "" && op.Who == 0 {
-				found := false
-				for _, e := range a.endpoints {
-					if e == ep {
-						found = true
+			case "arm":
+				if ep != "" {
+					_, _ = a.pool.Exec(bg, `INSERT INTO push_outbox_delivery(subscription_id,status) SELECT id,'PENDING' FROM push_subscriptions WHERE endpoint=$1`, ep)
+				}
+			default:
+				user, hh := a.who(op.Who)
+				key := fmt.Sprintf("key-%d", op.Who)
+				id, err := UpsertSubscription(bg, a.pool, user, hh, ep, key, "auth-"+key, "ua-test")
+				if err == nil && id != "" && op.Who == 0 {
+					a.mu.Lock()
+					found := false
+					for _, e := range a.endpoints {
+						if e == ep {
+							found = true
+						}
 					}
+					if !found {
+						a.endpoints = append(a.endpoints, ep)
+					}
+					a.mu.Unlock()
 				}
-				if !found {
-					a.endpoints = append(a.endpoints, ep)
+				e := ""
+				if err != nil {
+					e = err.Error()
 				}
+				results[i] = res{id: id, err: e}
 			}
-			a.mu.Unlock()
-			e := ""
-			if err != nil {
-				e = err.Error()
-			}
-			results[i] = res{id: id, err: e}
 		}(i)
 	}
 	wg.Wait()
@@ -191,18 +246,54 @@ func subRound(w *tearhost.World, raws []tearhost.Raw) ([]tearhost.Raw, error) {
 			continue
 		}
 		valid := op.Who == 0
+		ep := eps[i]
+		_, existed := pre[ep]
+		clean := existed && touched[ep] == 1
 		if valid && (results[i].err != "" || results[i].id == "") {
 			return nil, tearhost.Assert("sub-member-upsert-succeeds", results[i].err)
 		}
-		if !valid && results[i].id != "" {
-			return nil, tearhost.Assert("sub-nonmember-refused", results[i].id)
+		if !valid {
+			if results[i].id != "" {
+				return nil, tearhost.Assert("sub-nonmember-refused", results[i].id)
+			}
+			if clean {
+				post, err := a.row(ep)
+				if err != nil {
+					return nil, err
+				}
+				before := pre[ep]
+				if post.UserID != before.UserID || post.Household != before.Household || post.P256dh != before.P256dh || post.Auth != before.Auth || post.ID != before.ID {
+					return nil, tearhost.Assert("sub-nonmember-leaves-row-unchanged", ep)
+				}
+			}
+			continue
+		}
+		if clean {
+			post, err := a.row(ep)
+			if err != nil {
+				return nil, err
+			}
+			before := pre[ep]
+			if post.ID != before.ID {
+				return nil, tearhost.Assert("sub-same-id-on-reupsert", ep)
+			}
+			if before.Disabled {
+				if post.Disabled || post.Failures != 0 {
+					return nil, tearhost.Assert("sub-reenable-clears-disabled", fmt.Sprintf("%s disabled=%v failures=%d", ep, post.Disabled, post.Failures))
+				}
+				if post.Pending != 0 || post.Dead != before.Dead+before.Pending {
+					return nil, tearhost.Assert("sub-pending-becomes-dead", fmt.Sprintf("%s pending=%d dead=%d beforePending=%d beforeDead=%d", ep, post.Pending, post.Dead, before.Pending, before.Dead))
+				}
+			} else {
+				if post.Pending != before.Pending || post.Dead != before.Dead {
+					return nil, tearhost.Assert("sub-never-disabled-keeps-pending", fmt.Sprintf("%s pending=%d dead=%d beforePending=%d beforeDead=%d", ep, post.Pending, post.Dead, before.Pending, before.Dead))
+				}
+				if post.Disabled || post.Failures != 0 {
+					return nil, tearhost.Assert("sub-reenable-clears-disabled", fmt.Sprintf("%s disabled=%v failures=%d", ep, post.Disabled, post.Failures))
+				}
+			}
 		}
 	}
-	for _, op := range ops {
-		if op.Op == "upsert" && op.Who == 0 {
-		}
-	}
-	_ = st
 	out := make([]tearhost.Raw, len(ops))
 	for i := range ops {
 		b, _ := json.Marshal(map[string]any{"id": results[i].id, "err": results[i].err})
@@ -218,20 +309,20 @@ func subCheck(w *tearhost.World) error {
 	if err := a.pool.QueryRow(bg, `SELECT count(*) FROM push_subscriptions WHERE household_id=$1`, a.household).Scan(&n); err != nil {
 		return err
 	}
-	a.mu.Lock()
-	want := len(a.endpoints)
-	eps := append([]string(nil), a.endpoints...)
-	a.mu.Unlock()
-	if n != want {
-		return tearhost.Mismatch("sub-row-count", want, n)
+	eps := a.snapshotEndpoints()
+	if n != len(eps) {
+		return tearhost.Mismatch("sub-row-count", len(eps), n)
 	}
 	for _, ep := range eps {
-		var disabled bool
-		var failures int
-		if err := a.pool.QueryRow(bg, `SELECT disabled_at IS NOT NULL,failure_count FROM push_subscriptions WHERE endpoint=$1`, ep).Scan(&disabled, &failures); err != nil {
+		r, err := a.row(ep)
+		if err != nil {
 			return err
 		}
-		if !disabled && failures != 0 {
+		if r.UserID != a.user || r.Household != a.household {
+			return tearhost.Assert("sub-row-owned-by-member", ep)
+		}
+		if !r.Disabled && r.Failures != 0 {
+			return tearhost.Assert("sub-enabled-has-no-failures", fmt.Sprintf("%s failures=%d", ep, r.Failures))
 		}
 	}
 	return nil
