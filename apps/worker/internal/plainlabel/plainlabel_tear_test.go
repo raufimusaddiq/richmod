@@ -2,6 +2,7 @@ package plainlabel
 
 import (
 	"encoding/json"
+	"regexp"
 	"strings"
 
 	"github.com/raufimusaddiq/richmod/apps/reviewdomain/tearhost"
@@ -10,6 +11,8 @@ import (
 func init() {
 	RegisterTear(plainlabelDef())
 }
+
+var upperCodeTok = regexp.MustCompile(`^[A-Z][A-Z0-9_]{2,}$`)
 
 type plState struct {
 	Seen int `json:"seen"`
@@ -27,7 +30,7 @@ type plReply struct {
 	Out    any    `json:"out,omitempty"`
 	Label  string `json:"label,omitempty"`
 	Found  bool   `json:"found"`
-	Leaked bool   `json:"leaked"`
+	Leaves []string `json:"leaves,omitempty"`
 	Idem   bool   `json:"idem"`
 }
 
@@ -35,6 +38,11 @@ var plCodes = []any{
 	"SALARY_CYCLE", "EXPENSE", "TRANSFER_CLASSIFICATION", "WEALTH_OBSERVATION_CONFIRMATION",
 	"NEEDS_REVIEW", "CONFIRMED", "SOME_NEW_REASON", "BRAND_NEW_CODE_X", "FOO", "IDR",
 	"25000", "abc", "", "AB", "lower_case",
+}
+
+type plTyped struct {
+	Kind    string `json:"kind"`
+	Purpose string `json:"purpose"`
 }
 
 func plLeaves(v any, out *[]string) {
@@ -56,7 +64,7 @@ func plainlabelDef() tearhost.TestDef {
 	return tearhost.TestDef{
 		Info: tearhost.TestInfo{
 			ID:          "plainlabel-facts",
-			Description: "internal codes never reach the user as codes; plain values pass through",
+			Description: "internal codes never reach the user as codes; plain values pass through; typed structs rewritten",
 			MaxSteps:    10,
 			Hosts:       []string{"app"},
 		},
@@ -103,21 +111,11 @@ func plainlabelDef() tearhost.TestDef {
 					"kind":   a.Code,
 					"nested": map[string]any{"purpose": a.Code2},
 					"items":  []any{a.Code2, "25000"},
+					"typed":  []plTyped{{Kind: a.Code, Purpose: a.Code2}, {Kind: "SOME_NEW_REASON", Purpose: "ASSET_PURCHASE"}},
 					"amount": "25000",
 				})
 				reply.Out = out
-				var leaves []string
-				plLeaves(out, &leaves)
-				for _, leaf := range leaves {
-					if _, known := labels[leaf]; known && len(leaf) >= 3 {
-						reply.Leaked = true
-					}
-					if strings.Contains(leaf, "_") && codeValuePattern.MatchString(leaf) {
-						if _, known := labels[leaf]; known {
-							reply.Leaked = true
-						}
-					}
-				}
+				plLeaves(out, &reply.Leaves)
 				again := Facts(out)
 				ab, _ := json.Marshal(out)
 				bb, _ := json.Marshal(again)
@@ -140,10 +138,21 @@ func plainlabelDef() tearhost.TestDef {
 			if err := json.Unmarshal(raw, &r); err != nil {
 				return err
 			}
+			isCode := func(s string) bool {
+				return len(s) >= 3 && upperCodeTok.MatchString(s)
+			}
 			switch a.Op {
 			case "fact":
-				if r.Leaked {
-					return tearhost.Assert("known-code-never-leaks", "internal code survived Facts: "+a.Code+" "+a.Code2)
+				for _, leaf := range r.Leaves {
+					for _, tok := range strings.FieldsFunc(leaf, func(r rune) bool { return r == ' ' || r == ',' || r == '.' }) {
+						if !isCode(tok) {
+							continue
+						}
+						_, known := labels[tok]
+						if known || strings.Contains(tok, "_") {
+							return tearhost.Assert("known-code-never-leaks", "code-shaped token survived Facts: "+tok+" from "+a.Code)
+						}
+					}
 				}
 				out, _ := r.Out.(map[string]any)
 				if out == nil || out["amount"] != "25000" {
@@ -153,22 +162,35 @@ func plainlabelDef() tearhost.TestDef {
 					return tearhost.Assert("facts-idempotent", "Facts(Facts(x)) != Facts(x)")
 				}
 			case "value":
-				want := a.Code
-				if label, ok := Label(a.Code); ok && len(a.Code) >= 3 && codeValuePattern.MatchString(a.Code) {
-					want = label
-				} else if strings.Contains(a.Code, "_") && len(a.Code) >= 3 && codeValuePattern.MatchString(a.Code) {
-					want = Humanize(a.Code)
-				}
-				if s, _ := r.Out.(string); s != want {
-					return tearhost.Mismatch("value-rewrites-code", want, r.Out)
+				s, _ := r.Out.(string)
+				if isCode(a.Code) {
+					if _, known := labels[a.Code]; known && isCode(s) {
+						return tearhost.Assert("value-rewrites-code", "known code survived Value: "+s)
+					}
+					if strings.Contains(a.Code, "_") && isCode(s) {
+						return tearhost.Assert("value-rewrites-code", "underscored code survived Value: "+s)
+					}
+					if strings.Contains(a.Code, "_") && s != strings.ToLower(strings.ReplaceAll(a.Code, "_", " ")) {
+						if _, known := labels[a.Code]; !known {
+							return tearhost.Mismatch("value-humanizes-unknown", strings.ToLower(strings.ReplaceAll(a.Code, "_", " ")), s)
+						}
+					}
+				} else if s != a.Code {
+					return tearhost.Mismatch("plain-value-passthrough", a.Code, s)
 				}
 			case "label":
-				label, ok := Label(a.Code)
-				if ok != r.Found || label != r.Label {
-					return tearhost.Assert("label-agrees", "Label disagrees with itself")
+				if r.Found {
+					for _, tok := range strings.FieldsFunc(r.Label, func(c rune) bool { return c == ' ' }) {
+						if isCode(tok) {
+							return tearhost.Assert("label-is-plain", "label still code-shaped: "+r.Label)
+						}
+					}
+					if r.Label == "" {
+						return tearhost.Assert("label-found-nonempty", "Label found but empty for "+a.Code)
+					}
 				}
-				if ok && !strings.Contains(strings.ToLower(r.Label), "_") && strings.Contains(r.Label, "_") {
-					return tearhost.Assert("label-is-plain", "label still a code: "+r.Label)
+				if !isCode(a.Code) && r.Found && len(a.Code) < 3 {
+					return tearhost.Assert("label-short-codes", "short code reported found")
 				}
 			}
 			return nil

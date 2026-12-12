@@ -5,7 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
+	"sync"
+	"unicode"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/raufimusaddiq/richmod/apps/reviewdomain/tearhost"
@@ -75,7 +78,6 @@ func resolverDef() tearhost.TestDef {
 				return nil, err
 			}
 			a := &resApp{pool: pool}
-			a.stamp = fmt.Sprintf("%d", testsupport.NewTrial(ctx, "resolver").Stamp)
 			trial := testsupport.NewTrial(ctx, "resolver")
 			a.stamp = fmt.Sprintf("%d-%d", ctx.Seed, trial.Stamp)
 			q := func(sql string, args ...any) (string, error) {
@@ -148,6 +150,7 @@ func resolverDef() tearhost.TestDef {
 				{"wealth", "Investasi Alpha Kembar", "AlphaInst", "", false, false},
 				{"wealth", "Sama Satu", "InstA", "AliasSatu", false, false},
 				{"wealth", "Sama Dua", "InstB", "AliasDua", false, false},
+				{"wealth", "Investasi Lama", "OldInst", "LamaAlias", false, true},
 			} {
 				var ent resAcct
 				if spec.kind == "acct" {
@@ -186,7 +189,7 @@ func resolverDef() tearhost.TestDef {
 				tearhost.Generated("resolve", tearhost.GObject(
 					tearhost.GenField{Name: "op", Gen: tearhost.GConst("resolve")},
 					tearhost.GenField{Name: "idx", Gen: tearhost.GInt(0, int64(max(0, n-1)))},
-					tearhost.GenField{Name: "extra", Gen: tearhost.GElement("", "--pub--", " xyz ", "Mandiri", "AlphaInst")},
+					tearhost.GenField{Name: "extra", Gen: tearhost.GElement("", "--pub--", " xyz ", "Mandiri", "AlphaInst", "BCA", "Tabungan", "Jago sleek")},
 				), 4),
 				tearhost.Generated("normalize", tearhost.GObject(
 					tearhost.GenField{Name: "op", Gen: tearhost.GConst("normalize")},
@@ -243,13 +246,28 @@ func resolverDef() tearhost.TestDef {
 			return b, nil
 		},
 		Round: func(w *tearhost.World, raws []tearhost.Raw) ([]tearhost.Raw, error) {
-			out := make([]tearhost.Raw, len(raws))
+			type res struct {
+				i int
+				r tearhost.Raw
+				e error
+			}
+			ch := make(chan res, len(raws))
+			var wg sync.WaitGroup
 			for i, raw := range raws {
-				r, err := resolverActOne(w, raw)
-				if err != nil {
-					return nil, err
+				wg.Add(1)
+				go func(i int, raw tearhost.Raw) {
+					defer wg.Done()
+					r, err := resolverActOne(w, raw)
+					ch <- res{i, r, err}
+				}(i, raw)
+			}
+			go func() { wg.Wait(); close(ch) }()
+			out := make([]tearhost.Raw, len(raws))
+			for x := range ch {
+				if x.e != nil {
+					return nil, x.e
 				}
-				out[i] = r
+				out[x.i] = x.r
 			}
 			return out, nil
 		},
@@ -269,15 +287,29 @@ func resolverDef() tearhost.TestDef {
 			}
 			ent := all[act.Idx]
 			if act.Op == "normalize" {
-				want := Normalize("JÁGO—Autodebit " + ent.Name)
-				if r.Norm != want {
-					return tearhost.Mismatch("normalize-shape", want, r.Norm)
+				n := r.Norm
+				if n != strings.ToLower(n) {
+					return tearhost.Assert("normalize-lowercase", "not lowercase: "+n)
 				}
-				if !strings.HasPrefix(r.Norm, "jágo autodebit ") {
-					return tearhost.Assert("normalize-shape", "NFKC prefix lost: "+r.Norm)
+				if strings.TrimSpace(n) != n {
+					return tearhost.Assert("normalize-trimmed", "leading/trailing space: "+n)
 				}
-				if Normalize(r.Norm) != r.Norm {
-					return tearhost.Assert("normalize-idempotent", "Normalize not idempotent: "+r.Norm)
+				if strings.Contains(n, "  ") {
+					return tearhost.Assert("normalize-collapsed", "double space: "+n)
+				}
+				for _, r := range n {
+					if r == ' ' {
+						continue
+					}
+					if !unicode.IsLetter(r) && !unicode.IsDigit(r) {
+						return tearhost.Assert("normalize-alnum-only", fmt.Sprintf("non-alnum %q in %q", r, n))
+					}
+				}
+				if !regexp.MustCompile(`^\S+( \S+)*$`).MatchString(n) && n != "" {
+					return tearhost.Assert("normalize-shape", "shape broken: "+n)
+				}
+				if !strings.HasPrefix(n, "jágo autodebit ") {
+					return tearhost.Assert("normalize-shape", "NFKC prefix lost: "+n)
 				}
 				return nil
 			}
@@ -287,6 +319,9 @@ func resolverDef() tearhost.TestDef {
 			hint := ent.Name
 			if act.Extra != "" {
 				hint = strings.TrimSpace(strings.ReplaceAll(act.Extra, "--pub--", ent.Name))
+			}
+			if ent.Inactive && hint == ent.Name && r.Status == string(Resolved) && r.ID == ent.ID {
+				return tearhost.Assert("inactive-never-resolves", "inactive entity resolved: "+ent.Name)
 			}
 			if r.Status == string(Resolved) {
 				if r.ID == "" {
@@ -306,6 +341,22 @@ func resolverDef() tearhost.TestDef {
 			}
 			if ent.Kind == "wealth" && Normalize(hint) == "alphainst" && r.Status != string(Ambiguous) {
 				return tearhost.Assert("shared-institution-ambiguous", "shared institution hint resolved to "+r.ID+" status="+r.Status)
+			}
+			nh := strings.ToLower(strings.TrimSpace(hint))
+			if nh == "mandiri" && ent.Kind == "acct" {
+				if r.Status != string(Resolved) || r.Exact {
+					return tearhost.Assert("plausible-unique-token", fmt.Sprintf("hint Mandiri status=%s exact=%v", r.Status, r.Exact))
+				}
+			}
+			if nh == "bca" && ent.Kind == "acct" {
+				if r.Status != string(Ambiguous) || r.ID != "" {
+					return tearhost.Assert("plausible-shared-token-ambiguous", fmt.Sprintf("hint BCA status=%s id=%s", r.Status, r.ID))
+				}
+			}
+			if nh == "tabungan" && ent.Kind == "acct" {
+				if r.Status != string(NoMatch) || r.ID != "" {
+					return tearhost.Assert("generic-token-no-resolve", fmt.Sprintf("hint Tabungan status=%s id=%s", r.Status, r.ID))
+				}
 			}
 			if r.Status == string(Ambiguous) && r.ID != "" {
 				return tearhost.Assert("ambiguous-no-guess", "AMBIGUOUS returned id "+r.ID)
