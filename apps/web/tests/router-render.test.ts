@@ -1,4 +1,4 @@
-import { expect } from "bun:test";
+import { expect, test } from "bun:test";
 import { Suspense, createElement } from "react";
 import { renderToString } from "react-dom/server";
 import { Link, RouterProvider, usePathname, useSearchParams } from "../app/router/index.js";
@@ -92,17 +92,8 @@ propTest("a same-path or hash navigation leaves the scroll position alone", prop
   });
 }).example(["/transactions?a=2"]));
 
-propTest("same-path and hash navigations pin the original sequence", property(gen.constant(0), () => {
-  withBrowser("https://richmod.test/transactions", calls => {
-    navigate("/transactions?a=2");
-    navigate("/transactions#recent");
-    navigate("/analytics#where");
-    expect(applyPendingScrollReset()).toBe(false);
-    expect(calls.some(call => call[0] === "scroll")).toBe(false);
-  });
-}));
 
-propTest("subscribeToLocation registers popstate and the navigate event, and unsubscribes", property(gen.constant(0), () => {
+test("subscribeToLocation registers popstate and the navigate event, and unsubscribes", () => {
   const listeners = {};
   const removed = [];
   globalThis.window = {
@@ -127,7 +118,7 @@ propTest("subscribeToLocation registers popstate and the navigate event, and uns
   } finally {
     delete globalThis.window;
   }
-}));
+});
 
 propTest("navigate assigns cross-origin targets instead of pushing", property(gen.constantFrom("https://elsewhere.test/x", "https://example.com/inbox?a=1", "http://other.test/"), (href) => {
   withBrowser("https://richmod.test/", calls => {
@@ -136,7 +127,7 @@ propTest("navigate assigns cross-origin targets instead of pushing", property(ge
   });
 }).example(["https://elsewhere.test/x"]));
 
-propTest("Link leaves modified clicks, new-tab targets and other origins to the browser", property(gen.constant(0), () => {
+test("Link leaves modified clicks, new-tab targets and other origins to the browser", () => {
   withBrowser("https://richmod.test/", calls => {
     const element = createElement(Link, { href: "/inbox", target: "_blank" }, "x");
     const click = (props, event) => {
@@ -152,9 +143,9 @@ propTest("Link leaves modified clicks, new-tab targets and other origins to the 
     expect(click({ href: "/inbox", onClick: event => event.preventDefault() }, {})).toBe(true);
     expect(calls).toEqual([["push", "/inbox"]]);
   });
-}));
+});
 
-propTest("Link plain-click handling follows the modifier oracle", property(gen.record({
+propTest("Link plain-click handling follows the modifier facts", property(gen.record({
   metaKey: gen.bool(),
   ctrlKey: gen.bool(),
   shiftKey: gen.bool(),

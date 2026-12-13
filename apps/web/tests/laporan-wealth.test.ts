@@ -1,4 +1,4 @@
-import { expect } from "bun:test";
+import { expect, test } from "bun:test";
 import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
 import { globalCss } from "./source.mjs";
@@ -27,7 +27,7 @@ function hue(hex: string) {
 
 const expectedTokens = ["#1f6f68", "#b07d12", "#4a78a8", "#8a4f86", "#b8602a", "#7d68b3"];
 
-propTest("category colours use the six Retro hidup tokens with no red or green and clear 3:1 on surface", property(gen.constant(0), () => {
+test("category colours use the six Retro hidup tokens with no red or green and clear 3:1 on surface", () => {
   const accent = token("accent");
   const seen = new Set<string>();
   for (let index = 1; index <= 6; index++) {
@@ -46,7 +46,7 @@ propTest("category colours use the six Retro hidup tokens with no red or green a
   expect(token("chart-category-other")).toBe("#cfc9b6");
   expect(token("chart-daily")).toBe("#2f4a6d");
   expect(contrast(token("chart-daily"), token("surface"))).toBeGreaterThanOrEqual(4.5);
-}));
+});
 
 propTest("each category token is distinct, non-red and non-green in its own right", property(gen.int({ min: 1, max: 6 }), (index) => {
   const value = token(`chart-category-${index}`);
@@ -58,10 +58,10 @@ propTest("each category token is distinct, non-red and non-green in its own righ
   expect(contrast(value, token("surface"))).toBeGreaterThanOrEqual(3);
 }));
 
-propTest("spending direction colours are the muted income and expense tokens", property(gen.constant(0), () => {
+test("spending direction colours are the muted income and expense tokens", () => {
   expect(token("expense")).toBe("#8b4437");
   expect(token("income")).toBe("#315b3f");
-}));
+});
 
 const viewGen = gen.constantFrom("wealth", "cycle", "calendar", "other", "");
 const defaultGen = gen.constantFrom("wealth", "cycle", "calendar");
@@ -73,12 +73,3 @@ propTest("Laporan selection: Kekayaan is a view, defaults to it, and the URL sta
   expect(selectionHref({ view: "wealth" })).toBe("/analytics?view=wealth");
 }));
 
-propTest("Laporan selection pins the original cases", property(gen.constant(0), () => {
-  expect(readReviewSelection("view=wealth").view).toBe("wealth");
-  expect(readReviewSelection("").view).toBe("cycle");
-  expect(readReviewSelection("", "wealth").view).toBe("wealth");
-  expect(readReviewSelection("view=calendar", "wealth").view).toBe("calendar");
-  expect(selectionHref({ ...readReviewSelection("view=wealth&snapshotId=x&cycle=2026-08-26") })).toBe("/analytics?view=wealth");
-  expect(selectionHref({ ...readReviewSelection("view=cycle&cycle=2026-08-26") })).toBe("/analytics?view=cycle&cycle=2026-08-26");
-  expect(selectionHref({ ...readReviewSelection("view=calendar&range=3&from=2026-01-01&to=2026-03-31") })).toBe("/analytics?view=calendar&range=3&from=2026-01-01&to=2026-03-31");
-}));

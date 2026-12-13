@@ -1,4 +1,4 @@
-import { expect } from "bun:test";
+import { expect, test } from "bun:test";
 import { createRequire } from "node:module";
 import { renderHook, deferred, tick } from "./support/render-hook.mjs";
 import { gen, property } from "@anomaly/tear/pbt";
@@ -61,7 +61,7 @@ propTest("useBusyMap tracks each key independently and clears it after settle", 
   hook.unmount();
 }));
 
-propTest("a superseded run is aborted and can neither set state nor fail the page", property(gen.constant(0), async () => {
+test("a superseded run is aborted and can neither set state nor fail the page", async () => {
   const gates = [], signals = [], applied = [];
   const hook = renderHook(() => useGuardedLoad(async ({ signal, current }, tag) => {
     signals.push(signal); const gate = deferred(); gates.push(gate); const value = await gate.promise;
@@ -75,7 +75,7 @@ propTest("a superseded run is aborted and can neither set state nor fail the pag
   expect(applied).toEqual(["B:ok"]);
   expect(hook.current.status).toBe(LOAD.READY);
   hook.unmount();
-}));
+});
 
 propTest("only the newest guarded run applies its result", property(gen.array(tagGen, { minLength: 1, maxLength: 4 }), async (tags) => {
   const gates = [], applied = [];
@@ -93,7 +93,7 @@ propTest("only the newest guarded run applies its result", property(gen.array(ta
   hook.unmount();
 }));
 
-propTest("a superseded failure is silent, a current one shows the fallback or a LoadError message", property(gen.constant(0), async () => {
+test("a superseded failure is silent, a current one shows the fallback or a LoadError message", async () => {
   const gates = [];
   const hook = renderHook(() => useGuardedLoad(async () => { const gate = deferred(); gates.push(gate); await gate.promise; }, { fallback: "fallback" }));
   hook.current.run(); hook.current.run();
@@ -106,7 +106,7 @@ propTest("a superseded failure is silent, a current one shows the fallback or a 
   hook.current.run(); gates[2].reject(new LoadError("pesan sendiri")); await tick();
   expect(hook.current.error).toBe("pesan sendiri");
   hook.unmount();
-}));
+});
 
 propTest("a superseded rejection never surfaces while the newest run is pending", property(gen.int({ min: 1, max: 3 }), async (extraRuns) => {
   const gates = [];
@@ -121,7 +121,7 @@ propTest("a superseded rejection never surfaces while the newest run is pending"
   hook.unmount();
 }));
 
-propTest("after a first success a reload is refreshing, a first failure retries as loading", property(gen.constant(0), async () => {
+test("after a first success a reload is refreshing, a first failure retries as loading", async () => {
   const gates = [];
   const hook = renderHook(() => useGuardedLoad(async () => { const gate = deferred(); gates.push(gate); await gate.promise; }));
   hook.current.run(); gates[0].reject(new Error("x")); await tick();
@@ -135,7 +135,7 @@ propTest("after a first success a reload is refreshing, a first failure retries 
   gates[2].resolve(); await tick();
   expect(hook.current.status).toBe(LOAD.READY);
   hook.unmount();
-}));
+});
 
 propTest("guarded load reload after success is refreshing until it settles", property(gen.int({ min: 1, max: 3 }), async (reloads) => {
   const gates = [];
@@ -152,7 +152,7 @@ propTest("guarded load reload after success is refreshing until it settles", pro
   hook.unmount();
 }));
 
-propTest("useDrawerRecord: a slow response never reopens a closed drawer or overwrites another record", property(gen.constant(0), async () => {
+test("useDrawerRecord: a slow response never reopens a closed drawer or overwrites another record", async () => {
   const gates = {};
   const hook = renderHook(() => useDrawerRecord(async (id) => { gates[id] = deferred(); return gates[id].promise; }));
   hook.current.open("A"); hook.current.open("B");
@@ -168,7 +168,7 @@ propTest("useDrawerRecord: a slow response never reopens a closed drawer or over
   hook.current.open("D"); gates.D.reject(new Error("net")); await tick();
   expect(hook.current.status).toBe("error");
   hook.unmount();
-}));
+});
 
 propTest("drawer keeps only the newest opened record", property(gen.array(tagGen, { minLength: 1, maxLength: 4 }), async (ids) => {
   const gates = new Map();
@@ -200,4 +200,74 @@ propTest("drawer close discards a pending record and a rejection shows error", p
   gates[1].reject(new Error("net")); await tick();
   expect(hook.current.status).toBe("error");
   hook.unmount();
+}));
+
+test("drawer retry reopens the same record keeping its data as seed", async () => {
+  const gates = [];
+  const hook = renderHook(() => useDrawerRecord(async () => { const gate = deferred(); gates.push(gate); return gate.promise; }));
+  hook.current.open("A", "seed-A");
+  gates[0].resolve("data-A"); await tick();
+  expect(hook.current.status).toBe("ready");
+  expect(hook.current.data).toBe("data-A");
+  hook.current.retry();
+  expect(hook.current.status).toBe("loading");
+  expect(hook.current.id).toBe("A");
+  expect(hook.current.data).toBe("data-A");
+  gates[1].reject(new Error("net")); await tick();
+  expect(hook.current.status).toBe("error");
+  expect(hook.current.data).toBe("data-A");
+  hook.current.retry();
+  expect(hook.current.status).toBe("loading");
+  expect(hook.current.data).toBe("data-A");
+  gates[2].resolve("data-A2"); await tick();
+  expect(hook.current.status).toBe("ready");
+  expect(hook.current.data).toBe("data-A2");
+  hook.current.close();
+  hook.current.retry();
+  expect(hook.current.status).toBe("closed");
+  hook.unmount();
+});
+
+propTest("unmount ignores every late settle for guarded load and drawer", property(gen.constantFrom("A", "B", "C", "D"), gen.bool(), async (id, resolveLoad) => {
+  const loadGates = [];
+  const drawerGates = [];
+  const applied = [];
+  const hook = renderHook(() => ({
+    guarded: useGuardedLoad(async ({ signal, current }, tag) => {
+      const gate = deferred();
+      loadGates.push(gate);
+      const value = await Promise.race([
+        gate.promise,
+        new Promise((_, reject) => signal.addEventListener("abort", () => {
+          const error = new Error("aborted");
+          error.name = "AbortError";
+          reject(error);
+        }, { once: true })),
+      ]);
+      if (current()) applied.push(`${tag}:${value}`);
+    }, { fallback: "fallback" }),
+    drawer: useDrawerRecord(async (recordId, signal) => {
+      const gate = deferred();
+      drawerGates.push(gate);
+      return Promise.race([
+        gate.promise,
+        new Promise((_, reject) => signal.addEventListener("abort", () => {
+          const error = new Error("aborted");
+          error.name = "AbortError";
+          reject(error);
+        }, { once: true })),
+      ]);
+    }),
+  }));
+  hook.current.guarded.run("A");
+  hook.current.drawer.open(id);
+  const beforeStatus = hook.current.guarded.status;
+  const beforeDrawer = hook.current.drawer.status;
+  hook.unmount();
+  if (resolveLoad) loadGates[0].resolve("ok"); else loadGates[0].reject(new Error("late"));
+  drawerGates[0].resolve(`data-${id}`); await tick(); await tick();
+  expect(applied).toEqual([]);
+  expect(hook.current.guarded.status).toBe(beforeStatus);
+  expect(hook.current.drawer.status).toBe(beforeDrawer);
+  expect(hook.current.drawer.data).toBeNull();
 }));

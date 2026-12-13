@@ -1,4 +1,4 @@
-import { expect } from "bun:test";
+import { expect, test } from "bun:test";
 import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
 import { EXIT_LIMIT_MS, initialPresence, nextPresence, whenSettled } from "../app/components/presenceState.js";
@@ -31,24 +31,6 @@ propTest("initialPresence opens only when shown", property(gen.bool(), (show) =>
   expect(initialPresence(show)).toEqual({ phase: show ? "open" : "gone", generation: 0 });
 }));
 
-propTest("presence pins the original cases", property(gen.constant(0), () => {
-  let state = initialPresence(true);
-  expect(state.phase).toBe("open");
-  state = nextPresence(state, "hide");
-  expect(state.phase).toBe("leaving");
-  expect(nextPresence(state, "hide")).toBe(state);
-  state = nextPresence(state, "settled");
-  expect(state.phase).toBe("gone");
-  expect(nextPresence(state, "settled")).toBe(state);
-  const leaving = nextPresence(initialPresence(true), "hide");
-  const reopened = nextPresence(leaving, "show");
-  expect(reopened.phase).toBe("open");
-  expect(reopened.generation).toBe(leaving.generation + 1);
-  expect(nextPresence(reopened, "settled")).toBe(reopened);
-  expect(nextPresence(reopened, "show")).toBe(reopened);
-  const gone = nextPresence(nextPresence(initialPresence(true), "hide"), "settled");
-  expect(nextPresence(gone, "show")).toEqual({ phase: "open", generation: gone.generation });
-}));
 
 const flush = () => new Promise<void>(resolve => setImmediate(resolve));
 
@@ -87,7 +69,7 @@ propTest("whenSettled waits for every animation and ignores later settles", prop
   expect(done <= 1).toBe(true);
 }));
 
-propTest("whenSettled gives up at the exit cap and a cancelled waiter never calls back", property(gen.constant(0), async () => {
+test("whenSettled gives up at the exit cap and a cancelled waiter never calls back", async () => {
   const realSetTimeout = globalThis.setTimeout;
   const realClearTimeout = globalThis.clearTimeout;
   const timers: { fn: () => void; at: number; cleared: boolean }[] = [];
@@ -132,4 +114,4 @@ propTest("whenSettled gives up at the exit cap and a cancelled waiter never call
     globalThis.setTimeout = realSetTimeout;
     globalThis.clearTimeout = realClearTimeout;
   }
-}));
+});

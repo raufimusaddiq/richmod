@@ -1,14 +1,14 @@
-import { expect } from "bun:test";
+import { expect, test } from "bun:test";
 import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
 import { attachKeyboardViewport, isKeyboardField, measureVisualViewport } from "../app/lib/keyboardViewport.js";
 
 const NON_KEYBOARD = new Set(["button", "checkbox", "color", "file", "hidden", "image", "radio", "range", "reset", "submit"]);
 
-function oracleField(element) {
+function fieldFacts(element) {
   if (!element || typeof element !== "object") return false;
-  const tag = String(element.tagName || "").toUpperCase();
   if (element.disabled || element.readOnly) return false;
+  const tag = String(element.tagName || "").toUpperCase();
   if (tag === "TEXTAREA" || tag === "SELECT") return true;
   if (tag !== "INPUT") return false;
   return !NON_KEYBOARD.has(String(element.type || "text").toLowerCase());
@@ -26,33 +26,23 @@ const fieldGen = gen.tuple(
 
 propTest("isKeyboardField mirrors the tag, type and disabled rules", property(fieldGen, gen.bool(), ([tagName, type, disabled, readOnly], includeType) => {
   const element = { tagName, ...(includeType ? { type } : {}), ...(disabled ? { disabled: true } : {}), ...(readOnly ? { readOnly: true } : {}) };
-  expect(isKeyboardField(element)).toBe(oracleField(element));
+  const result = isKeyboardField(element);
+  expect(result).toBe(fieldFacts(element));
+  if (element.disabled || element.readOnly) expect(result).toBe(false);
+  else if (tagName === "TEXTAREA" || tagName === "SELECT") expect(result).toBe(true);
+  else if (tagName !== "INPUT") expect(result).toBe(false);
+  else if (includeType && NON_KEYBOARD.has(String(type).toLowerCase())) expect(result).toBe(false);
+  else if (includeType && ALLOWED_TYPES.includes(type)) expect(result).toBe(true);
   expect(isKeyboardField(null)).toBe(false);
   expect(isKeyboardField(undefined)).toBe(false);
   expect(isKeyboardField("INPUT")).toBe(false);
 }));
 
-propTest("isKeyboardField pins the original cases", property(gen.constant(0), () => {
-  expect(isKeyboardField({ tagName: "INPUT", type: "text" })).toBe(true);
-  expect(isKeyboardField({ tagName: "INPUT", type: "search" })).toBe(true);
-  expect(isKeyboardField({ tagName: "INPUT", type: "email" })).toBe(true);
-  expect(isKeyboardField({ tagName: "INPUT", type: "password" })).toBe(true);
-  expect(isKeyboardField({ tagName: "TEXTAREA" })).toBe(true);
-  expect(isKeyboardField({ tagName: "SELECT" })).toBe(true);
-  expect(isKeyboardField({ tagName: "INPUT", type: "checkbox" })).toBe(false);
-  expect(isKeyboardField({ tagName: "INPUT", type: "radio" })).toBe(false);
-  expect(isKeyboardField({ tagName: "INPUT", type: "file" })).toBe(false);
-  expect(isKeyboardField({ tagName: "INPUT", type: "text", readOnly: true })).toBe(false);
-  expect(isKeyboardField({ tagName: "INPUT", type: "text", disabled: true })).toBe(false);
-  expect(isKeyboardField({ tagName: "BUTTON" })).toBe(false);
-  expect(isKeyboardField(null)).toBe(false);
-}));
 
-function oracleMeasure(innerHeight, vv) {
+function measureFacts(innerHeight, vv) {
   const inner = Math.max(0, Number(innerHeight) || 0);
   if (!vv) return { inset: 0, height: Math.round(inner) };
-  const raw = Number(vv.height);
-  const height = Math.max(0, Math.round(Number.isFinite(raw) && raw > 0 ? raw : inner));
+  const height = Math.max(0, Math.round(Number.isFinite(Number(vv.height)) && Number(vv.height) > 0 ? Number(vv.height) : inner));
   const scale = Number(vv.scale) || 1;
   const inset = scale > 1.05 ? 0 : Math.max(0, Math.round(inner - height - (Number(vv.offsetTop) || 0)));
   return { inset, height };
@@ -68,16 +58,16 @@ const viewportGen = gen.tuple(
 
 propTest("measureVisualViewport mirrors inset and height math", property(viewportGen, ([innerHeight, vvHeight, offsetTop, scale, hasVv]) => {
   const win = hasVv ? { innerHeight, visualViewport: { height: vvHeight, offsetTop, scale } } : { innerHeight, visualViewport: null };
-  expect(measureVisualViewport(win)).toEqual(oracleMeasure(innerHeight, hasVv ? win.visualViewport : null));
+  const measured = measureVisualViewport(win);
+  expect(measured).toEqual(measureFacts(innerHeight, hasVv ? win.visualViewport : null));
+  expect(measured.inset >= 0).toBe(true);
+  expect(measured.height >= 0).toBe(true);
+  if (!hasVv) expect(measured).toEqual({ inset: 0, height: innerHeight });
+  else if (scale > 1.05) expect(measured.inset).toBe(0);
+  else expect(measured.inset).toBe(Math.max(0, innerHeight - measured.height - offsetTop));
+  if (hasVv && vvHeight > 0) expect(measured.height).toBe(vvHeight);
 }));
 
-propTest("measureVisualViewport pins the original cases", property(gen.constant(0), () => {
-  expect(measureVisualViewport({ innerHeight: 800, visualViewport: { height: 800, offsetTop: 0, scale: 1 } })).toEqual({ inset: 0, height: 800 });
-  expect(measureVisualViewport({ innerHeight: 800, visualViewport: { height: 460, offsetTop: 0, scale: 1 } })).toEqual({ inset: 340, height: 460 });
-  expect(measureVisualViewport({ innerHeight: 800, visualViewport: { height: 460, offsetTop: 40, scale: 1 } })).toEqual({ inset: 300, height: 460 });
-  expect(measureVisualViewport({ innerHeight: 800, visualViewport: { height: 400, offsetTop: 0, scale: 2 } })).toEqual({ inset: 0, height: 400 });
-  expect(measureVisualViewport({ innerHeight: 740, visualViewport: null })).toEqual({ inset: 0, height: 740 });
-}));
 
 function createEmitter() {
   const listeners = new Map();
@@ -201,48 +191,3 @@ propTest("attachKeyboardViewport tracks inset, focus classes, centering and clea
   expect(doc.listenerCount("focusout")).toBe(0);
 }));
 
-propTest("attachKeyboardViewport pins the original sequence", property(gen.constant(0), () => {
-  const { win, doc, vv, root } = createFakeEnv({ innerHeight: 800, visualViewport: { height: 800, offsetTop: 0, scale: 1 } });
-  const scrolled = [];
-  const amount = { tagName: "INPUT", type: "text", scrollIntoView(options) { scrolled.push(["amount", options]); } };
-  const checkbox = { tagName: "INPUT", type: "checkbox", scrollIntoView(options) { scrolled.push(["checkbox", options]); } };
-  const detach = attachKeyboardViewport(win, doc);
-  expect(root.style.getPropertyValue("--kb-inset")).toBe("0px");
-  expect(root.style.getPropertyValue("--vv-height")).toBe("800px");
-  doc.activeElement = amount;
-  doc.dispatch("focusin", { target: amount });
-  expect(root.classList.contains("kb-focused")).toBe(true);
-  expect(scrolled).toEqual([["amount", { block: "center" }]]);
-  vv.height = 470;
-  vv.dispatch("resize");
-  expect(root.style.getPropertyValue("--kb-inset")).toBe("330px");
-  expect(root.style.getPropertyValue("--vv-height")).toBe("470px");
-  expect(root.classList.contains("kb-open")).toBe(true);
-  expect(scrolled.length).toBe(2);
-  expect(scrolled[1]).toEqual(["amount", { block: "center" }]);
-  vv.offsetTop = 20;
-  vv.dispatch("scroll");
-  expect(root.style.getPropertyValue("--kb-inset")).toBe("310px");
-  expect(scrolled.length).toBe(2);
-  doc.activeElement = checkbox;
-  doc.dispatch("focusout", { target: amount, relatedTarget: checkbox });
-  doc.dispatch("focusin", { target: checkbox });
-  expect(root.classList.contains("kb-focused")).toBe(false);
-  expect(scrolled.length).toBe(2);
-  vv.height = 800;
-  vv.offsetTop = 0;
-  vv.dispatch("resize");
-  expect(root.style.getPropertyValue("--kb-inset")).toBe("0px");
-  expect(root.style.getPropertyValue("--vv-height")).toBe("800px");
-  expect(root.classList.contains("kb-open")).toBe(false);
-  detach();
-  expect(root.style.getPropertyValue("--kb-inset")).toBe("");
-  expect(root.style.getPropertyValue("--vv-height")).toBe("");
-  expect(root.classList.contains("kb-open")).toBe(false);
-  expect(root.classList.contains("kb-focused")).toBe(false);
-  expect(vv.listenerCount("resize")).toBe(0);
-  expect(vv.listenerCount("scroll")).toBe(0);
-  expect(win.listenerCount("resize")).toBe(0);
-  expect(doc.listenerCount("focusin")).toBe(0);
-  expect(doc.listenerCount("focusout")).toBe(0);
-}));

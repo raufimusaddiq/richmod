@@ -1,4 +1,4 @@
-import { expect } from "bun:test";
+import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -81,22 +81,32 @@ propTest("mounting checks at once and a hidden document checks nothing", propert
   expect(hidden.updates).toEqual([]);
 }));
 
-propTest("a failed fetch is not an update and does not throw", property(gen.constant(0), async () => {
+test("a failed fetch is not an update and does not throw", async () => {
   const watcher = harness({ answer: async () => { throw new Error("offline"); } });
   await settle();
   await watcher.poll();
   expect(watcher.fetches()).toBe(2);
   expect(watcher.updates).toEqual([]);
-}));
+});
 
-propTest("only a readable id body counts: non-200, empty body and HTML are not updates", property(gen.constant(0), async () => {
-  const response = (ok: boolean, body: string) => async () => ({ ok, text: async () => body });
-  expect(await fetchDeployedId(response(false, "bbbbbbbbbbbb"))).toBeNull();
-  expect(await fetchDeployedId(response(true, ""))).toBeNull();
-  expect(await fetchDeployedId(response(true, "  "))).toBeNull();
-  expect(await fetchDeployedId(response(true, "<html>login</html>"))).toBeNull();
-  expect(await fetchDeployedId(response(true, "bbbbbbbbbbbb\n"))).toBe("bbbbbbbbbbbb");
-  expect(deployedIdFrom("not a hash!")).toBeNull();
+const httpBodyGen = gen.record({
+  ok: gen.bool(),
+  body: gen.oneOf(
+    gen.constant(""),
+    gen.constant("   "),
+    gen.constant("<html>login</html>"),
+    gen.constant("not a hash!"),
+    gen.stringOf(gen.oneOf(gen.constant("0"), gen.constant("1"), gen.constant("9"), gen.constant("a"), gen.constant("f")), { minLength: 8, maxLength: 64 }),
+  ),
+});
+
+propTest("only a readable 200 hex id body counts as the deployed id", property(httpBodyGen, async ({ ok, body }) => {
+  const response = async () => ({ ok, text: async () => body });
+  const result = await fetchDeployedId(response);
+  const trimmed = body.trim();
+  const expected = ok && /^[0-9a-f]{8,64}$/.test(trimmed) ? trimmed : null;
+  expect(result).toBe(expected);
+  expect(result === null || /^[0-9a-f]{8,64}$/.test(result)).toBe(true);
 }));
 
 const bodyGen = gen.oneOf(
@@ -116,7 +126,7 @@ propTest("deployedIdFrom accepts only a trimmed 8-to-64 hex body", property(body
   expect(deployedIdFrom(body)).toBe(expected);
 }));
 
-propTest("a hidden tab does not poll and becoming visible checks exactly once", property(gen.constant(0), async () => {
+test("a hidden tab does not poll and becoming visible checks exactly once", async () => {
   const watcher = harness({ answer: async () => "bbbbbbbbbbbb" });
   await settle();
   expect(watcher.scheduled()).toBe(1);
@@ -130,9 +140,9 @@ propTest("a hidden tab does not poll and becoming visible checks exactly once", 
   await settle();
   expect(watcher.fetches()).toBe(afterMount + 1);
   expect(watcher.updates.length).toBe(updatesAfterMount + 1);
-}));
+});
 
-propTest("dismissal suppresses the notice for the rest of this page load", property(gen.constant(0), async () => {
+test("dismissal suppresses the notice for the rest of this page load", async () => {
   const watcher = harness({ answer: async () => "bbbbbbbbbbbb" });
   await settle();
   watcher.watch.dismiss();
@@ -142,9 +152,9 @@ propTest("dismissal suppresses the notice for the rest of this page load", prope
   watcher.emit("visible");
   await settle();
   expect(watcher.updates.length).toBe(seen);
-}));
+});
 
-propTest("the hashed set covers everything that feeds the export", property(gen.constant(0), () => {
+test("the hashed set covers everything that feeds the export", () => {
   const files = hashedFiles();
   expect(files).toContain("scripts/splash-devices.mjs");
   expect(files).toContain("app/main.js");
@@ -152,9 +162,9 @@ propTest("the hashed set covers everything that feeds the export", property(gen.
   expect(files).toContain("package.json");
   expect(files.every(path => path !== SERVED_FILE && path !== GENERATED_MODULE)).toBe(true);
   expect(files.every((path, index) => index === 0 || files[index - 1] < path)).toBe(true);
-}));
+});
 
-propTest("editing a hashed input changes the id; the generated files do not", property(gen.constant(0), () => {
+test("editing a hashed input changes the id; the generated files do not", () => {
   const dir = mkdtempSync(join(tmpdir(), "richmod-build-id-"));
   try {
     mkdirSync(join(dir, "app/lib"), { recursive: true });
@@ -178,13 +188,13 @@ propTest("editing a hashed input changes the id; the generated files do not", pr
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
-}));
+});
 
-propTest("the id baked into the page and the id served for the deployed build come from one hash", { timeout: 30000, maxRuns: 1 }, property(gen.constant(0), () => {
+test("the id baked into the page and the id served for the deployed build come from one hash", () => {
   const before = computeBuildId();
   const written = writeBuildId();
   expect(written).toBe(before);
   expect(computeBuildId()).toBe(before);
   expect(read(GENERATED_MODULE)).toMatch(new RegExp(`export const BUILD_ID = "${written}";`));
   expect(read(SERVED_FILE)).toBe(`${written}\n`);
-}));
+});

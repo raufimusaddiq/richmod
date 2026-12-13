@@ -1,4 +1,4 @@
-import { expect } from "bun:test";
+import { expect, test } from "bun:test";
 import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
 import { MAX_PHOTOS, QUICK_EVENTS, buildQuickPayload, categoryChips, caretAfterFormat, formatRupiahInput, normalizeDescription, photoSelectionError, photoStatus, quickFormErrors, repeatLabel, rupiahDigits, sanitizeSuggestions, shortRepeatDescription, suggestCategory } from "../app/lib/quickRecord.js";
@@ -73,15 +73,15 @@ propTest("categoryChips returns recent active ids in order, deduped and capped",
   expect(chips.every(item => item.active !== false)).toBe(true);
   const activeIds = new Set(categories.filter(item => item.active !== false).map(item => item.id));
   expect(chips.every(item => activeIds.has(item.id))).toBe(true);
-}));
+  const expected = [];
+  for (const id of recent) {
+    if (expected.length >= limit) break;
+    if (activeIds.has(id) && !expected.includes(id)) expected.push(id);
+  }
+  expect(chips.map(item => item.id)).toEqual(expected);
+})
+  .example([["c0"], [{ id: "c0", active: true }], 0]));
 
-propTest("categoryChips pins the original cases", property(gen.constant(0), () => {
-  const categories = Array.from({ length: 9 }, (_, index) => ({ id: `c${index}`, name: `Kategori ${index}`, active: index !== 1 }));
-  const recent = ["c0", "c1", "c2", "c2", "missing", "c3", "c4", "c5", "c6", "c7"];
-  expect(categoryChips(recent, categories).map(item => item.id)).toEqual(["c0", "c2", "c3", "c4", "c5", "c6"]);
-  expect(categoryChips([], categories)).toEqual([]);
-  expect(categoryChips(recent, categories, 2).map(item => item.id)).toEqual(["c0", "c2"]);
-}));
 
 const suggestionItem = gen.record({
   description: gen.string({ minLength: 0, maxLength: 8, charset: "ascii_printable" }),
@@ -103,26 +103,6 @@ propTest("sanitizeSuggestions keeps only expense/income rows with active refs", 
   expect(clean.recentCategories.length <= 6).toBe(true);
 }));
 
-propTest("sanitizeSuggestions pins the original cases", property(gen.constant(0), () => {
-  const categories = [{ id: "food", active: true }, { id: "old", active: false }];
-  const accounts = [{ id: "bank", active: true }, { id: "closed", active: false }];
-  const clean = sanitizeSuggestions({
-    frequent: [
-      { description: "Kopi", amount: "25000", type: "EXPENSE", categoryId: "food", accountId: "bank" },
-      { description: "Warung", amount: "12000", type: "EXPENSE", categoryId: "old", accountId: "closed" },
-      { description: "Pindah", amount: "5000", type: "TRANSFER", categoryId: null, accountId: null },
-      { description: "", amount: "1", type: "EXPENSE" },
-      { description: "Bad amount", amount: "12.5", type: "EXPENSE" },
-    ],
-    recentCategories: ["food", "old"],
-    descriptionMap: { kopi: "food" },
-  }, { categories, accounts });
-  expect(clean.frequent.length).toBe(2);
-  expect([clean.frequent[1].categoryId, clean.frequent[1].accountId]).toEqual([null, null]);
-  expect(clean.recentCategories).toEqual(["food"]);
-  expect(clean.descriptionMap).toEqual({ kopi: "food" });
-  expect(sanitizeSuggestions(null)).toEqual({ frequent: [], recentCategories: [], descriptionMap: {} });
-}));
 
 const formGen = gen.record({
   type: gen.oneOf(gen.constant("EXPENSE"), gen.constant("INCOME"), gen.constant("TRANSFER")),
@@ -157,18 +137,6 @@ propTest("buildQuickPayload strips to the API shape by type and purpose", proper
   if (form.transactionAt) expect(payload.transactionAt).toBe(new Date(form.transactionAt).toISOString());
 }));
 
-propTest("buildQuickPayload pins the original cases", property(gen.constant(0), () => {
-  const base = { type: "EXPENSE", amount: "60.000", description: " Makan siang ", categoryId: "food", accountId: "bank", purpose: "INTERNAL_TRANSFER", relatedWealthAccountId: "w1", note: "", transactionAt: "" };
-  expect(buildQuickPayload(base)).toEqual({ type: "EXPENSE", amount: "60000", description: "Makan siang", accountId: "bank", categoryId: "food" });
-  expect(buildQuickPayload({ ...base, type: "INCOME", note: "bonus" })).toEqual({ type: "INCOME", amount: "60000", description: "Makan siang", accountId: "bank", categoryId: "food", note: "bonus" });
-  const internal = buildQuickPayload({ ...base, type: "TRANSFER" });
-  expect(internal).toEqual({ type: "TRANSFER", amount: "60000", description: "Makan siang", accountId: "bank", purpose: "INTERNAL_TRANSFER" });
-  const savings = buildQuickPayload({ ...base, type: "TRANSFER", purpose: "SAVINGS_TRANSFER" });
-  expect(savings.relatedWealthAccountId).toBe("w1");
-  expect(savings.categoryId).toBeUndefined();
-  const timed = buildQuickPayload({ ...base, transactionAt: "2026-11-05T10:30" });
-  expect(timed.transactionAt).toMatch(/^2026-11-05T\d{2}:30:00\.000Z$/);
-}));
 
 propTest("quickFormErrors mirrors the API and cycle lock", property(formGen, gen.bool(), (form, cycle) => {
   const errors = quickFormErrors(form, { cycle });
@@ -179,16 +147,6 @@ propTest("quickFormErrors mirrors the API and cycle lock", property(formGen, gen
   expect(Boolean(errors.transactionAt)).toBe(cycle && !form.transactionAt);
 }));
 
-propTest("quickFormErrors pins the original cases", property(gen.constant(0), () => {
-  expect(quickFormErrors({ type: "EXPENSE", amount: "60.000", description: "x" })).toEqual({});
-  expect(quickFormErrors({ type: "EXPENSE", amount: "", description: "x" }).amount).toBeTruthy();
-  expect(quickFormErrors({ type: "EXPENSE", amount: "0", description: "x" }).amount).toBeTruthy();
-  expect(quickFormErrors({ type: "EXPENSE", amount: "5", description: "  " }).description).toBeTruthy();
-  expect(quickFormErrors({ type: "TRANSFER", amount: "5", description: "x" }).accountId).toBeTruthy();
-  expect(quickFormErrors({ type: "TRANSFER", amount: "5", description: "x", accountId: "a", purpose: "ASSET_PURCHASE" }).relatedWealthAccountId).toBeTruthy();
-  expect(quickFormErrors({ type: "TRANSFER", amount: "5", description: "x", accountId: "a", purpose: "INTERNAL_TRANSFER" })).toEqual({});
-  expect(quickFormErrors({ type: "EXPENSE", amount: "5", description: "x" }, { cycle: true }).transactionAt).toBeTruthy();
-}));
 
 const fileGen = gen.record({
   name: gen.oneOf(gen.string({ minLength: 1, maxLength: 8, charset: "alphanumeric" }).map(name => `${name}.jpg`), gen.string({ minLength: 1, maxLength: 8, charset: "alphanumeric" }).map(name => `${name}.png`), gen.string({ minLength: 1, maxLength: 8, charset: "alphanumeric" }).map(name => `${name}.gif`)),
@@ -206,21 +164,6 @@ propTest("photoSelectionError enforces count, type and total size", property(gen
   else expect(error).toBe("");
 }));
 
-propTest("photoSelectionError and photoStatus pin the original cases", property(gen.constant(0), () => {
-  const file = (name, size, type = "image/jpeg") => ({ name, size, type });
-  expect(photoSelectionError([file("a.jpg", 1000)])).toBe("");
-  expect(photoSelectionError([file("a.png", 1000, "image/png")])).toBe("");
-  expect(photoSelectionError([])).toBeTruthy();
-  expect(photoSelectionError([file("a.gif", 10, "image/gif")])).toBeTruthy();
-  expect(photoSelectionError(Array.from({ length: MAX_PHOTOS + 1 }, (_, index) => file(`${index}.jpg`, 10)))).toBeTruthy();
-  expect(photoSelectionError(Array.from({ length: MAX_PHOTOS }, (_, index) => file(`${index}.jpg`, 10)))).toBe("");
-  expect(photoSelectionError([file("a.jpg", 6 * 1024 * 1024), file("b.jpg", 5 * 1024 * 1024)])).toBeTruthy();
-  expect(photoStatus({ status: "PROCESSING" })).toEqual({ text: "Sedang diproses…", tone: "pending", retry: false });
-  expect(photoStatus({ status: "RECEIVED" }).tone).toBe("pending");
-  expect(photoStatus({ status: "DONE", reprocessing: true }).tone).toBe("pending");
-  expect(photoStatus({ status: "FAILED" })).toEqual({ text: "Gagal diproses", tone: "failed", retry: true });
-  expect(photoStatus({ status: "PROCESSED" }).retry).toBe(false);
-}));
 
 propTest("photoStatus only retries FAILED", property(gen.record({ status: gen.oneOf(gen.constant("PENDING"), gen.constant("PROCESSING"), gen.constant("RECEIVED"), gen.constant("DONE"), gen.constant("PROCESSED"), gen.constant("FAILED")), reprocessing: gen.bool() }), (item) => {
   const status = photoStatus(item);
@@ -230,14 +173,14 @@ propTest("photoStatus only retries FAILED", property(gen.record({ status: gen.on
   else expect(status.tone).toBe("done");
 }));
 
-propTest("QUICK_EVENTS and repeat labels stay stable", property(gen.constant(0), () => {
+test("QUICK_EVENTS and repeat labels stay stable", () => {
   expect(QUICK_EVENTS.created).toBe("richmod:transaction-created");
   expect(QUICK_EVENTS.open).toBe("richmod:open-quick-record");
   expect(shortRepeatDescription("  Beli   kopi  ")).toBe("Beli kopi");
   expect(repeatLabel({ description: "Beli kopi", amount: "12000" }, value => `Rp ${value}`)).toBe("Beli kopi · Rp 12000");
   const long = shortRepeatDescription("Beli bahan makanan bulanan di pasar minggu bersama ibu");
   expect(long.length <= 29 && long.endsWith("…")).toBe(true);
-}));
+});
 
 propTest("shortRepeatDescription never exceeds the cap plus ellipsis", property(gen.string({ minLength: 0, maxLength: 120, charset: "ascii_printable" }), (text) => {
   const label = shortRepeatDescription(text);

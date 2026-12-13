@@ -1,12 +1,12 @@
-import { expect } from "bun:test";
+import { expect, test } from "bun:test";
 import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
 import { MEMBER_TAB_KEYS, SETTINGS_SECTIONS, SETTINGS_TABS, filterItems, tabFromLocation, tabsForRole } from "../app/lib/settingsTabs.js";
 
-propTest("Keluarga has exactly the five deep-linkable tabs", property(gen.constant(0), () => {
+test("Keluarga has exactly the five deep-linkable tabs", () => {
   expect(SETTINGS_TABS.map(([key]) => key)).toEqual(["anggota", "akun", "kategori", "sumber", "notifikasi"]);
   expect(SETTINGS_TABS.map(([, label]) => label)).toEqual(["Anggota", "Akun & kekayaan", "Kategori & aturan", "Sumber otomatis", "Notifikasi"]);
-}));
+});
 
 const sectionGen = gen.record({
   id: gen.oneOf(
@@ -70,7 +70,7 @@ propTest("tabFromLocation resolves anchor first, then tab, restricted to allowed
   .example([{ id: "tidak-ada" }, { search: "?tab=sumber", restricted: true }])
   .example([{ id: "tidak-ada" }, { search: "?tab=notifikasi", restricted: true }]));
 
-propTest("an existing anchor opens the tab that holds it", property(gen.constant(0), () => {
+test("an existing anchor opens the tab that holds it", () => {
   expect(tabFromLocation("", "#akun-kekayaan")).toEqual({ tab: "akun", anchor: "akun-kekayaan" });
   expect(tabFromLocation("", "#status-pemrosesan")).toEqual({ tab: "sumber", anchor: "status-pemrosesan" });
   expect(tabFromLocation("", "#tindakan")).toEqual({ tab: "sumber", anchor: "tindakan" });
@@ -82,9 +82,9 @@ propTest("an existing anchor opens the tab that holds it", property(gen.constant
   for (const id of ["rekening-manual", "akun-kekayaan", "wealth-accounts", "sumber-slip-gaji-utama", "tujuan-transfer-yang-dikenal", "notifikasi-bank", "provider-finansial", "kategori-keluarga", "aturan-kategori-otomatis", "email-telegram-dan-pemrosesan-otomatis", "status-pemrosesan", "notifikasi"]) {
     expect(SETTINGS_SECTIONS.some(([section]) => section === id)).toBe(true);
   }
-}));
+});
 
-propTest("a member sees only Anggota and Notifikasi, and cannot deep-link past that", property(gen.constant(0), () => {
+test("a member sees only Anggota and Notifikasi, and cannot deep-link past that", () => {
   expect(MEMBER_TAB_KEYS).toEqual(["anggota", "notifikasi"]);
   expect(tabsForRole(false).map(([key]) => key)).toEqual(["anggota", "notifikasi"]);
   expect(tabsForRole(true).length).toBe(5);
@@ -93,7 +93,7 @@ propTest("a member sees only Anggota and Notifikasi, and cannot deep-link past t
   expect(tabFromLocation("?tab=sumber", "", allowed)).toEqual({ tab: "anggota", anchor: "" });
   expect(tabFromLocation("", "#notifikasi-bank", allowed)).toEqual({ tab: "anggota", anchor: "" });
   expect(tabFromLocation("?tab=notifikasi", "", allowed)).toEqual({ tab: "notifikasi", anchor: "" });
-}));
+});
 
 const itemGen = gen.record({
   name: gen.oneOf(gen.constant("Belanja rumah"), gen.constant("Transportasi"), gen.constant("Pasar Minggu"), gen.constant("Kantor"), gen.constant("")),
@@ -119,10 +119,10 @@ propTest("filterItems keeps only substring matches across searchable fields", pr
   .example([[{ name: "Belanja rumah" }, { name: "Transportasi" }, { normalizedName: "Pasar Minggu", rawName: "PASAR MINGGU" }], "  "])
   .example([[{ name: "Belanja rumah" }, { name: "Transportasi" }, { normalizedName: "Pasar Minggu", rawName: "PASAR MINGGU" }], "tidak ada"]));
 
-propTest("long lists filter with a result count and an empty state", property(gen.constant(0), () => {
+test("long lists filter with a result count and an empty state", () => {
   const items = [{ name: "Belanja rumah" }, { name: "Transportasi" }, { normalizedName: "Pasar Minggu", rawName: "PASAR MINGGU" }];
   expect(filterItems(items, "rumah").map(item => item.name)).toEqual(["Belanja rumah"]);
   expect(filterItems(items, "pasar").map(item => item.normalizedName)).toEqual(["Pasar Minggu"]);
   expect(filterItems(items, "  ").length).toBe(3);
   expect(filterItems(items, "tidak ada").length).toBe(0);
-}));
+});

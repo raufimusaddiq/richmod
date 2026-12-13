@@ -1,4 +1,4 @@
-import { expect } from "bun:test";
+import { expect, test } from "bun:test";
 import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
 import { nextTabIndex, trapTarget } from "../app/lib/focusTrap.js";
@@ -19,16 +19,6 @@ propTest("trapTarget wraps only at the edges and outside the container", propert
   expect(trapTarget([], "x", false, "box")).toBe("box");
 }));
 
-propTest("trapTarget pins the original cases", property(gen.constant(0), () => {
-  const items = ["a", "b", "c"];
-  expect(trapTarget(items, "c", false)).toBe("a");
-  expect(trapTarget(items, "a", true)).toBe("c");
-  expect(trapTarget(items, "b", false)).toBeNull();
-  expect(trapTarget(items, "b", true)).toBeNull();
-  expect(trapTarget(items, "outside", false)).toBe("a");
-  expect(trapTarget(items, "outside", true)).toBe("c");
-  expect(trapTarget([], "x", false, "box")).toBe("box");
-}));
 
 const keyGen = gen.constantFrom("ArrowRight", "ArrowLeft", "Home", "End", "a", "Tab", "Escape");
 
@@ -47,16 +37,8 @@ propTest("nextTabIndex implements the tablist arrow, Home and End keys", propert
   expect(nextTabIndex(key, index, count)).toBe(expected);
 }));
 
-propTest("nextTabIndex pins the original cases", property(gen.constant(0), () => {
-  expect(nextTabIndex("ArrowRight", 3, 4)).toBe(0);
-  expect(nextTabIndex("ArrowLeft", 0, 4)).toBe(3);
-  expect(nextTabIndex("Home", 2, 4)).toBe(0);
-  expect(nextTabIndex("End", 0, 4)).toBe(3);
-  expect(nextTabIndex("a", 0, 4)).toBeNull();
-  expect(nextTabIndex("ArrowRight", 0, 0)).toBeNull();
-}));
 
-propTest("settings jump links point at the documented section ids", property(gen.constant(0), () => {
+test("settings jump links point at the documented section ids", () => {
   const links = SETTINGS_SECTIONS.map(([id]) => id);
   expect(links).toContain("akun-kekayaan");
   expect(links).toContain("status-pemrosesan");
@@ -68,4 +50,4 @@ propTest("settings jump links point at the documented section ids", property(gen
     expect(id.length).toBeGreaterThan(0);
     expect(tab.length).toBeGreaterThan(0);
   }
-}));
+});

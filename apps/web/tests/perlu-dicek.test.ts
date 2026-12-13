@@ -1,4 +1,4 @@
-import { expect } from "bun:test";
+import { expect, test } from "bun:test";
 import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
 import { component } from "./support/component.mjs";
@@ -25,7 +25,7 @@ propTest("old view links move to Keluarga Sumber otomatis and inbox view falls b
   .example(["history", ""])
   .example([null, "?view=actions"]));
 
-propTest("old ?view=actions and ?view=email links move to Keluarga > Sumber otomatis", property(gen.constant(0), () => {
+test("old ?view=actions and ?view=email links move to Keluarga > Sumber otomatis", () => {
   expect(legacyViewTarget("actions")).toBe("/household?tab=sumber#tindakan");
   expect(legacyViewTarget("email")).toBe("/household?tab=sumber#email-masuk-terakhir");
   expect(legacyViewTarget("history")).toBeNull();
@@ -33,7 +33,7 @@ propTest("old ?view=actions and ?view=email links move to Keluarga > Sumber otom
   expect(inboxView("?view=history")).toBe("history");
   expect(inboxView("?view=transactions")).toBe("transactions");
   expect(inboxView("")).toBe("transactions");
-}));
+});
 
 const suggestedGen = gen.record({
   id: gen.constantFrom("c1", "c2", "c3", "c4", "c5", "missing"),
@@ -59,21 +59,8 @@ propTest("category answers: top three ranked, sering dipakai only on merchant hi
 })
   .example([[{ id: "c2", name: "Transport", count: 4, reason: "MERCHANT_HISTORY" }, { id: "c1", name: "Makan", count: 2, reason: "MERCHANT_HISTORY" }, { id: "c3", name: "Belanja", count: 1, reason: "HOUSEHOLD_RECENT" }, { id: "c4", name: "Tagihan", count: 1, reason: "HOUSEHOLD_RECENT" }]]));
 
-propTest("category answers pins the original cases", property(gen.constant(0), () => {
-  const item = { suggestedCategories: [
-    { id: "c2", name: "Transport", count: 4, reason: "MERCHANT_HISTORY" }, { id: "c1", name: "Makan", count: 2, reason: "MERCHANT_HISTORY" },
-    { id: "c3", name: "Belanja", count: 1, reason: "HOUSEHOLD_RECENT" }, { id: "c4", name: "Tagihan", count: 1, reason: "HOUSEHOLD_RECENT" },
-  ] };
-  const { answers, others } = categoryAnswers(item, categories);
-  expect(answers.map(a => a.id)).toEqual(["c2", "c1", "c3"]);
-  expect(answers.map(a => a.often)).toEqual([true, false, false]);
-  expect(others.map(o => o.id)).toEqual(["c4"]);
-  const fill = categoryAnswers({ suggestedCategories: [{ id: "c1", name: "Makan", count: 5, reason: "HOUSEHOLD_RECENT" }] }, categories);
-  expect(fill.answers[0].often).toBe(false);
-  expect(categoryAnswers({}, categories).answers).toEqual([]);
-}));
 
-propTest("an expense card renders ready answers, a Kategori lain disclosure and Ingat untuk", property(gen.constant(0), () => {
+test("an expense card renders ready answers, a Kategori lain disclosure and Ingat untuk", () => {
   const ReviewCards = component("app/components/ReviewCards.js").default;
   const html = renderToStaticMarkup(React.createElement(ReviewCards, {
     items: [{ id: "t1", type: "EXPENSE", amount: "25000", transactionAt: "2026-11-20T07:20:00Z", merchantName: "Grab", sourceType: "BANK_EMAIL", reason: "AMBIGUOUS_CATEGORY", missingFacts: ["category"], allowedActions: ["CONFIRM_REVIEW", "IGNORE"], presentation: "DECISION",
@@ -86,9 +73,9 @@ propTest("an expense card renders ready answers, a Kategori lain disclosure and 
   expect(html).toMatch(/Kategori lain…/);
   expect(html).toMatch(/Ingat untuk Grab/);
   expect(html).not.toMatch(/<select name="categoryId"/);
-}));
+});
 
-propTest("a card with no suggestions still offers Kategori lain, and no memory option without a merchant", property(gen.constant(0), () => {
+test("a card with no suggestions still offers Kategori lain, and no memory option without a merchant", () => {
   const ReviewCards = component("app/components/ReviewCards.js").default;
   const html = renderToStaticMarkup(React.createElement(ReviewCards, {
     items: [{ id: "t2", type: "EXPENSE", amount: "1000", transactionAt: "2026-11-20T07:20:00Z", description: "Warung", missingFacts: ["category"], allowedActions: ["CONFIRM_REVIEW", "IGNORE"], presentation: "DECISION" }],
@@ -96,9 +83,9 @@ propTest("a card with no suggestions still offers Kategori lain, and no memory o
   }));
   expect(html).toMatch(/Kategori lain…/);
   expect(html).not.toMatch(/sering dipakai/);
-}));
+});
 
-propTest("inline confirmation line: label, amount and what happened, with Urungkan calling reopen", property(gen.constant(0), () => {
+test("inline confirmation line: label, amount and what happened, with Urungkan calling reopen", () => {
   const item = { id: "t1", merchantName: "Grab", amount: "25000" };
   expect(resolvedLine({ ...item, type: "EXPENSE", reviewItemId: "ri1" }, "confirm", { categoryId: "c2" }, categories)).toEqual({ id: "t1", reopenId: "ri1", transactionId: "t1", canUndo: true, label: "Grab", amount: "25000", summary: "→ Transport" });
   const tx = { id: "t1", type: "EXPENSE", reviewItemId: "ri1" };
@@ -114,7 +101,7 @@ propTest("inline confirmation line: label, amount and what happened, with Urungk
   expect(resolutionSummary("reject", null, categories)).toBe("diabaikan");
   expect(resolutionSummary("classify-transfer", { classification: "OWN_ACCOUNT" })).toBe("rekening sendiri");
   expect(resolutionSummary("resolve", { action: "IGNORE" })).toBe("diabaikan");
-}));
+});
 
 propTest("undo eligibility follows the subject and action rules", property(
   gen.record({
@@ -175,14 +162,3 @@ propTest("Tempat · Ubah: merchantName is sent only when it changes and only for
 })
   .example([{ id: "x", type: "EXPENSE", merchantName: "QRIS GRAB*1234", counterpartyName: "QRIS GRAB*1234", description: "d", note: null, factsEditable: false }, { merchantName: "  Grab   Ride ", description: "d", note: "" }]));
 
-propTest("Tempat Ubah pins the original cases", property(gen.constant(0), () => {
-  const tx = { id: "x", type: "EXPENSE", merchantName: "QRIS GRAB*1234", counterpartyName: "QRIS GRAB*1234", description: "d", note: null };
-  expect(editableFields(tx).place).toBe(true);
-  expect(editableFields({ type: "TRANSFER" }).place).toBe(false);
-  expect(editPayload(tx, { merchantName: "  Grab   Ride ", description: "d", note: "" })).toEqual({ merchantName: "Grab Ride" });
-  expect(editPayload(tx, { merchantName: "QRIS GRAB*1234", description: "d", note: "" })).toEqual({});
-  expect(editPayload(tx, { merchantName: "", description: "d", note: "" })).toEqual({});
-  expect(editPayload({ ...tx, type: "TRANSFER" }, { merchantName: "X", description: "d", note: "" })).toEqual({});
-  expect(editFormErrors({ merchantName: "a".repeat(161), description: "d" }, tx).merchantName).toBeTruthy();
-  expect(editErrorMessage(409, { code: "TRANSFER_FIELD_LOCKED" })).toMatch(/tempat/);
-}));

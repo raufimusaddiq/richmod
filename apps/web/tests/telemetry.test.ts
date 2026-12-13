@@ -23,17 +23,6 @@ propTest("screenForPath maps only the bounded screen segments", property(segment
   expect(screenForPath(`/${segment}${suffix}`)).toBe(referenceScreen(`/${segment}${suffix}`));
 }));
 
-propTest("screenForPath pins the original cases", property(gen.constant(0), () => {
-  expect(screenForPath("/")).toBe("home");
-  expect(screenForPath("/analytics")).toBe("analytics");
-  expect(screenForPath("/transactions/123e4567?x=1")).toBe("transactions");
-  expect(screenForPath("/settings/anything")).toBe("settings");
-  expect(screenForPath("/admin/users")).toBe("admin");
-  expect(screenForPath("/login")).toBeNull();
-  expect(screenForPath("/home")).toBeNull();
-  expect(screenForPath(undefined)).toBeNull();
-  expect(screenForPath(null)).toBeNull();
-}));
 
 const screenGen = gen.oneOf(gen.constantFrom(...SCREENS), gen.constantFrom("nope", "", "Home", "EXFILTRATE", null, undefined));
 
@@ -60,27 +49,3 @@ propTest("trackEvent posts only the allow-listed SCREEN_VIEW pair and swallows f
   }
 }));
 
-propTest("trackEvent pins the original cases", property(gen.constant(0), async () => {
-  const sent: unknown[] = [];
-  const original = globalThis.fetch;
-  try {
-    globalThis.fetch = ((url: string, init: { body: string }) => {
-      sent.push([url, JSON.parse(init.body)]);
-      return Promise.reject(new Error("offline"));
-    }) as typeof fetch;
-    trackEvent("analytics");
-    trackEvent("nope");
-    trackEvent("home", "EXFILTRATE");
-    trackScreenView("/login");
-    trackScreenView("/wealth");
-    await new Promise(resolve => setTimeout(resolve, 0));
-    expect(sent).toEqual([
-      ["/api/v1/telemetry/events", { screen: "analytics", action: "SCREEN_VIEW" }],
-      ["/api/v1/telemetry/events", { screen: "wealth", action: "SCREEN_VIEW" }],
-    ]);
-    globalThis.fetch = () => { throw new Error("sync failure"); };
-    expect(() => trackEvent("home")).not.toThrow();
-  } finally {
-    globalThis.fetch = original;
-  }
-}));

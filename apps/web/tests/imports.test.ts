@@ -1,4 +1,4 @@
-import { expect } from "bun:test";
+import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,7 +17,7 @@ const specifierGen = gen.oneOf(
   gen.constant("./index.js"),
 );
 
-propTest("every relative import in app/ resolves to a file", property(gen.constant(0), () => {
+test("every relative import in app/ resolves to a file", () => {
   let checked = 0;
   const broken = [];
   for (const file of web1WalkJs(root)) {
@@ -29,7 +29,7 @@ propTest("every relative import in app/ resolves to a file", property(gen.consta
   }
   expect(checked).toBeGreaterThan(60);
   expect(broken).toEqual([]);
-}));
+});
 
 propTest("resolve verdicts agree for probe specifiers from ReviewCards.js", property(specifierGen, (specifier) => {
   const entry = join(root, "components", "ReviewCards.js");
@@ -42,8 +42,8 @@ propTest("resolve verdicts agree for probe specifiers from ReviewCards.js", prop
   .example(["./CanonicalCard"])
   .example(["./review/CanonicalCard"]));
 
-propTest("the import check would catch the review-card mistake", property(gen.constant(0), () => {
+test("the import check would catch the review-card mistake", () => {
   const entry = join(root, "components", "ReviewCards.js");
   expect(web1Resolves(root, entry, "./CanonicalCard")).toBe(false);
   expect(web1Resolves(root, entry, "./review/CanonicalCard")).toBe(true);
-}));
+});

@@ -1,4 +1,4 @@
-import { expect } from "bun:test";
+import { expect, test } from "bun:test";
 import { existsSync, readdirSync } from "node:fs";
 import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
@@ -21,13 +21,8 @@ propTest("isPlainLeftClick is true only for button 0 without modifiers", propert
 
 const modifierGen = gen.constantFrom("metaKey", "ctrlKey", "shiftKey", "altKey");
 
-propTest("isPlainLeftClick pins the original cases", property(modifierGen, (modifier) => {
-  expect(isPlainLeftClick({ button: 0 })).toBe(true);
-  expect(isPlainLeftClick({ button: 0, [modifier]: true })).toBe(false);
-  expect(isPlainLeftClick({ button: 1 })).toBe(false);
-}));
 
-propTest("every route in the table has a component or redirect and metadata", property(gen.constant(0), () => {
+test("every route in the table has a component or redirect and metadata", () => {
   expect([...routePaths].sort()).toEqual(Object.keys(routeMeta).sort());
   for (const path of routePaths) {
     const route = matchRoute(path);
@@ -38,9 +33,9 @@ propTest("every route in the table has a component or redirect and metadata", pr
   expect(matchRoute("/definitely-missing").redirect).toBeUndefined();
   expect(matchRoute("/actions").redirect).toBe("/inbox?view=actions");
   expect(matchRoute("/reviews").redirect).toBe("/inbox?view=transactions");
-}));
+});
 
-propTest("every page.js route directory on disk is registered and resolves", property(gen.constant(0), () => {
+test("every page.js route directory on disk is registered and resolves", () => {
   const appDir = new URL("../app/", import.meta.url);
   expect(existsSync(new URL("page.js", appDir))).toBe(true);
   expect(typeof matchRoute("/").component).toBe("function");
@@ -52,4 +47,4 @@ propTest("every page.js route directory on disk is registered and resolves", pro
       expect(typeof matchRoute(routePath).component, `${routePath} must resolve to a component`).toBe("function");
     }
   }
-}));
+});

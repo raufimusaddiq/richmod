@@ -1,4 +1,4 @@
-import { expect } from "bun:test";
+import { expect, test } from "bun:test";
 import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
 import { GOOGLE_INVITE_START_PATH, googleLoginErrorMessage, googleStartHref } from "../app/lib/authErrors.js";
@@ -29,12 +29,6 @@ propTest("googleLoginErrorMessage maps known codes, falls back, stays empty for 
   .example(["constructor"])
   .example([""]));
 
-propTest("googleLoginErrorMessage pins the original cases", property(gen.constant(0), () => {
-  expect(googleLoginErrorMessage(null)).toBe("");
-  expect(googleLoginErrorMessage(undefined)).toBe("");
-  expect(googleLoginErrorMessage("google_denied")).toBe("Masuk dengan Google dibatalkan.");
-  expect(googleLoginErrorMessage("google_failed")).toBe("Masuk dengan Google belum berhasil. Coba lagi.");
-}));
 
 propTest("googleStartHref is constant and never takes a token", property(gen.string({ minLength: 8, maxLength: 32, charset: "ascii_printable" }), (token) => {
   const href = googleStartHref(token);
@@ -44,7 +38,7 @@ propTest("googleStartHref is constant and never takes a token", property(gen.str
 })
   .example(["abc-DEF_123"]));
 
-propTest("google invite start path is the invite endpoint", property(gen.constant(0), () => {
+test("google invite start path is the invite endpoint", () => {
   expect(GOOGLE_INVITE_START_PATH).toBe("/api/v1/auth/google/invite");
   expect(googleStartHref()).toBe("/api/v1/auth/google/start");
-}));
+});

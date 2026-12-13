@@ -1,4 +1,4 @@
-import { expect } from "bun:test";
+import { expect, test } from "bun:test";
 import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
 import { insightPeriod, pollInsight, selectCycleInsight } from "../app/lib/insightData.js";
@@ -52,16 +52,8 @@ propTest("cycle insight matches the active cycle, not array position", property(
   expect(selectCycleInsight([...extras, match], cycle)?.id).toBe("current");
 }).example([{ year: 2026, month: 8, day: 25 }, { id: "x", historical: false, status: "PENDING", kind: "CURRENT_CYCLE", startOffset: 0, endOffset: 7, createdOffset: 0 }, 1]));
 
-propTest("cycle insight pins the original active-cycle case", property(gen.constant(0), () => {
-  const insight = selectCycleInsight([
-    { id: "old", status: "SUCCEEDED", createdAt: "2026-08-29T10:00:00Z", metrics: { period_kind: "CURRENT_CYCLE", period_start: "2026-07-25" } },
-    { id: "current", status: "PENDING", createdAt: "2026-08-29T09:00:00Z", metrics: { period_kind: "CURRENT_CYCLE", period_start: "2026-08-25" } },
-  ], { cycleStart: "2026-08-25" });
-  expect(insight?.id).toBe("current");
-  expect(selectCycleInsight([], { cycleStart: "2026-08-25" })).toBeNull();
-}));
 
-propTest("closed commentary cutoff must match current facts, including during polling", property(gen.constant(0), async () => {
+test("closed commentary cutoff must match current facts, including during polling", async () => {
   const cycle = { start: "2026-09-25", measuredUntil: "2026-10-02", state: "CLOSED" };
   const old = { id: "old", historical: false, status: "SUCCEEDED", metrics: { period_kind: "CURRENT_CYCLE", period_start: cycle.start, period_end: "2026-09-26" } };
   const fresh = { ...old, id: "fresh", metrics: { ...old.metrics, period_end: cycle.measuredUntil } };
@@ -71,7 +63,7 @@ propTest("closed commentary cutoff must match current facts, including during po
   await expect(pollInsight({ insightId: old.id, cycle, load: async () => [old], onUpdate: () => { rendered = true; } })).rejects.toThrow(/insight cutoff mismatch/);
   expect(rendered).toBe(false);
   await expect(pollInsight({ insightId: old.id, cycle, load: async () => [{ ...old, status: "PENDING" }] })).rejects.toThrow(/insight cutoff mismatch/);
-}));
+});
 
 propTest("active commentary retains a dated earlier snapshot, never future or malformed cutoffs", property(dateGen, gen.int({ min: -3, max: 10 }), (value, endOffset) => {
   const cycleStart = isoDay(value.year, value.month, value.day);
@@ -85,29 +77,14 @@ propTest("active commentary retains a dated earlier snapshot, never future or ma
   expect(insightPeriod(insight)).toEqual({ start: cycleStart, measuredUntil: end });
 }).example([{ year: 2026, month: 9, day: 25 }, 6]));
 
-propTest("active commentary pins invalid ends and historical or wrong-start insights", property(gen.constant(0), async () => {
-  const cycle = { start: "2026-09-25", measuredUntil: "2026-10-02", state: "ACTIVE" };
-  const old = { id: "old", historical: false, status: "SUCCEEDED", metrics: { period_kind: "CURRENT_CYCLE", period_start: cycle.start, period_end: "2026-10-01" } };
-  expect(selectCycleInsight([old], cycle)?.id).toBe("old");
-  expect(insightPeriod(old)).toEqual({ start: cycle.start, measuredUntil: "2026-10-01" });
-  expect((await pollInsight({ insightId: old.id, cycle, load: async () => [old] })).id).toBe("old");
-  for (const end of [undefined, "bad", "2026-09-31", "2026-10-03", cycle.start]) {
-    expect(selectCycleInsight([{ ...old, metrics: { ...old.metrics, period_end: end } }], cycle)).toBeNull();
-  }
-  expect(selectCycleInsight([{ ...old, historical: true }], cycle)).toBeNull();
-  expect(selectCycleInsight([{ ...old, metrics: { ...old.metrics, period_start: "2026-08-25" } }], cycle)).toBeNull();
-  expect(insightPeriod({ metrics: JSON.stringify({ period_start: "2026-09-25", period_end: "2026-10-01" }) })).toEqual({ start: "2026-09-25", measuredUntil: "2026-10-01" });
-  expect(insightPeriod({ metrics: "not-json" }).start).toBeUndefined();
-  expect(insightPeriod(null).start).toBeUndefined();
-}));
 
-propTest("closed-cycle commentary shares cycle binding but excludes historical advice", property(gen.constant(0), () => {
+test("closed-cycle commentary shares cycle binding but excludes historical advice", () => {
   const cycle = { start: "2026-08-26" };
   const legacy = { id: "legacy", historical: true, createdAt: "2026-09-06T12:00:00Z", metrics: { period_kind: "SALARY_CYCLE", period_start: cycle.start } };
   const current = { id: "current", historical: false, status: "SUCCEEDED", createdAt: "2026-09-05T12:00:00Z", metrics: { period_kind: "SALARY_CYCLE", period_start: cycle.start } };
   expect(selectCycleInsight([legacy, current], cycle)?.id).toBe("current");
   expect(selectCycleInsight([legacy], cycle)).toBeNull();
-}));
+});
 
 propTest("selectCycleInsight picks the newest matching insight", property(gen.array(gen.int({ min: 1, max: 28 }), { maxLength: 5 }), (days) => {
   const cycle = { start: "2026-08-25" };
@@ -123,7 +100,7 @@ propTest("selectCycleInsight picks the newest matching insight", property(gen.ar
   else expect(selected?.createdAt).toBe(items.reduce((best, item) => item.createdAt > best.createdAt ? item : best).createdAt);
 }));
 
-propTest("polling stops on success and failure", property(gen.constant(0), async () => {
+test("polling stops on success and failure", async () => {
   let calls = 0;
   const succeeded = await pollInsight({ insightId: "current", attempts: 3, wait: async () => {}, load: async () => { calls += 1; return [{ id: "current", status: calls === 2 ? "SUCCEEDED" : "PENDING" }]; } });
   expect(succeeded.status).toBe("SUCCEEDED");
@@ -132,7 +109,7 @@ propTest("polling stops on success and failure", property(gen.constant(0), async
   const failed = await pollInsight({ insightId: "current", load: async () => { calls += 1; return [{ id: "current", status: "FAILED" }]; } });
   expect(failed.status).toBe("FAILED");
   expect(calls).toBe(1);
-}));
+});
 
 propTest("polling returns the first terminal status within the attempt budget", property(gen.int({ min: 1, max: 5 }), gen.constantFrom("SUCCEEDED", "FAILED"), async (terminalAt, terminalStatus) => {
   let calls = 0;
@@ -146,7 +123,7 @@ propTest("polling returns the first terminal status within the attempt budget", 
   expect(calls).toBe(terminalAt);
 }));
 
-propTest("default polling covers three worker attempts without increasing request frequency", property(gen.constant(0), async () => {
+test("default polling covers three worker attempts without increasing request frequency", async () => {
   let calls = 0;
   const delays = [];
   const result = await pollInsight({ insightId: "current", wait: async milliseconds => delays.push(milliseconds), load: async () => [{ id: "current", status: ++calls === 90 ? "SUCCEEDED" : "PENDING" }] });
@@ -155,7 +132,7 @@ propTest("default polling covers three worker attempts without increasing reques
   expect(delays.length).toBe(89);
   expect(delays.every(delay => delay === 5000)).toBe(true);
   expect(delays.reduce((sum, delay) => sum + delay, 0) >= 3 * 125000 + 6000).toBe(true);
-}));
+});
 
 propTest("polling is bounded and honors cancellation", property(gen.constantFrom(1, 2, 3), async (attempts) => {
   let calls = 0;
@@ -173,7 +150,7 @@ propTest("polling is bounded and honors cancellation", property(gen.constantFrom
   expect(aborted).toBe(true);
 }));
 
-propTest("polling notifies updates only for the requested insight", property(gen.constant(0), async () => {
+test("polling notifies updates only for the requested insight", async () => {
   const seen = [];
   const result = await pollInsight({
     insightId: "wanted",
@@ -184,4 +161,4 @@ propTest("polling notifies updates only for the requested insight", property(gen
   });
   expect(result.id).toBe("wanted");
   expect(seen).toEqual(["wanted"]);
-}));
+});

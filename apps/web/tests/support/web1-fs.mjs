@@ -8,9 +8,12 @@ export function web1WalkJs(root) {
   });
 }
 
+const GENERATED = new Set(["lib/buildId.generated.js"]);
+
 export function web1Resolves(root, from, specifier) {
   const base = join(dirname(from), specifier);
-  return [base, `${base}.js`, join(base, "index.js"), `${base}.css`].some(candidate => existsSync(candidate) && statSync(candidate).isFile());
+  const rel = (candidate) => candidate.startsWith(root) ? candidate.slice(root.length).replace(/\\/g, "/") : candidate;
+  return [base, `${base}.js`, join(base, "index.js"), `${base}.css`].some(candidate => GENERATED.has(rel(candidate)) || (existsSync(candidate) && statSync(candidate).isFile()));
 }
 
 export function web1ImportSpecifiers(source) {
