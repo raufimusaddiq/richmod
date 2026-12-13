@@ -312,19 +312,19 @@ func encodeAgentToolOutput(output any) (string, error) {
 func validateAgentResponse(response AgentResponse, allowed map[string]bool) error {
 	if len(response.ToolCalls) == 0 {
 		if strings.TrimSpace(response.Text) == "" {
-			return fmt.Errorf("LLM agent returned neither text nor tool calls")
+			return ToolCallShapeError{Reason: "no text and no tool calls"}
 		}
 		return nil
 	}
 	for _, call := range response.ToolCalls {
 		if !allowed[call.Name] {
-			return fmt.Errorf("LLM agent returned unknown tool %q", call.Name)
+			return ToolCallShapeError{Reason: fmt.Sprintf("unknown tool %q", call.Name)}
 		}
 		if call.CallID == "" {
-			return fmt.Errorf("LLM agent returned tool call without call id")
+			return ToolCallShapeError{Reason: "tool call without call id"}
 		}
 		if len(call.Arguments) == 0 || !json.Valid(call.Arguments) {
-			return fmt.Errorf("LLM agent returned invalid tool arguments")
+			return ToolCallShapeError{Reason: "invalid tool arguments"}
 		}
 	}
 	return nil
