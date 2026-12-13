@@ -677,7 +677,7 @@ func tgFactsDef() tearhost.TestDef {
 					tearhost.GenField{Name: "op", Gen: tearhost.GConst("text")},
 					tearhost.GenField{Name: "label", Gen: tearhost.GConst("")},
 					tearhost.GenField{Name: "text", Gen: tearhost.GElement(yesterday, future, old, "Uang jajan anak", "ya", "satu dua tiga empat lima enam tujuh delapan sembilan sepuluh sebelas duabelas tigabelas", "makan 25rb kemarin")},
-					tearhost.GenField{Name: "mode", Gen: tearhost.GElement("reply", "thread")},
+					tearhost.GenField{Name: "mode", Gen: tearhost.GElement("reply", "plain", "thread")},
 					tearhost.GenField{Name: "idx", Gen: tearhost.GConst(0)},
 					tearhost.GenField{Name: "acct", Gen: tearhost.GConst("")},
 					tearhost.GenField{Name: "valid", Gen: tearhost.GBool()},
@@ -725,15 +725,32 @@ func tgFactsDef() tearhost.TestDef {
 				today := time.Now().In(jakartaLocation())
 				futureText := today.AddDate(0, 0, 5).Format("2 Jan 2006")
 				oldText := today.AddDate(0, 0, -500).Format("2 Jan 2006")
+				yesterdayText, _ := yesterdayLabel()
 				if a.Text == futureText {
 					tr.must(tr.txStatus() == status0, "future-date-no-record", tr.txStatus())
 					tr.must(tr.itemStatus() != "RESOLVED", "future-date-item-open", tr.itemStatus())
-					tr.must(tr.has("Tanggal itu belum terjadi"), "future-date-ack-present", tr.labelStr())
+					if a.Mode != "plain" {
+						tr.must(tr.has("Tanggal itu belum terjadi"), "future-date-ack-present", tr.labelStr())
+					}
 				}
 				if a.Text == oldText {
 					tr.must(tr.txStatus() == status0, "old-date-no-record", tr.txStatus())
 					tr.must(tr.itemStatus() != "RESOLVED", "old-date-item-open", tr.itemStatus())
-					tr.must(tr.has("Tanggal itu terlalu lama"), "old-date-ack-present", tr.labelStr())
+					if a.Mode != "plain" {
+						tr.must(tr.has("Tanggal itu terlalu lama"), "old-date-ack-present", tr.labelStr())
+					}
+				}
+				if a.Mode == "plain" && a.Text == yesterdayText && tr.h.txID != "" {
+					var at *time.Time
+					tr.shim(func(t *testing.T) {
+						mustAgentTest(t, tr.h.f.pool.QueryRow(tr.h.ctx, `SELECT transaction_at FROM transaction WHERE id=$1`, tr.h.txID).Scan(&at))
+					})
+					want := time.Now().In(jakartaLocation()).AddDate(0, 0, -1)
+					got := time.Time{}
+					if at != nil {
+						got = at.In(jakartaLocation())
+					}
+					tr.must(at != nil && got.Year() == want.Year() && got.YearDay() == want.YearDay(), "plain-date-accepted", fmt.Sprint(at))
 				}
 			}
 		},
@@ -885,7 +902,7 @@ func tgSalaryDef() tearhost.TestDef {
 					tearhost.GenField{Name: "op", Gen: tearhost.GConst("text")},
 					tearhost.GenField{Name: "label", Gen: tearhost.GConst("")},
 					tearhost.GenField{Name: "text", Gen: tearhost.GElement(yesterday, future, old, "1/1", "ya", "Pemasukan biasa", "1/1")},
-					tearhost.GenField{Name: "mode", Gen: tearhost.GElement("reply", "thread")},
+					tearhost.GenField{Name: "mode", Gen: tearhost.GElement("reply", "plain", "thread")},
 					tearhost.GenField{Name: "idx", Gen: tearhost.GConst(0)},
 					tearhost.GenField{Name: "acct", Gen: tearhost.GConst("")},
 					tearhost.GenField{Name: "valid", Gen: tearhost.GBool()},
@@ -916,18 +933,27 @@ func tgSalaryDef() tearhost.TestDef {
 			}
 			_, textBefore, _ := tr.card()
 			tgDoText(tr, a.Mode, a.Text)
-			_ = status0
-			if strings.Contains(textBefore, "Tanggal pembayarannya") && tr.itemStatus() != "RESOLVED" {
+			if strings.Contains(textBefore, "Tanggal pembayarannya") {
 				todayS := time.Now().In(jakartaLocation())
 				futureS := todayS.AddDate(0, 0, 10).Format("2 Jan 2006")
 				oldS := todayS.AddDate(0, 0, -500).Format("2 Jan 2006")
 				if a.Text == futureS {
 					tr.must(tr.itemStatus() != "RESOLVED", "paydate-future-item-open", tr.itemStatus())
-					tr.must(tr.has("Tanggal itu belum terjadi"), "paydate-future-ack-present", tr.labelStr())
+					if status0 != "" {
+						tr.must(tr.txStatus() == status0, "paydate-future-no-record", tr.txStatus())
+					}
+					if a.Mode != "plain" {
+						tr.must(tr.has("Tanggal itu belum terjadi"), "paydate-future-ack-present", tr.labelStr())
+					}
 				}
 				if a.Text == oldS {
 					tr.must(tr.itemStatus() != "RESOLVED", "paydate-old-item-open", tr.itemStatus())
-					tr.must(tr.has("Tanggal itu terlalu lama"), "paydate-old-ack-present", tr.labelStr())
+					if status0 != "" {
+						tr.must(tr.txStatus() == status0, "paydate-old-no-record", tr.txStatus())
+					}
+					if a.Mode != "plain" {
+						tr.must(tr.has("Tanggal itu terlalu lama"), "paydate-old-ack-present", tr.labelStr())
+					}
 				}
 			}
 		},
@@ -2415,7 +2441,7 @@ func tgMergeGateDef() tearhost.TestDef {
 					tearhost.GenField{Name: "label", Gen: tearhost.GElement("Sama, gabungkan", "Beda, catat baru", "Abaikan")},
 					tearhost.GenField{Name: "text", Gen: tearhost.GConst("")},
 					tearhost.GenField{Name: "mode", Gen: tearhost.GConst("reply")},
-					tearhost.GenField{Name: "idx", Gen: tearhost.GInt(0, 2)},
+					tearhost.GenField{Name: "idx", Gen: tearhost.GInt(0, 1)},
 					tearhost.GenField{Name: "acct", Gen: tearhost.GConst("")},
 					tearhost.GenField{Name: "valid", Gen: tearhost.GConst(true)},
 				), 3),
@@ -2449,21 +2475,11 @@ func tgMergeGateDef() tearhost.TestDef {
 					_, err := tr.h.f.pool.Exec(tr.h.ctx, `INSERT INTO reconciliation_merge(household_id,source_transaction_id,target_transaction_id,status,created_by_user_id) VALUES($1,$2,$3,'ACTIVE',$4)`, tr.h.f.householdID, srcID, tr.h.txID, tr.h.f.userID)
 					mustAgentTest(t, err)
 				})
-				if tr.hasButton("Abaikan") {
-					tr.tapLabel("Abaikan")
-					tr.must(tr.has("masih jadi tujuan penggabungan"), "merge-active-ignore-refused", "ignore not refused for active target")
-					tr.must(tr.txStatus() == "NEEDS_REVIEW", "merge-active-ignore-no-record", tr.txStatus())
-					tr.must(tr.itemStatus() != "RESOLVED", "merge-active-item-open", tr.itemStatus())
-				}
-				tr.dead = true
-			default:
-				tr.shim(func(t *testing.T) {
-					_, err := tr.h.f.pool.Exec(tr.h.ctx, `UPDATE review_item SET decision=jsonb_set(decision,'{allowedActions}','["CONFIRM_REVIEW","IGNORE"]'::jsonb) WHERE id=$1 AND household_id=$2`, tr.h.itemID, tr.h.f.householdID)
-					mustAgentTest(t, err)
-				})
-				tr.must(tr.count(`SELECT count(*) FROM reconciliation_merge WHERE status='ACTIVE' AND household_id=$1`, tr.h.f.householdID) == 0, "merge-gate-closed-baseline", "baseline merge exists")
-				_, _, btns := tr.card()
-				_ = btns
+				tr.must(tr.hasButton("Abaikan"), "merge-active-ignore-offered", tr.labelStr())
+				tr.tapLabel("Abaikan")
+				tr.must(tr.has("masih jadi tujuan penggabungan"), "merge-active-ignore-refused", "ignore not refused for active target")
+				tr.must(tr.txStatus() == "NEEDS_REVIEW", "merge-active-ignore-no-record", tr.txStatus())
+				tr.must(tr.itemStatus() != "RESOLVED", "merge-active-item-open", tr.itemStatus())
 				tr.dead = true
 			}
 		},
