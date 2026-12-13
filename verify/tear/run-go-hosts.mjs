@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "../..");
-const extra = process.argv.slice(2);
+const args = process.argv.slice(2);
 
 function walk(dir, out) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -20,6 +20,7 @@ function walk(dir, out) {
 
 function run(cmd, args, cwd) {
   const res = spawnSync(cmd, args, { cwd, stdio: "inherit", env: { TEAR_CALL_TIMEOUT_MS: "60000", ...process.env } });
+  if (res.error) process.stderr.write(`run-go-hosts: ${cmd}: ${res.error.message}\n`);
   return res.status ?? 1;
 }
 
@@ -29,10 +30,24 @@ if (files.length === 0) {
   process.exit(0);
 }
 
+const known = new Set(files.map((file) => dirname(file)));
+const filters = [];
+const extra = [];
+for (const arg of args) {
+  if (arg.startsWith("-") || !arg.includes("/") || /\.(ts|tsx)$/.test(arg)) extra.push(arg);
+  else if (known.has(resolve(root, arg))) filters.push(resolve(root, arg));
+  else {
+    process.stdout.write(`run-go-hosts: no tear_host_test.go in ${arg}\n`);
+    process.exit(2);
+  }
+}
+
+const selected = filters.length === 0 ? files : files.filter((file) => filters.includes(dirname(file)));
+
 const tmp = mkdtempSync(join(tmpdir(), "richmod-tear-hosts-"));
 const summary = [];
 try {
-  for (const file of files) {
+  for (const file of selected) {
     const pkgDir = dirname(file);
     const modDir = findModDir(pkgDir);
     const relFromMod = "./" + relative(modDir, pkgDir).split("\\").join("/");
@@ -45,8 +60,8 @@ try {
       continue;
     }
     const hostArg = `${bin} -test.run=^TestTearHost$ -test.timeout=0`;
-    process.stdout.write(`testing ${relPkg}: bunx tear test --host ${JSON.stringify(hostArg)} ${extra.join(" ")}\n`);
-    const testStatus = run("bunx", ["tear", "test", "--host", hostArg, ...extra], here);
+    process.stdout.write(`testing ${relPkg}: bun x tear test --host ${JSON.stringify(hostArg)} ${extra.join(" ")}\n`);
+    const testStatus = run("bun", ["x", "tear", "test", "--host", hostArg, ...extra], here);
     summary.push({ pkg: relPkg, status: testStatus === 0 ? "pass" : "fail" });
   }
 } finally {
