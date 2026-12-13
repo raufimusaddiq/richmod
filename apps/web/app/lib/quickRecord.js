@@ -35,6 +35,7 @@ export function suggestCategory(descriptionMap, text, activeIds) {
 }
 
 export function categoryChips(recentIds, categories, limit = 6) {
+  if (limit <= 0) return [];
   const byId = new Map((categories || []).filter(item => item.active !== false).map(item => [item.id, item]));
   const chips = [];
   for (const id of recentIds || []) {
