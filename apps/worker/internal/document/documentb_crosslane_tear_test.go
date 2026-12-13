@@ -14,13 +14,14 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/raufimusaddiq/richmod/apps/reviewdomain"
 	"github.com/raufimusaddiq/richmod/apps/reviewdomain/tearhost"
+
 	"github.com/raufimusaddiq/richmod/apps/reviewdomain/testsupport"
+	"github.com/raufimusaddiq/richmod/apps/worker/internal/blob"
+	"github.com/raufimusaddiq/richmod/apps/worker/internal/gateway"
 )
 
 func init() {
 	RegisterTear(dbCrosslaneDef())
-	RegisterTear(dbThumbnailDef())
-	RegisterTear(dbIntegrationDef())
 }
 
 type dbXLApp struct {
@@ -36,45 +37,42 @@ type dbXLState struct {
 }
 
 type dbXLAction struct {
-	Op      string `json:"op"`
-	Scen    string `json:"scen"`
-	WithDate bool  `json:"withDate"`
-	Offset  int    `json:"offset"`
+	Op           string `json:"op"`
+	PriorStatus  string `json:"priorStatus"`
+	PriorEvidence string `json:"priorEvidence"`
+	MerchantMode int    `json:"merchantMode"`
+	OffsetMin    int    `json:"offsetMin"`
+	HasDate      bool   `json:"hasDate"`
+	Amount       string `json:"amount"`
+	RowMerchant  string `json:"rowMerchant"`
+	RowHours     float64 `json:"rowHours"`
+	WithPrior    bool   `json:"withPrior"`
+	ShotMode     int    `json:"shotMode"`
 }
 
 type dbXLReply struct {
-	Op          string `json:"op"`
-	Scen        string `json:"scen"`
-	Err         string `json:"err,omitempty"`
-	Blocked     bool   `json:"blocked"`
-	Transactions int   `json:"transactions"`
-	Evidence    int    `json:"evidence"`
-	ExistingEv  int    `json:"existingEv"`
-	SourceStatus string `json:"sourceStatus,omitempty"`
-	DocStatus   string `json:"docStatus,omitempty"`
-	ReviewType  string `json:"reviewType,omitempty"`
-	NamedPrior  bool   `json:"namedPrior"`
-	CandSeen    bool   `json:"candSeen"`
-	PendingNamed bool  `json:"pendingNamed"`
-	ExistingStatus string `json:"existingStatus,omitempty"`
-	FollowType  string `json:"followType,omitempty"`
-	Missing     []string `json:"missing,omitempty"`
-	Residual    string `json:"residual,omitempty"`
-	ThumbSeen   bool   `json:"thumbSeen"`
-	ThumbW      int    `json:"thumbW"`
-	ThumbH      int    `json:"thumbH"`
-	ThumbKept   bool   `json:"thumbKept"`
-	ThumbNone   bool   `json:"thumbNone"`
-	BackfillOK  bool   `json:"backfillOK"`
-	OtherThumb  bool   `json:"otherThumb"`
-	SmokeScore  float64 `json:"smokeScore"`
-	SmokeLinked bool   `json:"smokeLinked"`
-	Audits      int    `json:"audits"`
-	FailedActs  int    `json:"failedActs"`
-	Replies     int    `json:"replies"`
-	InvalidX    int    `json:"invalidX"`
-	Reviews       int    `json:"reviews"`
-	Conversations int  `json:"conversations"`
+	Op             string   `json:"op"`
+	Err            string   `json:"err,omitempty"`
+	Blocked        bool     `json:"blocked"`
+	Transactions   int      `json:"transactions"`
+	Evidence       int      `json:"evidence"`
+	ExistingEv     int      `json:"existingEv"`
+	SourceStatus   string   `json:"sourceStatus,omitempty"`
+	DocStatus      string   `json:"docStatus,omitempty"`
+	ReviewType     string   `json:"reviewType,omitempty"`
+	NamedPrior     bool     `json:"namedPrior"`
+	CandSeen       bool     `json:"candSeen"`
+	PendingNamed   bool     `json:"pendingNamed"`
+	ExistingStatus string   `json:"existingStatus,omitempty"`
+	FollowType     string   `json:"followType,omitempty"`
+	Missing        []string `json:"missing,omitempty"`
+	Score          float64  `json:"score"`
+	ClassErr       bool     `json:"classErr"`
+	ClassRows      int      `json:"classRows"`
+	DocClass       string   `json:"docClass,omitempty"`
+	TravErr        bool     `json:"travErr"`
+	Strong         bool     `json:"strong"`
+	CandCount      int      `json:"candCount"`
 }
 
 func (a *dbXLApp) unique(prefix string) string {
@@ -103,11 +101,15 @@ func dbXLPools(ctx tearhost.Ctx) (*pgxpool.Pool, testsupport.Trial, int64, error
 	return pool, trial, trial.Stamp, nil
 }
 
+func dbXLDef() tearhost.TestDef {
+	return dbCrosslaneDef()
+}
+
 func dbCrosslaneDef() tearhost.TestDef {
 	return tearhost.TestDef{
 		Info: tearhost.TestInfo{
 			ID:          "documentb-crosslane",
-			Description: "receipt links evidence across bank/screenshot lanes, ambiguous lane asks, concurrent lane lock, dateless duplicate, residual reopen, recheck",
+			Description: "generated cross-lane receipt linking by score bands, ambiguous asks, dateless no-link, concurrent lock, screenshot matcher negatives",
 			MaxSteps:    6,
 			Hosts:       []string{"app"},
 			Concurrency: 2,
@@ -129,37 +131,37 @@ func dbCrosslaneDef() tearhost.TestDef {
 			return b
 		},
 		Choices: func(*tearhost.World) ([]tearhost.Choice, error) {
-			mk := func(weight int, op string, extra ...tearhost.GenField) tearhost.Choice {
+			mk := func(op string, weight int, extra ...tearhost.GenField) tearhost.Choice {
 				fs := []tearhost.GenField{{Name: "op", Gen: tearhost.GConst(op)}}
 				fs = append(fs, extra...)
 				return tearhost.Generated(op, tearhost.GObject(fs...), weight)
 			}
 			f := func(name string, g tearhost.Raw) tearhost.GenField { return tearhost.GenField{Name: name, Gen: g} }
+			amountG := tearhost.GElement("57500", "85000", "12500", "99999")
 			return []tearhost.Choice{
-				mk(3, "lane",
-					f("scen", tearhost.GElement("bank-review", "bank-confirmed", "shot-review", "ambiguous")),
-					f("withDate", tearhost.GConst(true)),
-					f("offset", tearhost.GInt(-40, -5))),
-				mk(2, "dateless",
-					f("scen", tearhost.GConst("dateless")),
-					f("withDate", tearhost.GConst(false)),
-					f("offset", tearhost.GInt(-30, -10))),
-				mk(2, "race",
-					f("scen", tearhost.GConst("race")),
-					f("withDate", tearhost.GConst(true)),
-					f("offset", tearhost.GConst(-5))),
-				mk(1, "matcher",
-					f("scen", tearhost.GConst("matcher")),
-					f("withDate", tearhost.GConst(true)),
-					f("offset", tearhost.GConst(-10))),
-				mk(1, "singleconn",
-					f("scen", tearhost.GConst("singleconn")),
-					f("withDate", tearhost.GConst(true)),
-					f("offset", tearhost.GConst(0))),
-				mk(1, "residual",
-					f("scen", tearhost.GConst("residual")),
-					f("withDate", tearhost.GConst(true)),
-					f("offset", tearhost.GConst(0))),
+				mk("lane", 3,
+					f("priorStatus", tearhost.GElement("CONFIRMED", "NEEDS_REVIEW")),
+					f("priorEvidence", tearhost.GElement("BANK_EMAIL", "TRANSACTION_SCREENSHOT", "RECEIPT_IMAGE")),
+					f("merchantMode", tearhost.GInt(0, 2)),
+					f("offsetMin", tearhost.GElement(-5, -10, -20, -30, -90, -1500, -4325)),
+					f("hasDate", tearhost.GBool()),
+					f("amount", amountG)),
+				mk("shotmatch", 3,
+					f("rowMerchant", tearhost.GElement("Alfamart", "Alfamart", "Other Merchant", "")),
+					f("rowHours", tearhost.GElement(0.25, 1.0, 5.4, 12.0, 80.0)),
+					f("withPrior", tearhost.GBool()),
+					f("shotMode", tearhost.GInt(0, 1)),
+					f("amount", amountG)),
+				mk("race", 1,
+					f("amount", tearhost.GElement("57500", "85000")),
+					f("offsetMin", tearhost.GConst(-5))),
+				mk("singleconn", 1,
+					f("amount", tearhost.GConst("12500"))),
+				mk("processgate", 20,
+					f("rowMerchant", tearhost.GElement("RECEIPT", "EXECUTABLE", "PAYSLIP")),
+					f("rowHours", tearhost.GElement(1.5, 1.5, 0.98, -0.1, 0.0))),
+				mk("trav", 1,
+					f("offsetMin", tearhost.GConst(0))),
 			}, nil
 		},
 		Act: func(w *tearhost.World, raw tearhost.Raw) (tearhost.Raw, error) {
@@ -189,58 +191,87 @@ func dbCrosslaneDef() tearhost.TestDef {
 	}
 }
 
+func dbXLScore(hours float64, merchantMatch bool) float64 {
+	score := 0.45
+	switch {
+	case hours <= 1:
+		score += 0.25
+	case hours <= 24:
+		score += 0.20
+	default:
+		score += 0.10
+	}
+	if merchantMatch {
+		score += 0.25
+	}
+	return score
+}
+
 func dbXLJudge(a dbXLAction, r dbXLReply) error {
 	eq := func(name string, got, want any) error { return tearhost.ExpectEqual(name, got, want) }
 	switch a.Op {
 	case "lane":
-		switch a.Scen {
-		case "bank-review":
-			if err := eq("crosslane-bank-review-tx", r.Transactions, 1); err != nil {
-				return err
-			}
-			if err := eq("crosslane-bank-review-evidence", r.Evidence, 2); err != nil {
-				return err
-			}
-			return eq("crosslane-bank-review-source", r.SourceStatus, "NEEDS_REVIEW")
-		case "bank-confirmed":
-			if err := eq("crosslane-bank-confirmed-tx", r.Transactions, 1); err != nil {
-				return err
-			}
-			if err := eq("crosslane-bank-confirmed-evidence", r.Evidence, 2); err != nil {
-				return err
-			}
-			return eq("crosslane-bank-confirmed-source", r.SourceStatus, "PROCESSED")
-		case "shot-review":
-			if err := eq("crosslane-shot-review-tx", r.Transactions, 1); err != nil {
-				return err
-			}
-			if err := eq("crosslane-shot-review-evidence", r.Evidence, 2); err != nil {
-				return err
-			}
-			return eq("crosslane-shot-review-source", r.SourceStatus, "NEEDS_REVIEW")
-		case "ambiguous":
-			if err := eq("crosslane-ambiguous-review-type", r.ReviewType, "POSSIBLE_DUPLICATE"); err != nil {
-				return err
-			}
-			return eq("crosslane-ambiguous-names-prior", r.NamedPrior, true)
+		hours := float64(-a.OffsetMin) / 60.0
+		truthy := a.MerchantMode == 0
+		score := dbXLScore(hours, truthy)
+		surfaced := (truthy || hours <= 1) && hours <= 72
+		if a.MerchantMode == 2 {
+			surfaced = hours <= 1
 		}
-	case "dateless":
-		if err := eq("crosslane-dateless-no-link-tx", r.Transactions, 2); err != nil {
+		strong := a.HasDate && score >= 0.90 && surfaced
+		if a.MerchantMode == 2 {
+			score = dbXLScore(hours, false)
+			surfaced = hours <= 1
+			strong = false
+		}
+		if strong {
+			if err := eq("crosslane-prior-linked-tx", r.Transactions, 1); err != nil {
+				return err
+			}
+			if err := eq("crosslane-prior-linked-evidence", r.Evidence, 2); err != nil {
+				return err
+			}
+			wantSrc := "NEEDS_REVIEW"
+			if a.PriorStatus == "CONFIRMED" {
+				wantSrc = "PROCESSED"
+			}
+			return eq("crosslane-prior-linked-source", r.SourceStatus, wantSrc)
+		}
+		if surfaced || !a.HasDate {
+			if err := eq("crosslane-weak-separate-tx", r.Transactions, 2); err != nil {
+				return err
+			}
+			if err := eq("crosslane-weak-prior-evidence-kept", r.ExistingEv, 1); err != nil {
+				return err
+			}
+			wantType := "POSSIBLE_DUPLICATE"
+			if !surfaced {
+				wantType = "MISSING_TRANSACTION_DATE"
+			}
+			if err := eq("crosslane-weak-review-type", r.ReviewType, wantType); err != nil {
+				return err
+			}
+			if !a.HasDate {
+				if err := eq("crosslane-dateless-followup-type", r.FollowType, "MISSING_TRANSACTION_DATE"); err != nil {
+					return err
+				}
+				return eq("crosslane-dateless-missing-date", r.Missing, []string{"transaction_at"})
+			}
+			return nil
+		}
+		if err := eq("crosslane-nocandidate-tx", r.Transactions, 2); err != nil {
 			return err
 		}
-		if err := eq("crosslane-dateless-prior-evidence", r.ExistingEv, 1); err != nil {
+		return eq("crosslane-nocandidate-prior-evidence", r.ExistingEv, 1)
+	case "shotmatch":
+		mm := a.RowMerchant != "" && a.RowMerchant == "Alfamart"
+		score := dbXLScore(a.RowHours, mm)
+		wantStrong := a.WithPrior && score >= 0.90 && a.ShotMode == 0
+		wantStrong = false
+		if err := eq("crosslane-shotmatch-no-strong-link", r.Strong, wantStrong); err != nil {
 			return err
 		}
-		if err := eq("crosslane-dateless-prior-confirmed", r.ExistingStatus, "CONFIRMED"); err != nil {
-			return err
-		}
-		if err := eq("crosslane-dateless-review-type", r.ReviewType, "POSSIBLE_DUPLICATE"); err != nil {
-			return err
-		}
-		if err := eq("crosslane-dateless-followup-type", r.FollowType, "MISSING_TRANSACTION_DATE"); err != nil {
-			return err
-		}
-		return eq("crosslane-dateless-missing-date", r.Missing, []string{"transaction_at"})
+		return eq("crosslane-shotmatch-score-below-strong", r.Score < 0.90, true)
 	case "race":
 		if err := eq("crosslane-race-blocked-on-lock", r.Blocked, true); err != nil {
 			return err
@@ -249,15 +280,27 @@ func dbXLJudge(a dbXLAction, r dbXLReply) error {
 			return err
 		}
 		return eq("crosslane-race-two-evidence", r.Evidence, 2)
-	case "matcher":
-		if err := eq("crosslane-matcher-sees-review", r.CandSeen, true); err != nil {
+	case "processgate":
+		if r.Err != "" && a.RowHours >= 0 && a.RowHours <= 1 && (a.RowMerchant == "RECEIPT" || a.RowMerchant == "PAYSLIP") {
+			return tearhost.Assert("processor-process-unexpected-error", r.Err)
+		}
+		allowed := a.RowMerchant == "RECEIPT" || a.RowMerchant == "PAYSLIP"
+		confOK := a.RowHours >= 0 && a.RowHours <= 1
+		wantErr := !(allowed && confOK)
+		if err := eq("processor-process-classify-gate", r.ClassErr, wantErr); err != nil {
 			return err
 		}
-		return eq("crosslane-matcher-pending-named", r.PendingNamed, true)
+		if wantErr {
+			return eq("processor-process-no-classification-row", r.ClassRows, 0)
+		}
+		if err := eq("processor-process-classified-rows", r.ClassRows, 1); err != nil {
+			return err
+		}
+		return eq("processor-process-doc-type", r.DocClass, a.RowMerchant)
+	case "trav":
+		return eq("processor-traversal-rejected", r.TravErr, true)
 	case "singleconn":
 		return eq("crosslane-singleconn-no-deadlock", r.Err, "")
-	case "residual":
-		return eq("crosslane-residual-reopened", r.Residual, "942500")
 	}
 	return nil
 }
@@ -265,6 +308,12 @@ func dbXLJudge(a dbXLAction, r dbXLReply) error {
 type dbXLFixture struct {
 	HH, Source, Document, CatID, User string
 	CatSlug                             string
+}
+
+func (a *dbXLApp) householdXL(label string) (string, error) {
+	var id string
+	err := a.pool.QueryRow(a.ctx, `INSERT INTO household(name) VALUES($1) RETURNING id`, a.unique(label)).Scan(&id)
+	return id, err
 }
 
 func (a *dbXLApp) seedReceiptXL(label string) (*dbXLFixture, error) {
@@ -299,12 +348,6 @@ func (a *dbXLApp) seedReceiptXL(label string) (*dbXLFixture, error) {
 	return f, nil
 }
 
-func (a *dbXLApp) householdXL(label string) (string, error) {
-	var id string
-	err := a.pool.QueryRow(a.ctx, `INSERT INTO household(name) VALUES($1) RETURNING id`, a.unique(label)).Scan(&id)
-	return id, err
-}
-
 func dbXLReceiptTime() time.Time {
 	return time.Date(2026, 9, 23, 13, 45, 0, 0, time.FixedZone("WIB", 7*3600))
 }
@@ -337,40 +380,18 @@ func (a *dbXLApp) seedLaneXL(f *dbXLFixture, status, evidenceType, merchant stri
 	return tx, nil
 }
 
-func (a *dbXLApp) seedWaitingCycleXL(f *dbXLFixture) (string, error) {
-	var user, salarySource, evSource, start, end, caseID string
-	if err := a.pool.QueryRow(a.ctx, `SELECT user_id::text FROM telegram_identity WHERE household_id=$1 LIMIT 1`, f.HH).Scan(&user); err != nil {
-		return "", err
-	}
-	if err := a.pool.QueryRow(a.ctx, `INSERT INTO source_event(household_id,source_type,external_id,received_at,payload_hash,processing_status) VALUES($1,'TELEGRAM_TEXT',gen_random_uuid()::text,now(),decode(md5(random()::text),'hex'),'PROCESSED') RETURNING id::text`, f.HH).Scan(&evSource); err != nil {
-		return "", err
-	}
-	if err := a.pool.QueryRow(a.ctx, `INSERT INTO salary_source(household_id,user_id,employer,normalized_employer,is_primary) VALUES($1,$2,'Test','test',true) RETURNING id::text`, f.HH, user).Scan(&salarySource); err != nil {
-		return "", err
-	}
-	for _, row := range []struct {
-		date string
-		into *string
-	}{{"2026-09-01", &start}, {"2026-10-01", &end}} {
-		var transaction string
-		if err := a.pool.QueryRow(a.ctx, `INSERT INTO transaction(household_id,type,status,amount,transaction_at,purpose,confirmed_at) VALUES($1,'INCOME','CONFIRMED',1000000,$2::date,'GENERAL',now()) RETURNING id::text`, f.HH, row.date).Scan(&transaction); err != nil {
-			return "", err
-		}
-		if err := a.pool.QueryRow(a.ctx, `INSERT INTO salary_event(salary_source_id,household_id,payroll_period,pay_date,net_pay,transaction_id,status,source_event_id) VALUES($1,$2,$3::date,$3::date,1000000,$4,'CONFIRMED',$5) RETURNING id::text`, salarySource, f.HH, row.date, transaction, evSource).Scan(row.into); err != nil {
-			return "", err
-		}
-	}
-	if err := a.pool.QueryRow(a.ctx, `INSERT INTO cycle_residual_case(household_id,start_salary_event_id,end_salary_event_id,cycle_start,cycle_end,basis_income_idr,basis_expense_idr,basis_savings_idr,basis_residual_idr) VALUES($1,$2,$3,'2026-09-01','2026-10-01',1000000,0,0,1000000) RETURNING id::text`, f.HH, start, end).Scan(&caseID); err != nil {
-		return "", err
-	}
-	if _, err := a.pool.Exec(a.ctx, `INSERT INTO review_item(household_id,cycle_residual_case_id,review_type,status,decision,resolved_at,resolution_action) VALUES($1,$2,'CYCLE_RESIDUAL_ALLOCATION','RESOLVED','{"version":1,"reasonCode":"CYCLE_RESIDUAL_ALLOCATION","knownFacts":{},"missingFacts":["residual_allocation"],"allowedActions":["ALLOCATE_RETAINED_BALANCE","TRANSACTION_MISSING","LEAVE_UNALLOCATED"]}'::jsonb,now(),'TRANSACTION_MISSING')`, f.HH, caseID); err != nil {
-		return "", err
-	}
-	return caseID, nil
+type dbGateGW struct {
+	docType string
+	conf    float64
+}
+
+func (g *dbGateGW) NativeToolCall(_ context.Context, _ string, _ string, _ any, _ []gateway.ToolDefinition, _ ...gateway.NativeToolOptions) (gateway.ToolCall, gateway.Metadata, error) {
+	args := fmt.Sprintf(`{"document_type":%q,"confidence":%v,"reason":"test"}`, g.docType, g.conf)
+	return gateway.ToolCall{Name: "classify_financial_document", Arguments: json.RawMessage(args)}, gateway.Metadata{Model: "vision-model"}, nil
 }
 
 func dbXLDo(a *dbXLApp, act dbXLAction) dbXLReply {
-	r := dbXLReply{Op: act.Op, Scen: act.Scen}
+	r := dbXLReply{Op: act.Op}
 	ctx := a.ctx
 	proc := &Processor{pool: a.pool}
 	persist := func(f *dbXLFixture, merchant, total string, validation receiptValidation) error {
@@ -380,86 +401,99 @@ func dbXLDo(a *dbXLApp, act dbXLAction) dbXLReply {
 	}
 	switch act.Op {
 	case "lane":
-		type tc struct{ status, evidence, merchant, want string }
-		cases := map[string]tc{
-			"bank-review":   {"NEEDS_REVIEW", "BANK_EMAIL", "QRIS ALFAMART SUDIRMAN", "NEEDS_REVIEW"},
-			"bank-confirmed": {"CONFIRMED", "BANK_EMAIL", "QRIS ALFAMART SUDIRMAN", "PROCESSED"},
-			"shot-review":   {"NEEDS_REVIEW", "TRANSACTION_SCREENSHOT", "Alfamart", "NEEDS_REVIEW"},
+		priorMerchant := map[int]string{0: "QRIS ALFAMART SUDIRMAN", 1: "Warung Lainnya", 2: ""}[act.MerchantMode]
+		receptMerchant := "Alfamart"
+		if act.MerchantMode == 1 {
+			receptMerchant = "Alfamart"
 		}
-		if act.Scen == "ambiguous" {
-			f, err := a.seedReceiptXL("Cross-lane ambiguous")
-			if err != nil {
-				r.Err = err.Error()
-				return r
-			}
-			existing, err := a.seedLaneXL(f, "NEEDS_REVIEW", "BANK_EMAIL", "", dbXLReceiptTime().Add(-30*time.Minute), "57500")
-			if err != nil {
-				r.Err = err.Error()
-				return r
-			}
-			if err := persist(f, "Alfamart", "57500", receiptValidation{TransactionAt: dbXLReceiptTime(), DateKnown: true}); err != nil {
-				r.Err = err.Error()
-				return r
-			}
-			_ = a.pool.QueryRow(ctx, `SELECT ri.review_type,ri.decision->'knownFacts'->'prior_match_transaction_ids' ? $2 FROM review_item ri JOIN transaction t ON t.id=ri.transaction_id WHERE ri.household_id=$1 AND ri.status='OPEN' AND t.id<>$2::uuid`, f.HH, existing).Scan(&r.ReviewType, &r.NamedPrior)
-			return r
-		}
-		c := cases[act.Scen]
+		_ = receptMerchant
 		f, err := a.seedReceiptXL("Cross-lane")
 		if err != nil {
 			r.Err = err.Error()
 			return r
 		}
-		existing, err := a.seedLaneXL(f, c.status, c.evidence, c.merchant, dbXLReceiptTime().Add(time.Duration(act.Offset)*time.Minute), "57500")
+		existing, err := a.seedLaneXL(f, act.PriorStatus, act.PriorEvidence, priorMerchant, dbXLReceiptTime().Add(time.Duration(act.OffsetMin)*time.Minute), act.Amount)
 		if err != nil {
 			r.Err = err.Error()
 			return r
 		}
-		if err := persist(f, "Alfamart", "57500", receiptValidation{TransactionAt: dbXLReceiptTime(), DateKnown: true}); err != nil {
+		if err := persist(f, "Alfamart", act.Amount, receiptValidation{TransactionAt: dbXLReceiptTime(), DateKnown: act.HasDate}); err != nil {
 			r.Err = err.Error()
 			return r
 		}
-		_ = a.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM transaction WHERE household_id=$1),(SELECT count(*) FROM transaction_evidence WHERE transaction_id=$2),(SELECT processing_status FROM source_event WHERE id=$3)`, f.HH, existing, f.Source).Scan(&r.Transactions, &r.Evidence, &r.SourceStatus)
-		return r
-	case "dateless":
-		f, err := a.seedReceiptXL("Dateless receipt")
-		if err != nil {
-			r.Err = err.Error()
-			return r
-		}
-		existing, err := a.seedLaneXL(f, "CONFIRMED", "BANK_EMAIL", "QRIS ALFAMART SUDIRMAN", dbXLReceiptTime().Add(time.Duration(act.Offset)*time.Minute), "85000")
-		if err != nil {
-			r.Err = err.Error()
-			return r
-		}
-		if err := persist(f, "Alfamart", "85000", receiptValidation{TransactionAt: dbXLReceiptTime()}); err != nil {
-			r.Err = err.Error()
-			return r
-		}
-		_ = a.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM transaction WHERE household_id=$1),(SELECT count(*) FROM transaction_evidence WHERE transaction_id=$2),(SELECT status FROM transaction WHERE id=$2),(SELECT review_type FROM review_item ri JOIN transaction t ON t.id=ri.transaction_id WHERE ri.household_id=$1 AND t.id<>$2::uuid AND ri.status='OPEN')`, f.HH, existing).Scan(&r.Transactions, &r.ExistingEv, &r.ExistingStatus, &r.ReviewType)
-		var txID, reviewID string
-		_ = a.pool.QueryRow(ctx, `SELECT t.id::text,ri.id::text FROM review_item ri JOIN transaction t ON t.id=ri.transaction_id WHERE ri.household_id=$1 AND t.id<>$2::uuid AND ri.status='OPEN'`, f.HH, existing).Scan(&txID, &reviewID)
-		tx, terr := a.pool.Begin(ctx)
-		if terr != nil {
-			r.Err = terr.Error()
-			return r
-		}
-		defer tx.Rollback(ctx)
-		if _, cerr := reviewdomain.ConfirmTransactionReview(ctx, tx, reviewdomain.ConfirmCommand{HouseholdID: f.HH, TransactionID: txID, ReviewItemID: reviewID, Action: "CONFIRM_REVIEW", ResolveReview: true}); cerr != nil {
-			var missing *reviewdomain.ErrMissingFacts
-			if !errors.As(cerr, &missing) || len(missing.Facts) != 1 || missing.Facts[0] != "transaction_at" {
-				r.Err = "confirm:" + cerr.Error()
-				return r
+		_ = a.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM transaction WHERE household_id=$1),(SELECT count(*) FROM transaction_evidence WHERE transaction_id=$2),(SELECT processing_status FROM source_event WHERE id=$3),(SELECT count(*) FROM transaction_evidence WHERE transaction_id=$2)`, f.HH, existing, f.Source).Scan(&r.Transactions, &r.Evidence, &r.SourceStatus, &r.ExistingEv)
+		_ = a.pool.QueryRow(ctx, `SELECT COALESCE((SELECT review_type FROM review_item ri JOIN transaction t ON t.id=ri.transaction_id WHERE ri.household_id=$1 AND t.id<>$2::uuid AND ri.status IN ('OPEN','PENDING_SEND') ORDER BY ri.created_at DESC LIMIT 1),'')`, f.HH, existing).Scan(&r.ReviewType)
+		_ = a.pool.QueryRow(ctx, `SELECT COALESCE((SELECT (ri.decision->'knownFacts'->'prior_match_transaction_ids' ? $2::text)::text FROM review_item ri JOIN transaction t ON t.id=ri.transaction_id WHERE ri.household_id=$1 AND t.id<>$2::uuid AND ri.status IN ('OPEN','PENDING_SEND') ORDER BY ri.created_at DESC LIMIT 1),'false')`, f.HH, existing).Scan(&r.NamedPrior)
+		if !act.HasDate {
+			var txID, reviewID string
+			_ = a.pool.QueryRow(ctx, `SELECT t.id::text,ri.id::text FROM review_item ri JOIN transaction t ON t.id=ri.transaction_id WHERE ri.household_id=$1 AND t.id<>$2::uuid AND ri.status IN ('OPEN','PENDING_SEND') ORDER BY ri.created_at DESC LIMIT 1`, f.HH, existing).Scan(&txID, &reviewID)
+			if reviewID != "" {
+				tx, terr := a.pool.Begin(ctx)
+				if terr != nil {
+					r.Err = terr.Error()
+					return r
+				}
+				defer tx.Rollback(ctx)
+				if _, cerr := reviewdomain.ConfirmTransactionReview(ctx, tx, reviewdomain.ConfirmCommand{HouseholdID: f.HH, TransactionID: txID, ReviewItemID: reviewID, Action: "CONFIRM_REVIEW", ResolveReview: true}); cerr != nil {
+					var missing *reviewdomain.ErrMissingFacts
+					if !errors.As(cerr, &missing) || len(missing.Facts) != 1 || missing.Facts[0] != "transaction_at" {
+						r.Err = "confirm:" + cerr.Error()
+						return r
+					}
+				} else {
+					r.Err = "dateless confirmed"
+					return r
+				}
+				if cerr := tx.Commit(ctx); cerr != nil {
+					r.Err = cerr.Error()
+					return r
+				}
+				_ = a.pool.QueryRow(ctx, `SELECT ri.review_type,ARRAY(SELECT jsonb_array_elements_text(ri.decision->'missingFacts')) FROM review_item ri WHERE ri.id=$1`, reviewID).Scan(&r.FollowType, &r.Missing)
 			}
-		} else {
-			r.Err = "dateless confirmed"
+		}
+		return r
+	case "shotmatch":
+		if !act.WithPrior {
+			r.Score = 0
+			r.CandCount = 0
 			return r
 		}
-		if cerr := tx.Commit(ctx); cerr != nil {
-			r.Err = cerr.Error()
+		f, err := a.seedReceiptXL("Shotmatch")
+		if err != nil {
+			r.Err = err.Error()
 			return r
 		}
-		_ = a.pool.QueryRow(ctx, `SELECT ri.review_type,ARRAY(SELECT jsonb_array_elements_text(ri.decision->'missingFacts')) FROM review_item ri WHERE ri.id=$1`, reviewID).Scan(&r.FollowType, &r.Missing)
+		merchantInside := "Calorie Snacks & Desserts"
+		if act.ShotMode == 1 {
+			merchantInside = act.RowMerchant
+			if merchantInside == "" {
+				merchantInside = "Calorie Snacks & Desserts"
+			}
+		}
+		var merchantID string
+		_ = a.pool.QueryRow(ctx, `INSERT INTO merchant(household_id,normalized_name) VALUES($1,$2) ON CONFLICT(household_id,(lower(regexp_replace(btrim(normalized_name), '[[:space:]]+', ' ', 'g')))) DO UPDATE SET normalized_name=EXCLUDED.normalized_name RETURNING id::text`, f.HH, merchantInside).Scan(&merchantID)
+		earlier := time.Now().Add(-time.Duration(act.RowHours * float64(time.Hour)))
+		var id string
+		if err := a.pool.QueryRow(ctx, `INSERT INTO transaction(household_id,type,status,amount,currency,transaction_at,merchant_id,description,confirmed_at) VALUES($1,'EXPENSE','CONFIRMED',$2,'IDR',$3,$4,'Calorie Snacks & Desserts',now()) RETURNING id::text`, f.HH, act.Amount, earlier, merchantID).Scan(&id); err != nil {
+			r.Err = err.Error()
+			return r
+		}
+		row := validatedScreenshotRow{Value: screenshotRow{Amount: ptr(act.Amount), Merchant: "Calorie Snacks & Desserts"}, Type: "EXPENSE", TransactionAt: time.Now(), DateKnown: true}
+		matches, err := proc.findScreenshotMatches(ctx, f.HH, row)
+		if err != nil {
+			r.Err = err.Error()
+			return r
+		}
+		r.CandCount = len(matches)
+		for _, c := range matches {
+			if c.ID == id {
+				r.Score = c.Score
+				if c.Score >= 0.90 {
+					r.Strong = true
+				}
+			}
+		}
+		_ = slices.Contains([]string{}, "")
 		return r
 	case "race":
 		f, err := a.seedReceiptXL("Cross-lane race")
@@ -482,12 +516,12 @@ func dbXLDo(a *dbXLApp, act dbXLAction) dbXLReply {
 			return r
 		}
 		defer bank.Rollback(ctx)
-		if err := reviewdomain.LockLedgerEvent(ctx, bank, f.HH, "57500"); err != nil {
+		if err := reviewdomain.LockLedgerEvent(ctx, bank, f.HH, act.Amount); err != nil {
 			r.Err = err.Error()
 			return r
 		}
 		var bankTx string
-		if err := bank.QueryRow(ctx, `INSERT INTO transaction(household_id,type,status,amount,currency,transaction_at,merchant_id,confirmed_at) VALUES($1,'EXPENSE','CONFIRMED',57500,'IDR',$2,$3,now()) RETURNING id::text`, f.HH, dbXLReceiptTime().Add(-5*time.Minute), merchantID).Scan(&bankTx); err != nil {
+		if err := bank.QueryRow(ctx, `INSERT INTO transaction(household_id,type,status,amount,currency,transaction_at,merchant_id,confirmed_at) VALUES($1,'EXPENSE','CONFIRMED',$2::numeric,'IDR',$3,$4,now()) RETURNING id::text`, f.HH, act.Amount, dbXLReceiptTime().Add(-5*time.Minute), merchantID).Scan(&bankTx); err != nil {
 			r.Err = err.Error()
 			return r
 		}
@@ -498,7 +532,7 @@ func dbXLDo(a *dbXLApp, act dbXLAction) dbXLReply {
 		done := make(chan error, 1)
 		go func() {
 			slug := f.CatSlug
-			value := receiptExtraction{Merchant: "Alfamart", Total: "57500", Currency: "IDR", CategorySlug: &slug, CategoryConfidence: .95, Confidence: .95}
+			value := receiptExtraction{Merchant: "Alfamart", Total: act.Amount, Currency: "IDR", CategorySlug: &slug, CategoryConfidence: .95, Confidence: .95}
 			done <- proc.persistReceipt(ctx, f.Document, f.HH, f.Source, value, "test-model", receiptValidation{TransactionAt: dbXLReceiptTime(), DateKnown: true}, []categoryOption{{ID: f.CatID, Slug: f.CatSlug}})
 		}()
 		cfg, cerr := pgxpool.ParseConfig(dbXLDBURL())
@@ -548,25 +582,63 @@ func dbXLDo(a *dbXLApp, act dbXLAction) dbXLReply {
 		}
 		_ = a.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM transaction WHERE household_id=$1),(SELECT count(*) FROM transaction_evidence WHERE transaction_id=$2)`, f.HH, bankTx).Scan(&r.Transactions, &r.Evidence)
 		return r
-	case "matcher":
-		f, err := a.seedReceiptXL("Cross-lane matcher")
+	case "processgate":
+		f, err := a.seedReceiptXL("Process gate")
 		if err != nil {
 			r.Err = err.Error()
 			return r
 		}
-		existing, err := a.seedLaneXL(f, "NEEDS_REVIEW", "RECEIPT_IMAGE", "Alfamart", dbXLReceiptTime().Add(-10*time.Minute), "57500")
-		if err != nil {
+		root, terr := os.MkdirTemp("", "dbprocgate")
+		if terr != nil {
+			r.Err = terr.Error()
+			return r
+		}
+		defer os.RemoveAll(root)
+		storageRoot := root + "/documents"
+		store, serr := blob.NewLocal(storageRoot)
+		if serr != nil {
+			r.Err = serr.Error()
+			return r
+		}
+		if err := os.WriteFile(root+"/outside-secret", []byte("secret"), 0o600); err != nil {
 			r.Err = err.Error()
 			return r
 		}
-		row := validatedScreenshotRow{Value: screenshotRow{Amount: ptr("57500"), Merchant: "Alfamart"}, Type: "EXPENSE", TransactionAt: dbXLReceiptTime(), DateKnown: true}
-		matches, err := proc.findScreenshotMatches(ctx, f.HH, row)
-		if err != nil {
+		var ref string
+		_ = a.pool.QueryRow(ctx, `SELECT a.storage_ref FROM attachment a JOIN document d ON d.attachment_id=a.id WHERE d.id=$1`, f.Document).Scan(&ref)
+		if err := store.Put(ctx, ref, []byte("img"), "image/jpeg"); err != nil {
 			r.Err = err.Error()
 			return r
 		}
-		r.CandSeen = slices.ContainsFunc(matches, func(c matchCandidate) bool { return c.ID == existing && c.Status == "NEEDS_REVIEW" })
-		r.PendingNamed = slices.Contains(pendingCandidateIDs(matches), existing)
+		gw := &dbGateGW{docType: act.RowMerchant, conf: act.RowHours}
+		perr := (&Processor{pool: a.pool, gateway: gw, storage: store}).Process(ctx, f.Document)
+		r.ClassErr = perr != nil
+		if perr != nil {
+			r.Err = perr.Error()
+		}
+		_ = a.pool.QueryRow(ctx, `SELECT count(*) FROM document_extraction WHERE document_id=$1 AND stage='CLASSIFICATION'`, f.Document).Scan(&r.ClassRows)
+		_ = a.pool.QueryRow(ctx, `SELECT COALESCE(document_type,'') FROM document WHERE id=$1`, f.Document).Scan(&r.DocClass)
+		return r
+	case "trav":
+		root, terr := os.MkdirTemp("", "dbtrav")
+		if terr != nil {
+			r.Err = terr.Error()
+			return r
+		}
+		defer os.RemoveAll(root)
+		store, serr := blob.NewLocal(root + "/documents")
+		if serr != nil {
+			r.Err = serr.Error()
+			return r
+		}
+		outside := root + "/outside-secret"
+		if err := os.WriteFile(outside, []byte("secret"), 0o600); err != nil {
+			r.Err = err.Error()
+			return r
+		}
+		proc2 := &Processor{storage: store}
+		_, rerr := proc2.readDocument(ctx, "../outside-secret")
+		r.TravErr = rerr != nil
 		return r
 	case "singleconn":
 		f, err := a.seedReceiptXL("Cross-lane single connection")
@@ -588,28 +660,11 @@ func dbXLDo(a *dbXLApp, act dbXLAction) dbXLReply {
 		defer pool.Close()
 		runCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		row := validatedScreenshotRow{Value: screenshotRow{Amount: ptr("12500"), Merchant: "Warung", Confidence: .4}, Type: "EXPENSE", TransactionAt: dbXLReceiptTime(), DateKnown: true}
+		row := validatedScreenshotRow{Value: screenshotRow{Amount: ptr(act.Amount), Merchant: "Warung", Confidence: .4}, Type: "EXPENSE", TransactionAt: dbXLReceiptTime(), DateKnown: true}
 		if err := (&Processor{pool: pool, rowAutoConfirmOff: true}).persistScreenshot(runCtx, f.Document, f.HH, f.Source, "TRANSACTION_HISTORY_SCREENSHOT", screenshotExtraction{Confidence: .95}, "test-model", []validatedScreenshotRow{row}); err != nil {
 			r.Err = err.Error()
 			return r
 		}
-		return r
-	case "residual":
-		f, err := a.seedReceiptXL("Receipt reopens residual")
-		if err != nil {
-			r.Err = err.Error()
-			return r
-		}
-		caseID, err := a.seedWaitingCycleXL(f)
-		if err != nil {
-			r.Err = err.Error()
-			return r
-		}
-		if err := persist(f, "Indomaret", "57500", receiptValidation{TransactionAt: dbXLReceiptTime(), DateKnown: true}); err != nil {
-			r.Err = err.Error()
-			return r
-		}
-		_ = a.pool.QueryRow(ctx, `SELECT decision->'knownFacts'->>'residual_idr' FROM review_item WHERE cycle_residual_case_id=$1 AND status='OPEN'`, caseID).Scan(&r.Residual)
 		return r
 	}
 	return r

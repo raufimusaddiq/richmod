@@ -39,6 +39,7 @@ type dbPSAction struct {
 	Op         string  `json:"op"`
 	Period     string  `json:"period"`
 	Employer   string  `json:"employer"`
+	EmpLen     int     `json:"empLen"`
 	NetMode    int     `json:"netMode"`
 	GrossMode  int     `json:"grossMode"`
 	Currency   string  `json:"currency"`
@@ -50,11 +51,8 @@ type dbPSAction struct {
 	RawMode    int     `json:"rawMode"`
 	ArithOK    bool    `json:"arithOK"`
 	DescLen    int     `json:"descLen"`
-	AutoField  int     `json:"autoField"`
 	WholeMode  int     `json:"wholeMode"`
 	WholePos   bool    `json:"wholePos"`
-	SchemaMode int     `json:"schemaMode"`
-	Checkable  bool    `json:"checkable"`
 }
 
 type dbPSReply struct {
@@ -104,9 +102,13 @@ func dbMoney(mode, base int64) string {
 }
 
 func dbBuildPayslip(a dbPSAction) payslipExtraction {
+	employer := a.Employer
+	if a.EmpLen > 0 {
+		employer = strings.Repeat("x", a.EmpLen)
+	}
 	v := payslipExtraction{
 		Period:   a.Period,
-		Employer: a.Employer,
+		Employer: employer,
 		NetPay:   "16000000",
 		Currency: a.Currency,
 		Confidence: a.Conf,
@@ -236,7 +238,8 @@ func dbPayslipDef() tearhost.TestDef {
 			return []tearhost.Choice{
 				mk("validate", 6,
 					f("period", tearhost.GElement("2026-08", "2026-08", "2026-09", "2026-09", "2026-13", "September 2026 (01/09/26 - 30/09/26)", "2099-08", "2019-01", "2026-12", "2026-9", "2026/09")),
-					f("employer", tearhost.GFrequency(tearhost.GenWeighted{Weight: 6, Gen: tearhost.GConst("Example")}, tearhost.GenWeighted{Weight: 1, Gen: tearhost.GConst("   ")}, tearhost.GenWeighted{Weight: 1, Gen: tearhost.GConst("")})),
+					f("employer", tearhost.GFrequency(tearhost.GenWeighted{Weight: 5, Gen: tearhost.GConst("Example")}, tearhost.GenWeighted{Weight: 1, Gen: tearhost.GConst("   ")}, tearhost.GenWeighted{Weight: 1, Gen: tearhost.GConst("")})),
+					f("empLen", tearhost.GElement(0, 160, 161, 161, 200)),
 					f("netMode", tearhost.GInt(0, 10)),
 					f("grossMode", tearhost.GInt(-1, 10)),
 					f("currency", tearhost.GElement("IDR", "IDR", "IDR", "USD", "idr", "")),
@@ -252,8 +255,7 @@ func dbPayslipDef() tearhost.TestDef {
 					f("grossMode", tearhost.GElement(-1, 0, 10)),
 					f("otherKind", tearhost.GInt(0, 2)),
 					f("arithOK", tearhost.GBool()),
-					f("checkable", tearhost.GBool()),
-				),
+								),
 				mk("wholeschema", 2,
 					f("wholeMode", tearhost.GInt(0, 8)),
 					f("wholePos", tearhost.GBool()),
@@ -412,6 +414,9 @@ func dbPSReplyFn(w *tearhost.World, sent tearhost.Sent, raw tearhost.Raw) error 
 	case "autoparts":
 		wantAuto := a.PayKind <= 1 && a.Conf >= 0.85 && (a.GrossMode == -1 || a.ArithOK)
 		if err := tearhost.ExpectEqual("payslip-autoconfirm-floor", r.Auto, wantAuto); err != nil {
+			return err
+		}
+		if err := tearhost.ExpectEqual("payslip-autoparts-has-paydate", r.HasPayDate, a.PayKind <= 1); err != nil {
 			return err
 		}
 		checkable := a.GrossMode >= 0 && a.OtherKind == 0

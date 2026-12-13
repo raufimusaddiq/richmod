@@ -8,9 +8,9 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"math"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/raufimusaddiq/richmod/apps/reviewdomain/tearhost"
 	workerTelegram "github.com/raufimusaddiq/richmod/apps/worker/internal/telegram"
@@ -18,6 +18,46 @@ import (
 	"github.com/raufimusaddiq/richmod/apps/worker/internal/blob"
 	"github.com/raufimusaddiq/richmod/apps/worker/internal/gateway"
 )
+
+func init() {
+	RegisterTear(dbThumbDef())
+	RegisterTear(dbIntegrationDef())
+}
+
+type dbThumbAction struct {
+	Op        string `json:"op"`
+	Width     int    `json:"width"`
+	Height    int    `json:"height"`
+	Garbage   bool   `json:"garbage"`
+	PreThumb  bool   `json:"preThumb"`
+	Mode      int    `json:"mode"`
+	Repeats   int    `json:"repeats"`
+	ChatID    int64  `json:"chatId"`
+	MsgID     int64  `json:"msgId"`
+	WithAttach bool  `json:"withAttach"`
+}
+
+type dbThumbReply struct {
+	Op        string `json:"op"`
+	Err       string `json:"err,omitempty"`
+	Seen      bool   `json:"seen"`
+	ThumbW    int    `json:"thumbW"`
+	ThumbH    int    `json:"thumbH"`
+	Kept      bool   `json:"kept"`
+	None      bool   `json:"none"`
+	OtherThumb bool  `json:"otherThumb"`
+	BackfillOK bool  `json:"backfillOK"`
+	DocStatus string `json:"docStatus,omitempty"`
+	SrcStatus string `json:"srcStatus,omitempty"`
+	Reviews   int    `json:"reviews"`
+	Audits    int    `json:"audits"`
+	FailedActs int   `json:"failedActs"`
+	Replies   int    `json:"replies"`
+	Invalid   int    `json:"invalid"`
+	Conversations int `json:"conversations"`
+	Width     int    `json:"width"`
+	Height    int    `json:"height"`
+}
 
 type dbThumbGW struct {
 	storage   *blob.Store
@@ -79,12 +119,12 @@ func dbTempStorage() (*blob.Store, string, error) {
 	return storage, root, nil
 }
 
-func dbThumbnailDef() tearhost.TestDef {
+func dbThumbDef() tearhost.TestDef {
 	return tearhost.TestDef{
 		Info: tearhost.TestInfo{
 			ID:          "documentb-thumbnail",
-			Description: "thumbnail written before gateway with aspect preserved, existing kept, undecodable best-effort, household-scoped backfill",
-			MaxSteps:    4,
+			Description: "generated thumbnail dims/garbage/preexisting drive Process and household backfill; aspect oracle from source dims",
+			MaxSteps:    6,
 			Hosts:       []string{"app"},
 			Concurrency: 2,
 		},
@@ -105,194 +145,156 @@ func dbThumbnailDef() tearhost.TestDef {
 			return b
 		},
 		Choices: func(*tearhost.World) ([]tearhost.Choice, error) {
-			mk := func(weight int, extra ...tearhost.GenField) tearhost.Choice {
-				fs := []tearhost.GenField{{Name: "op", Gen: tearhost.GConst("thumb")}}
+			mk := func(op string, weight int, extra ...tearhost.GenField) tearhost.Choice {
+				fs := []tearhost.GenField{{Name: "op", Gen: tearhost.GConst(op)}}
 				fs = append(fs, extra...)
-				return tearhost.Generated("thumb", tearhost.GObject(fs...), weight)
+				return tearhost.Generated(op, tearhost.GObject(fs...), weight)
 			}
 			f := func(name string, g tearhost.Raw) tearhost.GenField { return tearhost.GenField{Name: name, Gen: g} }
 			return []tearhost.Choice{
-				mk(3, f("scen", tearhost.GElement("before", "keeps", "garbage", "backfill"))),
+				mk("thumb", 5,
+					f("width", tearhost.GElement(600, 400, 200, 100, 800, 150)),
+					f("height", tearhost.GElement(900, 300, 200, 100, 200, 400)),
+					f("garbage", tearhost.GBool()),
+					f("preThumb", tearhost.GBool()),
+					f("mode", tearhost.GInt(0, 1))),
+				mk("integ", 2,
+					f("repeats", tearhost.GElement(1, 2, 3)),
+					f("chatId", tearhost.GElement(int64(719809965), int64(12345))),
+					f("msgId", tearhost.GElement(int64(117), int64(42))),
+					f("withAttach", tearhost.GBool())),
 			}, nil
 		},
 		Act: func(w *tearhost.World, raw tearhost.Raw) (tearhost.Raw, error) {
-			var a dbXLAction
+			var a dbThumbAction
 			if err := json.Unmarshal(raw, &a); err != nil {
 				return nil, err
 			}
 			app := w.App.(*dbXLApp)
 			app.mu.Lock()
 			defer app.mu.Unlock()
-			r := dbThumbDo(app, a)
+			var r dbThumbReply
+			if a.Op == "thumb" {
+				r = dbThumbDo(app, a)
+			} else {
+				r = dbIntegDo(app, a)
+			}
 			b, _ := json.Marshal(r)
 			return b, nil
 		},
-		Reply: func(_ *tearhost.World, sent tearhost.Sent, raw tearhost.Raw) error {
-			var a dbXLAction
+		Reply: func(w *tearhost.World, sent tearhost.Sent, raw tearhost.Raw) error {
+			var a dbThumbAction
 			if err := json.Unmarshal(sent.Action, &a); err != nil {
 				return err
 			}
-			var r dbXLReply
+			var r dbThumbReply
 			if err := json.Unmarshal(raw, &r); err != nil {
 				return err
 			}
-			eq := func(name string, got, want any) error { return tearhost.ExpectEqual(name, got, want) }
-			switch a.Scen {
-			case "before":
-				if err := eq("thumbnail-before-gateway", r.ThumbSeen, true); err != nil {
-					return err
-				}
-				if err := eq("thumbnail-aspect-width", r.ThumbW, 133); err != nil {
-					return err
-				}
-				return eq("thumbnail-aspect-height", r.ThumbH, 200)
-			case "keeps":
-				return eq("thumbnail-keeps-existing", r.ThumbKept, true)
-			case "garbage":
-				if err := eq("thumbnail-garbage-none", r.ThumbNone, true); err != nil {
-					return err
-				}
-				return eq("thumbnail-garbage-still-extracted", r.DocStatus, "EXTRACTED")
-			case "backfill":
-				if err := eq("thumbnail-backfill-keeps-existing", r.ThumbKept, true); err != nil {
-					return err
-				}
-				if err := eq("thumbnail-backfill-scoped", r.OtherThumb, false); err != nil {
-					return err
-				}
-				return eq("thumbnail-backfill-own-household", r.BackfillOK, true)
+			if a.Op == "thumb" {
+				return dbThumbJudge(a, r)
 			}
-			return nil
+			return dbIntegJudge(a, r)
 		},
 		Check: func(*tearhost.World) error { return nil },
 	}
 }
 
-func dbThumbDo(app *dbXLApp, a dbXLAction) dbXLReply {
-	r := dbXLReply{Op: a.Op, Scen: a.Scen}
+func dbThumbExpected(w, h int) (int, int) {
+	tw, th := w, h
+	if w >= h {
+		tw = min(w, 200)
+		th = max(1, int(math.Round(float64(h)*float64(tw)/float64(w))))
+	} else {
+		th = min(h, 200)
+		tw = max(1, int(math.Round(float64(w)*float64(th)/float64(h))))
+	}
+	return tw, th
+}
+
+func dbThumbJudge(a dbThumbAction, r dbThumbReply) error {
+	eq := func(name string, got, want any) error { return tearhost.ExpectEqual(name, got, want) }
+	if a.Garbage {
+		if a.PreThumb {
+			if err := eq("thumbnail-garbage-preexisting-kept", r.Kept, true); err != nil {
+				return err
+			}
+		} else if err := eq("thumbnail-garbage-none", r.None, true); err != nil {
+			return err
+		}
+		return eq("thumbnail-garbage-still-extracted", r.DocStatus, "EXTRACTED")
+	}
+	if a.Mode == 1 {
+		ew, eh := dbThumbExpected(a.Width, a.Height)
+		if a.PreThumb {
+			if err := eq("thumbnail-backfill-keeps-existing", r.Kept, true); err != nil {
+				return err
+			}
+		} else {
+			if err := eq("thumbnail-backfill-writes-width", r.ThumbW, ew); err != nil {
+				return err
+			}
+			if err := eq("thumbnail-backfill-writes-height", r.ThumbH, eh); err != nil {
+				return err
+			}
+		}
+		if err := eq("thumbnail-backfill-scoped", r.OtherThumb, false); err != nil {
+			return err
+		}
+		return eq("thumbnail-backfill-own-household", r.BackfillOK, true)
+	}
+	if err := eq("thumbnail-before-gateway", r.Seen, true); err != nil {
+		return err
+	}
+	if a.PreThumb {
+		return eq("thumbnail-keeps-existing", r.Kept, true)
+	}
+	ew, eh := dbThumbExpected(a.Width, a.Height)
+	if err := eq("thumbnail-aspect-width", r.ThumbW, ew); err != nil {
+		return err
+	}
+	return eq("thumbnail-aspect-height", r.ThumbH, eh)
+}
+
+func dbThumbDo(app *dbXLApp, a dbThumbAction) dbThumbReply {
+	r := dbThumbReply{Op: a.Op, Width: a.Width, Height: a.Height}
 	ctx := app.ctx
-	switch a.Scen {
-	case "before":
-		storage, root, terr := dbTempStorage()
-		if terr != nil {
-			r.Err = terr.Error()
-			return r
-		}
-		defer os.RemoveAll(root)
-		raw := dbThumbPNG(600, 900)
-		hh, docID, ref, err := app.seedThumb(raw)
-		if err != nil {
-			r.Err = err.Error()
-			return r
-		}
-		defer app.pool.Exec(ctx, `DELETE FROM household WHERE id=$1`, hh)
-		if err := storage.Put(ctx, ref, raw, "image/png"); err != nil {
-			r.Err = err.Error()
-			return r
-		}
-		gw := &dbThumbGW{storage: storage, thumbRef: ref + ".thumb.jpg"}
-		if err := (&Processor{pool: app.pool, gateway: gw, storage: storage}).Process(ctx, docID); err != nil {
-			r.Err = err.Error()
-			return r
-		}
-		r.ThumbSeen = gw.seenThumb
-		thumb, err := storage.Read(ctx, ref+".thumb.jpg")
-		if err != nil {
-			r.Err = err.Error()
-			return r
-		}
-		cfg, _, derr := image.DecodeConfig(bytes.NewReader(thumb))
-		if derr != nil {
-			r.Err = derr.Error()
-			return r
-		}
-		r.ThumbW, r.ThumbH = cfg.Width, cfg.Height
+	storage, root, terr := dbTempStorage()
+	if terr != nil {
+		r.Err = terr.Error()
 		return r
-	case "keeps":
-		storage, root, terr := dbTempStorage()
-		if terr != nil {
-			r.Err = terr.Error()
-			return r
-		}
-		defer os.RemoveAll(root)
-		raw := dbThumbPNG(600, 900)
-		hh, docID, ref, err := app.seedThumb(raw)
-		if err != nil {
-			r.Err = err.Error()
-			return r
-		}
-		defer app.pool.Exec(ctx, `DELETE FROM household WHERE id=$1`, hh)
-		if err := storage.Put(ctx, ref, raw, "image/png"); err != nil {
-			r.Err = err.Error()
-			return r
-		}
+	}
+	defer os.RemoveAll(root)
+	var raw []byte
+	if a.Garbage {
+		raw = []byte("not an image")
+	} else {
+		raw = dbThumbPNG(a.Width, a.Height)
+	}
+	hh, docID, ref, err := app.seedThumb(raw)
+	if err != nil {
+		r.Err = err.Error()
+		return r
+	}
+	defer app.pool.Exec(ctx, `DELETE FROM household WHERE id=$1`, hh)
+	if err := storage.Put(ctx, ref, raw, "image/png"); err != nil {
+		r.Err = err.Error()
+		return r
+	}
+	if a.PreThumb {
 		if err := storage.Put(ctx, ref+".thumb.jpg", []byte("existing"), "image/jpeg"); err != nil {
 			r.Err = err.Error()
 			return r
 		}
-		gw := &dbThumbGW{storage: storage, thumbRef: ref + ".thumb.jpg"}
-		if err := (&Processor{pool: app.pool, gateway: gw, storage: storage}).Process(ctx, docID); err != nil {
-			r.Err = err.Error()
-			return r
-		}
-		thumb, _ := storage.Read(ctx, ref+".thumb.jpg")
-		r.ThumbKept = string(thumb) == "existing"
-		return r
-	case "garbage":
-		storage, root, terr := dbTempStorage()
-		if terr != nil {
-			r.Err = terr.Error()
-			return r
-		}
-		defer os.RemoveAll(root)
-		hh, docID, ref, err := app.seedThumb([]byte("not an image"))
-		if err != nil {
-			r.Err = err.Error()
-			return r
-		}
-		defer app.pool.Exec(ctx, `DELETE FROM household WHERE id=$1`, hh)
-		if err := storage.Put(ctx, ref, []byte("not an image"), "image/png"); err != nil {
-			r.Err = err.Error()
-			return r
-		}
-		gw := &dbThumbGW{storage: storage, thumbRef: ref + ".thumb.jpg"}
-		if err := (&Processor{pool: app.pool, gateway: gw, storage: storage}).Process(ctx, docID); err != nil {
-			r.Err = err.Error()
-			return r
-		}
-		_, rerr := storage.Read(ctx, ref+".thumb.jpg")
-		r.ThumbNone = rerr != nil
-		_ = app.pool.QueryRow(ctx, `SELECT status FROM document WHERE id=$1`, docID).Scan(&r.DocStatus)
-		return r
-	case "backfill":
-		storage, root, terr := dbTempStorage()
-		if terr != nil {
-			r.Err = terr.Error()
-			return r
-		}
-		defer os.RemoveAll(root)
-		raw := dbThumbPNG(600, 900)
-		hh, _, ref, err := app.seedThumb(raw)
-		if err != nil {
-			r.Err = err.Error()
-			return r
-		}
-		defer app.pool.Exec(ctx, `DELETE FROM household WHERE id=$1`, hh)
+	}
+	if a.Mode == 1 && !a.Garbage {
 		otherHH, _, otherRef, err := app.seedThumb(raw)
 		if err != nil {
 			r.Err = err.Error()
 			return r
 		}
 		defer app.pool.Exec(ctx, `DELETE FROM household WHERE id=$1`, otherHH)
-		if err := storage.Put(ctx, ref, raw, "image/png"); err != nil {
-			r.Err = err.Error()
-			return r
-		}
 		if err := storage.Put(ctx, otherRef, raw, "image/png"); err != nil {
-			r.Err = err.Error()
-			return r
-		}
-		if err := storage.Put(ctx, ref+".thumb.jpg", []byte("existing"), "image/jpeg"); err != nil {
 			r.Err = err.Error()
 			return r
 		}
@@ -302,18 +304,39 @@ func dbThumbDo(app *dbXLApp, a dbXLAction) dbXLReply {
 			return r
 		}
 		thumb, _ := storage.Read(ctx, ref+".thumb.jpg")
-		r.ThumbKept = string(thumb) == "existing"
+		r.Kept = string(thumb) == "existing"
+		if cfg, _, derr := image.DecodeConfig(bytes.NewReader(thumb)); derr == nil {
+			r.ThumbW, r.ThumbH = cfg.Width, cfg.Height
+		}
 		_, oerr := storage.Read(ctx, otherRef+".thumb.jpg")
 		r.OtherThumb = oerr == nil
 		if err := processor.BackfillThumbnails(ctx, otherHH); err != nil {
 			r.Err = err.Error()
 			return r
 		}
-		r.BackfillOK = true
-		if _, err := storage.Read(ctx, otherRef+".thumb.jpg"); err != nil {
-			r.BackfillOK = false
-		}
+		_, berr := storage.Read(ctx, otherRef+".thumb.jpg")
+		r.BackfillOK = berr == nil
 		return r
+	}
+	gw := &dbThumbGW{storage: storage, thumbRef: ref + ".thumb.jpg"}
+	if err := (&Processor{pool: app.pool, gateway: gw, storage: storage}).Process(ctx, docID); err != nil {
+		r.Err = err.Error()
+		return r
+	}
+	r.Seen = gw.seenThumb
+	if a.Garbage {
+		thumbNow, _ := storage.Read(ctx, ref+".thumb.jpg")
+		r.Kept = string(thumbNow) == "existing"
+		_, rerr := storage.Read(ctx, ref+".thumb.jpg")
+		r.None = rerr != nil
+		_ = app.pool.QueryRow(ctx, `SELECT status FROM document WHERE id=$1`, docID).Scan(&r.DocStatus)
+		return r
+	}
+	thumb, _ := storage.Read(ctx, ref+".thumb.jpg")
+	r.Kept = string(thumb) == "existing"
+	cfg, _, derr := image.DecodeConfig(bytes.NewReader(thumb))
+	if derr == nil {
+		r.ThumbW, r.ThumbH = cfg.Width, cfg.Height
 	}
 	return r
 }
@@ -322,8 +345,8 @@ func dbIntegrationDef() tearhost.TestDef {
 	return tearhost.TestDef{
 		Info: tearhost.TestInfo{
 			ID:          "documentb-integration",
-			Description: "terminal telegram failure is infrastructure-only and idempotent; telegram review projection idempotent",
-			MaxSteps:    4,
+			Description: "parameterized terminal failure repeats stay single-audit/single-action; projection repeats stay one conversation",
+			MaxSteps:    6,
 			Hosts:       []string{"app"},
 			Concurrency: 2,
 		},
@@ -351,11 +374,15 @@ func dbIntegrationDef() tearhost.TestDef {
 			}
 			f := func(name string, g tearhost.Raw) tearhost.GenField { return tearhost.GenField{Name: name, Gen: g} }
 			return []tearhost.Choice{
-				mk(3, f("scen", tearhost.GElement("terminal", "project"))),
+				mk(3,
+					f("repeats", tearhost.GElement(1, 2, 2, 3)),
+					f("chatId", tearhost.GElement(int64(719809965), int64(12345))),
+					f("msgId", tearhost.GElement(int64(117), int64(42))),
+					f("withAttach", tearhost.GBool())),
 			}, nil
 		},
 		Act: func(w *tearhost.World, raw tearhost.Raw) (tearhost.Raw, error) {
-			var a dbXLAction
+			var a dbThumbAction
 			if err := json.Unmarshal(raw, &a); err != nil {
 				return nil, err
 			}
@@ -367,50 +394,62 @@ func dbIntegrationDef() tearhost.TestDef {
 			return b, nil
 		},
 		Reply: func(_ *tearhost.World, sent tearhost.Sent, raw tearhost.Raw) error {
-			var a dbXLAction
+			var a dbThumbAction
 			if err := json.Unmarshal(sent.Action, &a); err != nil {
 				return err
 			}
-			var r dbXLReply
+			var r dbThumbReply
 			if err := json.Unmarshal(raw, &r); err != nil {
 				return err
 			}
-			eq := func(name string, got, want any) error { return tearhost.ExpectEqual(name, got, want) }
-			switch a.Scen {
-			case "terminal":
-				if err := eq("integration-terminal-doc-failed", r.DocStatus, "FAILED"); err != nil {
-					return err
-				}
-				if err := eq("integration-terminal-source-failed", r.SourceStatus, "FAILED"); err != nil {
-					return err
-				}
-				if err := eq("integration-terminal-no-replies", r.Replies, 0); err != nil {
-					return err
-				}
-				if err := eq("integration-terminal-one-audit", r.Audits, 1); err != nil {
-					return err
-				}
-				if err := eq("integration-terminal-one-failed-action", r.FailedActs, 1); err != nil {
-					return err
-				}
-				if err := eq("integration-invalid-extraction-kept", r.InvalidX, 1); err != nil {
-					return err
-				}
-				return eq("integration-invalid-no-reviews", r.Reviews, 0)
-			case "project":
-				return eq("integration-projection-one-conversation", r.Conversations, 1)
-			}
-			return nil
+			return dbIntegJudge(a, r)
 		},
 		Check: func(*tearhost.World) error { return nil },
 	}
 }
 
-func dbIntegDo(app *dbXLApp, a dbXLAction) dbXLReply {
-	r := dbXLReply{Op: a.Op, Scen: a.Scen}
+func dbIntegJudge(a dbThumbAction, r dbThumbReply) error {
+	eq := func(name string, got, want any) error { return tearhost.ExpectEqual(name, got, want) }
+	if err := eq("integration-terminal-doc-failed", r.DocStatus, "FAILED"); err != nil {
+		return err
+	}
+	if err := eq("integration-terminal-source-failed", r.SrcStatus, "FAILED"); err != nil {
+		return err
+	}
+	if err := eq("integration-terminal-no-replies", r.Replies, 0); err != nil {
+		return err
+	}
+	if err := eq("integration-terminal-one-audit", r.Audits, 1); err != nil {
+		return err
+	}
+	if err := eq("integration-terminal-one-failed-action", r.FailedActs, 1); err != nil {
+		return err
+	}
+	if err := eq("integration-invalid-extraction-kept", r.Invalid, 1); err != nil {
+		return err
+	}
+	if err := eq("integration-invalid-no-reviews", r.Reviews, 0); err != nil {
+		return err
+	}
+	return eq("integration-projection-one-conversation", r.Conversations, 1)
+}
+
+func dbIntegDo(app *dbXLApp, a dbThumbAction) dbThumbReply {
+	r := dbThumbReply{Op: a.Op}
 	ctx := app.ctx
-	switch a.Scen {
-	case "terminal":
+	n := a.Repeats
+	if n < 1 {
+		n = 1
+	}
+	chatID := a.ChatID
+	if chatID == 0 {
+		chatID = 719809965
+	}
+	msgID := a.MsgID
+	if msgID == 0 {
+		msgID = 117
+	}
+	{
 		hh, err := app.householdXL("Document failure")
 		if err != nil {
 			r.Err = err.Error()
@@ -422,7 +461,8 @@ func dbIntegDo(app *dbXLApp, a dbXLAction) dbXLReply {
 			r.Err = err.Error()
 			return r
 		}
-		if _, err := app.pool.Exec(ctx, `INSERT INTO source_event_payload(source_event_id,payload_json) VALUES($1,'{"message":{"chat":{"id":719809965}}}')`, sourceID); err != nil {
+		payload := fmt.Sprintf(`{"message":{"chat":{"id":%d}}}`, chatID)
+		if _, err := app.pool.Exec(ctx, `INSERT INTO source_event_payload(source_event_id,payload_json) VALUES($1,$2)`, sourceID, payload); err != nil {
 			r.Err = err.Error()
 			return r
 		}
@@ -435,29 +475,25 @@ func dbIntegDo(app *dbXLApp, a dbXLAction) dbXLReply {
 			return r
 		}
 		processor := &Processor{pool: app.pool}
-		if err := processor.HandleTerminalFailure(ctx, docID, fmt.Errorf("LLM gateway returned no native tool call")); err != nil {
-			r.Err = err.Error()
-			return r
-		}
-		if err := processor.HandleTerminalFailure(ctx, docID, fmt.Errorf("duplicate terminal callback")); err != nil {
-			r.Err = err.Error()
-			return r
+		for i := 0; i < n; i++ {
+			if err := processor.HandleTerminalFailure(ctx, docID, fmt.Errorf("LLM gateway returned no native tool call")); err != nil {
+				r.Err = err.Error()
+				return r
+			}
 		}
 		if err := processor.persistInvalidDocumentExtraction(ctx, docID, sourceID, "RECEIPT", map[string]any{"total": "unknown"}, .2, "stub", fmt.Errorf("schema repair failed")); err != nil {
 			r.Err = err.Error()
 			return r
 		}
 		_ = app.pool.QueryRow(ctx, `SELECT d.status,s.processing_status,
-			(SELECT count(*) FROM review_item WHERE document_id=d.id AND status='OPEN'),
 			(SELECT count(*) FROM job WHERE type='SEND_TELEGRAM_MESSAGE' AND payload_json->>'reply_to_message_id'=$2),
 			(SELECT count(*) FROM audit_log WHERE entity_id=s.id AND action='DOCUMENT_CLASSIFICATION_FAILED')
-			FROM document d JOIN source_event s ON s.id=d.source_event_id WHERE d.id=$1`, docID, fmt.Sprint(app.trial.Stamp)).Scan(&r.DocStatus, &r.SourceStatus, &r.Reviews, &r.Replies, &r.Audits)
+			FROM document d JOIN source_event s ON s.id=d.source_event_id WHERE d.id=$1`, docID, fmt.Sprint(app.trial.Stamp)).Scan(&r.DocStatus, &r.SrcStatus, &r.Replies, &r.Audits)
 		_ = app.pool.QueryRow(ctx, `SELECT count(*) FROM integration_action WHERE household_id=$1 AND integration_type='SOURCE_PROCESSING' AND action_type='SOURCE_FAILED' AND dedupe_key=$2::text`, hh, sourceID).Scan(&r.FailedActs)
-		_ = app.pool.QueryRow(ctx, `SELECT count(*) FROM document_extraction WHERE document_id=$1 AND NOT validated`, docID).Scan(&r.InvalidX)
+		_ = app.pool.QueryRow(ctx, `SELECT count(*) FROM document_extraction WHERE document_id=$1 AND NOT validated`, docID).Scan(&r.Invalid)
 		_ = app.pool.QueryRow(ctx, `SELECT count(*) FROM review_item WHERE document_id=$1`, docID).Scan(&r.Reviews)
-		_ = strings.Contains("", "")
-		return r
-	case "project":
+	}
+	{
 		hh, err := app.householdXL("Wealth prompt")
 		if err != nil {
 			r.Err = err.Error()
@@ -465,11 +501,12 @@ func dbIntegDo(app *dbXLApp, a dbXLAction) dbXLReply {
 		}
 		var sourceID string
 		ext := app.unique("telegram:wealth-prompt")
-		if err := app.pool.QueryRow(ctx, `INSERT INTO source_event(household_id,source_type,external_id,received_at,payload_hash,processing_status,telegram_message_id) VALUES($1,'TELEGRAM_IMAGE',$2,now(),$3,'NEEDS_REVIEW',117) RETURNING id`, hh, ext, []byte(ext)).Scan(&sourceID); err != nil {
+		if err := app.pool.QueryRow(ctx, `INSERT INTO source_event(household_id,source_type,external_id,received_at,payload_hash,processing_status,telegram_message_id) VALUES($1,'TELEGRAM_IMAGE',$2,now(),$3,'NEEDS_REVIEW',$4) RETURNING id`, hh, ext, []byte(ext), msgID).Scan(&sourceID); err != nil {
 			r.Err = err.Error()
 			return r
 		}
-		if _, err := app.pool.Exec(ctx, `INSERT INTO source_event_payload(source_event_id,payload_json) VALUES($1,'{"message":{"chat":{"id":719809965}}}')`, sourceID); err != nil {
+		payload := fmt.Sprintf(`{"message":{"chat":{"id":%d}}}`, chatID)
+		if _, err := app.pool.Exec(ctx, `INSERT INTO source_event_payload(source_event_id,payload_json) VALUES($1,$2)`, sourceID, payload); err != nil {
 			r.Err = err.Error()
 			return r
 		}
@@ -478,13 +515,13 @@ func dbIntegDo(app *dbXLApp, a dbXLAction) dbXLReply {
 			r.Err = err.Error()
 			return r
 		}
-		for attempt := 0; attempt < 2; attempt++ {
+		for attempt := 0; attempt < n; attempt++ {
 			tx, terr := app.pool.Begin(ctx)
 			if terr != nil {
 				r.Err = terr.Error()
 				return r
 			}
-			if terr := workerTelegram.ProjectReviewItem(ctx, tx, hh, itemID, 117, "", 719809965); terr != nil {
+			if terr := workerTelegram.ProjectReviewItem(ctx, tx, hh, itemID, msgID, "", chatID); terr != nil {
 				tx.Rollback(ctx)
 				r.Err = terr.Error()
 				return r
@@ -495,7 +532,6 @@ func dbIntegDo(app *dbXLApp, a dbXLAction) dbXLReply {
 			}
 		}
 		_ = app.pool.QueryRow(ctx, `SELECT count(*) FROM review_conversation c JOIN review_request r ON r.id=c.review_request_id JOIN review_item ri ON ri.id=r.review_item_id WHERE ri.id=$1`, itemID).Scan(&r.Conversations)
-		return r
 	}
 	return r
 }

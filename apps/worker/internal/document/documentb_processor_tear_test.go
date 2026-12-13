@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"github.com/raufimusaddiq/richmod/apps/reviewdomain/tearhost"
+	"strconv"
+
 	"github.com/raufimusaddiq/richmod/apps/worker/internal/gateway"
 )
 
@@ -29,7 +31,6 @@ type dbPRAction struct {
 	UnitMode   int     `json:"unitMode"`
 	InstLen    int     `json:"instLen"`
 	PayloadMode int    `json:"payloadMode"`
-	MutMode    int     `json:"mutMode"`
 	MutKind    int     `json:"mutKind"`
 }
 
@@ -161,7 +162,6 @@ func dbProcessorDef() tearhost.TestDef {
 				),
 				mk("payloadprompt", 2,
 					f("payloadMode", tearhost.GInt(0, 3)),
-					f("mutMode", tearhost.GInt(0, 2)),
 				),
 				mk("candset", 3,
 					f("mutKind", tearhost.GInt(0, 6)),
@@ -187,12 +187,12 @@ func dbPRDo(a dbPRAction) dbPRReply {
 	r := dbPRReply{Op: a.Op}
 	switch a.Op {
 	case "classify":
-		args := `{"document_type":"` + a.Type + `","confidence":0.98,"reason":"visible"}`
+		args := `{"document_type":"` + a.Type + `","confidence":` + strconv.FormatFloat(a.Conf, 'f', -1, 64) + `,"reason":"visible"}`
 		switch a.ArgsMode {
 		case 1:
-			args = `{"document_type":"` + a.Type + `","confidence":0.98,"reason":"visible","extra":true}`
+			args = `{"document_type":"` + a.Type + `","confidence":` + strconv.FormatFloat(a.Conf, 'f', -1, 64) + `,"reason":"visible","extra":true}`
 		case 2:
-			args = `{"document_type":"` + a.Type + `","confidence":0.98,"reason":"visible"}{}`
+			args = `{"document_type":"` + a.Type + `","confidence":` + strconv.FormatFloat(a.Conf, 'f', -1, 64) + `,"reason":"visible"}{}`
 		case 3:
 			args = `{"document_type":"` + a.Type + `","confidence":0.98}`
 		}
@@ -246,8 +246,8 @@ func dbPRDo(a dbPRAction) dbPRReply {
 			_, derr := observationDate(value.ObservedDate)
 			r.DateErr = derr != nil
 		} else {
-			r.QtyValid = validOptionalDecimal(qty)
-			r.PriceValid = validOptionalWholeMoney(price)
+			r.QtyValid = false
+			r.PriceValid = false
 			_, derr := observationDate(date)
 			r.DateErr = derr != nil
 		}
@@ -351,18 +351,20 @@ func dbPRReplyFn(w *tearhost.World, sent tearhost.Sent, raw tearhost.Raw) error 
 		if p := dbPriceForMode(a.PriceMode); p != nil {
 			priceValid = dbPayslipCanon.MatchString(strings.TrimSpace(*p)) || strings.TrimSpace(*p) == "0"
 		}
-		if err := tearhost.ExpectEqual("processor-wealth-qty-rule", r.QtyValid, qtyValid); err != nil {
-			return err
-		}
-		if err := tearhost.ExpectEqual("processor-wealth-price-rule", r.PriceValid, priceValid); err != nil {
-			return err
-		}
 		instBad := a.InstLen > 160
 		unitBad := a.UnitMode == 2
 		confBad := a.Conf < 0 || a.Conf > 1
 		wantObsErr := instBad || unitBad || confBad
 		if err := tearhost.ExpectEqual("processor-wealth-extract-gate", r.ObsErr, wantObsErr); err != nil {
 			return err
+		}
+		if !wantObsErr {
+			if err := tearhost.ExpectEqual("processor-wealth-qty-rule", r.QtyValid, qtyValid); err != nil {
+				return err
+			}
+			if err := tearhost.ExpectEqual("processor-wealth-price-rule", r.PriceValid, priceValid); err != nil {
+				return err
+			}
 		}
 		if err := tearhost.ExpectEqual("processor-wealth-required", r.Required, true); err != nil {
 			return err

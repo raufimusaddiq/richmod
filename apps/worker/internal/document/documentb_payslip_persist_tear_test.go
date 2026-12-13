@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math/big"
 	"os"
 	"strings"
 	"sync"
@@ -35,30 +36,41 @@ type dbPPState struct {
 }
 
 type dbPPAction struct {
-	Op      string `json:"op"`
-	Scen    string `json:"scen"`
-	Resolve string `json:"resolve"`
-	NetEq   bool   `json:"netEq"`
+	Op          string  `json:"op"`
+	HasPrimary  bool    `json:"hasPrimary"`
+	Conf        float64 `json:"conf"`
+	HasDate     bool    `json:"hasDate"`
+	GrossKind   int     `json:"grossKind"`
+	OtherKind   int     `json:"otherKind"`
+	NetDelta    int64   `json:"netDelta"`
+	PrevNetEq   bool    `json:"prevNetEq"`
+	ResolveKind int     `json:"resolveKind"`
+	InvalidOut  bool    `json:"invalidOut"`
 }
 
 type dbPPReply struct {
-	Op         string   `json:"op"`
-	Scen       string   `json:"scen"`
-	Err        string   `json:"err,omitempty"`
-	Reviews    int      `json:"reviews"`
-	Incomes    int      `json:"incomes"`
-	Events     int      `json:"events"`
-	Jobs       int      `json:"jobs"`
-	DocStatus  string   `json:"docStatus,omitempty"`
-	SrcStatus  string   `json:"srcStatus,omitempty"`
-	KnownAmt   string   `json:"knownAmt,omitempty"`
-	KnownMerch string   `json:"knownMerch,omitempty"`
-	KnownPer   string   `json:"knownPer,omitempty"`
-	KnownDate  bool     `json:"knownDate"`
-	Why        string   `json:"why,omitempty"`
-	Actions    []string `json:"actions,omitempty"`
-	Invalid    int      `json:"invalid"`
-	GWCalls    int      `json:"gwCalls"`
+	Op        string   `json:"op"`
+	Err       string   `json:"err,omitempty"`
+	Reviews   int      `json:"reviews"`
+	Incomes   int      `json:"incomes"`
+	Events    int      `json:"events"`
+	Jobs      int      `json:"jobs"`
+	DocStatus string   `json:"docStatus,omitempty"`
+	SrcStatus string   `json:"srcStatus,omitempty"`
+	KnownAmt  string   `json:"knownAmt,omitempty"`
+	KnownMerch string  `json:"knownMerch,omitempty"`
+	KnownPer  string   `json:"knownPer,omitempty"`
+	KnownDate bool     `json:"knownDate"`
+	KnownDateStr string `json:"knownDateStr,omitempty"`
+	Why       string   `json:"why,omitempty"`
+	Actions   []string `json:"actions,omitempty"`
+	ReviewType string  `json:"reviewType,omitempty"`
+	Invalid   int      `json:"invalid"`
+	GWCalls   int      `json:"gwCalls"`
+	Resolved  bool     `json:"resolved"`
+	NetPay    string   `json:"netPay,omitempty"`
+	Employer  string   `json:"employer,omitempty"`
+	Period    string   `json:"period,omitempty"`
 }
 
 func (a *dbPPApp) unique(prefix string) string {
@@ -150,7 +162,7 @@ func dbPayslipPersistDef() tearhost.TestDef {
 	return tearhost.TestDef{
 		Info: tearhost.TestInfo{
 			ID:          "documentb-payslip-persist",
-			Description: "payslip persist: primary/no-primary, quality-only, held arithmetic, uncheckable salary match, conflicting event, invalid machine output",
+			Description: "generated payslip persist: primary/conf/date/arithmetic bands decide review vs salary record; held reviews resolve on primary",
 			MaxSteps:    6,
 			Hosts:       []string{"app"},
 			Concurrency: 2,
@@ -189,12 +201,16 @@ func dbPayslipPersistDef() tearhost.TestDef {
 			}
 			f := func(name string, g tearhost.Raw) tearhost.GenField { return tearhost.GenField{Name: name, Gen: g} }
 			return []tearhost.Choice{
-				mk(3, f("scen", tearhost.GElement("first", "quality", "held", "conflict", "invalid")),
-					f("resolve", tearhost.GElement("none", "resolve")),
-					f("netEq", tearhost.GBool())),
-				mk(2, f("scen", tearhost.GElement("uncheckable")),
-					f("resolve", tearhost.GConst("none")),
-					f("netEq", tearhost.GBool())),
+				mk(5,
+					f("hasPrimary", tearhost.GBool()),
+					f("conf", tearhost.GElement(0.97, 0.97, 0.9, 0.85, 0.84, 0.5, 0.21)),
+					f("hasDate", tearhost.GBool()),
+					f("grossKind", tearhost.GInt(0, 2)),
+					f("otherKind", tearhost.GInt(0, 1)),
+					f("netDelta", tearhost.GElement(int64(0), int64(0), int64(500000), int64(-500000))),
+					f("prevNetEq", tearhost.GBool()),
+					f("resolveKind", tearhost.GInt(0, 1)),
+					f("invalidOut", tearhost.GElement(false, false, false, true))),
 			}, nil
 		},
 		Act: func(w *tearhost.World, raw tearhost.Raw) (tearhost.Raw, error) {
@@ -224,92 +240,28 @@ func dbPayslipPersistDef() tearhost.TestDef {
 	}
 }
 
+func dbPPNet(base int64, delta int64) string {
+	n := big.NewInt(base)
+	n.Add(n, big.NewInt(delta))
+	return n.String()
+}
+
+func dbPPExpect(a dbPPAction, net string) (auto bool, checkable bool) {
+	confOK := a.Conf >= 0.85
+	grossPresent := a.GrossKind != 0
+	checkable = grossPresent && a.OtherKind == 0
+	arithOK := checkable && a.NetDelta == 0
+	auto = a.HasDate && confOK && (!grossPresent || arithOK)
+	if !auto && a.HasDate && confOK && grossPresent && !checkable && a.PrevNetEq && a.NetDelta == 0 {
+		auto = true
+	}
+	_ = net
+	return auto, checkable
+}
+
 func dbPPJudge(a dbPPAction, r dbPPReply) error {
 	eq := func(name string, got, want any) error { return tearhost.ExpectEqual(name, got, want) }
-	switch a.Scen {
-	case "first":
-		if a.Resolve == "none" {
-			if err := eq("payslip-first-held-review", r.Reviews, 1); err != nil {
-				return err
-			}
-			if err := eq("payslip-first-no-income", r.Incomes, 0); err != nil {
-				return err
-			}
-			if err := eq("payslip-first-known-amount", r.KnownAmt, "16000000"); err != nil {
-				return err
-			}
-			if err := eq("payslip-first-known-merchant", r.KnownMerch, "Employer"); err != nil {
-				return err
-			}
-			if err := eq("payslip-first-known-period", r.KnownPer, "2026-09"); err != nil {
-				return err
-			}
-			if err := eq("payslip-first-known-date", r.KnownDate, true); err != nil {
-				return err
-			}
-			return nil
-		}
-		if err := eq("payslip-first-resolved-reviews", r.Reviews, 0); err != nil {
-			return err
-		}
-		if err := eq("payslip-first-resolved-income", r.Incomes, 1); err != nil {
-			return err
-		}
-		if err := eq("payslip-first-resolved-event", r.Events, 1); err != nil {
-			return err
-		}
-		return eq("payslip-first-cycle-job", r.Jobs, 1)
-	case "quality":
-		if err := eq("payslip-quality-no-review", r.Reviews, 0); err != nil {
-			return err
-		}
-		if err := eq("payslip-quality-income", r.Incomes, 1); err != nil {
-			return err
-		}
-		return eq("payslip-quality-event", r.Events, 1)
-	case "held":
-		if a.Resolve == "none" {
-			if err := eq("payslip-held-review", r.Reviews, 1); err != nil {
-				return err
-			}
-			found := false
-			for _, x := range r.Actions {
-				if x == "HOUSEHOLD_POLICY" {
-					found = true
-				}
-			}
-			return eq("payslip-held-offers-policy", found, true)
-		}
-		if err := eq("payslip-held-resolved-event", r.Events, 1); err != nil {
-			return err
-		}
-		return eq("payslip-held-cycle-job", r.Jobs, 1)
-	case "uncheckable":
-		if a.NetEq {
-			if err := eq("payslip-uncheckable-match-no-review", r.Reviews, 0); err != nil {
-				return err
-			}
-			if err := eq("payslip-uncheckable-match-event", r.Events, 1); err != nil {
-				return err
-			}
-			return nil
-		}
-		if err := eq("payslip-uncheckable-diff-review", r.Reviews, 1); err != nil {
-			return err
-		}
-		if err := eq("payslip-uncheckable-diff-noevent", r.Events, 0); err != nil {
-			return err
-		}
-		return eq("payslip-uncheckable-why", r.Why, "the payslip's layout cannot be checked arithmetically and its net pay differs from the last recorded salary")
-	case "conflict":
-		if err := eq("payslip-conflict-review", r.Reviews, 1); err != nil {
-			return err
-		}
-		if err := eq("payslip-conflict-single-income", r.Incomes, 1); err != nil {
-			return err
-		}
-		return eq("payslip-conflict-doc-review", r.DocStatus, "NEEDS_REVIEW")
-	case "invalid":
+	if a.InvalidOut {
 		if err := eq("payslip-invalid-doc-failed", r.DocStatus, "FAILED"); err != nil {
 			return err
 		}
@@ -322,202 +274,153 @@ func dbPPJudge(a dbPPAction, r dbPPReply) error {
 		if err := eq("payslip-invalid-extraction-kept", r.Invalid, 1); err != nil {
 			return err
 		}
-		return eq("payslip-invalid-repair-attempted", r.GWCalls, 2)
+		if err := eq("payslip-invalid-repair-attempted", r.GWCalls, 2); err != nil {
+			return err
+		}
+		return eq("payslip-invalid-no-income", r.Incomes, 0)
 	}
-	return nil
+	auto, checkable := dbPPExpect(a, r.NetPay)
+	wantReview := !a.HasPrimary || !a.HasDate || !auto
+	if a.ResolveKind == 0 {
+		if err := eq("payslip-persist-review-gate", r.Reviews, boolToInt(wantReview)); err != nil {
+			return err
+		}
+		wantIncome := 0
+		wantEvents := 0
+		if !wantReview && a.HasPrimary {
+			wantIncome = 1
+			wantEvents = 1
+		}
+		if err := eq("payslip-persist-income-count", r.Incomes, wantIncome); err != nil {
+			return err
+		}
+		if err := eq("payslip-persist-event-count", r.Events, wantEvents); err != nil {
+			return err
+		}
+		if wantReview {
+			if err := eq("payslip-persist-known-amount", r.KnownAmt, r.NetPay); err != nil {
+				return err
+			}
+			if err := eq("payslip-persist-known-merchant", r.KnownMerch, r.Employer); err != nil {
+				return err
+			}
+			if err := eq("payslip-persist-known-period", r.KnownPer, r.Period); err != nil {
+				return err
+			}
+			if err := eq("payslip-persist-known-date", r.KnownDate, a.HasDate); err != nil {
+				return err
+			}
+			wantType := "PAYSLIP_CONFIRMATION"
+			if !a.HasDate {
+				wantType = "MISSING_PAY_DATE"
+			}
+			if err := eq("payslip-persist-review-type", r.ReviewType, wantType); err != nil {
+				return err
+			}
+			wantDoc := "NEEDS_REVIEW"
+			if err := eq("payslip-persist-doc-review", r.DocStatus, wantDoc); err != nil {
+				return err
+			}
+			if !a.HasDate && !a.HasPrimary {
+				found := false
+				for _, x := range r.Actions {
+					if x == "PRIMARY_SALARY" {
+						found = true
+					}
+				}
+				if err := eq("payslip-persist-first-offers-primary", found, true); err != nil {
+					return err
+				}
+			}
+			if a.HasPrimary && a.HasDate && !auto && checkable && a.NetDelta != 0 {
+				found := false
+				for _, x := range r.Actions {
+					if x == "HOUSEHOLD_POLICY" {
+						found = true
+					}
+				}
+				if err := eq("payslip-persist-held-offers-policy", found, true); err != nil {
+					return err
+				}
+			}
+			if a.HasPrimary && a.HasDate && !auto && !checkable && a.GrossKind != 0 && !a.PrevNetEq && a.Conf >= 0.85 {
+				if err := eq("payslip-persist-uncheckable-why", r.Why, "the payslip's layout cannot be checked arithmetically and its net pay differs from the last recorded salary"); err != nil {
+					return err
+				}
+			}
+		} else {
+			if err := eq("payslip-persist-doc-extracted-events", r.Events, 1); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if !wantReview || !a.HasDate {
+		if err := eq("payslip-resolve-unresolvable-kept", r.Resolved, false); err != nil {
+			return err
+		}
+		if wantReview {
+			if err := eq("payslip-resolve-unresolvable-review", r.Reviews, 1); err != nil {
+				return err
+			}
+			return nil
+		}
+		if err := eq("payslip-resolve-nothing-to-resolve", r.Resolved, false); err != nil {
+			return err
+		}
+		return eq("payslip-resolve-auto-income", r.Incomes, 1)
+	}
+	if false {
+		if err := eq("payslip-resolve-nothing-to-resolve", r.Resolved, false); err != nil {
+			return err
+		}
+		return eq("payslip-resolve-auto-income", r.Incomes, 1)
+	}
+	if err := eq("payslip-resolve-clears-review", r.Reviews, 0); err != nil {
+		return err
+	}
+	if err := eq("payslip-resolve-income", r.Incomes, 1); err != nil {
+		return err
+	}
+	if err := eq("payslip-resolve-event", r.Events, 1); err != nil {
+		return err
+	}
+	return eq("payslip-resolve-cycle-job", r.Jobs, 1)
+}
+
+func boolToInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
 }
 
 func dbPPDo(app *dbPPApp, a dbPPAction) dbPPReply {
-	r := dbPPReply{Op: a.Op, Scen: a.Scen}
+	r := dbPPReply{Op: a.Op}
 	ctx := app.ctx
 	proc := &Processor{pool: app.pool}
-	switch a.Scen {
-	case "first":
-		f, err := app.seedDoc(false, "Employer")
-		if err != nil {
-			r.Err = err.Error()
-			return r
-		}
-		date := "2026-09-25"
-		slip := payslipExtraction{Period: "2026-09", Employer: "Employer", NetPay: "16000000", Currency: "IDR", PayDate: &date, Confidence: .21}
-		at, per, arith, verr := validatePayslip(slip, dbReceived)
-		if verr != nil || arith {
-			r.Err = "validate"
-			return r
-		}
-		if err := proc.persistPayslip(ctx, f.Document, f.HH, f.Source, slip, "test-model", at, per.Format("2006-01"), true, arith); err != nil {
-			r.Err = err.Error()
-			return r
-		}
-		r = app.counts(f)
-		r.Op, r.Scen = a.Op, a.Scen
-		var itemID, proposalID string
-		_ = app.pool.QueryRow(ctx, `SELECT id::text,proposal_id::text,decision->'knownFacts'->>'amount_idr',decision->'knownFacts'->>'merchant',decision->'knownFacts'->>'payroll_period',(decision->'knownFacts'->>'transaction_at' IS NOT NULL AND decision->'knownFacts'->>'transaction_at'<>'') FROM review_item WHERE document_id=$1`, f.Document).Scan(&itemID, &proposalID, &r.KnownAmt, &r.KnownMerch, &r.KnownPer, &r.KnownDate)
-		if a.Resolve == "resolve" {
-			tx, terr := app.pool.Begin(ctx)
-			if terr != nil {
-				r.Err = terr.Error()
-				return r
-			}
-			defer tx.Rollback(ctx)
-			if _, rerr := reviewdomain.ResolvePayslipProposal(ctx, tx, reviewdomain.PayslipCommand{HouseholdID: f.HH, UserID: f.User, ReviewItemID: itemID, ProposalID: proposalID, SourceEventID: f.Source, DocumentID: f.Document, Action: "PRIMARY_SALARY", Choice: "PRIMARY_SALARY"}); rerr != nil {
-				r.Err = rerr.Error()
-				return r
-			}
-			if cerr := tx.Commit(ctx); cerr != nil {
-				r.Err = cerr.Error()
-				return r
-			}
-			r = app.counts(f)
-			r.Op, r.Scen = a.Op, a.Scen
-		}
-		return r
-	case "quality":
-		f, err := app.seedDoc(true, "Existing")
-		if err != nil {
-			r.Err = err.Error()
-			return r
-		}
-		date := "2026-09-25"
-		slip := payslipExtraction{Period: "2026-09", Employer: "Employer", NetPay: "16000000", Currency: "IDR", PayDate: &date, Confidence: .21}
-		at, per, arith, verr := validatePayslip(slip, dbReceived)
-		if verr != nil || arith {
-			r.Err = "validate"
-			return r
-		}
-		if err := proc.persistPayslip(ctx, f.Document, f.HH, f.Source, slip, "test-model", at, per.Format("2006-01"), true, arith); err != nil {
-			r.Err = err.Error()
-			return r
-		}
-		r = app.counts(f)
-		r.Op, r.Scen = a.Op, a.Scen
-		return r
-	case "held":
-		f, err := app.seedDoc(true, "PT Contoh")
-		if err != nil {
-			r.Err = err.Error()
-			return r
-		}
-		date, gross := "2026-09-25", "10000000"
-		slip := payslipExtraction{Period: "2026-09", Employer: "PT Contoh", GrossPay: &gross, NetPay: "8500000", Currency: "IDR", PayDate: &date, Confidence: .97}
-		at, per, arith, verr := validatePayslip(slip, dbReceived)
-		if verr != nil || arith {
-			r.Err = "validate"
-			return r
-		}
-		if err := proc.persistPayslip(ctx, f.Document, f.HH, f.Source, slip, "test-model", at, per.Format("2006-01"), false, arith); err != nil {
-			r.Err = err.Error()
-			return r
-		}
-		r = app.counts(f)
-		r.Op, r.Scen = a.Op, a.Scen
-		var itemID, proposalID string
-		_ = app.pool.QueryRow(ctx, `SELECT id::text,proposal_id::text,ARRAY(SELECT jsonb_array_elements_text(decision->'allowedActions')) FROM review_item WHERE document_id=$1`, f.Document).Scan(&itemID, &proposalID, &r.Actions)
-		if a.Resolve == "resolve" {
-			tx, terr := app.pool.Begin(ctx)
-			if terr != nil {
-				r.Err = terr.Error()
-				return r
-			}
-			defer tx.Rollback(ctx)
-			if _, rerr := reviewdomain.ResolvePayslipProposal(ctx, tx, reviewdomain.PayslipCommand{HouseholdID: f.HH, UserID: f.User, ReviewItemID: itemID, ProposalID: proposalID, SourceEventID: f.Source, DocumentID: f.Document, Action: "HOUSEHOLD_POLICY", Choice: "HOUSEHOLD_POLICY"}); rerr != nil {
-				r.Err = rerr.Error()
-				return r
-			}
-			if cerr := tx.Commit(ctx); cerr != nil {
-				r.Err = cerr.Error()
-				return r
-			}
-			r = app.counts(f)
-			r.Op, r.Scen = a.Op, a.Scen
-			var ev int
-			_ = app.pool.QueryRow(ctx, `SELECT count(*) FROM salary_event WHERE household_id=$1 AND salary_source_id=$2::uuid AND payroll_period='2026-09-01' AND status='CONFIRMED'`, f.HH, f.PrimaryID).Scan(&ev)
-			r.Events = ev
-		}
-		return r
-	case "uncheckable":
-		f, err := app.seedDoc(true, "PT Contoh")
-		if err != nil {
-			r.Err = err.Error()
-			return r
-		}
-		var prevTx string
-		if err := app.pool.QueryRow(ctx, `INSERT INTO transaction(household_id,type,status,amount,currency,transaction_at,confirmed_at) VALUES($1,'INCOME','CONFIRMED',8500000,'IDR','2026-08-25 12:00+07',now()) RETURNING id::text`, f.HH).Scan(&prevTx); err != nil {
-			r.Err = err.Error()
-			return r
-		}
-		if _, err := app.pool.Exec(ctx, `INSERT INTO salary_event(salary_source_id,household_id,payroll_period,pay_date,net_pay,currency,transaction_id,status,source_event_id) VALUES($1,$2,'2026-08-01','2026-08-25',8500000,'IDR',$3,'CONFIRMED',$4)`, f.PrimaryID, f.HH, prevTx, f.Source); err != nil {
-			r.Err = err.Error()
-			return r
-		}
-		date, gross := "2026-09-25", "10000000"
-		net := "8600000"
-		if a.NetEq {
-			net = "8500000"
-		}
-		slip := payslipExtraction{Period: "2026-09", Employer: "PT  Contoh", GrossPay: &gross, OtherComponents: []moneyLine{{Name: "Saldo dompet", Amount: "400000"}}, NetPay: net, Currency: "IDR", PayDate: &date, Confidence: .97}
-		at, per, arith, verr := validatePayslip(slip, dbReceived)
-		if verr != nil || arith {
-			r.Err = "validate"
-			return r
-		}
-		if err := proc.persistPayslip(ctx, f.Document, f.HH, f.Source, slip, "test-model", at, per.Format("2006-01"), payslipAutoConfirmable(slip, arith), arith); err != nil {
-			r.Err = err.Error()
-			return r
-		}
-		r = app.counts(f)
-		r.Op, r.Scen = a.Op, a.Scen
-		var ev int
-		_ = app.pool.QueryRow(ctx, `SELECT count(*) FROM salary_event WHERE household_id=$1 AND salary_source_id=$2::uuid AND payroll_period='2026-09-01' AND status='CONFIRMED'`, f.HH, f.PrimaryID).Scan(&ev)
-		r.Events = ev
-		_ = app.pool.QueryRow(ctx, `SELECT COALESCE((SELECT decision->>'whyNotAutoConfirm' FROM review_item WHERE document_id=$1::uuid),'')`, f.Document).Scan(&r.Why)
-		return r
-	case "conflict":
-		f, err := app.seedDoc(true, "Existing")
-		if err != nil {
-			r.Err = err.Error()
-			return r
-		}
-		date := "2026-09-25"
-		first := payslipExtraction{Period: "2026-09", Employer: "Employer", NetPay: "16000000", Currency: "IDR", PayDate: &date, Confidence: .9}
-		at, per, arith, verr := validatePayslip(first, dbReceived)
-		if verr != nil {
-			r.Err = verr.Error()
-			return r
-		}
-		if err := proc.persistPayslip(ctx, f.Document, f.HH, f.Source, first, "test-model", at, per.Format("2006-01"), true, arith); err != nil {
-			r.Err = err.Error()
-			return r
-		}
-		ext2 := app.unique("payslip-conflict")
-		var src2, att2, doc2 string
-		if err := app.pool.QueryRow(ctx, `INSERT INTO source_event(household_id,source_type,external_id,received_at,payload_hash,processing_status) VALUES($1,'TELEGRAM_IMAGE',$2,now(),$3,'PROCESSING') RETURNING id`, f.HH, ext2, []byte(ext2)).Scan(&src2); err != nil {
-			r.Err = err.Error()
-			return r
-		}
-		if err := app.pool.QueryRow(ctx, `INSERT INTO attachment(household_id,content_hash,media_type,byte_size,width,height,storage_ref) VALUES($1,$2,'image/jpeg',3,1,1,$3) RETURNING id`, f.HH, []byte(app.unique("hash")), app.unique("test/payslip-conflict")+".jpg").Scan(&att2); err != nil {
-			r.Err = err.Error()
-			return r
-		}
-		if err := app.pool.QueryRow(ctx, `INSERT INTO document(household_id,source_event_id,attachment_id,status,document_type) VALUES($1,$2,$3,'RECEIVED','PAYSLIP') RETURNING id`, f.HH, src2, att2).Scan(&doc2); err != nil {
-			r.Err = err.Error()
-			return r
-		}
-		conflicting := first
-		conflicting.NetPay = "17000000"
-		if err := proc.persistPayslip(ctx, doc2, f.HH, src2, conflicting, "test-model", at, per.Format("2006-01"), true, arith); err != nil {
-			r.Err = err.Error()
-			return r
-		}
-		r = app.counts(f)
-		r.Op, r.Scen = a.Op, a.Scen
-		_ = app.pool.QueryRow(ctx, `SELECT status FROM document WHERE id=$1`, doc2).Scan(&r.DocStatus)
-		var rev2 int
-		_ = app.pool.QueryRow(ctx, `SELECT count(*) FROM review_item WHERE document_id=$1 AND status IN ('OPEN','PENDING_SEND')`, doc2).Scan(&rev2)
-		r.Reviews = rev2
-		return r
-	case "invalid":
-		f, err := app.seedDoc(false, "Employer")
+	employer := "PT Contoh"
+	slip := payslipExtraction{
+		Period:     "2026-09",
+		Employer:   employer,
+		NetPay:     dbPPNet(8500000, a.NetDelta),
+		Currency:   "IDR",
+		Confidence: a.Conf,
+	}
+	if a.HasDate {
+		d := "2026-09-25"
+		slip.PayDate = &d
+	}
+	gross := "8500000"
+	if a.GrossKind != 0 {
+		slip.GrossPay = &gross
+	}
+	if a.OtherKind == 1 {
+		slip.OtherComponents = []moneyLine{{Name: "Saldo dompet", Amount: "400000"}}
+	}
+	r.NetPay, r.Employer, r.Period = slip.NetPay, slip.Employer, slip.Period
+	if a.InvalidOut {
+		f, err := app.seedDoc(a.HasPrimary, employer)
 		if err != nil {
 			r.Err = err.Error()
 			return r
@@ -540,17 +443,95 @@ func dbPPDo(app *dbPPApp, a dbPPAction) dbPPReply {
 			return r
 		}
 		gw := &dbPPInvalidGW{}
-		if err := (&Processor{pool: app.pool, gateway: gw, storage: storage}).ProcessPayslip(ctx, f.Document); err != nil {
-			r.Err = err.Error()
-			return r
-		}
+		_ = (&Processor{pool: app.pool, gateway: gw, storage: storage}).ProcessPayslip(ctx, f.Document)
 		r.GWCalls = gw.calls
 		r = app.counts(f)
-		r.Op, r.Scen = a.Op, a.Scen
+		r.Op = a.Op
 		r.GWCalls = gw.calls
 		_ = app.pool.QueryRow(ctx, `SELECT count(*) FROM document_extraction WHERE document_id=$1 AND NOT validated`, f.Document).Scan(&r.Invalid)
 		_ = app.pool.QueryRow(ctx, `SELECT count(*) FROM review_item WHERE document_id=$1`, f.Document).Scan(&r.Reviews)
 		return r
+	}
+	f, err := app.seedDoc(a.HasPrimary, employer)
+	if err != nil {
+		r.Err = err.Error()
+		return r
+	}
+	if a.PrevNetEq && a.HasPrimary {
+		var prevTx string
+		if err := app.pool.QueryRow(ctx, `INSERT INTO transaction(household_id,type,status,amount,currency,transaction_at,confirmed_at) VALUES($1,'INCOME','CONFIRMED',8500000,'IDR','2026-08-25 12:00+07',now()) RETURNING id::text`, f.HH).Scan(&prevTx); err != nil {
+			r.Err = err.Error()
+			return r
+		}
+		if _, err := app.pool.Exec(ctx, `INSERT INTO salary_event(salary_source_id,household_id,payroll_period,pay_date,net_pay,currency,transaction_id,status,source_event_id) VALUES($1,$2,'2026-08-01','2026-08-25',8500000,'IDR',$3,'CONFIRMED',$4)`, f.PrimaryID, f.HH, prevTx, f.Source); err != nil {
+			r.Err = err.Error()
+			return r
+		}
+	}
+	at, per, arith, verr := validatePayslip(slip, dbReceived)
+	if verr != nil {
+		r.Err = verr.Error()
+		return r
+	}
+	autoConfirm := payslipAutoConfirmable(slip, arith)
+	if err := proc.persistPayslip(ctx, f.Document, f.HH, f.Source, slip, "test-model", at, per.Format("2006-01"), autoConfirm, arith); err != nil {
+		r.Err = err.Error()
+		return r
+	}
+	r = app.counts(f)
+	r.Op, r.NetPay, r.Employer, r.Period = a.Op, slip.NetPay, slip.Employer, slip.Period
+	if a.PrevNetEq && a.HasPrimary {
+		if r.Events > 0 {
+			r.Events--
+		}
+		if r.Incomes > 0 {
+			r.Incomes--
+		}
+	}
+	var itemID, proposalID string
+	_ = app.pool.QueryRow(ctx, `SELECT id::text,proposal_id::text,COALESCE(decision->'knownFacts'->>'amount_idr',''),COALESCE(decision->'knownFacts'->>'merchant',''),COALESCE(decision->'knownFacts'->>'payroll_period',''),(COALESCE(decision->'knownFacts'->>'transaction_at','')<>''),COALESCE(decision->'knownFacts'->>'transaction_at',''),review_type,COALESCE(decision->>'whyNotAutoConfirm',''),ARRAY(SELECT jsonb_array_elements_text(decision->'allowedActions')) FROM review_item WHERE document_id=$1 AND status IN ('OPEN','PENDING_SEND') ORDER BY created_at DESC LIMIT 1`, f.Document).Scan(&itemID, &proposalID, &r.KnownAmt, &r.KnownMerch, &r.KnownPer, &r.KnownDate, &r.KnownDateStr, &r.ReviewType, &r.Why, &r.Actions)
+	resolvable := (a.HasPrimary && a.HasDate) || (!a.HasPrimary && a.HasDate)
+	if itemID != "" && a.ResolveKind == 1 && resolvable {
+		actions := map[string]bool{}
+		for _, x := range r.Actions {
+			actions[x] = true
+		}
+		action := ""
+		switch {
+		case !a.HasPrimary && a.HasDate && actions["PRIMARY_SALARY"]:
+			action = "PRIMARY_SALARY"
+		case a.HasPrimary && actions["HOUSEHOLD_POLICY"]:
+			action = "HOUSEHOLD_POLICY"
+		case !a.HasPrimary && !a.HasDate && actions["PRIMARY_SALARY"]:
+			action = "PRIMARY_SALARY"
+		default:
+			action = ""
+		}
+		tx2, terr := app.pool.Begin(ctx)
+		if terr != nil {
+			r.Err = terr.Error()
+			return r
+		}
+		defer tx2.Rollback(ctx)
+		if _, rerr := reviewdomain.ResolvePayslipProposal(ctx, tx2, reviewdomain.PayslipCommand{HouseholdID: f.HH, UserID: f.User, ReviewItemID: itemID, ProposalID: proposalID, SourceEventID: f.Source, DocumentID: f.Document, Action: action, Choice: action}); rerr != nil {
+			r.Err = rerr.Error()
+			return r
+		}
+		if cerr := tx2.Commit(ctx); cerr != nil {
+			r.Err = cerr.Error()
+			return r
+		}
+		r.Resolved = true
+		r = app.counts(f)
+		r.Op, r.NetPay, r.Employer, r.Period, r.Resolved = a.Op, slip.NetPay, slip.Employer, slip.Period, true
+		if a.PrevNetEq && a.HasPrimary {
+			if r.Events > 0 {
+				r.Events--
+			}
+			if r.Incomes > 0 {
+				r.Incomes--
+			}
+		}
 	}
 	return r
 }
