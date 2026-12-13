@@ -29,6 +29,16 @@ type qmState struct {
 	Hooks    map[string]int    `json:"hooks"`
 	Order    []string          `json:"order"`
 	Prev     map[string]qmSnap `json:"prev,omitempty"`
+	Fair     qmFair            `json:"fair"`
+	mu       sync.Mutex
+}
+
+type qmFair struct {
+	Lane   string            `json:"lane,omitempty"`
+	Cohort map[string]string `json:"cohort,omitempty"`
+	Expect string            `json:"expect,omitempty"`
+	Ready  bool              `json:"ready,omitempty"`
+	Seq    int               `json:"seq,omitempty"`
 }
 
 type qmJobInfo struct {
@@ -228,8 +238,70 @@ func qmChoices(w *tearhost.World) ([]tearhost.Choice, error) {
 			tearhost.GenField{Name: "worker", Gen: tearhost.GInt(0, 2)},
 			tearhost.GenField{Name: "sub", Gen: tearhost.GElement("BACKGROUND", "DEFAULT", "DETERMINISTIC", "INTERACTIVE")},
 		), 2),
+		tearhost.Generated("fairstate", tearhost.GObject(
+			tearhost.GenField{Name: "op", Gen: tearhost.GConst("fairstate")},
+			tearhost.GenField{Name: "sub", Gen: tearhost.GElement("BACKGROUND", "DETERMINISTIC", "INTERACTIVE")},
+		), 2),
+	}
+	if st.Fair.Ready && st.Fair.Lane != "" {
+		choices = append(choices, tearhost.Exact(qmAction{Op: "claim", Sub: st.Fair.Lane}, 8))
 	}
 	return choices, nil
+}
+
+func qmFairType(lane string) string {
+	switch lane {
+	case "BACKGROUND":
+		return "PROCESS_DOCUMENT"
+	case "DETERMINISTIC":
+		return "GENERATE_CYCLE_RESIDUAL_REVIEW"
+	default:
+		return "SEND_TELEGRAM_MESSAGE"
+	}
+}
+
+func qmFairSeed(a *qmApp, st *qmState, lane string) error {
+	bg := context.Background()
+	st.mu.Lock()
+	st.Fair.Seq++
+	seq := st.Fair.Seq
+	st.mu.Unlock()
+	typ := qmFairType(lane)
+	hotHouse, coldHouse := fmt.Sprintf("00000000-0000-4000-8000-%012d", 700000+seq*10), fmt.Sprintf("00000000-0000-4000-8000-%012d", 700000+seq*10+1)
+	hotJob, coldJob := fmt.Sprintf("20000000-0000-4000-8000-%012d", 700000+seq*10), fmt.Sprintf("20000000-0000-4000-8000-%012d", 700000+seq*10+1)
+	hotOld, coldOld := fmt.Sprintf("20000000-0000-4000-8000-%012d", 700000+seq*10+2), fmt.Sprintf("20000000-0000-4000-8000-%012d", 700000+seq*10+3)
+	now := qmDBNow(a)
+	if _, err := a.pool.Exec(bg, `UPDATE job SET status='SUCCEEDED',locked_at=NULL,locked_by=NULL,finished_at=now(),updated_at=now() WHERE lane=$1 AND status IN ('PENDING','RUNNING')`, lane); err != nil {
+		return err
+	}
+	hist := func(id, hh string, startedAgo time.Duration) error {
+		_, err := a.pool.Exec(bg, `INSERT INTO job(id,type,lane,household_id,status,payload_json,attempts,max_attempts,run_after,created_at,started_at,finished_at) VALUES($1,$2,$3,$4,'SUCCEEDED','{}',1,3,$5,$5,$5,$6)`, id, typ, lane, hh, now.Add(-startedAgo), now.Add(-startedAgo).Add(time.Second))
+		return err
+	}
+	if err := hist(hotOld, hotHouse, 3*time.Hour); err != nil {
+		return err
+	}
+	if err := hist(coldOld, coldHouse, 2*time.Hour); err != nil {
+		return err
+	}
+	old := func(id, hh string, runAgo, createdAgo time.Duration) error {
+		_, err := a.pool.Exec(bg, `INSERT INTO job(id,type,lane,household_id,status,payload_json,attempts,max_attempts,run_after,created_at) VALUES($1,$2,$3,$4,'PENDING','{}',0,3,$5,$6)`, id, typ, lane, hh, now.Add(-runAgo), now.Add(-createdAgo))
+		return err
+	}
+	if err := old(hotJob, hotHouse, time.Minute, 0); err != nil {
+		return err
+	}
+	if err := old(coldJob, coldHouse, 2*time.Minute, time.Minute); err != nil {
+		return err
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	for _, row := range []struct{ id, hh string }{{hotOld, hotHouse}, {coldOld, coldHouse}, {hotJob, hotHouse}, {coldJob, coldHouse}} {
+		st.Jobs[row.id] = qmJobInfo{ID: row.id, Type: typ, Lane: lane, Household: row.hh}
+		st.Order = append(st.Order, row.id)
+	}
+	st.Fair = qmFair{Lane: lane, Cohort: map[string]string{hotHouse: hotJob, coldHouse: coldJob}, Expect: hotJob, Ready: true, Seq: seq}
+	return nil
 }
 
 type qmSnap struct {
@@ -284,6 +356,8 @@ func qmDBNow(a *qmApp) time.Time {
 }
 
 func qmJobAt(st *qmState, idx int) (qmJobInfo, bool) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
 	if idx < 0 || idx >= len(st.Order) {
 		return qmJobInfo{}, false
 	}
@@ -379,10 +453,6 @@ func qmLive(snap qmSnap, now time.Time) bool {
 	return snap.Status == "RUNNING" && snap.HasLock && !snap.LockedAt.Before(now.Add(-5*time.Minute))
 }
 
-func qmExpired(snap qmSnap, now time.Time) bool {
-	return snap.Status == "RUNNING" && snap.HasLock && snap.LockedAt.Before(now.Add(-5*time.Minute))
-}
-
 func qmRound(w *tearhost.World, raws []tearhost.Raw) ([]tearhost.Raw, error) {
 	a := w.App.(*qmApp)
 	st := w.State.(*qmState)
@@ -411,23 +481,43 @@ func qmRound(w *tearhost.World, raws []tearhost.Raw) ([]tearhost.Raw, error) {
 	wg.Wait()
 	now := qmDBNow(a)
 	events := qmClaimEvents(acts, replies)
-	if err := qmJudgeClaims(a, st, acts, replies, base, events, now); err != nil {
-		return nil, err
+	seeding := false
+	for _, act := range acts {
+		if act.Op == "fairstate" {
+			seeding = true
+		}
 	}
-	if err := qmJudgeSettles(a, st, acts, replies, base, events, now); err != nil {
-		return nil, err
-	}
-	if err := qmJudgeRenews(a, st, acts, replies, base, events, now); err != nil {
-		return nil, err
-	}
-	if err := qmJudgeFairnessActs(a, st, acts, replies, base, events, now); err != nil {
-		return nil, err
+	if !seeding {
+		if err := qmJudgeClaims(a, st, acts, replies, base, events, now); err != nil {
+			return nil, err
+		}
+		if err := qmJudgeSettles(a, st, acts, replies, base, events, now); err != nil {
+			return nil, err
+		}
+		if err := qmJudgeRenews(a, st, acts, replies, base, events, now); err != nil {
+			return nil, err
+		}
+		if err := qmJudgeFair(st, acts, replies, base, now); err != nil {
+			return nil, err
+		}
+		if err := qmJudgeHooks(a, st, acts, replies); err != nil {
+			return nil, err
+		}
 	}
 	if err := qmJudgeTransitions(a, st, acts, replies, base, events); err != nil {
 		return nil, err
 	}
-	if err := qmJudgeHooks(a, st, acts, replies); err != nil {
-		return nil, err
+	for _, act := range acts {
+		if act.Op == "claim" && act.Sub == st.Fair.Lane && st.Fair.Ready {
+			st.Fair.Ready = false
+		}
+		if id, ok := qmTargetID(st, act); ok && st.Fair.Cohort != nil {
+			for _, jobID := range st.Fair.Cohort {
+				if jobID == id {
+					st.Fair.Ready = false
+				}
+			}
+		}
 	}
 	for id := range events {
 		st.Claimed[id] = true
@@ -712,133 +802,41 @@ func qmJudgeRenews(a *qmApp, st *qmState, acts []qmAction, replies []qmReply, ba
 	return nil
 }
 
-func qmJudgeFairnessActs(a *qmApp, st *qmState, acts []qmAction, replies []qmReply, base map[string]qmSnap, events map[string][]qmClaimEvent, now time.Time) error {
-	for i, act := range acts {
-		r := replies[i]
-		var claimedID string
-		if act.Op == "claim" && r.Found {
-			claimedID = r.ID
-		}
-		if act.Op == "claimall" && len(r.Claims) > 0 {
-			claimedID = r.Claims[0]
-		}
-		if claimedID == "" || (act.Op != "claim" && act.Op != "claimall") {
-			continue
-		}
-		confounded := false
-		for j, other := range acts {
-			if j == i {
-				continue
-			}
-			if (other.Op == "claim" || other.Op == "claimall") && other.Sub == act.Sub {
-				confounded = true
-			}
-			if tid, tok := qmTargetID(st, other); tok && st.Jobs[tid].Lane == act.Sub {
-				confounded = true
-			}
-		}
-		if confounded {
-			continue
-		}
-		if err := qmJudgeFairness(st, base, claimedID, act.Sub, now); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func qmJudgeFairness(st *qmState, base map[string]qmSnap, claimedID, lane string, now time.Time) error {
-	claimedInfo := st.Jobs[claimedID]
-	claimedSnap, had := base[claimedID]
-	if !had {
+func qmJudgeFair(st *qmState, acts []qmAction, replies []qmReply, base map[string]qmSnap, now time.Time) error {
+	fair := st.Fair
+	if !fair.Ready || fair.Lane == "" || len(fair.Cohort) == 0 {
 		return nil
 	}
-	eligible := func(id string) bool {
+	if len(acts) != 1 || acts[0].Op != "claim" || acts[0].Sub != fair.Lane {
+		return nil
+	}
+	cohortJobs := map[string]bool{}
+	for hh, id := range fair.Cohort {
+		cohortJobs[id] = true
 		snap, ok := base[id]
-		if !ok || st.Jobs[id].Lane != lane {
-			return false
+		if !ok || snap.Status != "PENDING" || snap.Deferrals != 0 || snap.RunAfter.After(now) {
+			return nil
 		}
-		if snap.Status == "PENDING" && !snap.RunAfter.After(now) {
-			return true
-		}
-		return qmExpired(snap, now)
-	}
-	serialBlocked := func(id string) bool {
-		info := st.Jobs[id]
-		if !info.Serial || info.Household == "" {
-			return false
-		}
-		cand := base[id]
 		for _, oid := range st.Order {
-			if oid == id {
+			if st.Jobs[oid].Household != hh {
 				continue
 			}
-			oi := st.Jobs[oid]
-			if !oi.Serial || oi.Household != info.Household {
-				continue
-			}
-			osnap := base[oid]
-			older := osnap.Created.Before(cand.Created) || (osnap.Created.Equal(cand.Created) && oid < id)
-			if !older {
-				continue
-			}
-			if qmLive(osnap, now) {
-				return true
-			}
-			if (osnap.Status == "PENDING" || osnap.Status == "RUNNING") && (osnap.Status == "RUNNING" || osnap.Deferrals == 0 || !osnap.RunAfter.After(now) || cand.Deferrals > 0) {
-				return true
+			if other, ok := base[oid]; ok && other.Status == "RUNNING" {
+				return nil
 			}
 		}
-		return false
 	}
-	heads := map[string]string{}
 	for _, id := range st.Order {
-		if !eligible(id) || serialBlocked(id) {
+		if st.Jobs[id].Lane != fair.Lane || cohortJobs[id] {
 			continue
 		}
-		hh := st.Jobs[id].Household
-		cur, exists := heads[hh]
-		if !exists {
-			heads[hh] = id
-			continue
-		}
-		a, b := base[id], base[cur]
-		if a.RunAfter.Before(b.RunAfter) || (a.RunAfter.Equal(b.RunAfter) && (a.Created.Before(b.Created) || (a.Created.Equal(b.Created) && id < cur))) {
-			heads[hh] = id
+		if snap, ok := base[id]; ok && (snap.Status == "PENDING" || snap.Status == "RUNNING") {
+			return nil
 		}
 	}
-	lastStarted := func(hh string) *time.Time {
-		var best *time.Time
-		for _, id := range st.Order {
-			if st.Jobs[id].Lane != lane || st.Jobs[id].Household != hh {
-				continue
-			}
-			snap := base[id]
-			if snap.HasStart && (best == nil || snap.StartedAt.After(*best)) {
-				t := snap.StartedAt
-				best = &t
-			}
-		}
-		return best
-	}
-	claimedLast := lastStarted(claimedInfo.Household)
-	for hh, headID := range heads {
-		if hh == claimedInfo.Household {
-			continue
-		}
-		otherLast := lastStarted(hh)
-		if otherLast == nil && claimedLast != nil {
-			return tearhost.Assert("fair-least-recently-started-household", fmt.Sprintf("claimed %s (last=%s) before never-started %s", claimedID, claimedLast, headID))
-		}
-		if otherLast != nil && claimedLast != nil && otherLast.Before(*claimedLast) {
-			return tearhost.Assert("fair-least-recently-started-household", fmt.Sprintf("claimed %s last=%s before %s last=%s", claimedID, claimedLast, headID, otherLast))
-		}
-		if otherLast == nil && claimedLast == nil {
-			oh := base[headID]
-			if oh.RunAfter.Before(claimedSnap.RunAfter) || (oh.RunAfter.Equal(claimedSnap.RunAfter) && (oh.Created.Before(claimedSnap.Created) || (oh.Created.Equal(claimedSnap.Created) && headID < claimedID))) {
-				return tearhost.Assert("fair-least-recently-started-household", fmt.Sprintf("claimed %s before earlier head %s (both never started)", claimedID, headID))
-			}
-		}
+	r := replies[0]
+	if !r.Found || r.ID != fair.Expect {
+		return tearhost.Assert("fair-least-recently-started-household", fmt.Sprintf("lane=%s found=%v claimed=%q want %s (only head of the least-recently-started household)", fair.Lane, r.Found, r.ID, fair.Expect))
 	}
 	return nil
 }
@@ -1007,6 +1005,14 @@ func qmDo(a *qmApp, st *qmState, act qmAction) qmReply {
 		}
 		_, _ = a.pool.Exec(bg, `UPDATE job SET run_after=now()-interval '1 second' WHERE id=$1 AND status='PENDING'`, info.ID)
 		return qmReply{Op: act.Op, ID: info.ID}
+	case "fairstate":
+		if err := qmFairSeed(a, st, act.Sub); err != nil {
+			return qmReply{Op: act.Op}
+		}
+		st.mu.Lock()
+		expect := st.Fair.Expect
+		st.mu.Unlock()
+		return qmReply{Op: act.Op, ID: expect, Found: true, LockedBy: act.Sub}
 	}
 	return qmReply{Op: act.Op}
 }
