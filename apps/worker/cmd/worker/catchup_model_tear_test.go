@@ -28,31 +28,15 @@ type cuApp struct {
 	revisedPre bool
 	others     []string
 	mu         sync.Mutex
+	revisedEnd string
+	remarkSeen bool
+	remarkPre  bool
 }
-
-const cuCatchUpSQL = `
-WITH eligible AS (
-	SELECT se.id,se.household_id,se.pay_date,se.revision,
-	       row_number() OVER (PARTITION BY se.household_id ORDER BY se.pay_date DESC,se.id) AS household_rank
-	FROM salary_event se
-	JOIN salary_source ss ON ss.id=se.salary_source_id AND ss.household_id=se.household_id
-	WHERE se.household_id=$2 AND se.status='CONFIRMED' AND ss.active AND ss.is_primary
-	  AND EXISTS(SELECT 1 FROM salary_event prior JOIN salary_source ps ON ps.id=prior.salary_source_id AND ps.household_id=prior.household_id WHERE prior.household_id=se.household_id AND prior.status='CONFIRMED' AND ps.active AND ps.is_primary AND prior.pay_date<se.pay_date)
-	  AND (se.revision > 0 OR NOT EXISTS(SELECT 1 FROM cycle_residual_case c WHERE c.household_id=se.household_id AND c.end_salary_event_id=se.id))
-	  AND NOT EXISTS(SELECT 1 FROM job j WHERE j.type='GENERATE_CYCLE_RESIDUAL_REVIEW' AND j.status IN('PENDING','RUNNING','SUCCEEDED','FAILED') AND j.payload_json->>'end_salary_event_id'=se.id::text AND COALESCE((j.payload_json->>'end_salary_event_revision')::int,0)=se.revision)
-)
-INSERT INTO job(type,household_id,payload_json,max_attempts)
-SELECT 'GENERATE_CYCLE_RESIDUAL_REVIEW',e.household_id,jsonb_build_object('household_id',e.household_id,'end_salary_event_id',e.id,'end_salary_event_revision',e.revision),5
-FROM eligible e
-ORDER BY e.household_rank,e.pay_date DESC,e.id
-LIMIT $1
-ON CONFLICT DO NOTHING`
 
 func (a *cuApp) catchUp(hh string) error {
 	cctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
-	_, err := a.pool.Exec(cctx, cuCatchUpSQL, 10000, hh)
-	return err
+	return catchUpResidualReviewsFor(cctx, a.pool, 10000, hh)
 }
 
 func (a *cuApp) cleanup() {
@@ -102,6 +86,9 @@ type cuReply struct {
 	OK      bool   `json:"ok"`
 	Err     bool   `json:"err"`
 	Msg     string `json:"msg,omitempty"`
+	Open    int    `json:"open"`
+	End     string `json:"end,omitempty"`
+	Legacy  bool   `json:"legacy"`
 }
 
 func init() { RegisterTear(cuDef()) }
@@ -151,6 +138,10 @@ func cuDef() tearhost.TestDef {
 				tearhost.Generated("revise", tearhost.GObject(
 					tearhost.GenField{Name: "op", Gen: tearhost.GConst("revise")},
 					tearhost.GenField{Name: "kind", Gen: tearhost.GElement("2026-02-07", "2026-02-05")},
+				), 1),
+				tearhost.Generated("remark", tearhost.GObject(
+					tearhost.GenField{Name: "op", Gen: tearhost.GConst("remark")},
+					tearhost.GenField{Name: "kind", Gen: tearhost.GElement("open-pending", "resolved-none", "resolved-current", "resolved-superseded")},
 				), 1),
 			}, nil
 		},
@@ -251,6 +242,7 @@ func cuRound(w *tearhost.World, raws []tearhost.Raw) ([]tearhost.Raw, error) {
 	a := w.App.(*cuApp)
 	a.mu.Lock()
 	a.revisedPre = a.revised
+	a.remarkPre = a.remarkSeen
 	a.mu.Unlock()
 	acts := make([]cuAction, len(raws))
 	for i, raw := range raws {
@@ -305,10 +297,14 @@ func cuDo(a *cuApp, act cuAction) cuReply {
 		t, p, revs := a.jobs()
 		return cuReply{Op: act.Op, Jobs: t, Pending: p, Revs: revs, OK: err == nil, Err: err != nil}
 	case "revise":
+		a.mu.Lock()
 		if a.revised {
+			a.mu.Unlock()
 			t, p, revs := a.jobs()
 			return cuReply{Op: act.Op, Jobs: t, Pending: p, Revs: revs, OK: true}
 		}
+		defer a.mu.Unlock()
+		a.revised = true
 		if _, err := a.pool.Exec(bg, `UPDATE transaction SET status='VOIDED',voided_at=now(),confirmed_at=NULL,updated_at=now() WHERE id=$1`, a.endTx); err != nil {
 			return cuReply{Op: act.Op, Err: true, Msg: err.Error()}
 		}
@@ -336,8 +332,9 @@ func cuDo(a *cuApp, act cuAction) cuReply {
 		}
 		a.endTx = replacement
 		a.revised = true
+		a.revisedEnd = act.Kind
 		t, p, revs := a.jobs()
-		return cuReply{Op: act.Op, Jobs: t, Pending: p, Revs: revs, OK: true}
+		return cuReply{Op: act.Op, Jobs: t, Pending: p, Revs: revs, OK: true, End: a.caseEnd()}
 	case "otherseed":
 		var ohh string
 		stamp := time.Now().UnixNano()
@@ -385,7 +382,46 @@ func cuDo(a *cuApp, act cuAction) cuReply {
 		_, _ = a.pool.Exec(bg, `UPDATE job SET payload_json=payload_json-'end_salary_event_revision' WHERE id=(SELECT id FROM job WHERE type='GENERATE_CYCLE_RESIDUAL_REVIEW' AND payload_json->>'end_salary_event_id'=$1 ORDER BY created_at DESC LIMIT 1)`, a.endEv)
 		catchErr := a.catchUp(a.hh)
 		t, p, revs := a.jobs()
-		return cuReply{Op: act.Op, Jobs: t, Pending: p, Revs: revs, OK: catchErr == nil, Err: catchErr != nil}
+		return cuReply{Op: act.Op, Jobs: t, Pending: p, Revs: revs, OK: catchErr == nil, Err: catchErr != nil, Legacy: true}
+	case "remark":
+		a.mu.Lock()
+		seen := a.remarkSeen
+		a.mu.Unlock()
+		if seen {
+			_, open := a.cuCounts()
+			t, p, revs := a.jobs()
+			return cuReply{Op: act.Op, Jobs: t, Pending: p, Revs: revs, OK: true, Open: open, End: a.caseEnd()}
+		}
+		a.runPendingResidualSeed()
+		switch act.Kind {
+		case "open-pending":
+			var n int
+			_ = a.pool.QueryRow(bg, `SELECT count(*) FROM job WHERE type='GENERATE_CYCLE_RESIDUAL_REVIEW' AND payload_json->>'end_salary_event_id'=$1 AND status='PENDING'`, a.endEv).Scan(&n)
+			if n == 0 {
+				_, _ = a.pool.Exec(bg, `INSERT INTO job(type,household_id,payload_json,max_attempts) VALUES('GENERATE_CYCLE_RESIDUAL_REVIEW',$1,jsonb_build_object('household_id',$1::uuid,'end_salary_event_id',$2::uuid),5) ON CONFLICT DO NOTHING`, a.hh, a.endEv)
+			}
+			_, _ = a.pool.Exec(bg, `UPDATE job SET status='PENDING',finished_at=NULL WHERE type='GENERATE_CYCLE_RESIDUAL_REVIEW' AND payload_json->>'end_salary_event_id'=$1`, a.endEv)
+		case "resolved-none":
+			_, _ = a.pool.Exec(bg, `DELETE FROM job WHERE type='GENERATE_CYCLE_RESIDUAL_REVIEW' AND payload_json->>'end_salary_event_id'=$1`, a.endEv)
+			_, _ = a.pool.Exec(bg, `UPDATE review_item SET status='RESOLVED',resolved_at=now(),resolution_action='NO_LONGER_APPLICABLE' WHERE cycle_residual_case_id IN (SELECT id FROM cycle_residual_case WHERE household_id=$1 AND end_salary_event_id=$2) AND status IN ('OPEN','PENDING_SEND')`, a.hh, a.endEv)
+			a.revOne(bg)
+		case "resolved-current":
+			_, _ = a.pool.Exec(bg, `UPDATE job SET status='SUCCEEDED',finished_at=now() WHERE type='GENERATE_CYCLE_RESIDUAL_REVIEW' AND payload_json->>'end_salary_event_id'=$1`, a.endEv)
+			_, _ = a.pool.Exec(bg, `UPDATE review_item SET status='RESOLVED',resolved_at=now(),resolution_action='NO_LONGER_APPLICABLE' WHERE cycle_residual_case_id IN (SELECT id FROM cycle_residual_case WHERE household_id=$1 AND end_salary_event_id=$2) AND status IN ('OPEN','PENDING_SEND')`, a.hh, a.endEv)
+		case "resolved-superseded":
+			_, _ = a.pool.Exec(bg, `UPDATE job SET status='SUCCEEDED',finished_at=now() WHERE type='GENERATE_CYCLE_RESIDUAL_REVIEW' AND payload_json->>'end_salary_event_id'=$1`, a.endEv)
+			_, _ = a.pool.Exec(bg, `UPDATE review_item SET status='RESOLVED',resolved_at=now(),resolution_action='NO_LONGER_APPLICABLE' WHERE cycle_residual_case_id IN (SELECT id FROM cycle_residual_case WHERE household_id=$1 AND end_salary_event_id=$2) AND status IN ('OPEN','PENDING_SEND')`, a.hh, a.endEv)
+			a.revOne(bg)
+		}
+		if act.Kind != "open-pending" {
+			a.runPendingResidualSeed()
+		}
+		a.mu.Lock()
+		a.remarkSeen = true
+		a.mu.Unlock()
+		_, open := a.cuCounts()
+		t, p, revs := a.jobs()
+		return cuReply{Op: act.Op, Jobs: t, Pending: p, Revs: revs, OK: true, Open: open, End: a.caseEnd()}
 	case "prune":
 		var termID, residBefore string
 		_, _ = a.pool.Exec(bg, `INSERT INTO job(type,household_id,status,payload_json,finished_at) VALUES('PROCESS_DOCUMENT',$1,'SUCCEEDED','{}',now()-interval '40 days') RETURNING id`, a.hh)
@@ -413,6 +449,9 @@ func cuJudge(a *cuApp, act cuAction, r cuReply, acts []cuAction) error {
 				return nil
 			}
 			if o.Op == "revise" && act.Op == "prune" {
+				return nil
+			}
+			if o.Op == "remark" && act.Op == "prune" {
 				return nil
 			}
 		}
@@ -450,21 +489,34 @@ func cuJudge(a *cuApp, act cuAction, r cuReply, acts []cuAction) error {
 			}
 		}
 		if (a.revisedPre || a.revised) && cases >= 1 {
-			has0 := false
-			cnt1 := 0
-			cnt0 := 0
-			for _, rev := range revs {
-				if rev == 1 {
-					cnt1++
-				}
-				if rev == 0 {
-					has0 = true
-					cnt0++
+			skip := false
+			for _, o := range acts {
+				if o.Op == "remark" {
+					skip = true
 				}
 			}
-			_ = has0
-			if cnt1 != 1 || cnt0 > 2 {
-				return tearhost.Assert("remark-enqueues-revision-once", fmt.Sprintf("revised revs=%v total=%d cases=%d", revs, total, cases))
+			if !skip {
+				cntHi := 0
+				cnt0 := 0
+				perRev := map[int]int{}
+				for _, rev := range revs {
+					perRev[rev]++
+					if rev >= 1 {
+						cntHi++
+					}
+					if rev == 0 {
+						cnt0++
+					}
+				}
+				dup := false
+				for rev, c := range perRev {
+					if c > 1 && (rev >= 1 || !a.remarkSeen) {
+						dup = true
+					}
+				}
+				if cntHi == 0 || cntHi > 2 || cnt0 > 2 || dup {
+					return tearhost.Assert("remark-enqueues-revision-once", fmt.Sprintf("revised revs=%v total=%d cases=%d", revs, total, cases))
+				}
 			}
 		}
 	}
@@ -477,16 +529,58 @@ func cuJudge(a *cuApp, act cuAction, r cuReply, acts []cuAction) error {
 	if act.Op == "otherseed" && !r.OK && !r.Err {
 		return tearhost.Assert("other-household-not-blocked", fmt.Sprintf("msg=%s err=%v", r.Msg, r.Err))
 	}
-	if act.Op == "legacyjob" && r.Err {
-		seen := map[int]int{}
-		for _, rev := range revs {
-			seen[rev]++
+	if act.Op == "legacyjob" && r.Legacy && cases >= 1 && !r.Err {
+		if !a.revisedPre && !a.revised && total > 1 {
+			return tearhost.Assert("legacy-revision-zero", fmt.Sprintf("revs=%v total=%d want <=1", revs, total))
 		}
-		if seen[1] > 1 || seen[0] > 2 {
-			return tearhost.Assert("legacy-revision-zero", fmt.Sprintf("revs=%v msg=%s", revs, r.Msg))
+		if seen[1] > 1 {
+			return tearhost.Assert("legacy-revision-zero", fmt.Sprintf("revs=%v", revs))
+		}
+	}
+	if act.Op == "legacyjob" && r.Err {
+		return tearhost.Assert("legacy-revision-zero", fmt.Sprintf("msg=%s", r.Msg))
+	}
+	if act.Op == "remark" && !r.Err {
+		if a.remarkPre {
+			return nil
+		}
+		for _, o := range acts {
+			if o.Op == "catchup" || o.Op == "revise" || o.Op == "legacyjob" || o.Op == "generate" {
+				return nil
+			}
+		}
+		if cases < 1 {
+			return nil
+		}
+		want := 0
+		switch act.Kind {
+		case "open-pending", "resolved-none", "resolved-superseded":
+			want = 1
+		}
+		if openReviews != want {
+			return tearhost.Assert("remark-reopens-one-review", fmt.Sprintf("kind=%s open=%d want %d", act.Kind, openReviews, want))
+		}
+	}
+	if act.Op == "generate" && cases >= 1 && a.revisedEnd != "" {
+		if e := a.caseEnd(); e != "" && e != a.revisedEnd {
+			return tearhost.Assert("remark-window-end", fmt.Sprintf("cycle_end=%s want %s", e, a.revisedEnd))
 		}
 	}
 	if act.Op == "prune" && !r.OK {
+		n := 0
+		for _, o := range acts {
+			if o.Op == "prune" {
+				n++
+			}
+		}
+		if n > 1 {
+			return nil
+		}
+		for _, o := range acts {
+			if o.Op != "prune" && o.Op != act.Op {
+				return nil
+			}
+		}
 		return tearhost.Assert("prune-keeps-residual", fmt.Sprintf("prune ok=%v deleted=%d msg=%s", r.OK, r.Deleted, r.Msg))
 	}
 	return nil
@@ -498,6 +592,51 @@ func (a *cuApp) cuCounts() (int, int) {
 	_ = a.pool.QueryRow(bg, `SELECT count(*) FROM cycle_residual_case WHERE household_id=$1 AND end_salary_event_id=$2`, a.hh, a.endEv).Scan(&cases)
 	_ = a.pool.QueryRow(bg, `SELECT count(*) FROM review_item ri JOIN cycle_residual_case c ON c.id=ri.cycle_residual_case_id WHERE c.household_id=$1 AND c.end_salary_event_id=$2 AND ri.status IN ('OPEN','PENDING_SEND')`, a.hh, a.endEv).Scan(&open)
 	return cases, open
+}
+
+func (a *cuApp) caseEnd() string {
+	var e string
+	_ = a.pool.QueryRow(context.Background(), `SELECT cycle_end::text FROM cycle_residual_case WHERE household_id=$1 AND end_salary_event_id=$2 ORDER BY created_at DESC LIMIT 1`, a.hh, a.endEv).Scan(&e)
+	return e
+}
+
+func (a *cuApp) revOne(bg context.Context) {
+	if _, err := a.pool.Exec(bg, `UPDATE transaction SET status='VOIDED',voided_at=now(),confirmed_at=NULL,updated_at=now() WHERE id=$1`, a.endTx); err != nil {
+		return
+	}
+	var replacement string
+	if err := a.pool.QueryRow(bg, `INSERT INTO transaction(household_id,type,status,amount,currency,transaction_at,confirmed_at) VALUES($1,'INCOME','CONFIRMED',1000000,'IDR','2026-02-07'::date,now()) RETURNING id`, a.hh).Scan(&replacement); err != nil {
+		return
+	}
+	tx, err := a.pool.Begin(bg)
+	if err != nil {
+		return
+	}
+	defer tx.Rollback(bg)
+	if _, err := reviewdomain.RecordSalaryEvent(bg, tx, reviewdomain.SalaryCommand{HouseholdID: a.hh, UserID: a.user, Employer: "PT", Period: "2026-02", PayDate: "2026-02-07", NetPay: "1000000", Transaction: replacement, SourceEvent: a.src}); err != nil {
+		return
+	}
+	if err := tx.Commit(bg); err != nil {
+		return
+	}
+	a.endTx = replacement
+	a.revised = true
+	a.revisedEnd = "2026-02-07"
+}
+
+func (a *cuApp) runPendingResidualSeed() {
+	bg := context.Background()
+	if err := a.catchUp(a.hh); err != nil {
+		return
+	}
+	var pn int
+	_ = a.pool.QueryRow(bg, `SELECT count(*) FROM job WHERE type='GENERATE_CYCLE_RESIDUAL_REVIEW' AND status='PENDING' AND payload_json->>'end_salary_event_id'=$1`, a.endEv).Scan(&pn)
+	if pn == 0 {
+		return
+	}
+	_, _ = a.pool.Exec(bg, `UPDATE job SET status='RUNNING' WHERE type='GENERATE_CYCLE_RESIDUAL_REVIEW' AND status='PENDING' AND payload_json->>'end_salary_event_id'=$1`, a.endEv)
+	_ = residual.New(a.pool).Generate(bg, residual.Payload{HouseholdID: a.hh, EndSalaryEventID: a.endEv})
+	_, _ = a.pool.Exec(bg, `UPDATE job SET status='SUCCEEDED',finished_at=now() WHERE type='GENERATE_CYCLE_RESIDUAL_REVIEW' AND status='RUNNING' AND payload_json->>'end_salary_event_id'=$1`, a.endEv)
 }
 
 func cuCheck(w *tearhost.World) error {

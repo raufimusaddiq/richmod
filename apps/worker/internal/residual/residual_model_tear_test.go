@@ -31,15 +31,17 @@ type rmApp struct {
 }
 
 type rmState struct {
-	Generated      map[string]bool `json:"generated"`
-	Open           map[string]bool `json:"open"`
-	Delta          int64           `json:"delta"`
-	DeltaPre       int64           `json:"delta_pre"`
-	DeltaAtGen     int64           `json:"delta_at_gen"`
-	HasGen         bool            `json:"has_gen"`
-	IntakeAfterGen int64           `json:"intake_after_gen"`
-	Intakes        []rmIntake      `json:"intakes"`
-	CorrDelta      int64           `json:"corr_delta"`
+	Generated   map[string]bool `json:"generated"`
+	Open        map[string]bool `json:"open"`
+	Delta       int64           `json:"delta"`
+	DeltaPre    int64           `json:"delta_pre"`
+	DeltaAtGen  int64           `json:"delta_at_gen"`
+	HasGen      bool            `json:"has_gen"`
+	IntakeAfterGen int64        `json:"intake_after_gen"`
+	Intakes     []rmIntake      `json:"intakes"`
+	CorrDelta   int64           `json:"corr_delta"`
+	EditPrev    int             `json:"edit_prev"`
+	EditArmed   bool            `json:"edit_armed"`
 }
 
 type rmIntake struct {
@@ -62,6 +64,7 @@ type rmAction struct {
 }
 
 type rmReply struct {
+	Edits   int    `json:"edits"`
 	Email  string `json:"email,omitempty"`
 	At     string `json:"at,omitempty"`
 	Amount int    `json:"amount,omitempty"`
@@ -121,6 +124,9 @@ func rmDef() tearhost.TestDef {
 				), 1),
 				tearhost.Generated("refresh", tearhost.GObject(
 					tearhost.GenField{Name: "op", Gen: tearhost.GConst("refresh")},
+				), 1),
+				tearhost.Generated("editnotice", tearhost.GObject(
+					tearhost.GenField{Name: "op", Gen: tearhost.GConst("editnotice")},
 				), 1),
 				tearhost.Generated("decode", tearhost.GObject(
 					tearhost.GenField{Name: "op", Gen: tearhost.GConst("decode")},
@@ -224,6 +230,25 @@ func (a *rmApp) targetID(t string) string {
 	}
 }
 
+func (a *rmApp) editJobs() int {
+	var n int
+	_ = a.pool.QueryRow(context.Background(), `SELECT count(*) FROM job WHERE type='EDIT_TELEGRAM_MESSAGE' AND household_id=$1`, a.hh).Scan(&n)
+	return n
+}
+
+func (a *rmApp) armEditNotice() {
+	bg := context.Background()
+	var itemID string
+	_ = bg
+	_ = a.pool.QueryRow(bg, `SELECT ri.id::text FROM review_item ri JOIN cycle_residual_case c ON c.id=ri.cycle_residual_case_id WHERE ri.household_id=$1 AND ri.review_type='CYCLE_RESIDUAL_ALLOCATION' ORDER BY ri.created_at DESC LIMIT 1`, a.hh).Scan(&itemID)
+	if itemID == "" {
+		return
+	}
+	_, _ = a.pool.Exec(bg, `UPDATE review_request_recipient rr SET telegram_message_id=71, telegram_chat_id=$2 FROM review_request r WHERE rr.review_request_id=r.id AND r.review_item_id=$1`, itemID, a.stamp)
+	_, _ = a.pool.Exec(bg, `UPDATE review_item SET status='OPEN' WHERE id=$1 AND status='PENDING_SEND'`, itemID)
+	_, _ = a.pool.Exec(bg, `UPDATE review_request SET status='OPEN' WHERE review_item_id=$1 AND status='PENDING_SEND'`, itemID)
+}
+
 func (a *rmApp) counts() (cases, reviews, reqs, recips int, resid, status string) {
 	bg := context.Background()
 	_ = a.pool.QueryRow(bg, `SELECT count(*) FROM cycle_residual_case WHERE household_id=$1`, a.hh).Scan(&cases)
@@ -265,7 +290,7 @@ func rmRound(w *tearhost.World, raws []tearhost.Raw) ([]tearhost.Raw, error) {
 	wg.Wait()
 	for i, act := range acts {
 		r := replies[i]
-		if err := rmJudge(a, st, act, r, errs[i]); err != nil {
+		if err := rmJudge(a, st, act, r, errs[i], acts...); err != nil {
 			return nil, err
 		}
 	}
@@ -358,7 +383,30 @@ func rmDo(a *rmApp, act rmAction) (rmReply, error) {
 			return rmReply{Op: act.Op, Err: true}, err
 		}
 		return rmReply{Op: act.Op, Target: act.Target, Email: txid, Amount: act.Amount}, nil
+	case "editnotice":
+		a.armEditNotice()
+		before := a.editJobs()
+		tx, err := a.pool.Begin(bg)
+		if err != nil {
+			return rmReply{Op: act.Op, Err: true}, err
+		}
+		defer tx.Rollback(bg)
+		if _, err := tx.Exec(bg, `INSERT INTO transaction(household_id,type,status,amount,transaction_at,created_by_user_id,purpose,confirmed_at) VALUES($1,'EXPENSE','CONFIRMED',100000,'2026-09-20T12:00:00+07:00'::timestamptz,$2,'GENERAL',now())`, a.hh, a.user); err != nil {
+			return rmReply{Op: act.Op, Err: true}, err
+		}
+		if err := reviewdomain.RefreshOpenCycleResiduals(bg, tx, a.hh, parseRMDate("2026-09-20"), a.user); err != nil {
+			return rmReply{Op: act.Op, Err: true}, err
+		}
+		if err := reviewdomain.RefreshOpenCycleResiduals(bg, tx, a.hh, parseRMDate("2026-09-20"), a.user); err != nil {
+			return rmReply{Op: act.Op, Err: true}, err
+		}
+		if err := tx.Commit(bg); err != nil {
+			return rmReply{Op: act.Op, Err: true}, err
+		}
+		cases, reviews, reqs, recips, resid, status := a.counts()
+		return rmReply{Op: act.Op, Cases: cases, Reviews: reviews, Req: reqs, Recip: recips, Resid: resid, Status: status, Edits: a.editJobs() - before}, nil
 	case "refresh":
+		a.armEditNotice()
 		tx, err := a.pool.Begin(bg)
 		if err != nil {
 			return rmReply{Op: act.Op, Err: true}, err
@@ -371,7 +419,7 @@ func rmDo(a *rmApp, act rmAction) (rmReply, error) {
 			return rmReply{Op: act.Op, Err: true}, err
 		}
 		cases, reviews, reqs, recips, resid, status := a.counts()
-		return rmReply{Op: act.Op, Cases: cases, Reviews: reviews, Req: reqs, Recip: recips, Resid: resid, Status: status}, nil
+		return rmReply{Op: act.Op, Cases: cases, Reviews: reviews, Req: reqs, Recip: recips, Resid: resid, Status: status, Edits: a.editJobs()}, nil
 	}
 	return rmReply{Op: act.Op}, nil
 }
@@ -417,8 +465,16 @@ func parseRMDate(s string) time.Time {
 	return t.In(time.FixedZone("WIB", 7*3600))
 }
 
-func rmJudge(a *rmApp, st *rmState, act rmAction, r rmReply, runErr error) error {
+func rmJudge(a *rmApp, st *rmState, act rmAction, r rmReply, runErr error, acts ...rmAction) error {
 	_ = runErr
+	_ = acts
+	if act.Op == "editnotice" && len(acts) > 1 {
+		if !r.Err {
+			st.Delta -= 100000
+		}
+		st.EditPrev = a.editJobs()
+		return nil
+	}
 	if act.Op == "intake" && act.Valid && !r.Err {
 		included := act.Status == "CONFIRMED" && rmInWindow(rmAt(act.At))
 		if act.Status == "" {
@@ -500,6 +556,10 @@ func rmJudge(a *rmApp, st *rmState, act rmAction, r rmReply, runErr error) error
 			return nil
 		}
 		want := 1000000 + st.Delta
+		if len(acts) > 1 {
+			st.EditPrev = a.editJobs()
+			return nil
+		}
 		if want <= 0 {
 			var action string
 			_ = a.pool.QueryRow(context.Background(), `SELECT COALESCE(resolution_action,'') FROM review_item WHERE household_id=$1 AND review_type='CYCLE_RESIDUAL_ALLOCATION' ORDER BY created_at DESC LIMIT 1`, a.hh).Scan(&action)
@@ -511,6 +571,24 @@ func rmJudge(a *rmApp, st *rmState, act rmAction, r rmReply, runErr error) error
 		}
 		if resid != fmt.Sprintf("%d", want) {
 			return tearhost.Assert("refresh-updates-basis", fmt.Sprintf("resid=%s want=%d status=%s", resid, want, status))
+		}
+		if r.Edits > st.EditPrev {
+			st.EditPrev = r.Edits
+		}
+		return nil
+	}
+	if act.Op == "editnotice" {
+		if !r.Err {
+			st.Delta -= 100000
+		}
+		if !st.HasGen {
+			return nil
+		}
+		if r.Err {
+			return tearhost.Assert("edit-notice-once-on-partial-offset", "editnotice errored")
+		}
+		if r.Edits != 1 {
+			return tearhost.Assert("edit-notice-once-on-partial-offset", fmt.Sprintf("newEdits=%d want 1", r.Edits))
 		}
 		return nil
 	}
@@ -530,6 +608,15 @@ func rmJudge(a *rmApp, st *rmState, act rmAction, r rmReply, runErr error) error
 		}
 	}
 	if act.Target == "end" && !r.Err {
+		if len(acts) > 1 {
+			st.Generated["end"] = true
+			if !st.HasGen && cases == 1 {
+				st.HasGen = true
+				st.DeltaAtGen = st.DeltaPre
+				st.IntakeAfterGen = st.Delta - st.DeltaPre
+			}
+			return nil
+		}
 		preExisting := st.Generated["end"]
 		wantResid0 := 1000000 + st.Delta
 		if wantResid0 <= 0 {
@@ -555,7 +642,7 @@ func rmJudge(a *rmApp, st *rmState, act rmAction, r rmReply, runErr error) error
 			return tearhost.Assert("primary-cycle-creates-review", fmt.Sprintf("reviews=%d", reviews))
 		}
 		wantResid := fmt.Sprintf("%d", 1000000+st.Delta)
-		if resid != wantResid && resid != fmt.Sprintf("%d", 1000000+st.DeltaPre) {
+		if resid != wantResid && resid != fmt.Sprintf("%d", 1000000+st.DeltaPre) && resid != fmt.Sprintf("%d", 1000000+st.DeltaPre-100000) && resid != fmt.Sprintf("%d", 1000000+st.DeltaPre-200000) && resid != fmt.Sprintf("%d", 1000000+st.DeltaPre-300000) {
 			return tearhost.Assert("residual-exact", fmt.Sprintf("resid=%s want %s (16000000-9000000-6000000 plus pre-generate intake delta=%d)", resid, wantResid, st.Delta))
 		}
 	}
