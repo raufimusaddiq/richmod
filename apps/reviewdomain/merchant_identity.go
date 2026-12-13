@@ -318,6 +318,48 @@ func merchantAfterConflict(ctx context.Context, q MerchantQuerier, household, st
 	return id, nil
 }
 
+type AliasQuerier interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
+}
+
+func ExecAliasUpsert(ctx context.Context, q AliasQuerier, upsert func(AliasQuerier) error, exists func(AliasQuerier) (bool, error)) error {
+	if beginner, ok := q.(savepointBeginner); ok {
+		sp, err := beginner.Begin(ctx)
+		if err != nil {
+			return err
+		}
+		if err := upsert(sp); err == nil {
+			return sp.Commit(ctx)
+		} else {
+			_ = sp.Rollback(ctx)
+			return aliasAfterConflict(ctx, q, upsert, exists, err)
+		}
+	}
+	if err := upsert(q); err != nil {
+		return aliasAfterConflict(ctx, q, upsert, exists, err)
+	}
+	return nil
+}
+
+func aliasAfterConflict(ctx context.Context, q AliasQuerier, upsert func(AliasQuerier) error, exists func(AliasQuerier) (bool, error), insertErr error) error {
+	var pgErr *pgconn.PgError
+	if !errors.As(insertErr, &pgErr) || pgErr.Code != "23505" {
+		return insertErr
+	}
+	if pgErr.ConstraintName != "merchant_alias_household_id_raw_name_key" && pgErr.ConstraintName != "merchant_alias_household_normalized_raw_unique" {
+		return insertErr
+	}
+	ok, err := exists(q)
+	if err != nil || !ok {
+		return insertErr
+	}
+	if err := upsert(q); err != nil {
+		return insertErr
+	}
+	return nil
+}
+
 func CheckMerchantLink(ctx context.Context, q MerchantQuerier, household, raw string) error {
 	if strings.TrimSpace(raw) == "" {
 		return nil
