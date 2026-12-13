@@ -65,6 +65,7 @@ type rxAction struct {
 	Op             string `json:"op"`
 	Subj           int    `json:"subj"`
 	Actor          int    `json:"actor"`
+	Path           string `json:"path"`
 	Category       string `json:"category"`
 	Date           string `json:"date"`
 	Classification string `json:"classification"`
@@ -250,7 +251,9 @@ func rxChoices(w *tearhost.World) ([]tearhost.Choice, error) {
 		tearhost.Generated("merge", obj("merge"), 2),
 		tearhost.Generated("unmerge", obj("unmerge"), 1),
 		tearhost.Generated("reopen", obj("reopen"), 2),
-		tearhost.Generated("resolve-ignore", obj("resolve-ignore"), 1),
+		tearhost.Generated("resolve-ignore", obj("resolve-ignore",
+			tearhost.GenField{Name: "path", Gen: tearhost.GElement("real", "empty", "not-a-uuid", "foreign")},
+		), 1),
 	}, nil
 }
 
@@ -421,7 +424,16 @@ func rxDo(a *rxApp, act rxAction) rxReply {
 		rep.Body = rec.Body.String()
 	case "resolve-ignore":
 		raw, _ := json.Marshal(map[string]any{"action": "IGNORE"})
-		rec := rxServe(a, act.Actor, http.MethodPost, "/api/v1/reviews/"+s.ReviewID+"/resolve", s.ReviewID, string(raw), a.h.Resolve)
+		id := s.ReviewID
+		switch act.Path {
+		case "empty":
+			id = ""
+		case "not-a-uuid":
+			id = "not-a-uuid"
+		case "foreign":
+			id = a.households["foreign"]
+		}
+		rec := rxServe(a, act.Actor, http.MethodPost, "/api/v1/reviews/"+id+"/resolve", id, string(raw), a.h.Resolve)
 		rep.Status = rec.Code
 		rep.Body = rec.Body.String()
 		var m map[string]any
@@ -486,6 +498,9 @@ func rxJudgeRound(a *rxApp, st *rxState, acts []rxAction, replies []rxReply) err
 	for _, i := range order {
 		r := replies[i]
 		act := acts[i]
+		if r.Op == "resolve-ignore" && act.Actor != 3 && act.Path != "" && act.Path != "real" && r.Status != http.StatusNotFound {
+			return tearhost.Assert("resolve-malformed-id-404", fmt.Sprintf("resolve-ignore subj=%d path=%q got %d want 404", act.Subj, act.Path, r.Status))
+		}
 		if r.Status >= 500 {
 			return tearhost.Assert("no-5xx", fmt.Sprintf("%s subj=%d kind=%s got %d body=%s", r.Op, r.Subj, r.Kind, r.Status, r.Body))
 		}
