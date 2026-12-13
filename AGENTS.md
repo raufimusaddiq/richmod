@@ -17,7 +17,7 @@ Priority when requirements conflict:
 
 ## Testing & workflow
 - Test behavior proportional to risk: one test per behavior, extend existing files before adding new ones, never regex-test application source text.
-- Before finishing any change, run `node scripts/tear-touched.mjs --run` (or the commands it prints) for what you touched, and put those commands, run counts and seeds in the PR description. A failure shrinks to a replay token; put the token in the fix commit.
+- Before finishing any change, run `node scripts/tear-touched.mjs --strict --run` (or the commands it prints; `--strict` fails on a touched Go package with no tear model, so add one or explain in the PR) for what you touched, and put those commands, run counts and seeds in the PR description. A failure shrinks to a replay token; put the token in the fix commit.
 - Per layer: `bun run --cwd verify/tear test:go <pkgs> --runs 10` for Go packages, `bun run --cwd apps/web test` plus `test:tear` for web unit, `test:e2e` for web e2e, `bun run --cwd verify/tear test:infra` for infra, `test:repo` for scripts.
 - Code comments are banned (`node scripts/check-comments.mjs`); record any non-obvious *why* in the commit body, PR description, or a GitHub issue.
 - Use a dedicated branch and linked worktree for repo changes, open a PR to protected `main`, and run `node scripts/check-comments.mjs` and `node scripts/check-repo-invariants.mjs` before finishing.
