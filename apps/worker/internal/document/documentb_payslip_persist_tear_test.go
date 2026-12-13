@@ -607,7 +607,11 @@ func dbPPDo(app *dbPPApp, a dbPPAction) dbPPReply {
 		r.Conflict = conflict
 		r.DupLink = dup
 		r.SecondDoc = f.SecondDocument
-		r.Incomes = 1
+		c := app.counts(f)
+		r.Incomes = c.Incomes
+		if a.PrevNetEq && a.HasPrimary && r.Incomes > 0 {
+			r.Incomes--
+		}
 		var rev2 int
 		_ = app.pool.QueryRow(ctx, `SELECT count(*) FROM review_item WHERE document_id=$1 AND status IN ('OPEN','PENDING_SEND')`, f.SecondDocument).Scan(&rev2)
 		if conflict {

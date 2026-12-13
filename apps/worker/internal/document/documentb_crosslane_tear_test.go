@@ -591,8 +591,17 @@ func dbXLDo(a *dbXLApp, act dbXLAction) dbXLReply {
 		return r
 	case "shotmatch":
 		if !act.WithPrior {
-			r.Score = 0
-			r.CandCount = 0
+			f, serr := a.seedReceiptXL("Shotmatch noprior")
+			if serr != nil {
+				r.Err = serr.Error()
+				return r
+			}
+			matches, merr := proc.findScreenshotMatches(ctx, f.HH, validatedScreenshotRow{Value: screenshotRow{Amount: ptr(act.Amount), Merchant: "Calorie Snacks & Desserts"}, Type: "EXPENSE", TransactionAt: dbXLReceiptTime(), DateKnown: true})
+			if merr != nil {
+				r.Err = merr.Error()
+				return r
+			}
+			r.CandCount = len(matches)
 			return r
 		}
 		f, err := a.seedReceiptXL("Shotmatch")
