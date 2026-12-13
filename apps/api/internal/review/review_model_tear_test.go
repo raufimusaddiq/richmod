@@ -228,6 +228,7 @@ func rxChoices(w *tearhost.World) ([]tearhost.Choice, error) {
 			{Name: "op", Gen: tearhost.GConst(op)},
 			{Name: "subj", Gen: subj},
 			{Name: "actor", Gen: actor},
+			{Name: "path", Gen: tearhost.GElement("real", "empty", "not-a-uuid", "foreign")},
 		}
 		return tearhost.GObject(append(fs, fields...)...)
 	}
@@ -251,9 +252,7 @@ func rxChoices(w *tearhost.World) ([]tearhost.Choice, error) {
 		tearhost.Generated("merge", obj("merge"), 2),
 		tearhost.Generated("unmerge", obj("unmerge"), 1),
 		tearhost.Generated("reopen", obj("reopen"), 2),
-		tearhost.Generated("resolve-ignore", obj("resolve-ignore",
-			tearhost.GenField{Name: "path", Gen: tearhost.GElement("real", "empty", "not-a-uuid", "foreign")},
-		), 1),
+		tearhost.Generated("resolve-ignore", obj("resolve-ignore"), 1),
 	}, nil
 }
 
@@ -297,6 +296,18 @@ func rxServe(a *rxApp, actor int, method, path, id, body string, fn func(http.Re
 	return rec
 }
 
+func rxPathID(a *rxApp, real, path string) string {
+	switch path {
+	case "empty":
+		return ""
+	case "not-a-uuid":
+		return "not-a-uuid"
+	case "foreign":
+		return a.households["foreign"]
+	}
+	return real
+}
+
 func rxDo(a *rxApp, act rxAction) rxReply {
 	s := a.subject(act.Subj)
 	rep := rxReply{Op: act.Op, Subj: act.Subj, Kind: s.Kind}
@@ -322,7 +333,8 @@ func rxDo(a *rxApp, act rxAction) rxReply {
 			body["rememberMerchant"] = true
 		}
 		raw, _ := json.Marshal(body)
-		rec := rxServe(a, act.Actor, http.MethodPost, "/api/v1/reviews/"+s.TxID+"/confirm", s.TxID, string(raw), a.h.Confirm)
+		id := rxPathID(a, s.TxID, act.Path)
+		rec := rxServe(a, act.Actor, http.MethodPost, "/api/v1/reviews/"+id+"/confirm", id, string(raw), a.h.Confirm)
 		rep.Status = rec.Code
 		rep.Body = rec.Body.String()
 		var m map[string]any
@@ -361,7 +373,8 @@ func rxDo(a *rxApp, act rxAction) rxReply {
 			body["displayName"] = "Model"
 		}
 		raw, _ := json.Marshal(body)
-		rec := rxServe(a, act.Actor, http.MethodPost, "/api/v1/reviews/"+s.TxID+"/classify-transfer", s.TxID, string(raw), a.h.ClassifyTransfer)
+		id := rxPathID(a, s.TxID, act.Path)
+		rec := rxServe(a, act.Actor, http.MethodPost, "/api/v1/reviews/"+id+"/classify-transfer", id, string(raw), a.h.ClassifyTransfer)
 		rep.Status = rec.Code
 		rep.Body = rec.Body.String()
 		var m map[string]any
@@ -377,7 +390,8 @@ func rxDo(a *rxApp, act rxAction) rxReply {
 			rep.Code = c
 		}
 	case "reject":
-		rec := rxServe(a, act.Actor, http.MethodPost, "/api/v1/reviews/"+s.TxID+"/reject", s.TxID, "", a.h.Reject)
+		id := rxPathID(a, s.TxID, act.Path)
+		rec := rxServe(a, act.Actor, http.MethodPost, "/api/v1/reviews/"+id+"/reject", id, "", a.h.Reject)
 		rep.Status = rec.Code
 		rep.Body = rec.Body.String()
 		var m map[string]any
@@ -391,7 +405,8 @@ func rxDo(a *rxApp, act rxAction) rxReply {
 			target = s.TxID
 		}
 		raw, _ := json.Marshal(map[string]any{"targetTransactionId": target})
-		rec := rxServe(a, act.Actor, http.MethodPost, "/api/v1/reviews/"+s.TxID+"/merge", s.TxID, string(raw), a.h.Merge)
+		id := rxPathID(a, s.TxID, act.Path)
+		rec := rxServe(a, act.Actor, http.MethodPost, "/api/v1/reviews/"+id+"/merge", id, string(raw), a.h.Merge)
 		rep.Status = rec.Code
 		rep.Body = rec.Body.String()
 		var m map[string]any
@@ -410,29 +425,20 @@ func rxDo(a *rxApp, act rxAction) rxReply {
 		mid := a.mergeIDs[fmt.Sprint(act.Subj)]
 		a.mu.Unlock()
 		if mid == "" {
-			rec := rxServe(a, act.Actor, http.MethodPost, "/api/v1/reconciliation-merges/00000000-0000-0000-0000-000000000000/reverse", "00000000-0000-0000-0000-000000000000", "", a.h.Unmerge)
-			rep.Status = rec.Code
-			rep.Body = rec.Body.String()
-			return rep
+			mid = "00000000-0000-0000-0000-000000000000"
 		}
-		rec := rxServe(a, act.Actor, http.MethodPost, "/api/v1/reconciliation-merges/"+mid+"/reverse", mid, "", a.h.Unmerge)
+		id := rxPathID(a, mid, act.Path)
+		rec := rxServe(a, act.Actor, http.MethodPost, "/api/v1/reconciliation-merges/"+id+"/reverse", id, "", a.h.Unmerge)
 		rep.Status = rec.Code
 		rep.Body = rec.Body.String()
 	case "reopen":
-		rec := rxServe(a, act.Actor, http.MethodPost, "/api/v1/reviews/"+s.ReviewID+"/reopen", s.ReviewID, "", a.h.Reopen)
+		id := rxPathID(a, s.ReviewID, act.Path)
+		rec := rxServe(a, act.Actor, http.MethodPost, "/api/v1/reviews/"+id+"/reopen", id, "", a.h.Reopen)
 		rep.Status = rec.Code
 		rep.Body = rec.Body.String()
 	case "resolve-ignore":
 		raw, _ := json.Marshal(map[string]any{"action": "IGNORE"})
-		id := s.ReviewID
-		switch act.Path {
-		case "empty":
-			id = ""
-		case "not-a-uuid":
-			id = "not-a-uuid"
-		case "foreign":
-			id = a.households["foreign"]
-		}
+		id := rxPathID(a, s.ReviewID, act.Path)
 		rec := rxServe(a, act.Actor, http.MethodPost, "/api/v1/reviews/"+id+"/resolve", id, string(raw), a.h.Resolve)
 		rep.Status = rec.Code
 		rep.Body = rec.Body.String()
@@ -504,8 +510,32 @@ func rxJudgeRound(a *rxApp, st *rxState, acts []rxAction, replies []rxReply) err
 	for _, i := range order {
 		r := replies[i]
 		act := acts[i]
-		if r.Op == "resolve-ignore" && act.Actor != 3 && act.Path != "" && act.Path != "real" && r.Status != http.StatusNotFound {
-			return tearhost.Assert("resolve-malformed-id-404", fmt.Sprintf("resolve-ignore subj=%d path=%q got %d want 404", act.Subj, act.Path, r.Status))
+		if act.Path != "" && act.Path != "real" {
+			if act.Actor != 3 {
+				want := http.StatusNotFound
+				if act.Path == "foreign" {
+					switch r.Op {
+					case "merge", "reopen":
+						want = http.StatusConflict
+					case "confirm":
+						if act.Date == "2026-99-99" {
+							want = http.StatusBadRequest
+						}
+					case "classify":
+						if act.Date == "2026-99-99" || act.Classification == "BOGUS" {
+							want = http.StatusBadRequest
+						} else if act.Classification == "" {
+							want = http.StatusConflict
+						} else if act.Remember && (act.Classification == "OWN_ACCOUNT" || act.Classification == "HOUSEHOLD_ACCOUNT" || act.Classification == "INVESTMENT_ACCOUNT") && (act.Institution == "" || !maskedHintPattern.MatchString(act.Hint)) {
+							want = http.StatusBadRequest
+						}
+					}
+				}
+				if r.Status != want {
+					return tearhost.Assert("review-malformed-id-404", fmt.Sprintf("%s subj=%d path=%q got %d want %d", r.Op, r.Subj, act.Path, r.Status, want))
+				}
+			}
+			continue
 		}
 		if r.Status >= 500 {
 			return tearhost.Assert("no-5xx", fmt.Sprintf("%s subj=%d kind=%s got %d body=%s", r.Op, r.Subj, r.Kind, r.Status, r.Body))
