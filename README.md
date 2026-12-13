@@ -93,13 +93,13 @@ Further households are added by a Super Admin or with `/bootstrap --new-househol
 ## Develop
 
 ```bash
-node scripts/check-comments.mjs
-cd apps/web && bun install --frozen-lockfile --ignore-scripts && bun run test && bun run build
-cd apps/api && go test ./... && go vet ./...
-cd apps/worker && go test ./... && go vet ./...
+(cd verify/tear && bun install --frozen-lockfile --ignore-scripts)
+(cd apps/web && bun install --frozen-lockfile --ignore-scripts)
+node scripts/tear-touched.mjs --strict --run
+go vet ./apps/api/... ./apps/worker/... ./apps/reviewdomain/...
 ```
 
-Database-backed tests need an isolated PostgreSQL instance (`TEST_DATABASE_URL`). Changes require a dedicated feature branch, linked worktree, and pull request to protected `main`.
+`tear-touched` prints and runs the per-layer tear commands for what you touched (the full list is in [AGENTS.md](AGENTS.md)); `go test ./...` alone proves nothing because every tear host skips outside tear. A failure shrinks to a replay token: rerun it with the printed command and put the token in the fix commit. Go DB-backed tear hosts need `TEST_DATABASE_URL` pointing at a disposable PostgreSQL, never production. Changes require a dedicated feature branch, linked worktree, and pull request to protected `main`.
 
 ## Scope
 
