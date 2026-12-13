@@ -27,6 +27,13 @@ func merchantLearningEligible(ctx context.Context, tx pgx.Tx, householdID, merch
 }
 
 func finishConfirmedReview(ctx context.Context, tx pgx.Tx, in confirmedReview) (bool, error) {
+	var confirmed bool
+	if err := tx.QueryRow(ctx, `SELECT status='CONFIRMED' FROM transaction WHERE id=$1 AND household_id=$2`, in.TransactionID, in.HouseholdID).Scan(&confirmed); err != nil {
+		return false, err
+	}
+	if !confirmed {
+		return false, nil
+	}
 	if err := reviewdomain.RefreshTransactionLifecycle(ctx, tx, in.HouseholdID, in.TransactionID); err != nil {
 		return false, err
 	}
