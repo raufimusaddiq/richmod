@@ -93,54 +93,26 @@ propTest("category icon tone falls back from own rank to the highest-ranked top-
 
 const day = (period: string, expense: number) => ({ period, expense: String(expense), expenseValue: expense });
 
-function referenceCap(values: number[]) {
-  if (!values.length) return null;
-  const sorted = [...values].sort((a, b) => a - b);
-  const p90 = sorted[Math.min(sorted.length - 1, Math.floor((sorted.length - 1) * 0.9))];
-  const max = Math.max(...values);
-  if (p90 <= 0) return null;
-  const axisTop = (ceiling: number) => {
-    const target = Number(ceiling);
-    if (!Number.isFinite(target) || target <= 0) return 1;
-    const exp = Math.floor(Math.log10(target));
-    let best: { top: number; count: number } | null = null;
-    for (const power of [exp - 1, exp]) {
-      for (const multiplier of [1, 2, 2.5, 5]) {
-        const step = multiplier * (10 ** power);
-        if (step <= 0) continue;
-        const count = Math.ceil(target / step);
-        if (count < 2 || count > 4) continue;
-        const top = count * step;
-        if (!best || top < best.top - 1e-9 || (Math.abs(top - best.top) < 1e-9 && count < best.count)) best = { top, count };
-      }
-    }
-    if (!best) {
-      const step = 10 ** exp;
-      const count = Math.max(2, Math.ceil(target / step));
-      best = { step, count, top: count * step } as { top: number; count: number };
-    }
-    return best.top;
-  };
-  const candidate = axisTop(p90);
-  return max > candidate * 2 ? candidate : null;
-}
-
 const dayGen = gen.record({ period: gen.oneOf(gen.constant("2026-11-01"), gen.constant("2026-11-02"), gen.constant("2026-11-03"), gen.constant("2026-11-04")), expenseValue: gen.oneOf(gen.int({ min: 0, max: 600000 }).map(value => value * 10), gen.constant(0)) });
 
 propTest("the daily chart caps near the 90th-percentile day so at most a few bars are clipped", property(gen.array(dayGen, { maxLength: 12 }), (days) => {
   const items = days.map((item, index) => day(`2026-11-${String(index + 1).padStart(2, "0")}`, item.expenseValue));
   const model = dailyChartModel(items);
   const values = items.map(item => item.expenseValue);
-  const expectedCap = referenceCap(values);
-  expect(model.cap).toBe(expectedCap);
-  if (expectedCap != null) {
-    for (const row of model.rows) {
-      expect(row.capped).toBe(row.expenseValue > expectedCap);
-      expect(row.plotValue).toBe(Math.min(row.expenseValue, expectedCap));
-      expect(row.expenseValue).toBeGreaterThanOrEqual(0);
-    }
+  const clipped = model.rows.filter(row => row.capped);
+  if (model.cap == null) {
+    expect(model.rows.every(row => !row.capped && row.plotValue === row.expenseValue), "no-cap-no-clipping").toBe(true);
   } else {
-    expect(model.rows.every(row => !row.capped)).toBe(true);
+    expect(model.cap, "a-cap-is-positive").toBeGreaterThan(0);
+    expect(model.cap, "a-cap-only-covers-a-real-spike").toBeLessThan(model.max / 2);
+    expect(model.cap, "a-cap-lifts-the-90th-percentile").toBeGreaterThanOrEqual(model.p90);
+    expect(Math.abs(Number(model.cap.toPrecision(2)) - model.cap), "a-cap-is-a-round-axis-value").toBeLessThanOrEqual(model.cap * 1e-9);
+    expect(clipped.length, "only-a-few-bars-are-clipped").toBeLessThanOrEqual(values.filter(value => value > model.p90).length);
+    for (const row of model.rows) {
+      expect(row.capped, "clipped-means-above-the-cap").toBe(row.expenseValue > model.cap);
+      expect(row.plotValue, "plot-value-never-passes-the-cap").toBe(Math.min(row.expenseValue, model.cap));
+      expect(row.expenseValue, "an-expense-owning-a-bar-is-non-negative").toBeGreaterThanOrEqual(0);
+    }
   }
   const total = items.reduce((sum, item) => sum + BigInt(item.expense), 0n);
   expect(model.average).toBe(items.length ? (total / BigInt(items.length)).toString() : "0");

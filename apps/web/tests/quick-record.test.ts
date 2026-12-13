@@ -66,19 +66,24 @@ propTest("suggestCategory returns an active exact or prefix match only", propert
   .example([{ "kopi pagi": "food", "parkir mall": "transport", gaji: "inactive" }, ["food", "transport"], "bensin"])
   .example([{ "kopi pagi": "food", "parkir mall": "transport", gaji: "inactive" }, ["food", "transport"], ""]));
 
-propTest("categoryChips returns recent active ids in order, deduped and capped", property(gen.array(gen.string({ minLength: 1, maxLength: 4, charset: "alphanumeric" }), { maxLength: 12 }), gen.array(gen.record({ id: gen.string({ minLength: 1, maxLength: 4, charset: "alphanumeric" }), active: gen.bool() }), { maxLength: 9 }), gen.int({ min: 0, max: 9 }), (recent, categories, limit) => {
+propTest("categoryChips returns recent active ids in order, deduped and capped", property(gen.array(gen.constantFrom("a", "b", "c", "d"), { maxLength: 9 }), gen.array(gen.record({ id: gen.constantFrom("a", "b", "c", "d", "e"), active: gen.bool() }), { maxLength: 5 }), gen.int({ min: 0, max: 9 }), (recent, categories, limit) => {
   const chips = categoryChips(recent, categories, limit);
-  expect(chips.length <= limit).toBe(true);
-  expect(new Set(chips.map(item => item.id)).size).toBe(chips.length);
-  expect(chips.every(item => item.active !== false)).toBe(true);
+  const ids = chips.map(item => item.id);
   const activeIds = new Set(categories.filter(item => item.active !== false).map(item => item.id));
-  expect(chips.every(item => activeIds.has(item.id))).toBe(true);
-  const expected = [];
-  for (const id of recent) {
-    if (expected.length >= limit) break;
-    if (activeIds.has(id) && !expected.includes(id)) expected.push(id);
-  }
-  expect(chips.map(item => item.id)).toEqual(expected);
+  expect(ids.length <= limit, "respects-the-limit").toBe(true);
+  expect(new Set(ids).size, "no-duplicate-chips").toBe(ids.length);
+  expect(chips.every(item => item.active !== false && activeIds.has(item.id)), "only-active-categories").toBe(true);
+  expect(chips.every(item => categories.some(entry => entry.id === item.id)), "chips-are-offered-categories").toBe(true);
+  let cursor = 0;
+  const inOrder = ids.every(id => {
+    const at = recent.indexOf(id, cursor);
+    if (at < 0) return false;
+    cursor = at + 1;
+    return true;
+  });
+  expect(inOrder, "keeps-the-recent-order").toBe(true);
+  expect(ids.length, "fills-the-limit-unless-the-recent-list-runs-out").toBe(Math.min(limit, new Set(recent.filter(id => activeIds.has(id))).size));
+  expect(categoryChips(recent, categories, 0), "zero-limit-offers-nothing").toEqual([]);
 })
   .example([["c0"], [{ id: "c0", active: true }], 0]));
 

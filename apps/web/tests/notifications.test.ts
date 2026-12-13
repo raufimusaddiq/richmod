@@ -20,18 +20,25 @@ const baseGen = gen.record({
   serverEnabled: gen.constantFrom("enabled", "disabled", "unknown"),
 });
 
-function notificationOracle(facts) {
-  if (!facts.supported || (facts.ios && !facts.installed)) return "unsupported";
-  if (facts.permission === "denied") return "denied";
-  if (facts.browserEndpoint && facts.serverState === "live") return "subscribed";
-  if (facts.serverEnabled === "disabled" && !facts.browserEndpoint) return "unsupported";
-  if (facts.permission === "granted") return "granted";
-  return "not-asked";
-}
-
 propTest("each of the five card states is detected from the three facts", property(baseGen, (facts) => {
-  expect(notificationState(facts)).toBe(notificationOracle(facts));
-  expect(["unsupported", "denied", "granted", "subscribed", "not-asked"].includes(notificationState(facts))).toBe(true);
+  const state = notificationState(facts);
+  expect(["unsupported", "denied", "granted", "subscribed", "not-asked"]).toContain(state);
+  const platformless = { ...facts, supported: false };
+  expect(notificationState(platformless), "unsupported-browser-is-unsupported").toBe("unsupported");
+  expect(notificationState({ ...facts, supported: true, ios: true, installed: false }), "ios-outside-the-home-screen-is-unsupported").toBe("unsupported");
+  if (!facts.supported || (facts.ios && !facts.installed)) {
+    expect(state, "no-push-support-wins-over-every-fact").toBe("unsupported");
+    return;
+  }
+  expect(notificationState({ ...facts, ios: true, installed: true, serverEnabled: "enabled", browserEndpoint: false }) !== "unsupported", "ios-can-ask-once-installed").toBe(true);
+  if (facts.serverEnabled === "disabled" && !facts.browserEndpoint && facts.permission !== "denied") expect(state, "a-disabled-server-with-no-endpoint-cannot-ask").toBe("unsupported");
+  expect(notificationState({ ...facts, serverEnabled: "disabled", browserEndpoint: false, permission: "granted" }), "the-ended-subscription-copy-wins-over-granted").toBe("unsupported");
+  expect(notificationState({ ...facts, permission: "denied" }), "a-denied-browser-is-denied").toBe("denied");
+  expect(notificationState({ ...facts, permission: "denied", browserEndpoint: true, serverState: "live" }), "denied-wins-over-a-live-endpoint").toBe("denied");
+  expect(notificationState({ ...facts, browserEndpoint: true, serverState: "live", permission: "default", serverEnabled: "enabled" }), "a-live-endpoint-is-subscribed").toBe("subscribed");
+  expect(notificationState({ ...facts, browserEndpoint: true, serverState: "absent", permission: "granted", serverEnabled: "enabled" }), "granted-without-a-live-endpoint-can-still-subscribe").toBe("granted");
+  expect(notificationState({ ...facts, browserEndpoint: false, serverState: "absent", permission: "default", serverEnabled: "enabled" }), "nothing-known-yet-is-not-asked").toBe("not-asked");
+  expect(notificationState(facts), "same-facts-same-state").toBe(state);
 })
   .example([{ supported: false, ios: false, installed: false, permission: "default", browserEndpoint: false, serverState: "absent", serverEnabled: "enabled" }])
   .example([{ supported: true, ios: false, installed: false, permission: "denied", browserEndpoint: false, serverState: "absent", serverEnabled: "enabled" }])

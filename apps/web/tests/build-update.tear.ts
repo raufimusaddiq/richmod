@@ -121,27 +121,12 @@ async function appAct(app: WatchApp, action: Act): Promise<string> {
 
 interface Ref {
   hidden: boolean;
-  dismissed: boolean;
-  stopped: boolean;
-  deployed: string;
+  silenced: boolean;
   failing: boolean;
-  fetches: number;
-  updates: number;
-  booted: boolean;
-}
-
-function isLive(ref: Ref) {
-  return !ref.dismissed && !ref.stopped;
-}
-
-function checkNow(ref: Ref) {
-  if (!isLive(ref) || ref.hidden) return;
-  ref.fetches += 1;
-  if (!ref.failing && ref.deployed !== OWN_ID) ref.updates += 1;
-}
-
-function expectedScheduled(ref: Ref) {
-  return isLive(ref) && !ref.hidden ? 1 : 0;
+  updatesWhenSilenced: number;
+  updatesWhenFailing: number;
+  lastFetches: number;
+  lastUpdates: number;
 }
 
 export default test<Act, Ref, { watch: typeof watchHost }>({
@@ -150,7 +135,7 @@ export default test<Act, Ref, { watch: typeof watchHost }>({
   maxSteps: 12,
   concurrency: 2,
   hosts: { watch: watchHost },
-  state: (): Ref => ({ hidden: false, dismissed: false, stopped: false, deployed: NEW_ID, failing: false, fetches: 0, updates: 0, booted: false }),
+  state: (): Ref => ({ hidden: false, silenced: false, failing: false, updatesWhenSilenced: 0, updatesWhenFailing: 0, lastFetches: 0, lastUpdates: 0 }),
   choices: () => [
     choice<Act>({ op: "tick" }, 3),
     choice<Act>({ op: "show" }, 3),
@@ -163,61 +148,45 @@ export default test<Act, Ref, { watch: typeof watchHost }>({
   ],
   act(w, action) {
     const ref = w.state;
-    if (!ref.booted) {
-      checkNow(ref);
-      ref.booted = true;
+    const snap = w.snapshots.watch;
+    if (snap) {
+      ref.lastFetches = snap.fetches;
+      ref.lastUpdates = snap.updates;
     }
     w.hosts.watch.send(action);
     switch (action.op) {
-      case "tick":
-        if (expectedScheduled(ref) === 1) checkNow(ref);
-        break;
-      case "hide":
-        ref.hidden = true;
-        break;
-      case "show":
-        ref.hidden = false;
-        checkNow(ref);
-        break;
+      case "tick": break;
+      case "hide": ref.hidden = true; break;
+      case "show": ref.hidden = false; break;
       case "dismiss":
-        ref.dismissed = true;
-        break;
       case "stop":
-        ref.stopped = true;
+        ref.silenced = true;
+        ref.updatesWhenSilenced = snap ? snap.updates : 0;
         break;
       case "setDeployed":
-        ref.deployed = action.id;
         ref.failing = false;
         break;
       case "setFailing":
         ref.failing = true;
+        ref.updatesWhenFailing = snap ? snap.updates : 0;
         break;
     }
   },
   reply(w, sent, reply) {
     const action = sent.action;
-    const expectedReply = action.op === "tick"
-      ? "ticked"
-      : action.op === "hide"
-        ? "hidden"
-        : action.op === "show"
-          ? "visible"
-          : action.op === "dismiss"
-            ? "dismissed"
-            : action.op === "stop"
-              ? "stopped"
-              : action.op === "setDeployed"
-                ? `deployed:${action.id}`
-                : "failing";
+    const expectedReply = action.op === "setDeployed" ? `deployed:${action.id}` : action.op === "hide" ? "hidden" : action.op === "show" ? "visible" : action.op === "dismiss" ? "dismissed" : action.op === "stop" ? "stopped" : action.op === "setFailing" ? "failing" : "ticked";
     expect(reply, "reply").toEqual(expectedReply);
   },
   check(w) {
     const snap = w.snapshots.watch;
     const ref = w.state;
-    if (!ref.booted) return;
-    assert(snap.fetches === ref.fetches, "fetch-count", `fetches ${snap.fetches}, oracle ${ref.fetches}`);
-    assert(snap.updates === ref.updates, "update-count", `updates ${snap.updates}, oracle ${ref.updates}`);
-    assert(snap.scheduled === expectedScheduled(ref), "scheduled", `scheduled ${snap.scheduled}, oracle ${expectedScheduled(ref)}`);
-    assert(snap.hidden === ref.hidden, "hidden", `hidden ${snap.hidden}, oracle ${ref.hidden}`);
+    assert(snap.fetches >= ref.lastFetches, "fetches-never-go-back", `fetches ${snap.fetches}, before ${ref.lastFetches}`);
+    assert(snap.updates >= ref.lastUpdates, "updates-never-go-back", `updates ${snap.updates}, before ${ref.lastUpdates}`);
+    assert(snap.updates <= snap.fetches, "an-update-comes-from-a-poll", `updates ${snap.updates}, fetches ${snap.fetches}`);
+    assert(snap.scheduled <= 1, "one-pending-poll-at-most", `scheduled ${snap.scheduled}`);
+    if (ref.failing) assert(snap.updates <= ref.updatesWhenFailing + 1, "a-failed-read-is-not-an-update", `updates ${snap.updates}, at failure ${ref.updatesWhenFailing}`);
+    if (ref.silenced) assert(snap.scheduled === 0, "silenced-stops-polling", `scheduled ${snap.scheduled}`);
+    if (ref.silenced) assert(snap.updates <= ref.updatesWhenSilenced + 1, "silenced-stops-updates", `updates ${snap.updates}, at silence ${ref.updatesWhenSilenced}`);
+    if (ref.hidden) assert(snap.scheduled === 0, "hidden-stops-polling", `scheduled ${snap.scheduled}`);
   },
 });

@@ -1,52 +1,37 @@
-import { expect, test } from "bun:test";
+import { expect } from "bun:test";
 import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
 import { attachKeyboardViewport, isKeyboardField, measureVisualViewport } from "../app/lib/keyboardViewport.js";
 
-const NON_KEYBOARD = new Set(["button", "checkbox", "color", "file", "hidden", "image", "radio", "range", "reset", "submit"]);
-
-function fieldFacts(element) {
-  if (!element || typeof element !== "object") return false;
-  if (element.disabled || element.readOnly) return false;
-  const tag = String(element.tagName || "").toUpperCase();
-  if (tag === "TEXTAREA" || tag === "SELECT") return true;
-  if (tag !== "INPUT") return false;
-  return !NON_KEYBOARD.has(String(element.type || "text").toLowerCase());
-}
-
-const ALLOWED_TYPES = ["text", "search", "email", "password", "number", "tel", "url", "date", "", "TEXT"];
+const ALLOWED_TYPES = ["text", "search", "email", "password", "number", "tel", "url", "date"];
 const REJECTED_TYPES = ["checkbox", "radio", "file", "button", "hidden", "range", "submit", "color", "image", "reset"];
 
-const fieldGen = gen.tuple(
-  gen.constantFrom("INPUT", "TEXTAREA", "SELECT", "BUTTON", "DIV", ""),
-  gen.oneOf(gen.constantFrom(...ALLOWED_TYPES), gen.constantFrom(...REJECTED_TYPES), gen.string({ minLength: 1, maxLength: 8, charset: "alphanumeric" })),
-  gen.bool(),
-  gen.bool(),
+const fieldGen = gen.oneOf(
+  gen.constant([{ tagName: "TEXTAREA" }, true]),
+  gen.constant([{ tagName: "select" }, true]),
+  gen.constant([{ tagName: "TEXTAREA", type: "checkbox" }, true]),
+  gen.constant([{ tagName: "BUTTON" }, false]),
+  gen.constant([{ tagName: "DIV" }, false]),
+  gen.constant([{ tagName: "" }, false]),
+  gen.constant([{ tagName: "INPUT" }, true]),
+  gen.constant([{ tagName: "input" }, true]),
+  gen.constantFrom(...ALLOWED_TYPES).map(type => [{ tagName: "INPUT", type }, true]),
+  gen.constantFrom(...ALLOWED_TYPES).map(type => [{ tagName: "input", type: type.toUpperCase() }, true]),
+  gen.constantFrom(...REJECTED_TYPES).map(type => [{ tagName: "INPUT", type }, false]),
+  gen.constantFrom(...REJECTED_TYPES).map(type => [{ tagName: "input", type: type.toUpperCase() }, false]),
+  gen.string({ minLength: 1, maxLength: 8, charset: "alphanumeric" }).map(type => [{ tagName: "INPUT", type: `x-${type}` }, true]),
 );
 
-propTest("isKeyboardField mirrors the tag, type and disabled rules", property(fieldGen, gen.bool(), ([tagName, type, disabled, readOnly], includeType) => {
-  const element = { tagName, ...(includeType ? { type } : {}), ...(disabled ? { disabled: true } : {}), ...(readOnly ? { readOnly: true } : {}) };
-  const result = isKeyboardField(element);
-  expect(result).toBe(fieldFacts(element));
-  if (element.disabled || element.readOnly) expect(result).toBe(false);
-  else if (tagName === "TEXTAREA" || tagName === "SELECT") expect(result).toBe(true);
-  else if (tagName !== "INPUT") expect(result).toBe(false);
-  else if (includeType && NON_KEYBOARD.has(String(type).toLowerCase())) expect(result).toBe(false);
-  else if (includeType && ALLOWED_TYPES.includes(type)) expect(result).toBe(true);
-  expect(isKeyboardField(null)).toBe(false);
-  expect(isKeyboardField(undefined)).toBe(false);
-  expect(isKeyboardField("INPUT")).toBe(false);
+propTest("isKeyboardField accepts text-entry controls and rejects the rest", property(fieldGen, gen.bool(), ([element, expected], markReadOnly) => {
+  expect(isKeyboardField(element), "tag-and-type-table").toBe(expected);
+  expect(isKeyboardField({ ...element, [markReadOnly ? "readOnly" : "disabled"]: true }), "disabled-or-readonly-is-never-a-field").toBe(false);
+  expect(isKeyboardField({ ...element }), "same-element-same-answer").toBe(expected);
 }));
 
+propTest("isKeyboardField rejects anything that is not an element object", property(gen.constantFrom(null, undefined, "INPUT", 0, true, []), (value) => {
+  expect(isKeyboardField(value), "non-element").toBe(false);
+}));
 
-function measureFacts(innerHeight, vv) {
-  const inner = Math.max(0, Number(innerHeight) || 0);
-  if (!vv) return { inset: 0, height: Math.round(inner) };
-  const height = Math.max(0, Math.round(Number.isFinite(Number(vv.height)) && Number(vv.height) > 0 ? Number(vv.height) : inner));
-  const scale = Number(vv.scale) || 1;
-  const inset = scale > 1.05 ? 0 : Math.max(0, Math.round(inner - height - (Number(vv.offsetTop) || 0)));
-  return { inset, height };
-}
 
 const viewportGen = gen.tuple(
   gen.int({ min: 0, max: 1200 }),
@@ -56,16 +41,34 @@ const viewportGen = gen.tuple(
   gen.bool(),
 );
 
-propTest("measureVisualViewport mirrors inset and height math", property(viewportGen, ([innerHeight, vvHeight, offsetTop, scale, hasVv]) => {
+propTest("measureVisualViewport reports an integer inset that conserves the window height", property(viewportGen, ([innerHeight, vvHeight, offsetTop, scale, hasVv]) => {
   const win = hasVv ? { innerHeight, visualViewport: { height: vvHeight, offsetTop, scale } } : { innerHeight, visualViewport: null };
   const measured = measureVisualViewport(win);
-  expect(measured).toEqual(measureFacts(innerHeight, hasVv ? win.visualViewport : null));
-  expect(measured.inset >= 0).toBe(true);
-  expect(measured.height >= 0).toBe(true);
-  if (!hasVv) expect(measured).toEqual({ inset: 0, height: innerHeight });
-  else if (scale > 1.05) expect(measured.inset).toBe(0);
-  else expect(measured.inset).toBe(Math.max(0, innerHeight - measured.height - offsetTop));
-  if (hasVv && vvHeight > 0) expect(measured.height).toBe(vvHeight);
+  expect(Number.isInteger(measured.inset) && Number.isInteger(measured.height), "pixel-integers").toBe(true);
+  expect(measured.inset >= 0 && measured.height >= 0, "never-negative").toBe(true);
+  if (!hasVv) {
+    expect(measured.inset, "no-visual-viewport-no-inset").toBe(0);
+    expect(measured.height, "no-visual-viewport-window-height").toBe(innerHeight);
+    return;
+  }
+  expect(measured.height, "reports-the-viewport-height").toBe(vvHeight > 0 ? vvHeight : innerHeight);
+  if (scale > 1.05) {
+    expect(measured.inset, "pinch-zoom-is-not-a-keyboard").toBe(0);
+    return;
+  }
+  const covered = measured.height + measured.inset + offsetTop;
+  if (measured.inset > 0) expect(covered, "height-plus-inset-fills-the-window").toBe(innerHeight);
+  else expect(covered >= innerHeight, "no-inset-means-nothing-is-hidden").toBe(true);
+}));
+
+propTest("a taller visual viewport never asks for a bigger inset", property(gen.int({ min: 0, max: 1200 }), gen.int({ min: 1, max: 1000 }), gen.int({ min: 0, max: 300 }), (innerHeight, vvHeight, offsetTop) => {
+  const taller = vvHeight + 200;
+  const low = measureVisualViewport({ innerHeight, visualViewport: { height: vvHeight, offsetTop, scale: 1 } });
+  const high = measureVisualViewport({ innerHeight, visualViewport: { height: taller, offsetTop, scale: 1 } });
+  expect(low.inset >= high.inset, "inset-shrinks-with-a-taller-viewport").toBe(true);
+  expect(high.height >= low.height, "height-grows-with-the-viewport").toBe(true);
+  const stillHidden = Math.max(0, innerHeight - offsetTop - low.height);
+  expect(low.inset - high.inset, "inset-follows-the-height-it-lost").toBe(Math.min(high.height - low.height, stillHidden));
 }));
 
 

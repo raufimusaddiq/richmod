@@ -229,15 +229,23 @@ propTest("the pace series shares one day axis across served curves", property(ge
 }));
 
 
-propTest("pace x ticks stay at three or four labels on any cycle length", property(gen.int({ min: 1, max: 366 }), (length) => {
+propTest("pace x ticks stay at three or four labels on any cycle length", property(gen.int({ min: 1, max: 366 }), gen.int({ min: 1, max: 40 }), (length, step) => {
   const ticks = paceTicks(length);
-  if (length >= 6) expect(ticks.length >= 3 && ticks.length <= 5).toBe(true);
-  expect(ticks[0]).toBe(1);
-  expect(ticks.every(day => day <= length)).toBe(true);
-  const stride = Math.max(1, Math.ceil(length / 4));
-  const expected = [];
-  for (let day = 1; day <= length; day += stride) expected.push(day);
-  expect(ticks).toEqual(expected);
+  expect(ticks[0], "starts-on-day-one").toBe(1);
+  if (length >= 5) expect(ticks.length >= 3, "four-day-cycles-still-get-three-labels").toBe(true);
+  expect(ticks.length <= 5, "never-more-than-five-labels").toBe(true);  expect(ticks.every(day => day <= length), "never-past-the-axis").toBe(true);
+  expect(ticks.every((day, index) => index === 0 || day > ticks[index - 1]), "strictly-increasing").toBe(true);
+  const spacing = ticks.length > 1 ? ticks[1] - ticks[0] : 0;
+  expect(ticks.every((day, index) => index === 0 || day - ticks[index - 1] === spacing), "evenly-spaced").toBe(true);
+  if (spacing > 0) {
+    expect(spacing * 4 >= length, "labels-span-the-axis").toBe(true);
+    expect((spacing - 1) * 4 < length, "spacing-is-the-minimal-one-that-fits").toBe(true);
+  }
+  expect(ticks.at(-1) + Math.max(spacing, 1) > length, "no-room-for-another-label").toBe(true);
+  const stepped = paceTicks(length, step);
+  expect(stepped[0], "stepped-starts-on-day-one").toBe(1);
+  expect(stepped.every((day, index) => index === 0 || day - stepped[index - 1] === step), "explicit-step-is-honoured").toBe(true);
+  expect(stepped.at(-1) + step > length, "stepped-labels-never-pass-the-axis").toBe(true);
 }));
 
 

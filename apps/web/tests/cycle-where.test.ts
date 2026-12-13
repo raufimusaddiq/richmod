@@ -28,9 +28,11 @@ const paletteRowGen = gen.record({
 
 propTest("buildCategoryPalette ranks by exact amount, folds past six, breaks ties by key", property(gen.array(paletteRowGen, { maxLength: 12 }), (rows) => {
   const palette = buildCategoryPalette(rows);
-  expect(palette.size <= 6).toBe(true);
-  expect(new Set(palette.values()).size).toBe(palette.size);
-  expect([...buildCategoryPalette([...rows].reverse()).entries()]).toEqual([...palette.entries()]);
+  const entries = [...palette.entries()];
+  expect(palette.size <= 6, "folds-past-six").toBe(true);
+  expect(new Set(palette.values()).size, "one-colour-per-rank").toBe(palette.size);
+  expect([...buildCategoryPalette([...rows].reverse()).entries()], "order-independent").toEqual(entries);
+  expect(entries.every(([, color], index) => color === COLORS[index]), "colours-follow-the-rank").toBe(true);
   const eligible = new Map();
   for (const row of rows) {
     if (!row || row.other || row.remainder || !row.id) continue;
@@ -41,18 +43,19 @@ propTest("buildCategoryPalette ranks by exact amount, folds past six, breaks tie
     const current = eligible.get(key);
     if (!current || micros > current) eligible.set(key, micros);
   }
-  const ranked = [...eligible.entries()].sort((a, b) => (a[1] === b[1] ? (a[0] < b[0] ? -1 : 1) : a[1] > b[1] ? -1 : 1));
-  const expected = new Map(ranked.slice(0, 6).map(([key], index) => [key, COLORS[index]]));
-  expect([...palette.entries()]).toEqual([...expected.entries()]);
-  if (expected.size) expect(palette.size).toBe(Math.min(6, eligible.size));
-  const entries = [...palette.entries()];
+  expect(palette.size, "caps-at-the-eligible-count").toBe(Math.min(6, eligible.size));
   for (let index = 1; index < entries.length; index += 1) {
     const prev = eligible.get(entries[index - 1][0]);
     const cur = eligible.get(entries[index][0]);
-    expect(prev >= cur).toBe(true);
-    if (prev === cur) expect(entries[index - 1][0] < entries[index][0]).toBe(true);
+    expect(prev >= cur, "amounts-never-increase-down-the-ranking").toBe(true);
+    if (prev === cur) expect(entries[index - 1][0] < entries[index][0], "ties-break-by-key").toBe(true);
   }
-  expect(entries.every(([, color], index) => color === COLORS[index])).toBe(true);
+  const rankedAmounts = entries.map(([key]) => eligible.get(key));
+  const dropped = [...eligible.entries()].filter(([key]) => !palette.has(key)).map(([, amount]) => amount);
+  if (rankedAmounts.length && dropped.length) {
+    const smallestRanked = rankedAmounts.reduce((min, amount) => (amount < min ? amount : min));
+    expect(dropped.every(amount => amount <= smallestRanked), "only-the-smallest-are-dropped").toBe(true);
+  }
 }));
 
 
