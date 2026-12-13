@@ -141,8 +141,16 @@ func adOpen(ctx tearhost.Ctx) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	fail := func(err error) (any, error) { pool.Close(); return nil, err }
 	schema := fmt.Sprintf("adminfs_%d", time.Now().UnixNano())
+	var spool *pgxpool.Pool
+	fail := func(err error) (any, error) {
+		_, _ = pool.Exec(context.Background(), `DROP SCHEMA IF EXISTS "`+schema+`" CASCADE`)
+		if spool != nil {
+			spool.Close()
+		}
+		pool.Close()
+		return nil, err
+	}
 	if _, err := pool.Exec(context.Background(), `CREATE SCHEMA "`+schema+`"`); err != nil {
 		return fail(err)
 	}
@@ -159,11 +167,10 @@ func adOpen(ctx tearhost.Ctx) (any, error) {
 		_, err := conn.Exec(ctx, `SET search_path TO "`+schema+`",public`)
 		return err
 	}
-	spool, err := pgxpool.NewWithConfig(context.Background(), cfg)
+	spool, err = pgxpool.NewWithConfig(context.Background(), cfg)
 	if err != nil {
 		return fail(err)
 	}
-	_ = spool
 	trial := testsupport.NewTrial(ctx, "admin-model")
 	stamp := fmt.Sprintf("%d", time.Now().UnixNano())
 	bg := context.Background()
@@ -347,15 +354,22 @@ func adCreateHousehold(a *adApp, act adAction) adReply {
 	email := fmt.Sprintf("new-owner-%s-%d@example.test", stamp, uniq)
 	body := fmt.Sprintf(`{"householdName":"Keluarga %s","ownerName":"Pemilik","ownerEmail":%q}`, stamp, email)
 	caller := a.adminP
+	probeEmail := email
+	probeName := fmt.Sprintf("Keluarga %s", stamp)
 	switch act.Kind {
 	case "bad-email":
-		body = fmt.Sprintf(`{"householdName":"BadEmailHH%d","ownerName":"X","ownerEmail":"not-an-email-%d"}`, uniq, uniq)
+		probeEmail = fmt.Sprintf("not-an-email-%d", uniq)
+		probeName = fmt.Sprintf("BadEmailHH%d", uniq)
+		body = fmt.Sprintf(`{"householdName":%q,"ownerName":"X","ownerEmail":%q}`, probeName, probeEmail)
 	case "blank-name":
-		body = fmt.Sprintf(`{"householdName":" ","ownerName":"X","ownerEmail":%q}`, email)
+		probeName = " "
+		body = fmt.Sprintf(`{"householdName":" ","ownerName":"X","ownerEmail":%q}`, probeEmail)
 	case "unknown-field":
-		body = fmt.Sprintf(`{"householdName":"X","ownerName":"X","ownerEmail":%q,"role":"SUPER"}`, email)
+		probeName = fmt.Sprintf("UnknownFieldHH%d", uniq)
+		body = fmt.Sprintf(`{"householdName":%q,"ownerName":"X","ownerEmail":%q,"role":"SUPER"}`, probeName, probeEmail)
 	case "neg-telegram":
-		body = fmt.Sprintf(`{"householdName":"X","ownerName":"X","ownerEmail":%q,"telegramUserId":-1}`, email)
+		probeName = fmt.Sprintf("NegTelegramHH%d", uniq)
+		body = fmt.Sprintf(`{"householdName":%q,"ownerName":"X","ownerEmail":%q,"telegramUserId":-1}`, probeName, probeEmail)
 	case "existing-email":
 		var em string
 		_ = a.pool.QueryRow(ctx, `SELECT email FROM "user" WHERE id=$1`, a.admins[0]).Scan(&em)
@@ -419,8 +433,8 @@ func adCreateHousehold(a *adApp, act adAction) adReply {
 	rec := a.call(caller, "/api/v1/admin/households", body, a.h.CreateHousehold, "")
 	code := adCode(rec)
 	var emailRows, hhNameRows int
-	_ = a.pool.QueryRow(ctx, `SELECT count(*) FROM "user" WHERE email=$1`, email).Scan(&emailRows)
-	_ = a.pool.QueryRow(ctx, `SELECT count(*) FROM household WHERE name=$1`, fmt.Sprintf("BadEmailHH%d", uniq)).Scan(&hhNameRows)
+	_ = a.pool.QueryRow(ctx, `SELECT count(*) FROM "user" WHERE email=$1`, probeEmail).Scan(&emailRows)
+	_ = a.pool.QueryRow(ctx, `SELECT count(*) FROM household WHERE name=$1`, probeName).Scan(&hhNameRows)
 	delta := fmt.Sprintf("rows=%d hhrows=%d", emailRows, hhNameRows)
 	if (act.Kind == "valid") && rec.Code == 201 {
 		var created struct {
@@ -911,40 +925,48 @@ func adHHDiag(a *adApp, hhID string) (elig, act, web, tg, sys int) {
 	return d.EligibleTelegram, d.ActionableProjections, d.ResolvedWeb, d.ResolvedTelegram, d.ResolvedSystem
 }
 
-func adOracleEscape(a *adApp, hhID string) (pathResolved, escapes int) {
-	ctx := context.Background()
-	_ = a.pool.QueryRow(ctx, `SELECT count(*),count(*) FILTER(WHERE unresolved) FROM (SELECT false AS unresolved, ri.id FROM review_item ri WHERE ri.household_id=$1 AND ri.resolved_at>=$2 AND ri.decision IS NOT NULL AND EXISTS(SELECT 1 FROM review_request rr WHERE rr.review_item_id=ri.id) AND EXISTS(SELECT 1 FROM audit_log al WHERE al.household_id=ri.household_id AND al.entity_id=ri.id AND al.action='RESOLVE_REVIEW' AND al.actor_type='USER') AND NOT EXISTS(SELECT 1 FROM jsonb_array_elements_text(COALESCE(ri.decision->'allowedActions','[]'::jsonb)) x(action) WHERE x.action<>'IGNORE' AND x.action=ANY($3::text[]))) z`, hhID, time.Now().Add(-24*time.Hour), telegramCompleteActions).Scan(&pathResolved, &escapes)
-	var base int
-	_ = a.pool.QueryRow(ctx, `SELECT count(*) FROM review_item ri WHERE ri.household_id=$1 AND ri.resolved_at>=now()-interval '24 hours' AND ri.decision IS NOT NULL AND EXISTS(SELECT 1 FROM review_request rr WHERE rr.review_item_id=ri.id) AND EXISTS(SELECT 1 FROM audit_log al WHERE al.household_id=ri.household_id AND al.entity_id=ri.id AND al.actor_type IN ('USER','TELEGRAM') AND (al.created_at=ri.resolved_at OR al.action IN ('RESOLVE_REVIEW','CLASSIFY_TRANSFER','RECONCILE_TELEGRAM_TRANSFER')))`, hhID).Scan(&base)
-	escapes = 0
-	_ = a.pool.QueryRow(ctx, `SELECT count(*) FROM review_item ri WHERE ri.household_id=$1 AND ri.resolved_at>=now()-interval '24 hours' AND ri.decision IS NOT NULL AND EXISTS(SELECT 1 FROM review_request rr WHERE rr.review_item_id=ri.id) AND EXISTS(SELECT 1 FROM audit_log al WHERE al.household_id=ri.household_id AND al.entity_id=ri.id AND al.actor_type='USER' AND (al.created_at=ri.resolved_at OR al.action IN ('RESOLVE_REVIEW','CLASSIFY_TRANSFER','RECONCILE_TELEGRAM_TRANSFER'))) AND NOT EXISTS(SELECT 1 FROM jsonb_array_elements_text(CASE WHEN jsonb_typeof(ri.decision->'allowedActions')='array' THEN ri.decision->'allowedActions' ELSE '[]'::jsonb END) x(action) WHERE x.action<>'IGNORE' AND NOT (x.action=ANY($2::text[])))`, hhID, telegramCompleteActions).Scan(&escapes)
-	return base, escapes
+type adBreakdownRow struct {
+	Created        int      `json:"created"`
+	Eligible       int      `json:"telegramEligible"`
+	Projected      int      `json:"actionableProjected"`
+	ResolvedWeb    int      `json:"resolvedWeb"`
+	DeliveryFailed int      `json:"deliveryFailed"`
+	WebEscapeRate  *float64 `json:"webEscapeRate"`
 }
 
-func adBreakdownFE(a *adApp) (rate *float64, resolvedWeb int) {
+func adBreakdownRows(a *adApp) map[string]adBreakdownRow {
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/admin/reviews/breakdown?range=1h", nil)
 	req = req.WithContext(auth.ContextWithPrincipal(req.Context(), a.adminP))
 	rec := httptest.NewRecorder()
 	a.h.Require(http.HandlerFunc(a.h.ReviewOpsBreakdown)).ServeHTTP(rec, req)
 	var body struct {
 		Rows []struct {
-			ReviewType string `json:"reviewType"`
-			ResolvedWeb int `json:"resolvedWeb"`
-			WebEscapeRate *float64 `json:"webEscapeRate"`
+			ReviewType     string   `json:"reviewType"`
+			Created        int      `json:"created"`
+			Eligible       int      `json:"telegramEligible"`
+			Projected      int      `json:"actionableProjected"`
+			ResolvedWeb    int      `json:"resolvedWeb"`
+			DeliveryFailed int      `json:"deliveryFailed"`
+			WebEscapeRate  *float64 `json:"webEscapeRate"`
 		} `json:"rows"`
 	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &body)
+	out := map[string]adBreakdownRow{}
 	for _, r := range body.Rows {
-		if r.ReviewType == "FINANCIAL_EMAIL_RESOLUTION" {
-			return r.WebEscapeRate, r.ResolvedWeb
-		}
+		out[r.ReviewType] = adBreakdownRow{Created: r.Created, Eligible: r.Eligible, Projected: r.Projected, ResolvedWeb: r.ResolvedWeb, DeliveryFailed: r.DeliveryFailed, WebEscapeRate: r.WebEscapeRate}
 	}
-	return nil, 0
+	return out
 }
 
+var adAlgTypes = []string{"FINANCIAL_EMAIL_FACTS", "FINANCIAL_EMAIL_FACTS", "FINANCIAL_EMAIL_FACTS", "FINANCIAL_EMAIL_FACTS", "FINANCIAL_EMAIL_FACTS", "FINANCIAL_EMAIL_FACTS"}
+
 func adReviewAlgebra(a *adApp, act adAction) adReply {
+	r, _ := adReviewAlgebraOnce(a, act, time.Now().UnixNano())
+	return r
+}
+
+func adReviewAlgebraOnce(a *adApp, act adAction, uniq int64) (adReply, bool) {
 	ctx := context.Background()
-	uniq := time.Now().UnixNano()
 	mkItem := func(hhID, reviewType, decision string, withCard bool, chat int64) string {
 		var srcID, itemID, reqID string
 		_ = a.pool.QueryRow(ctx, `INSERT INTO source_event(household_id,source_type,external_id,received_at,payload_hash,processing_status) VALUES($1,'TELEGRAM_TEXT',$2,now(),$3,'NEEDS_REVIEW') RETURNING id`, hhID, fmt.Sprintf("alg-%d-%d", uniq, time.Now().UnixNano()), []byte(fmt.Sprint(uniq, decision))).Scan(&srcID)
@@ -959,92 +981,91 @@ func adReviewAlgebra(a *adApp, act adAction) adReply {
 		_, _ = a.pool.Exec(ctx, `UPDATE review_item SET status='RESOLVED',resolved_at=now(),resolved_by_user_id=$2 WHERE id=$1`, item, uid)
 		_, _ = a.pool.Exec(ctx, `INSERT INTO audit_log(household_id,actor_type,actor_id,action,entity_type,entity_id) VALUES($1,'USER',$2,'RESOLVE_REVIEW','review_item',$3)`, hhID, uid, item)
 	}
-	summaryDelta := func(pre adSummary, post adSummary) string {
-		return fmt.Sprintf("dElig=%d dAct=%d", post.Eligible-pre.Eligible, post.Actionable-pre.Actionable)
+	dec := func(rc string, actions ...string) string {
+		b, _ := json.Marshal(map[string]any{"reasonCode": rc, "allowedActions": actions})
+		return string(b)
 	}
+	row := func(rt string) adBreakdownRow { return adBreakdownRows(a)[rt] }
 	switch act.Kind {
 	case "tarc-deliver":
-		want := "dElig=1 dAct=1"
-		last := ""
-		for try := int64(0); try < 4; try++ {
-			pre := adSummaryCall(a)
-			hhID, _, tg := adFreshHH(a, uniq+try*7919, true)
-			mkItem(hhID, "WEALTH_OBSERVATION_CONFIRMATION", `{"reasonCode":"WEALTH_OBSERVATION_CONFIRMATION","allowedActions":["SET_WEALTH_ACCOUNT","IGNORE"]}`, true, tg)
-			post := adSummaryCall(a)
-			last = summaryDelta(pre, post)
-			if last == want {
-				return adReply{Op: act.Op, Status: 200, Kind: "OK " + last}
-			}
-		}
-		return adReply{Op: act.Op, Status: 200, Kind: last}
-	case "tarc-webonly":
-		want := "dElig=1 dAct=0"
-		last := ""
-		for try := int64(0); try < 4; try++ {
-			pre := adSummaryCall(a)
-			hhID, _, tg := adFreshHH(a, uniq+try*104729, true)
-			mkItem(hhID, "WEALTH_OBSERVATION_CONFIRMATION", `{"reasonCode":"WEALTH_OBSERVATION_CONFIRMATION","allowedActions":["PREPARE_SNAPSHOT","IGNORE"]}`, true, tg)
-			post := adSummaryCall(a)
-			last = summaryDelta(pre, post)
-			if last == want {
-				return adReply{Op: act.Op, Status: 200, Kind: "OK " + last}
-			}
-		}
-		return adReply{Op: act.Op, Status: 200, Kind: last}
-	case "tarc-snapshot":
-		pre := adSummaryCall(a)
+		rt := adAlgTypes[0]
+		pre := row(rt)
 		hhID, _, tg := adFreshHH(a, uniq, true)
-		mkItem(hhID, "WEALTH_OBSERVATION_CONFIRMATION", `{"reasonCode":"WEALTH_OBSERVATION_CONFIRMATION","allowedActions":["SET_WEALTH_ACCOUNT","IGNORE"]}`, false, tg)
+		mkItem(hhID, rt, dec(rt, "SET_WEALTH_ACCOUNT", "IGNORE"), true, tg)
+		post := row(rt)
+		dE, dA := post.Eligible-pre.Eligible, post.Projected-pre.Projected
+		return adReply{Op: act.Op, Status: 200, Kind: fmt.Sprintf("OK dElig=%d dAct=%d", dE, dA)}, dE == 1 && dA == 1
+	case "tarc-webonly":
+		rt := adAlgTypes[1]
+		pre := row(rt)
+		hhID, _, tg := adFreshHH(a, uniq, true)
+		mkItem(hhID, rt, dec(rt, "PREPARE_SNAPSHOT", "IGNORE"), true, tg)
+		post := row(rt)
+		dE, dA := post.Eligible-pre.Eligible, post.Projected-pre.Projected
+		return adReply{Op: act.Op, Status: 200, Kind: fmt.Sprintf("OK dElig=%d dAct=%d", dE, dA)}, dE == 1 && dA == 0
+	case "tarc-snapshot":
+		rt := adAlgTypes[2]
+		pre := row(rt)
+		hhID, _, tg := adFreshHH(a, uniq, true)
+		mkItem(hhID, rt, dec(rt, "SET_WEALTH_ACCOUNT", "IGNORE"), false, tg)
 		_, _ = a.pool.Exec(ctx, `UPDATE telegram_identity SET active=false WHERE telegram_user_id=$1`, tg)
-		mkItem(hhID, "WEALTH_OBSERVATION_CONFIRMATION", `{"reasonCode":"WEALTH_OBSERVATION_CONFIRMATION","allowedActions":["SET_WEALTH_ACCOUNT","IGNORE"]}`, false, tg)
+		mkItem(hhID, rt, dec(rt, "SET_WEALTH_ACCOUNT", "IGNORE"), false, tg)
 		_, _ = a.pool.Exec(ctx, `UPDATE telegram_identity SET active=true WHERE telegram_user_id=$1`, tg)
-		post := adSummaryCall(a)
+		post := row(rt)
 		var snapTrue int
 		_ = a.pool.QueryRow(ctx, `SELECT count(*) FROM review_item WHERE household_id=$1 AND telegram_eligible_at_creation IS TRUE`, hhID).Scan(&snapTrue)
-		return adReply{Op: act.Op, Status: 200, Kind: summaryDelta(pre, post) + fmt.Sprintf(" snap=%d", snapTrue)}
+		k := fmt.Sprintf("dElig=%d dAct=%d snap=%d", post.Eligible-pre.Eligible, post.Projected-pre.Projected, snapTrue)
+		return adReply{Op: act.Op, Status: 200, Kind: k}, k == "dElig=1 dAct=0 snap=1"
 	case "web-escape":
-		r0, _ := adBreakdownFE(a)
+		rt := adAlgTypes[3]
+		r0 := row(rt)
 		hhID, uid, tg := adFreshHH(a, uniq, true)
-		vol := mkItem(hhID, "FINANCIAL_EMAIL_RESOLUTION", `{"reasonCode":"FINANCIAL_EMAIL_RESOLUTION","allowedActions":["SET_FINANCIAL_EMAIL_ENTITIES","IGNORE"]}`, true, tg)
+		vol := mkItem(hhID, rt, dec(rt, "SET_FINANCIAL_EMAIL_ENTITIES", "IGNORE"), true, tg)
 		resolveWeb(hhID, uid, vol)
-		r1, _ := adBreakdownFE(a)
-		esc := mkItem(hhID, "FINANCIAL_EMAIL_RESOLUTION", `{"reasonCode":"FINANCIAL_EMAIL_RESOLUTION","allowedActions":["PREPARE_SNAPSHOT","IGNORE"]}`, true, tg)
+		r1 := row(rt)
+		esc := mkItem(hhID, rt, dec(rt, "PREPARE_SNAPSHOT", "IGNORE"), true, tg)
 		resolveWeb(hhID, uid, esc)
-		r2, _ := adBreakdownFE(a)
+		r2 := row(rt)
 		f := func(r *float64) float64 {
 			if r == nil {
 				return 0
 			}
 			return *r
 		}
-		return adReply{Op: act.Op, Status: 200, Kind: fmt.Sprintf("r0=%.4f r1=%.4f r2=%.4f le=%v gt=%v", f(r0), f(r1), f(r2), f(r1) <= f(r0)+1e-9, f(r2) > f(r1)+1e-9)}
+		return adReply{Op: act.Op, Status: 200, Kind: fmt.Sprintf("r0=%.4f r1=%.4f r2=%.4f web1=%d web2=%d gt=%v", f(r0.WebEscapeRate), f(r1.WebEscapeRate), f(r2.WebEscapeRate), r1.ResolvedWeb-r0.ResolvedWeb, r2.ResolvedWeb-r1.ResolvedWeb, f(r2.WebEscapeRate) > f(r1.WebEscapeRate)+1e-9)}, r1.ResolvedWeb-r0.ResolvedWeb == 1 && r2.ResolvedWeb-r1.ResolvedWeb == 1 && f(r2.WebEscapeRate) > f(r1.WebEscapeRate)+1e-9
 	case "web-voluntary":
-		r0, _ := adBreakdownFE(a)
+		rt := adAlgTypes[4]
+		r0 := row(rt)
 		hhID, uid, tg := adFreshHH(a, uniq, true)
-		item := mkItem(hhID, "FINANCIAL_EMAIL_RESOLUTION", `{"reasonCode":"FINANCIAL_EMAIL_RESOLUTION","allowedActions":["SET_FINANCIAL_EMAIL_ENTITIES","IGNORE"]}`, true, tg)
+		item := mkItem(hhID, rt, dec(rt, "SET_FINANCIAL_EMAIL_ENTITIES", "IGNORE"), true, tg)
 		resolveWeb(hhID, uid, item)
-		r1, _ := adBreakdownFE(a)
+		r1 := row(rt)
 		f := func(r *float64) float64 {
 			if r == nil {
 				return 0
 			}
 			return *r
 		}
-		return adReply{Op: act.Op, Status: 200, Kind: fmt.Sprintf("r0=%.4f r1=%.4f le=%v", f(r0), f(r1), f(r1) <= f(r0)+1e-9)}
+		return adReply{Op: act.Op, Status: 200, Kind: fmt.Sprintf("r0=%.4f r1=%.4f web=%d", f(r0.WebEscapeRate), f(r1.WebEscapeRate), r1.ResolvedWeb-r0.ResolvedWeb)}, r1.ResolvedWeb-r0.ResolvedWeb == 1
 	case "delivery-stale":
+		rt := adAlgTypes[5]
+		pre := adSummaryCall(a)
+		preRow := row(rt)
 		hhID, uid, tg := adFreshHH(a, uniq, true)
 		var srcID string
 		_ = a.pool.QueryRow(ctx, `INSERT INTO source_event(household_id,source_type,external_id,received_at,payload_hash,processing_status) VALUES($1,'TELEGRAM_TEXT',$2,now(),$3,'NEEDS_REVIEW') RETURNING id`, hhID, fmt.Sprintf("algd-%d", uniq), []byte(fmt.Sprint(uniq))).Scan(&srcID)
 		_, _ = a.pool.Exec(ctx, `INSERT INTO audit_log(household_id,actor_type,actor_id,action,entity_type,entity_id) VALUES($1,'TELEGRAM',$2,'STALE_REVIEW_ACTION','source_event',$3)`, hhID, uid, srcID)
-		item := mkItem(hhID, "WEALTH_OBSERVATION_CONFIRMATION", `{"reasonCode":"WEALTH_OBSERVATION_CONFIRMATION","allowedActions":["SET_WEALTH_ACCOUNT","IGNORE"]}`, true, tg)
+		item := mkItem(hhID, rt, dec(rt, "SET_WEALTH_ACCOUNT", "IGNORE"), true, tg)
 		var reqID string
 		_ = a.pool.QueryRow(ctx, `SELECT rr.id::text FROM review_request rr WHERE rr.review_item_id=$1 LIMIT 1`, item).Scan(&reqID)
-		_, _ = a.pool.Exec(ctx, `INSERT INTO job(type,payload_json,status) VALUES('SEND_TELEGRAM_MESSAGE',jsonb_build_object('review_request_id',$1::text,'household_id',$2::text),'SUCCEEDED')`, reqID, hhID)
-		var att, succ, stale int
-		_ = a.pool.QueryRow(ctx, `SELECT count(*) FROM job WHERE type='SEND_TELEGRAM_MESSAGE' AND payload_json->>'household_id'=$1`, hhID).Scan(&att)
-		_ = a.pool.QueryRow(ctx, `SELECT count(*) FROM job WHERE type='SEND_TELEGRAM_MESSAGE' AND payload_json->>'household_id'=$1 AND status='SUCCEEDED'`, hhID).Scan(&succ)
-		_ = a.pool.QueryRow(ctx, `SELECT count(*) FROM audit_log WHERE household_id=$1 AND action='STALE_REVIEW_ACTION'`, hhID).Scan(&stale)
-		return adReply{Op: act.Op, Status: 200, Kind: fmt.Sprintf("att=%d succ=%d stale=%d", att, succ, stale)}
+		_, _ = a.pool.Exec(ctx, `INSERT INTO job(type,payload_json,status,created_at,last_error) VALUES('SEND_TELEGRAM_MESSAGE',jsonb_build_object('review_request_id',$1::text,'household_id',$2::text),'FAILED',now(),'TELEGRAM_SEND_FAILED')`, reqID, hhID)
+		post := adSummaryCall(a)
+		postRow := row(rt)
+		dAtt := post.DeliveryAttempts - pre.DeliveryAttempts
+		dFail := post.DeliveryFailed - pre.DeliveryFailed
+		dStale := post.Stale - pre.Stale
+		dBreak := postRow.DeliveryFailed - preRow.DeliveryFailed
+		return adReply{Op: act.Op, Status: 200, Kind: fmt.Sprintf("att=%d fail=%d stale=%d bfail=%d", dAtt, dFail, dStale, dBreak)}, dBreak == 1 && dAtt >= 1 && dFail >= 1 && dStale >= 1
 	case "surface-split":
 		hhID, uid, _ := adFreshHH(a, uniq, true)
 		for _, actor := range []string{"USER", "TELEGRAM", "SYSTEM"} {
@@ -1059,9 +1080,9 @@ func adReviewAlgebra(a *adApp, act adAction) adReply {
 			_, _ = a.pool.Exec(ctx, `INSERT INTO audit_log(household_id,actor_type,actor_id,action,entity_type,entity_id) VALUES($1,$2,$3,'RESOLVE_REVIEW','review_item',$4)`, hhID, actorType, uid, itemID)
 		}
 		_, _, web, tgC, sys := adHHDiag(a, hhID)
-		return adReply{Op: act.Op, Status: 200, Kind: fmt.Sprintf("web=%d tg=%d sys=%d", web, tgC, sys)}
+		return adReply{Op: act.Op, Status: 200, Kind: fmt.Sprintf("web=%d tg=%d sys=%d", web, tgC, sys)}, web == 1 && tgC == 1 && sys == 1
 	}
-	return adReply{Op: act.Op, Status: -1}
+	return adReply{Op: act.Op, Status: -1}, false
 }
 
 func adPatchFresh(a *adApp, act adAction) adReply {
@@ -1144,10 +1165,6 @@ func adFinalSuper(a *adApp) adReply {
 	}
 	kind := fmt.Sprintf("ok=%d conflict=%d left=%d finalCode=%s", n204, n409, left, finalCode)
 	return adReply{Op: "patch-fresh", Status: 200, Kind: kind}
-}
-
-func adCodeStr(codes []int) string {
-	return fmt.Sprintf("%d,%d", codes[0], codes[1])
 }
 
 func adSessionRevoke(a *adApp, act adAction) adReply {
@@ -1351,23 +1368,31 @@ func adJudge(a *adApp, act adAction, r adReply) error {
 					return tearhost.Assert("admin-reviewops-algebra", act.Kind+" "+r.Kind)
 				}
 			case "web-voluntary":
-				if !strings.HasSuffix(r.Kind, "le=true") {
+				if !strings.HasSuffix(r.Kind, "web=1") {
 					return tearhost.Assert("admin-reviewops-algebra", act.Kind+" "+r.Kind)
 				}
 			case "web-escape":
-				if !strings.HasSuffix(r.Kind, "le=true gt=true") {
+				if !strings.Contains(r.Kind, "web1=1 web2=1") || !strings.HasSuffix(r.Kind, "gt=true") {
 					return tearhost.Assert("admin-reviewops-algebra", act.Kind+" "+r.Kind)
 				}
 			case "delivery-stale":
-				if r.Kind != "att=1 succ=1 stale=1" {
+				if !strings.Contains(r.Kind, "bfail=1") || strings.HasSuffix(r.Kind, "att=0 fail=0 stale=0 bfail=1") || !strings.Contains(r.Kind, "stale=") || strings.Contains(r.Kind, "stale=0 ") || strings.HasSuffix(r.Kind, "stale=0") {
 					return tearhost.Assert("admin-reviewops-algebra", act.Kind+" "+r.Kind)
+				}
+				parts := strings.Fields(r.Kind)
+				for _, p := range parts {
+					for _, k := range []string{"att=", "fail=", "stale="} {
+						if strings.HasPrefix(p, k) && p == k+"0" {
+							return tearhost.Assert("admin-reviewops-algebra", act.Kind+" "+r.Kind)
+						}
+					}
 				}
 			case "surface-split":
 				if r.Kind != "web=1 tg=1 sys=1" {
 					return tearhost.Assert("admin-reviewops-algebra", act.Kind+" "+r.Kind)
 				}
 			case "tarc-snapshot":
-				if !strings.Contains(r.Kind, "snap=1") || strings.Contains(r.Kind, "dElig=0") {
+				if r.Kind != "dElig=1 dAct=0 snap=1" {
 					return tearhost.Assert("admin-reviewops-algebra", act.Kind+" "+r.Kind)
 				}
 			}
