@@ -179,6 +179,7 @@ for (const line of removedLines) process.stdout.write(`${line}\n`);
 
 const commands = [];
 if (fullGoSuite) {
+  process.stdout.write(`tear-touched: unfiltered Go suite covers ${hostPkgs.size} hosts\n`);
   commands.push(["bun", "run", "--cwd", "verify/tear", "test:go", "--runs", "10"]);
 } else if (go.size > 0) {
   commands.push(["bun", "run", "--cwd", "verify/tear", "test:go", ...[...go].sort(), "--runs", "10"]);
@@ -209,6 +210,17 @@ for (const command of commands) process.stdout.write(`${command.join(" ")}\n`);
 if (!run) {
   if (strict && uncovered.size > 0) process.exit(1);
   process.exit(0);
+}
+
+const bunDirs = new Set();
+for (const command of commands) {
+  if (command[0] === "bun" && command[2] === "--cwd") bunDirs.add(command[3]);
+}
+for (const dir of [...bunDirs].sort()) {
+  if (!existsSync(join(root, dir, "node_modules", ".bin", "tear"))) {
+    process.stdout.write(`tear-touched: run "bun install --frozen-lockfile --ignore-scripts" in ${dir} first\n`);
+    process.exit(3);
+  }
 }
 
 let failed = 0;
