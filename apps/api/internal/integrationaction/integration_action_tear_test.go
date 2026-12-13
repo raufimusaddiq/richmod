@@ -460,14 +460,17 @@ func iaJudge(a *iaApp, st *iaState, act iaAct, r iaReply, preResolved, preSource
 			before := preActionCount[s.ID]
 			var n int
 			_ = a.pool.QueryRow(context.Background(), `SELECT count(*) FROM integration_action WHERE household_id=$1 AND dedupe_key=$2`, a.hh, s.ID).Scan(&n)
+			if !eligible && cur == "IGNORED" && before == 0 && n != 0 && !iaRefailedInRound(a, roundActs, s.ID) {
+				return tearhost.Assert("ignored-source-absorbing", fmt.Sprintf("source %s status=%s created %d actions", s.ID, cur, n))
+			}
+			if !eligible && before == 0 && n != 0 && !iaRefailedInRound(a, roundActs, s.ID) {
+				return tearhost.Assert("sweep-creates-only-from-live-source", fmt.Sprintf("source %s status=%s created %d actions", s.ID, cur, n))
+			}
 			if eligible && before == 0 && n != 1 {
 				return tearhost.Assert("sweep-creates-open-for-live-failed", fmt.Sprintf("source %s status=%s actions=%d want 1", s.ID, cur, n))
 			}
 			if eligible && before > 0 && n < before {
 				return tearhost.Assert("sweep-keeps-existing-action", fmt.Sprintf("source %s actions %d -> %d", s.ID, before, n))
-			}
-			if !eligible && before == 0 && n != 0 && !iaRefailedInRound(a, roundActs, s.ID) {
-				return tearhost.Assert("sweep-creates-only-from-live-source", fmt.Sprintf("source %s status=%s created %d actions", s.ID, cur, n))
 			}
 			autoInRound := false
 			for _, ra := range roundActs {
@@ -621,12 +624,11 @@ func iaRound(w *tearhost.World, raws []tearhost.Raw) ([]tearhost.Raw, error) {
 	}
 	for srcID, n := range siblingAdded {
 		preActionCount[srcID] += n
+		preOpenCount[srcID] += n
 	}
 	for i, r := range replies {
 		if acts[i].Op == "resolve" && r.Status == 204 && r.SrcID != "" {
 			preOpenCount[r.SrcID]--
-		}
-		if acts[i].Op == "auto" && r.Status == 200 {
 		}
 	}
 	for i := range acts {

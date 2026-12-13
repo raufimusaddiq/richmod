@@ -689,10 +689,11 @@ func gwJudgeReply(act gwAction, r gwResp) error {
 	var probe any
 	argsOK := act.Args != "" && json.Unmarshal([]byte(act.Args), &probe) == nil
 	retryable := effStatus == 408 || effStatus == 429 || effStatus >= 500
+	sseCompleted := act.Kind == "sse-delta" || act.Kind == "sse-done" || act.Kind == "sse-itemdone" || act.Kind == "sse-completed" || act.Kind == "sse-finalbeats" || act.Kind == "sse-crlf" || act.Kind == "sse-text"
 	switch act.Op {
 	case "native", "agent", "agent-text", "agent-sse-text", "source", "transport":
 		if act.Op == "native" || act.Op == "agent" || act.Op == "agent-text" || act.Op == "agent-sse-text" {
-			if len(r.Reqs) > 0 && act.Kind != "unconfigured" && act.Kind != "badpart" && act.Kind != "sse-truncated" && act.Kind != "sse-failed" && !strings.HasPrefix(act.Kind, "sse-") && act.Reply != "sse" {
+			if len(r.Reqs) > 0 && act.Kind != "unconfigured" && act.Kind != "badpart" {
 				wantStrict := act.Kind != "nostrict"
 				wantChoice := ""
 				wantTools := act.Op != "agent-text"
@@ -745,7 +746,7 @@ func gwJudgeReply(act gwAction, r gwResp) error {
 		}
 		wantValid := match && effStatus == 200 && toolOK && argsOK && (act.Op == "native" || act.CallID != "") && (effKind == "tool" || effKind == "prose-tool" || (act.Op == "agent" && effKind == "two"))
 		if act.Reply == "sse" {
-			wantValid = match && effStatus == 200 && toolOK && argsOK && (act.Kind == "sse-delta" || act.Kind == "sse-done" || act.Kind == "sse-itemdone" || act.Kind == "sse-completed" || act.Kind == "sse-finalbeats" || act.Kind == "sse-crlf" || act.Kind == "sse-text")
+			wantValid = match && effStatus == 200 && toolOK && argsOK && sseCompleted
 		}
 		if act.Op == "agent-text" {
 			wantValid = false
@@ -806,7 +807,7 @@ func gwJudgeReply(act gwAction, r gwResp) error {
 				}
 			}
 		} else {
-			if effStatus == 200 && match && act.Op != "source" && act.Kind != "unconfigured" && act.Kind != "badpart" && act.Kind != "sse-truncated" && act.Kind != "sse-failed" && !strings.HasPrefix(act.Kind, "sse-") && act.Reply != "sse" {
+			if effStatus == 200 && match && act.Op != "source" && act.Kind != "unconfigured" && act.Kind != "badpart" && act.Kind != "sse-truncated" && act.Kind != "sse-failed" && (act.Reply != "sse" || sseCompleted) {
 				for _, m := range r.Metrics {
 					if m.Status == "FAILED" {
 						if m.Model != "actual-model" || m.In != 21 || m.Out != 8 || m.Cost != "0.004" {
@@ -856,8 +857,6 @@ func gwJudgeReply(act gwAction, r gwResp) error {
 			}
 		}
 		if act.Retry != "" && effStatus == 429 {
-			var hinted *StatusError
-			_ = hinted
 			if r.RetryMs != gwWantRetry(act.Retry) {
 				return tearhost.Assert("retry-after-carried", fmt.Sprintf("retry=%q got %d want %d err=%q", act.Retry, r.RetryMs, gwWantRetry(act.Retry), r.Err))
 			}
