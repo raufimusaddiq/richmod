@@ -1,5 +1,19 @@
 export const INJECT_SCRIPT = `(() => {
   const base = (window.__tearApiBase || "").replace(/\\/$/, "");
+  window.__tearConsoleErrors = [];
+  const record = (...args) => {
+    try {
+      window.__tearConsoleErrors.push(args.map(value => {
+        if (typeof value === "string") return value;
+        if (value && typeof value.message === "string") return value.message;
+        try { return JSON.stringify(value); } catch { return String(value); }
+      }).join(" "));
+    } catch {}
+  };
+  const originalError = console.error.bind(console);
+  console.error = (...args) => { record(...args); return originalError(...args); };
+  window.addEventListener("error", event => record(event.message || "page error"));
+  window.addEventListener("unhandledrejection", event => record(String(event.reason?.message || event.reason)));
   try {
     Object.defineProperty(navigator, "serviceWorker", {
       configurable: true,
@@ -17,10 +31,7 @@ export const INJECT_SCRIPT = `(() => {
     if (!navigator.clipboard || typeof navigator.clipboard.readText !== "function") {
       Object.defineProperty(navigator, "clipboard", {
         configurable: true,
-        value: {
-          readText: () => Promise.resolve(""),
-          writeText: () => Promise.resolve(),
-        },
+        value: { readText: () => Promise.resolve(""), writeText: () => Promise.resolve() },
       });
     }
   } catch {}
@@ -43,8 +54,8 @@ export const INJECT_SCRIPT = `(() => {
   };
 })()`;
 
-export function makeInitScript(extra) {
-  return (ctx) => {
+export function makeInitScript(extra?: unknown) {
+  return (ctx: any) => {
     const apiBase = ctx.urls["api"] ?? "";
     let script = `window.__tearApiBase = ${JSON.stringify(apiBase)};\n${INJECT_SCRIPT}`;
     if (extra) script += `\n${typeof extra === "function" ? extra(ctx) : extra}`;
