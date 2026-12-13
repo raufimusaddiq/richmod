@@ -495,6 +495,12 @@ func rxJudgeRound(a *rxApp, st *rxState, acts []rxAction, replies []rxReply) err
 			}
 		}
 	}
+	roundTerminal := map[string]bool{}
+	for i, r := range replies {
+		if rxTerminalKind(r.Op, r.Status) != "" {
+			roundTerminal[fmt.Sprint(acts[i].Subj)] = true
+		}
+	}
 	for _, i := range order {
 		r := replies[i]
 		act := acts[i]
@@ -581,7 +587,7 @@ func rxJudgeRound(a *rxApp, st *rxState, acts []rxAction, replies []rxReply) err
 				return tearhost.Assert("missing-facts-known", fmt.Sprintf("%s subj=%d named unknown missing fact %q", r.Op, r.Subj, mf))
 			}
 		}
-		if terminalNow {
+		if terminalNow || (r.Status == http.StatusNotFound && roundTerminal[key]) {
 			continue
 		}
 		validDate := act.Date == "2026-10-03" || act.Date == " 2026-10-03 "
