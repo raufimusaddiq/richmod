@@ -2,6 +2,9 @@ package telegram
 
 import (
 	"encoding/json"
+	"fmt"
+	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/raufimusaddiq/richmod/apps/reviewdomain/tearhost"
@@ -12,162 +15,211 @@ const tgAgentGuardFallback = "Maaf, jawabanku tadi tidak rapi jadi tidak kukirim
 
 const tgAgentGuardUUID = "0f8fad5b-d9cb-469f-a165-70867728950e"
 
+var tgGuardCodePattern = regexp.MustCompile(`[A-Z]+_[A-Z_]+`)
+
+var tgGuardFragments = []string{
+	"Pengeluaran bulan ini Rp54.000",
+	"Transaksi Gorengan Rp5.000 tercatat",
+	"Sisa siklus gaji aman terkendali",
+	"Kartu tinjauan sudah kukirim ke chat ini",
+	"Total pembayaran Rp18.500 untuk makan siang",
+}
+
+var tgGuardHazards = []string{
+	tgAgentGuardUUID,
+	"NEEDS_REVIEW",
+	"<b>tekan</b> tombol",
+	"Total %s rupiah",
+	"<nil>",
+	"null",
+	`{"amount_idr":"5000"}`,
+	"Silakan balas pesan ini dengan tombol di atas.",
+	"   ",
+}
+
 type tgAgentGuardAction struct {
-	Op   string `json:"op"`
-	Case string `json:"case"`
+	Op         string                 `json:"op"`
+	Fragments  []string               `json:"fragments"`
+	Hazards    []string               `json:"hazards"`
+	Calls      []tgAgentGuardCallSpec `json:"calls"`
+	Offered    string                 `json:"offered"`
+	SpentReads int                    `json:"spentReads"`
+	SpentSide  bool                   `json:"spentSide"`
+}
+
+type tgAgentGuardCallSpec struct {
+	Tool string `json:"tool"`
+	Args string `json:"args"`
 }
 
 func tgAgentGuardChoices(*tearhost.World) ([]tearhost.Choice, error) {
 	return []tearhost.Choice{
 		tearhost.Generated("reply", tearhost.GObject(
 			tearhost.GenField{Name: "op", Gen: tearhost.GConst("reply")},
-			tearhost.GenField{Name: "case", Gen: tearhost.GElement(
-				"normal", "uuid", "json", "mechanics", "empty", "spaces", "markup", "code", "nil", "template",
-			)},
+			tearhost.GenField{Name: "fragments", Gen: tearhost.GArray(tearhost.GElement(tgGenAny(tgGuardFragments)...), tgGenInt(0), tgGenInt(3))},
+			tearhost.GenField{Name: "hazards", Gen: tearhost.GArray(tearhost.GElement(tgGenAny(tgGuardHazards)...), tgGenInt(0), tgGenInt(3))},
 		), 4),
 		tearhost.Generated("calls", tearhost.GObject(
 			tearhost.GenField{Name: "op", Gen: tearhost.GConst("calls")},
-			tearhost.GenField{Name: "case", Gen: tearhost.GElement(
-				"mixed", "manyreads", "twoside", "unknown", "unavailable", "trailing", "valid-read", "valid-side", "bad-amount",
-			)},
+			tearhost.GenField{Name: "calls", Gen: tearhost.GArray(tearhost.GObject(
+				tearhost.GenField{Name: "tool", Gen: tearhost.GElement("list_review_items", "record_transaction", "drop_tables")},
+				tearhost.GenField{Name: "args", Gen: tearhost.GElement("good", "trailing", "negative")},
+			), tgGenInt(0), tgGenInt(7))},
+			tearhost.GenField{Name: "offered", Gen: tearhost.GElement("none", "reads", "sides")},
+			tearhost.GenField{Name: "spentReads", Gen: tearhost.GInt(0, 8)},
+			tearhost.GenField{Name: "spentSide", Gen: tearhost.GBool()},
 		), 4),
 	}, nil
 }
 
-func tgAgentGuardReply(caseName string) {
-	text, wanted := "", ""
-	switch caseName {
-	case "normal":
-		text = "Pengeluaran bulan ini Rp54.000."
-		wanted = text
-	case "uuid":
-		text = "Detail transaksi " + tgAgentGuardUUID + " sudah kukirim."
-	case "json":
-		text = `{"amount_idr":"5000","merchant":"Gorengan"}`
-	case "mechanics":
-		text = "Silakan balas pesan ini dengan tombol di atas."
-	case "empty":
-		text = ""
-	case "spaces":
-		text = "   \n  "
-	case "markup":
-		text = "<b>Halo</b> **dunia"
-	case "code":
-		text = "Status NEEDS_REVIEW untuk transaksi ini."
-	case "nil":
-		text = "<nil>"
-	case "template":
-		text = "Total %s dan sisanya null ."
-	}
+func tgAgentGuardReply(fragments, hazards []string) {
+	pieces := slices.Concat(fragments, hazards)
+	text := strings.Join(pieces, " ")
 	got, _ := guardReply(text, tgAgentGuardFallback)
 	if got == "" || !hasLetters(got) {
-		panic(tearhost.Assert("guard-reply-never-empty", text+" -> "+got))
+		tgRestFail("guard-reply-never-empty", "%q -> %q", text, got)
 	}
-	switch caseName {
-	case "normal":
-		if got != wanted {
-			panic(tearhost.Assert("guard-reply-keeps-clean-copy", text+" -> "+got))
-		}
-	case "uuid":
-		if strings.Contains(got, tgAgentGuardUUID) {
-			panic(tearhost.Assert("guard-reply-no-raw-id", got))
-		}
-	case "json":
-		if got != tgAgentGuardFallback {
-			panic(tearhost.Assert("guard-reply-json-becomes-fallback", got))
-		}
-	case "mechanics":
-		if strings.Contains(strings.ToLower(got), "balas pesan ini") {
-			panic(tearhost.Assert("guard-reply-drops-telegram-mechanics", got))
-		}
-	case "empty", "spaces":
-		if got != tgAgentGuardFallback {
-			panic(tearhost.Assert("guard-reply-empty-is-fallback", got))
-		}
-	case "markup":
-		if strings.Contains(got, "<") || strings.Contains(got, ">") || strings.Contains(got, "**") {
-			panic(tearhost.Assert("guard-reply-no-broken-markup", got))
-		}
-	case "code":
-		if strings.Contains(got, "NEEDS_REVIEW") {
-			panic(tearhost.Assert("guard-reply-no-internal-code", got))
-		}
-	case "nil":
-		if strings.Contains(got, "<nil>") {
-			panic(tearhost.Assert("guard-reply-no-nil-slot", got))
-		}
-	case "template":
-		if strings.Contains(got, "%s") {
-			panic(tearhost.Assert("guard-reply-no-template-slot", got))
-		}
+	if strings.Contains(got, tgAgentGuardUUID) {
+		tgRestFail("guard-reply-no-raw-id", "%q -> %q", text, got)
+	}
+	if tgGuardCodePattern.MatchString(got) {
+		tgRestFail("guard-reply-no-internal-code", "%q -> %q", text, got)
+	}
+	if strings.Contains(got, "<") || strings.Contains(got, ">") || strings.Count(got, "**")%2 == 1 || strings.Count(got, "`")%2 == 1 {
+		tgRestFail("guard-reply-no-broken-markup", "%q -> %q", text, got)
+	}
+	if strings.Contains(got, "%") {
+		tgRestFail("guard-reply-no-template-slot", "%q -> %q", text, got)
+	}
+	if strings.Contains(got, "<nil>") {
+		tgRestFail("guard-reply-no-nil-slot", "%q -> %q", text, got)
+	}
+	if strings.Contains(got, "null") {
+		tgRestFail("guard-reply-no-null-slot", "%q -> %q", text, got)
+	}
+	if slices.Contains(hazards, tgGuardHazards[6]) && got != tgAgentGuardFallback {
+		tgRestFail("guard-reply-json-becomes-fallback", "%q -> %q", text, got)
+	}
+	if strings.TrimSpace(text) == "" && got != tgAgentGuardFallback {
+		tgRestFail("guard-reply-blank-is-fallback", "%q -> %q", text, got)
+	}
+	if strings.Contains(strings.ToLower(got), "balas pesan ini") {
+		tgRestFail("guard-reply-drops-telegram-mechanics", "%q -> %q", text, got)
+	}
+	if len(hazards) == 0 && len(fragments) > 0 && got != text {
+		tgRestFail("guard-reply-keeps-clean-copy", "%q -> %q", text, got)
 	}
 }
 
-func tgAgentGuardCalls(caseName string) {
-	read := func(name, args string) gateway.ToolCall {
-		return gateway.ToolCall{ResponseID: "resp", CallID: "call_" + name, Name: name, Arguments: []byte(args)}
-	}
-	state := &agentState{}
-	var calls []gateway.ToolCall
-	wantErr := false
-	switch caseName {
-	case "mixed":
-		calls = []gateway.ToolCall{read("list_review_items", `{}`), read("record_transaction", tgAgentRecordArgs)}
-		wantErr = true
-	case "manyreads":
-		for index := 0; index < 6; index++ {
-			calls = append(calls, gateway.ToolCall{ResponseID: "resp", CallID: "call_" + strings.Repeat("x", index+1), Name: "list_review_items", Arguments: []byte(`{}`)})
+func tgGuardArgs(tool, mode string) string {
+	if tool == "record_transaction" {
+		switch mode {
+		case "good":
+			return tgAgentRecordArgs
+		case "trailing":
+			return tgAgentRecordArgs + ` {"x":1}`
+		default:
+			return strings.Replace(tgAgentRecordArgs, `"5000"`, `"-5"`, 1)
 		}
-		wantErr = true
-	case "twoside":
-		calls = []gateway.ToolCall{read("record_transaction", tgAgentRecordArgs), read("record_transaction", tgAgentRecordArgs)}
-		wantErr = true
-	case "unknown":
-		calls = []gateway.ToolCall{read("drop_tables", `{}`)}
-		wantErr = true
-	case "unavailable":
-		state.Tools = []gateway.ToolDefinition{{Name: "list_review_items"}}
-		calls = []gateway.ToolCall{read("record_transaction", tgAgentRecordArgs)}
-		wantErr = true
+	}
+	switch mode {
+	case "good":
+		return `{}`
 	case "trailing":
-		calls = []gateway.ToolCall{read("record_transaction", tgAgentRecordArgs+` {"x":1}`)}
-		wantErr = true
-	case "bad-amount":
-		calls = []gateway.ToolCall{read("record_transaction", strings.Replace(tgAgentRecordArgs, `"5000"`, `"-5"`, 1))}
-		wantErr = true
-	case "valid-read":
-		calls = []gateway.ToolCall{read("list_review_items", `{}`)}
-	case "valid-side":
-		calls = []gateway.ToolCall{read("record_transaction", tgAgentRecordArgs)}
+		return `{} {"x":1}`
+	default:
+		return `{"n":-1}`
+	}
+}
+
+func tgGuardCallPlan(calls []tgAgentGuardCallSpec, offered string, spentReads, spentSide int) bool {
+	if len(calls) == 0 {
+		return false
+	}
+	reads, sides := 0, 0
+	for _, call := range calls {
+		switch call.Tool {
+		case "list_review_items":
+			reads++
+			if offered == "sides" {
+				return false
+			}
+		case "record_transaction":
+			sides++
+			if offered == "reads" {
+				return false
+			}
+		default:
+			return false
+		}
+		if call.Args != "good" {
+			return false
+		}
+	}
+	if sides > 1 {
+		return false
+	}
+	if sides == 1 {
+		return len(calls) == 1 && spentSide == 0
+	}
+	return reads <= 5 && spentReads+reads <= 8
+}
+
+func tgAgentGuardCalls(a tgAgentGuardAction) {
+	state := &agentState{ReadCalls: a.SpentReads, SideEffects: 0}
+	if a.SpentSide {
+		state.SideEffects = 1
+	}
+	switch a.Offered {
+	case "reads":
+		state.Tools = []gateway.ToolDefinition{{Name: "list_review_items"}}
+	case "sides":
+		state.Tools = []gateway.ToolDefinition{{Name: "record_transaction"}}
+	}
+	var calls []gateway.ToolCall
+	for index, spec := range a.Calls {
+		calls = append(calls, gateway.ToolCall{ResponseID: "resp", CallID: fmt.Sprintf("call_%d", index), Name: spec.Tool, Arguments: []byte(tgGuardArgs(spec.Tool, spec.Args))})
 	}
 	plan, err := validateAgentCallSet(calls, state, defaultAgentLimits)
-	if wantErr {
+	summary := fmt.Sprintf("%+v offered=%s spentReads=%d spentSide=%v err=%v", a.Calls, a.Offered, a.SpentReads, a.SpentSide, err)
+	if !tgGuardCallPlan(a.Calls, a.Offered, a.SpentReads, state.SideEffects) {
 		if err == nil {
-			panic(tearhost.Assert("guard-calls-rejects-"+caseName, "the call set was accepted"))
+			tgRestFail("guard-calls-rejects", "the call set was accepted: %s", summary)
 		}
 		return
 	}
 	if err != nil {
-		panic(tearhost.Assert("guard-calls-accepts-"+caseName, err.Error()))
+		tgRestFail("guard-calls-accepts", "the call set was refused: %s", summary)
 	}
-	want := agentToolRead
-	if caseName == "valid-side" {
-		want = agentToolSideEffect
+	wantClass := "READ"
+	for _, call := range a.Calls {
+		if call.Tool == "record_transaction" {
+			wantClass = "SIDE_EFFECT"
+		}
 	}
-	if plan.Class != want || len(plan.Calls) != 1 {
-		panic(tearhost.Assert("guard-calls-plan-"+caseName, string(plan.Class)))
+	if string(plan.Class) != wantClass || len(plan.Calls) != len(a.Calls) {
+		tgRestFail("guard-calls-plan", "plan = %s/%d calls, want %s/%d: %s", plan.Class, len(plan.Calls), wantClass, len(a.Calls), summary)
 	}
 }
 
-func tgAgentGuardAct(_ *tearhost.World, raw tearhost.Raw) (tearhost.Raw, error) {
+func tgAgentGuardAct(_ *tearhost.World, raw tearhost.Raw) (res tearhost.Raw, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			if f, ok := r.(*tearhost.Failure); ok {
+				err = f
+				return
+			}
+			panic(r)
+		}
+	}()
 	var act tgAgentGuardAction
-	if err := json.Unmarshal(raw, &act); err != nil {
-		return nil, err
+	if e := json.Unmarshal(raw, &act); e != nil {
+		return nil, e
 	}
 	if act.Op == "reply" {
-		tgAgentGuardReply(act.Case)
+		tgAgentGuardReply(act.Fragments, act.Hazards)
 	} else {
-		tgAgentGuardCalls(act.Case)
+		tgAgentGuardCalls(act)
 	}
 	return tearhost.Raw(`{"ok":true}`), nil
 }
@@ -176,7 +228,7 @@ func tgAgentGuardDef() tearhost.TestDef {
 	return tearhost.TestDef{
 		Info: tearhost.TestInfo{
 			ID: "tg-agent-guard", Description: "untrusted model output: reply guard strips ids, json, codes and mechanics; tool call sets are shape-checked",
-			MaxSteps: 12, Concurrency: 2, Hosts: []string{"app"},
+			MaxSteps: 12, Hosts: []string{"app"},
 		},
 		Open:    func(tearhost.Ctx) (any, error) { return &struct{}{}, nil },
 		Choices: tgAgentGuardChoices,

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/raufimusaddiq/richmod/apps/reviewdomain/tearhost"
@@ -15,9 +16,18 @@ type tgParityAct struct {
 	Race   bool   `json:"race"`
 }
 
-func tgParityIncome(t *testing.T, choice string) {
-	h := newContractHarness(t, "TRANSFER_CLASSIFICATION", withTransactionType("INCOME"))
-	defer h.f.pool.Close()
+type tgParityApp struct {
+	f   agentIntegrationFixture
+	seq atomic.Int64
+}
+
+func tgParityProof(f agentIntegrationFixture, h *contractHarness) tearhost.Raw {
+	messageID, _, _ := h.current()
+	return tearhost.Raw(fmt.Sprintf(`{"household":%q,"chat":%d,"card":%d}`, f.householdID, f.chatID, messageID))
+}
+
+func tgParityIncome(t *testing.T, f agentIntegrationFixture, choice string) tearhost.Raw {
+	h := newContractHarnessOn(t, f, "TRANSFER_CLASSIFICATION", withTransactionType("INCOME"))
 	offered := strings.Join(h.dataAll("review:"), " ")
 	for _, want := range []string{"review:income", "review:own", "review:household", "review:ignore"} {
 		if !strings.Contains(offered, want) {
@@ -59,18 +69,16 @@ func tgParityIncome(t *testing.T, choice string) {
 			panic(tearhost.Assert("parity-ignore-records-the-refusal", "ignoring an incoming transfer did not record exactly one refusal"))
 		}
 	}
+	return tgParityProof(f, h)
 }
 
-func tgParityDuplicate(t *testing.T, choice string) {
-	h := newContractHarness(t, "POSSIBLE_DUPLICATE", withCandidates(1))
-	defer h.f.pool.Close()
+func tgParityDuplicate(t *testing.T, f agentIntegrationFixture, choice string) tearhost.Raw {
+	h := newContractHarnessOn(t, f, "POSSIBLE_DUPLICATE", withCandidates(1))
 	merge := h.dataFor("review:dupm:")
 	if merge == "" || h.dataFor("review:dup:new") == "" {
 		panic(tearhost.Assert("parity-duplicate-offers-both", "a duplicate card did not offer merge and new: "+strings.Join(h.dataAll("review:"), " ")))
 	}
 	target := h.str(`SELECT COALESCE(max(t2.id::text),'') FROM transaction t2 WHERE t2.household_id=$1 AND t2.status='CONFIRMED' AND t2.id<>$2`, h.f.householdID, h.txID)
-	evidenceBefore := h.num(`SELECT count(*) FROM transaction_evidence WHERE transaction_id=$1`, h.txID)
-	_ = evidenceBefore
 	switch choice {
 	case "merge":
 		evidenceTotal := h.num(`SELECT count(*) FROM transaction_evidence WHERE transaction_id IN(SELECT id FROM transaction WHERE household_id=$1)`, h.f.householdID)
@@ -101,11 +109,11 @@ func tgParityDuplicate(t *testing.T, choice string) {
 		}
 		h.wantItem("RESOLVED")
 	}
+	return tgParityProof(f, h)
 }
 
-func tgParityRace(t *testing.T) {
-	h := newContractHarness(t, "AMBIGUOUS_CATEGORY", withSecondMember())
-	defer h.f.pool.Close()
+func tgParityRace(t *testing.T, f agentIntegrationFixture, merchantName string) tearhost.Raw {
+	h := newContractHarnessOn(t, f, "AMBIGUOUS_CATEGORY", withSecondMember(), withMerchantName(merchantName))
 	evidenceBefore := h.num(`SELECT count(*) FROM transaction_evidence WHERE transaction_id=$1`, h.txID)
 	auditBefore := h.num(`SELECT count(*) FROM audit_log WHERE entity_id=$1 AND action='RESOLVE_REVIEW'`, h.txID)
 	h.answerTogether("Makan")
@@ -119,6 +127,38 @@ func tgParityRace(t *testing.T) {
 		panic(tearhost.Assert("parity-race-one-audit", "two members answering wrote more than one audit row"))
 	}
 	h.wantItem("RESOLVED")
+	return tgParityProof(f, h)
+}
+
+func tgParityRun(w *tearhost.World, raw tearhost.Raw) (res tearhost.Raw, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			switch v := r.(type) {
+			case *tearhost.Failure:
+				err = v
+			case tg5Fail:
+				err = tearhost.Assert("harness-step", v.msg)
+			default:
+				panic(r)
+			}
+		}
+	}()
+	var act tgParityAct
+	if e := json.Unmarshal(raw, &act); e != nil {
+		return nil, e
+	}
+	app := w.App.(*tgParityApp)
+	tg5Shim(func(t *testing.T) {
+		switch act.Op {
+		case "income":
+			res = tgParityIncome(t, app.f, act.Choice)
+		case "duplicate":
+			res = tgParityDuplicate(t, app.f, act.Choice)
+		case "race":
+			res = tgParityRace(t, app.f, fmt.Sprintf("Toko Contoh %d", app.seq.Add(1)))
+		}
+	})
+	return res, nil
 }
 
 func tgParityDef() tearhost.TestDef {
@@ -130,7 +170,15 @@ func tgParityDef() tearhost.TestDef {
 			Concurrency: 2,
 			Hosts:       []string{"app"},
 		},
-		Open: func(tearhost.Ctx) (any, error) { return &struct{}{}, nil },
+		Open: func(tearhost.Ctx) (any, error) {
+			app := &tgParityApp{}
+			tg5Shim(func(t *testing.T) { app.f = newAgentIntegrationFixture(t, "tg-parity") })
+			return app, nil
+		},
+		Close: func(app any) error {
+			app.(*tgParityApp).f.pool.Close()
+			return nil
+		},
 		Choices: func(*tearhost.World) ([]tearhost.Choice, error) {
 			return []tearhost.Choice{
 				tearhost.Generated("income", tearhost.GObject(
@@ -150,21 +198,8 @@ func tgParityDef() tearhost.TestDef {
 				), 2),
 			}, nil
 		},
-		Act: func(_ *tearhost.World, raw tearhost.Raw) (tearhost.Raw, error) {
-			var act tgParityAct
-			if err := json.Unmarshal(raw, &act); err != nil {
-				return nil, err
-			}
-			switch act.Op {
-			case "income":
-				tg5Shim(func(t *testing.T) { tgParityIncome(t, act.Choice) })
-			case "duplicate":
-				tg5Shim(func(t *testing.T) { tgParityDuplicate(t, act.Choice) })
-			case "race":
-				tg5Shim(tgParityRace)
-			}
-			return tearhost.Raw(`{"ok":true}`), nil
-		},
+		Act:   tgParityRun,
+		Round: tgParallelRound(tgParityRun),
 	}
 }
 

@@ -72,8 +72,8 @@ func (h *contractHarness) openEvidenceReview() bool {
 
 func (h *contractHarness) openTransactionEvidence() {
 	h.t.Helper()
-	var merchant, category string
-	mustAgentTest(h.t, h.f.pool.QueryRow(h.ctx, `INSERT INTO merchant(household_id,normalized_name) VALUES($1,'Warung Contoh') RETURNING id`, h.f.householdID).Scan(&merchant))
+	merchant := h.merchantID("Warung Contoh")
+	var category string
 	mustAgentTest(h.t, h.f.pool.QueryRow(h.ctx, `SELECT id FROM category WHERE household_id=$1 AND slug='makan'`, h.f.householdID).Scan(&category))
 	withCategory := category
 	if (h.kind == "POSSIBLE_DUPLICATE" || h.kind == "CONFLICTING_EVIDENCE") && !h.categorized {
@@ -113,7 +113,7 @@ func (h *contractHarness) openEmailEvidence() {
 		h.exec(`INSERT INTO account(household_id,name,account_type,tracking_policy) VALUES($1,$2,'BANK','FULL_LEDGER') ON CONFLICT(household_id,name) DO NOTHING`, h.f.householdID, name)
 	}
 	for _, name := range wealth {
-		h.exec(`INSERT INTO wealth_account(household_id,name,side,wealth_type,usage_role) VALUES($1,$2,'ASSET','GOLD','OTHER')`, h.f.householdID, name)
+		h.exec(`INSERT INTO wealth_account(household_id,name,side,wealth_type,usage_role) VALUES($1,$2,'ASSET','GOLD','OTHER') ON CONFLICT (household_id,name) DO NOTHING`, h.f.householdID, name)
 	}
 	var source, observation string
 	mustAgentTest(h.t, h.f.pool.QueryRow(h.ctx, `INSERT INTO source_event(household_id,source_type,external_id,received_at,payload_hash,processing_status) VALUES($1,'FINANCIAL_EMAIL',$2,now(),$3,'NEEDS_REVIEW') RETURNING id`, h.f.householdID, fmt.Sprintf("contract-email-%d", stamp), []byte(fmt.Sprint(stamp))).Scan(&source))
