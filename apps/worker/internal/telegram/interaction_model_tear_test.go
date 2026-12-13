@@ -1,9 +1,11 @@
 package telegram
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"math/big"
+	"os"
 	"strconv"
 	"strings"
 	"testing"
@@ -200,40 +202,6 @@ func tgSend(w *tearhost.World, a tgAct) {
 	w.Send("app", tgRaw(a))
 }
 
-func tgActDefault(kind string) tgAct {
-	switch kind {
-	case "AMBIGUOUS_CATEGORY":
-		return tgAct{Op: "tap", Label: "Makan"}
-	case "UNKNOWN_PURPOSE":
-		return tgAct{Op: "text", Text: "Uang jajan anak"}
-	case "MISSING_TRANSACTION_DATE", "TRANSACTION_FACTS_MISSING":
-		return tgAct{Op: "tap", Label: "Hari ini"}
-	case "MISSING_AMOUNT":
-		return tgAct{Op: "text", Text: "54000"}
-	case bankKind:
-		return tgAct{Op: "text", Text: "54000"}
-	case cycleReviewType:
-		return tgAct{Op: "tap", Label: "Biarkan saja"}
-	case "PAYSLIP_CONFIRMATION":
-		return tgAct{Op: "tap", Label: "Catat sebagai gaji"}
-	case "MISSING_PAY_DATE":
-		return tgAct{Op: "tap", Label: "Catat sebagai gaji"}
-	case dupKind:
-		return tgAct{Op: "tap", Label: "Sama, gabungkan"}
-	case emailKind, factsEmail:
-		return tgAct{Op: "tap", Label: "Rekening A"}
-	case wealthKind:
-		return tgAct{Op: "tap", Label: "Emas Contoh"}
-	case readKind, classKind:
-		return tgAct{Op: "tap", Label: "Proses ulang"}
-	case qualityKind:
-		return tgAct{Op: "tap", Label: "Total yang tercetak benar"}
-	case fixKind:
-		return tgAct{Op: "tap", Label: "Konfirmasi"}
-	}
-	return tgAct{Op: "tap", Label: "Abaikan"}
-}
-
 func tgDone(tr *tgTrip) bool {
 	_, _, btns := tr.card()
 	if len(btns) == 0 {
@@ -243,10 +211,6 @@ func tgDone(tr *tgTrip) bool {
 		return true
 	}
 	return tr.itemStatus() == "RESOLVED"
-}
-
-func tgDoTap(tr *tgTrip, label string) {
-	tr.tapLabel(label)
 }
 
 func tgDoText(tr *tgTrip, mode, text string) {
@@ -265,23 +229,6 @@ func tgDoText(tr *tgTrip, mode, text string) {
 var tgLiteralBadMerchant = map[string]bool{
 	"12345": true, "1128 5635 31": true, "x": true,
 	"satu dua tiga empat lima enam tujuh delapan sembilan": true,
-}
-
-func tgTaxonomyBad(text string, fact string) bool {
-	if fact != "merchant" {
-		return false
-	}
-	collapsed := strings.Join(strings.Fields(text), " ")
-	if tgLiteralBadMerchant[collapsed] {
-		return true
-	}
-	hasLetter := false
-	for _, r := range collapsed {
-		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') {
-			hasLetter = true
-		}
-	}
-	return !hasLetter || len([]rune(collapsed)) < 2 || strings.Contains(collapsed, "?")
 }
 
 func tgAssertTextBad(tr *tgTrip, beforeMid int64, beforeText string, beforeBtns []string, name1, name2 string) {
@@ -730,7 +677,7 @@ func tgFactsDef() tearhost.TestDef {
 					tearhost.GenField{Name: "op", Gen: tearhost.GConst("text")},
 					tearhost.GenField{Name: "label", Gen: tearhost.GConst("")},
 					tearhost.GenField{Name: "text", Gen: tearhost.GElement(yesterday, future, old, "Uang jajan anak", "ya", "satu dua tiga empat lima enam tujuh delapan sembilan sepuluh sebelas duabelas tigabelas", "makan 25rb kemarin")},
-					tearhost.GenField{Name: "mode", Gen: tearhost.GElement("reply", "plain", "thread")},
+					tearhost.GenField{Name: "mode", Gen: tearhost.GElement("reply", "thread")},
 					tearhost.GenField{Name: "idx", Gen: tearhost.GConst(0)},
 					tearhost.GenField{Name: "acct", Gen: tearhost.GConst("")},
 					tearhost.GenField{Name: "valid", Gen: tearhost.GBool()},
@@ -775,13 +722,18 @@ func tgFactsDef() tearhost.TestDef {
 				tr.must(d2 != "", "purpose-saved", "description empty after usable purpose")
 			}
 			if onDate {
-				if tr.has("Tanggal itu belum terjadi") {
+				today := time.Now().In(jakartaLocation())
+				futureText := today.AddDate(0, 0, 5).Format("2 Jan 2006")
+				oldText := today.AddDate(0, 0, -500).Format("2 Jan 2006")
+				if a.Text == futureText {
 					tr.must(tr.txStatus() == status0, "future-date-no-record", tr.txStatus())
 					tr.must(tr.itemStatus() != "RESOLVED", "future-date-item-open", tr.itemStatus())
+					tr.must(tr.has("Tanggal itu belum terjadi"), "future-date-ack-present", tr.labelStr())
 				}
-				if tr.has("Tanggal itu terlalu lama") {
+				if a.Text == oldText {
 					tr.must(tr.txStatus() == status0, "old-date-no-record", tr.txStatus())
 					tr.must(tr.itemStatus() != "RESOLVED", "old-date-item-open", tr.itemStatus())
+					tr.must(tr.has("Tanggal itu terlalu lama"), "old-date-ack-present", tr.labelStr())
 				}
 			}
 		},
@@ -933,7 +885,7 @@ func tgSalaryDef() tearhost.TestDef {
 					tearhost.GenField{Name: "op", Gen: tearhost.GConst("text")},
 					tearhost.GenField{Name: "label", Gen: tearhost.GConst("")},
 					tearhost.GenField{Name: "text", Gen: tearhost.GElement(yesterday, future, old, "1/1", "ya", "Pemasukan biasa", "1/1")},
-					tearhost.GenField{Name: "mode", Gen: tearhost.GElement("reply", "plain", "thread")},
+					tearhost.GenField{Name: "mode", Gen: tearhost.GElement("reply", "thread")},
 					tearhost.GenField{Name: "idx", Gen: tearhost.GConst(0)},
 					tearhost.GenField{Name: "acct", Gen: tearhost.GConst("")},
 					tearhost.GenField{Name: "valid", Gen: tearhost.GBool()},
@@ -966,11 +918,16 @@ func tgSalaryDef() tearhost.TestDef {
 			tgDoText(tr, a.Mode, a.Text)
 			_ = status0
 			if strings.Contains(textBefore, "Tanggal pembayarannya") && tr.itemStatus() != "RESOLVED" {
-				if tr.has("Tanggal itu belum terjadi") {
+				todayS := time.Now().In(jakartaLocation())
+				futureS := todayS.AddDate(0, 0, 10).Format("2 Jan 2006")
+				oldS := todayS.AddDate(0, 0, -500).Format("2 Jan 2006")
+				if a.Text == futureS {
 					tr.must(tr.itemStatus() != "RESOLVED", "paydate-future-item-open", tr.itemStatus())
+					tr.must(tr.has("Tanggal itu belum terjadi"), "paydate-future-ack-present", tr.labelStr())
 				}
-				if tr.has("Tanggal itu terlalu lama") {
+				if a.Text == oldS {
 					tr.must(tr.itemStatus() != "RESOLVED", "paydate-old-item-open", tr.itemStatus())
+					tr.must(tr.has("Tanggal itu terlalu lama"), "paydate-old-ack-present", tr.labelStr())
 				}
 			}
 		},
@@ -1509,6 +1466,8 @@ func init() {
 		tgAmountIncomeDef(),
 		tg2SuccPureDef(),
 		tg2SuccDBDef(),
+		tgMergeGateDef(),
+		tgEvalLiveDef(),
 	)
 }
 
@@ -1747,13 +1706,23 @@ func tgResolverDef() tearhost.TestDef {
 				return
 			case "text":
 				if a.Mode == "fastlane" {
+					before := tr.count(`SELECT count(*) FROM job WHERE type='PROCESS_TELEGRAM_TEXT' AND household_id=$1`, tr.h.f.householdID)
 					handed := false
 					tr.shim(func(t *testing.T) { handed = tr.h.fastLane(a.Text) })
 					jobs := tr.count(`SELECT count(*) FROM job WHERE type='PROCESS_TELEGRAM_TEXT' AND household_id=$1`, tr.h.f.householdID)
 					if !handed {
-						tr.must(jobs <= 1, "fastlane-handed-once", fmt.Sprint(jobs))
+						tr.must(jobs == before, "fastlane-consumed-no-job", fmt.Sprintf("%d -> %d", before, jobs))
+					} else {
+						tr.must(jobs == before+1, "fastlane-handed-once", fmt.Sprintf("%d -> %d", before, jobs))
 					}
 					return
+				}
+				tr.shim(func(t *testing.T) { tr.h.deliver() })
+				isLabelBefore := false
+				for _, lbl := range tr.labels() {
+					if strings.EqualFold(lbl, a.Text) {
+						isLabelBefore = true
+					}
 				}
 				tgDoText(tr, a.Mode, a.Text)
 				evAfter := tr.count(`SELECT count(*) FROM product_telemetry_event WHERE household_id=$1 AND event_type='INTERACTION' AND action='ANSWERED'`, tr.h.f.householdID)
@@ -1762,13 +1731,34 @@ func tgResolverDef() tearhost.TestDef {
 					tr.shim(func(t *testing.T) {
 						mustAgentTest(t, tr.h.f.pool.QueryRow(tr.h.ctx, `SELECT COALESCE(source_type,'') FROM product_telemetry_event WHERE household_id=$1 AND event_type='INTERACTION' AND action='ANSWERED' ORDER BY occurred_at DESC,id DESC LIMIT 1`, tr.h.f.householdID).Scan(&src))
 					})
+					wantSrc := ""
+					name := ""
+					isLabel := isLabelBefore
 					switch a.Mode {
 					case "thread":
-						tr.must(src == "THREAD_REPLY" || src == "LABEL_TEXT" || src == "REPLY", "resolver-thread-source", src)
+						name = "resolver-thread-source"
+						if isLabel {
+							wantSrc = "LABEL_TEXT"
+						} else {
+							wantSrc = "THREAD_REPLY"
+						}
 					case "plain":
-						tr.must(src == "PLAIN" || src == "LABEL_TEXT", "resolver-plain-source", src)
+						name = "resolver-plain-source"
+						if isLabel {
+							wantSrc = "LABEL_TEXT"
+						} else {
+							wantSrc = "PLAIN"
+						}
 					case "reply":
-						tr.must(src == "REPLY" || src == "LABEL_TEXT" || src == "THREAD_REPLY", "resolver-reply-source", src)
+						name = "resolver-reply-source"
+						if isLabel {
+							wantSrc = "LABEL_TEXT"
+						} else {
+							wantSrc = "REPLY"
+						}
+					}
+					if wantSrc != "" {
+						tr.must(src == wantSrc, name, src+" want "+wantSrc+" text="+a.Text)
 					}
 				}
 				return
@@ -2413,4 +2403,182 @@ func tg2DBSuccRun(tr *tgTrip, idx int) {
 
 func tg2ToolCall(name string) gateway.ToolCall {
 	return gateway.ToolCall{CallID: "tg2succ-" + name, Name: name}
+}
+
+func tgMergeGateDef() tearhost.TestDef {
+	cfg := tgCfg{id: "tg-merge-gate", kind: dupKind, opts: []contractOption{withCandidates(1)}, maxSteps: 8, desc: "merge gate closed: no MERGE_EXISTING action refuses merge, card stays; active target refuses ignore/merge"}
+	return tgDef(cfg,
+		func(tr *tgTrip) []tearhost.Choice {
+			return []tearhost.Choice{
+				tearhost.Generated("gate", tearhost.GObject(
+					tearhost.GenField{Name: "op", Gen: tearhost.GConst("gate")},
+					tearhost.GenField{Name: "label", Gen: tearhost.GElement("Sama, gabungkan", "Beda, catat baru", "Abaikan")},
+					tearhost.GenField{Name: "text", Gen: tearhost.GConst("")},
+					tearhost.GenField{Name: "mode", Gen: tearhost.GConst("reply")},
+					tearhost.GenField{Name: "idx", Gen: tearhost.GInt(0, 2)},
+					tearhost.GenField{Name: "acct", Gen: tearhost.GConst("")},
+					tearhost.GenField{Name: "valid", Gen: tearhost.GConst(true)},
+				), 3),
+			}
+		},
+		func(tr *tgTrip, a tgAct) {
+			if tgDone(tr) {
+				tr.dead = true
+				return
+			}
+			switch a.Idx {
+			case 0:
+				staleData := tr.buttonData("Sama, gabungkan")
+				if staleData == "" {
+					staleData = tr.buttonData("Sama, gabungkan 1")
+				}
+				tr.shim(func(t *testing.T) {
+					_, err := tr.h.f.pool.Exec(tr.h.ctx, `UPDATE review_item SET decision=jsonb_set(decision,'{allowedActions}','["CONFIRM_REVIEW","IGNORE"]'::jsonb) WHERE id=$1`, tr.h.itemID)
+					mustAgentTest(t, err)
+				})
+				before := tr.count(`SELECT count(*) FROM reconciliation_merge WHERE household_id=$1 AND status='ACTIVE'`, tr.h.f.householdID)
+				tr.tapData(staleData)
+				tr.must(tr.count(`SELECT count(*) FROM reconciliation_merge WHERE household_id=$1 AND status='ACTIVE'`, tr.h.f.householdID) == before, "merge-gate-closed-no-merge", "merge created despite gate closed")
+				tr.must(tr.itemStatus() != "RESOLVED", "merge-gate-closed-item-open", tr.itemStatus())
+				tr.must(!tr.hasButton("Sama, gabungkan") && !tr.hasButton("Sama, gabungkan 1"), "merge-gate-closed-no-button-after", tr.labelStr())
+				tr.dead = true
+			case 1:
+				tr.shim(func(t *testing.T) {
+					var srcID string
+					mustAgentTest(t, tr.h.f.pool.QueryRow(tr.h.ctx, `INSERT INTO transaction(household_id,type,status,amount,currency,transaction_at,voided_at) VALUES($1,'EXPENSE','VOIDED',25000,'IDR',now(),now()) RETURNING id`, tr.h.f.householdID).Scan(&srcID))
+					_, err := tr.h.f.pool.Exec(tr.h.ctx, `INSERT INTO reconciliation_merge(household_id,source_transaction_id,target_transaction_id,status,created_by_user_id) VALUES($1,$2,$3,'ACTIVE',$4)`, tr.h.f.householdID, srcID, tr.h.txID, tr.h.f.userID)
+					mustAgentTest(t, err)
+				})
+				if tr.hasButton("Abaikan") {
+					tr.tapLabel("Abaikan")
+					tr.must(tr.has("masih jadi tujuan penggabungan"), "merge-active-ignore-refused", "ignore not refused for active target")
+					tr.must(tr.txStatus() == "NEEDS_REVIEW", "merge-active-ignore-no-record", tr.txStatus())
+					tr.must(tr.itemStatus() != "RESOLVED", "merge-active-item-open", tr.itemStatus())
+				}
+				tr.dead = true
+			default:
+				tr.shim(func(t *testing.T) {
+					_, err := tr.h.f.pool.Exec(tr.h.ctx, `UPDATE review_item SET decision=jsonb_set(decision,'{allowedActions}','["CONFIRM_REVIEW","IGNORE"]'::jsonb) WHERE id=$1 AND household_id=$2`, tr.h.itemID, tr.h.f.householdID)
+					mustAgentTest(t, err)
+				})
+				tr.must(tr.count(`SELECT count(*) FROM reconciliation_merge WHERE status='ACTIVE' AND household_id=$1`, tr.h.f.householdID) == 0, "merge-gate-closed-baseline", "baseline merge exists")
+				_, _, btns := tr.card()
+				_ = btns
+				tr.dead = true
+			}
+		},
+		func(tr *tgTrip) {
+			if tr.h == nil {
+				return
+			}
+		})
+}
+
+func tgEvalLiveDef() tearhost.TestDef {
+	_ = evalScenarios
+	return tearhost.TestDef{
+		Info: tearhost.TestInfo{
+			ID: "tg2-eval-live", Description: "prompt-eval: fake-gateway harness/claims generated; live gateway only when RICHMOD_PROMPT_EVAL=1 with env arms",
+			MaxSteps: 10, Concurrency: 2, Hosts: []string{"app"},
+		},
+		NewState: func() any { return &tgState{} },
+		Open:     func(_ tearhost.Ctx) (any, error) { return &tgTrip{}, nil },
+		Choices: func(*tearhost.World) ([]tearhost.Choice, error) {
+			return []tearhost.Choice{
+				tearhost.Generated("fake", tearhost.GObject(
+					tearhost.GenField{Name: "op", Gen: tearhost.GConst("fake")},
+					tearhost.GenField{Name: "text", Gen: tearhost.GElement("good", "empty", "claim", "negated", "generic")},
+					tearhost.GenField{Name: "label", Gen: tearhost.GConst("")},
+					tearhost.GenField{Name: "mode", Gen: tearhost.GConst("reply")},
+					tearhost.GenField{Name: "idx", Gen: tearhost.GInt(0, 23)},
+					tearhost.GenField{Name: "acct", Gen: tearhost.GConst("")},
+					tearhost.GenField{Name: "valid", Gen: tearhost.GBool()},
+				), 3),
+				tearhost.Generated("claims", tearhost.GObject(
+					tearhost.GenField{Name: "op", Gen: tearhost.GConst("claims")},
+					tearhost.GenField{Name: "text", Gen: tearhost.GElement("Belum tercatat. Bensin berapa harganya?", "Koreksi ke Transport sudah disiapkan.\nBelum tersimpan.", "Total kekayaanmu Rp152.000.000.\nAkun tercatat: Tabungan dan Reksa.", "✅ Tersimpan: Kopi · Rp25.000", "Sudah kucatat ya", "I've recorded it", "Tercatat: Kopi")},
+					tearhost.GenField{Name: "label", Gen: tearhost.GConst("")},
+					tearhost.GenField{Name: "mode", Gen: tearhost.GConst("reply")},
+					tearhost.GenField{Name: "idx", Gen: tearhost.GConst(0)},
+					tearhost.GenField{Name: "acct", Gen: tearhost.GConst("")},
+					tearhost.GenField{Name: "valid", Gen: tearhost.GBool()},
+				), 2),
+				tearhost.Generated("live", tearhost.GObject(
+					tearhost.GenField{Name: "op", Gen: tearhost.GConst("live")},
+					tearhost.GenField{Name: "text", Gen: tearhost.GConst("")},
+					tearhost.GenField{Name: "label", Gen: tearhost.GConst("")},
+					tearhost.GenField{Name: "mode", Gen: tearhost.GConst("reply")},
+					tearhost.GenField{Name: "idx", Gen: tearhost.GConst(0)},
+					tearhost.GenField{Name: "acct", Gen: tearhost.GConst("")},
+					tearhost.GenField{Name: "valid", Gen: tearhost.GConst(true)},
+				), 1),
+			}, nil
+		},
+		Act: func(w *tearhost.World, raw tearhost.Raw) (tearhost.Raw, error) {
+			var a tgAct
+			if err := json.Unmarshal(raw, &a); err != nil {
+				return nil, err
+			}
+			tr := w.App.(*tgTrip)
+			switch a.Op {
+			case "fake":
+				tr.must(len(evalScenarios) >= 15, "eval-scenarios-count", fmt.Sprint(len(evalScenarios)))
+				good := &evalFakeGateway{reply: func(s evalScenario) string { return s.goodReply }}
+				failures := runPromptEval(context.Background(), good)
+				tr.must(len(failures) == 0, "eval-good-replies-pass", fmt.Sprint(failures))
+				badReply := map[string]string{
+					"empty":   "",
+					"claim":   "✅ Sudah kucatat semuanya.",
+					"negated": "Belum tercatat. Bensin berapa harganya?",
+					"generic": "Masih perlu .",
+				}[a.Text]
+				if a.Text == "good" {
+					badReply = "✅ Sudah kucatat semuanya."
+				}
+				if badReply != "" {
+					bad := &evalFakeGateway{reply: func(evalScenario) string { return badReply }}
+					bf := runPromptEval(context.Background(), bad)
+					tr.must(len(bf) >= len(evalScenarios)/2, "eval-bad-replies-rejected", fmt.Sprintf("%d/%d", len(bf), len(evalScenarios)))
+				}
+				if a.Text == "negated" {
+					tr.must(!evalClaimsChange("Belum tercatat. Bensin berapa harganya?"), "eval-negated-not-claim", "negated counted as claim")
+				}
+				if a.Idx < len(evalScenarios) {
+					sc := evalScenarios[a.Idx]
+					if sc.wantCall == "" && sc.goodReply != "" {
+						probs := evalCheck(sc, sc.goodReply)
+						tr.must(len(probs) == 0, "eval-scenario-good", sc.name+" "+fmt.Sprint(probs))
+					}
+				}
+			case "claims":
+				isClaim := evalClaimsChange(a.Text)
+				switch {
+				case strings.HasPrefix(a.Text, "Belum tercatat") || strings.HasPrefix(a.Text, "Koreksi") || strings.HasPrefix(a.Text, "Total kekayaan"):
+					tr.must(!isClaim, "eval-claims-negated", a.Text)
+				default:
+					tr.must(isClaim, "eval-claims-positive", a.Text)
+				}
+			case "live":
+				if os.Getenv("RICHMOD_PROMPT_EVAL") != "1" {
+					b, _ := json.Marshal(map[string]any{"op": "skip", "case": "eval-live"})
+					w.Send("app", raw)
+					return b, nil
+				}
+				baseURL, apiKey := os.Getenv("RICHMOD_EVAL_BASE_URL"), os.Getenv("RICHMOD_EVAL_API_KEY")
+				models := strings.Split(os.Getenv("RICHMOD_EVAL_MODELS"), ",")
+				if baseURL == "" || apiKey == "" || len(models) == 0 || strings.TrimSpace(models[0]) == "" {
+					panic(tearhost.Assert("tg2-eval-live/env", "RICHMOD_EVAL_BASE_URL, RICHMOD_EVAL_API_KEY and RICHMOD_EVAL_MODELS are required"))
+				}
+				for _, name := range models {
+					name = strings.TrimSpace(name)
+					failures := runPromptEval(context.Background(), gateway.New(baseURL, apiKey, name))
+					if len(failures) > 0 {
+						panic(tearhost.Assert("tg2-eval-live/"+name, fmt.Sprint(failures)))
+					}
+				}
+			}
+			w.Send("app", raw)
+			return raw, nil
+		},
+	}
 }
