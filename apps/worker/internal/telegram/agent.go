@@ -242,6 +242,8 @@ const finalPhaseInstruction = `
 
 FINAL PHASE: no more tools are available in this turn. Answer the user now using only the tool results you already have. If something could not be checked, say briefly what is missing; do not promise another lookup.`
 
+const unsafeToolCallMessage = "Aku belum bisa memproses permintaan ini dengan aman, jadi belum ada yang dicatat atau diubah. Coba sampaikan lagi dengan lebih singkat, ya."
+
 const partialAnswerMessage = "Aku sudah mengumpulkan sebagian datanya, tapi belum sempat merangkum semuanya dalam satu jawaban. Coba tanyakan bagian yang paling penting dulu, ya."
 
 func (p *Processor) runAgentLoop(ctx context.Context, model conversationalGateway, state *agentState) error {
@@ -271,6 +273,9 @@ func (p *Processor) runAgentLoop(ctx context.Context, model conversationalGatewa
 			}
 			if finalPhase && !IsGatewayUnavailable(err) && !errors.Is(err, context.DeadlineExceeded) {
 				return p.finishAgentFailure(ctx, state, partialAnswerMessage, "PHASE_LIMIT")
+			}
+			if state.SideEffects == 0 && !IsGatewayUnavailable(err) && !errors.Is(err, context.DeadlineExceeded) && !gateway.IsRejected(err) {
+				return p.finishAgentFailure(ctx, state, unsafeToolCallMessage, "INVALID_RESPONSE")
 			}
 			return fmt.Errorf("%w: %w", errModelPhase, err)
 		}
@@ -310,7 +315,7 @@ func (p *Processor) runAgentLoop(ctx context.Context, model conversationalGatewa
 				state.PendingToolOutputs = argumentRepairOutputs(response.ToolCalls, rejected)
 				continue
 			}
-			return p.finishAgentFailure(ctx, state, "Aku belum bisa memproses permintaan ini dengan aman, jadi belum ada yang dicatat atau diubah. Coba sampaikan lagi dengan lebih singkat, ya.", "UNSAFE_TOOL_CALL")
+			return p.finishAgentFailure(ctx, state, unsafeToolCallMessage, "UNSAFE_TOOL_CALL")
 		}
 
 		switch plan.Class {
