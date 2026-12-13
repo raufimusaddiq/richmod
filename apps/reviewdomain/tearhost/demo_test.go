@@ -2,8 +2,6 @@ package tearhost_test
 
 import (
 	"encoding/json"
-	"os"
-	"testing"
 
 	"github.com/raufimusaddiq/richmod/apps/reviewdomain/tearhost"
 )
@@ -186,11 +184,4 @@ func concDef() tearhost.TestDef {
 	}
 }
 
-func TestTearHost(t *testing.T) {
-	if os.Getenv("TEAR_CHANNEL_FDS") == "" && os.Getenv("TEAR_SOCKET") == "" && os.Getenv("TEAR_CHANNEL_ADDR") == "" {
-		t.Skip("run under tear")
-	}
-	if err := tearhost.Serve(counterDef(), concDef()); err != nil {
-		t.Fatal(err)
-	}
-}
+func init() { RegisterTear(counterDef(), concDef()) }

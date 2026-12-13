@@ -7,6 +7,11 @@ import { fileURLToPath } from "node:url";
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "../..");
 const args = process.argv.slice(2);
+const tearBin = join(here, "node_modules", ".bin", "tear");
+if (!existsSync(tearBin)) {
+  process.stdout.write(`run-go-hosts: run "bun install --frozen-lockfile --ignore-scripts" in verify/tear first\n`);
+  process.exit(3);
+}
 
 function walk(dir, out) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -60,8 +65,8 @@ try {
       continue;
     }
     const hostArg = `${bin} -test.run=^TestTearHost$ -test.timeout=0`;
-    process.stdout.write(`testing ${relPkg}: bun x tear test --host ${JSON.stringify(hostArg)} ${extra.join(" ")}\n`);
-    const testStatus = run("bun", ["x", "tear", "test", "--host", hostArg, ...extra], here);
+    process.stdout.write(`testing ${relPkg}: tear test --host ${JSON.stringify(hostArg)} ${extra.join(" ")}\n`);
+    const testStatus = run(tearBin, ["test", "--host", hostArg, ...extra], here);
     summary.push({ pkg: relPkg, status: testStatus === 0 ? "pass" : "fail" });
   }
 } finally {
