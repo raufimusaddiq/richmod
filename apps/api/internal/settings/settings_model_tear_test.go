@@ -83,6 +83,7 @@ type smReply struct {
 	PreDef  string `json:"predef,omitempty"`
 	PreAud  int    `json:"preaud,omitempty"`
 	PreSys  int    `json:"presys,omitempty"`
+	PreUpd  int    `json:"preupd,omitempty"`
 	Bank    string `json:"bank,omitempty"`
 	EntType string `json:"enttype,omitempty"`
 	PreTested bool `json:"pretested,omitempty"`
@@ -383,6 +384,12 @@ func smRound(w *tearhost.World, raws []tearhost.Raw) ([]tearhost.Raw, error) {
 		if replies[i].Status == 204 && single[k] && delta != 1 {
 			return nil, tearhost.Assert("settings-patch-audited-once", fmt.Sprintf("%s %s patch audits delta=%d want 1", replies[i].EntType, replies[i].ID, delta))
 		}
+		if replies[i].EntType == "bank_email_listener" && replies[i].Status == 204 && single[k] {
+			postUpd := a.auditCountAction(replies[i].EntType, replies[i].ID, "UPDATE")
+			if postUpd-replies[i].PreUpd != 1 {
+				return nil, tearhost.Assert("settings-patch-audited-update", fmt.Sprintf("%s %s patch UPDATE audits delta=%d want 1", replies[i].EntType, replies[i].ID, postUpd-replies[i].PreUpd))
+			}
+		}
 		if (replies[i].Status == 400 || replies[i].Status == 403 || replies[i].Status == 404 || replies[i].Status == 409) && delta != 0 && wantDelta[k] == 0 {
 			return nil, tearhost.Assert("settings-failed-write-no-audit", fmt.Sprintf("%s %s failed patch (%d) audits delta=%d want 0", replies[i].EntType, replies[i].ID, replies[i].Status, delta))
 		}
@@ -567,8 +574,9 @@ func smDo(a *smApp, act smAction) smReply {
 			off := false
 			b, _ = json.Marshal(map[string]any{"active": &off})
 		}
+		preUpd := a.auditCountAction("bank_email_listener", id, "UPDATE")
 		rec := a.serve(p, http.MethodPatch, "/api/v1/bank-email-listeners/"+id, id, string(b), a.h.BankEmailListeners)
-		return smReply{Op: act.Op, ID: id, Status: status(rec), Body: body(rec), PreAud: preAud, EntType: "bank_email_listener"}
+		return smReply{Op: act.Op, ID: id, Status: status(rec), Body: body(rec), PreAud: preAud, PreUpd: preUpd, EntType: "bank_email_listener"}
 	case "create-source":
 		m := map[string]any{"providerName": act.Prov, "senderAddress": act.Sender, "status": act.Status}
 		switch act.DefW {
@@ -681,6 +689,15 @@ func (a *smApp) auditCount(typ, id string) int {
 		return 0
 	}
 	_ = a.pool.QueryRow(context.Background(), `SELECT count(*) FROM audit_log WHERE household_id=$1 AND entity_type=$2 AND entity_id=$3`, a.household, typ, id).Scan(&n)
+	return n
+}
+
+func (a *smApp) auditCountAction(typ, id, action string) int {
+	var n int
+	if typ == "" || id == "" {
+		return 0
+	}
+	_ = a.pool.QueryRow(context.Background(), `SELECT count(*) FROM audit_log WHERE household_id=$1 AND entity_type=$2 AND entity_id=$3 AND action=$4`, a.household, typ, id, action).Scan(&n)
 	return n
 }
 
@@ -1206,9 +1223,6 @@ func smCheckAudits(a *smApp, st *smState) error {
 				return err
 			}
 			wantOne := audits == 1
-			if e.typ == "bank_email_listener" {
-				wantOne = audits >= 1
-			}
 			if !wantOne {
 				return tearhost.Assert("settings-audit-once", fmt.Sprintf("%s %s has %d CREATE audits", e.typ, id, audits))
 			}

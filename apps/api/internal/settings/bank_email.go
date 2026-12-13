@@ -192,7 +192,7 @@ func (h *Handler) BankEmailListeners(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if auditCreate(r.Context(), tx, hid, p.UserID, "bank_email_listener", id, map[string]any{"bankName": bankName, "senderAddress": senderAddress, "active": active, "trackingPolicy": "SPENDING_ONLY"}) != nil || tx.Commit(r.Context()) != nil {
+	if auditUpdate(r.Context(), tx, hid, p.UserID, "bank_email_listener", id, map[string]any{"bankName": currentBankName, "senderAddress": currentSender, "active": currentActive, "trackingPolicy": "SPENDING_ONLY"}, map[string]any{"bankName": bankName, "senderAddress": senderAddress, "active": active, "trackingPolicy": "SPENDING_ONLY"}) != nil || tx.Commit(r.Context()) != nil {
 		jsonError(w, 500, "unable to audit listener")
 		return
 	}
