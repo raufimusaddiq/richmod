@@ -31,6 +31,8 @@ export type Review = {
 };
 
 export type ApiState = {
+  path: string;
+  settleLeft: number;
   signedIn: boolean;
   logoutPending: boolean;
   ledger: Tx[];
@@ -155,6 +157,8 @@ function pendingReview(): Review {
 
 export function createInitialState(): ApiState {
   return {
+    path: "/",
+    settleLeft: 0,
     signedIn: false,
     logoutPending: false,
     ledger: [fixtureTransaction(0), fixtureTransaction(1), fixtureTransaction(2)],

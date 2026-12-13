@@ -119,7 +119,7 @@ const OBSERVE = () => {
         "/": ".home-page",
         "/transactions": "#transaction-filters",
         "/inbox": "#inbox-panel",
-        "/wealth": "#laporan-panel",
+        "/wealth": ".wealth-page",
         "/settings": "#settings-panel",
       }).map(([route, selector]) => [route, Boolean(document.querySelector(selector))]),
     ),
@@ -208,35 +208,33 @@ export default test<Act, State>({
   services: ["api"],
   links: { web: ["api"] },
   horizonMs: 0,
-  maxSteps: 40,
+  maxSteps: 90,
   state: (): State => createInitialState(),
   choices(w): Choice<Act>[] {
-    if (w.calls.length > 0) return [choice<Act>({ web: { kind: "settle" } }, 30)];
-    const snap = w.snapshots.web as Snapshot;
     const state = w.state as State;
-    const path = snap?.pathname ?? "/";
+    if (state.settleLeft > 0) return [choice<Act>({ web: { kind: "settle" } }, 1)];
     const out: Choice<Act>[] = [];
-    if (snap?.login) {
+    if (state.path === "/login" && !state.signedIn) {
       out.push(choice<Act>({ web: { kind: "login", email: "rafi@example.test", password: "benar" } }, 8));
       out.push(choice<Act>({ web: { kind: "login", email: "rafi@example.test", password: "salah" } }, 2));
     }
     for (const route of ["/login", "/", "/transactions", "/inbox", "/wealth", "/settings"]) {
-      if (route === path) continue;
+      if (route === state.path) continue;
       let weight = route === "/transactions" ? 4 : route === "/" ? 2 : 1;
       if (route === "/login" && state.signedIn) weight = 0;
       if (route === "/login" && !state.signedIn) weight = 5;
       if (weight > 0) out.push(choice<Act>({ web: { kind: "goto", url: route } }, weight));
     }
-    if (snap?.appFrame) {
+    if (state.signedIn) {
       out.push(choice<Act>({ web: { kind: "logout" } }, 3));
-      if (path === "/transactions") {
+      if (state.path === "/transactions") {
         out.push(choice<Act>({ web: { kind: "record", type: "expense", amount: "12500", description: "Kopi susu" } }, 8));
         out.push(choice<Act>({ web: { kind: "record", type: "income", amount: "2500000", description: "Gaji sampingan" } }, 5));
       }
-      if (path === "/inbox" && (snap.reviewAnswers ?? 0) > 0) {
+      if (state.path === "/inbox" && state.reviews.length > 0) {
         out.push(choice<Act>({ web: { kind: "confirmReview" } }, 20));
       }
-      if (path === "/") {
+      if (state.path === "/") {
         out.push(choice<Act>({ web: { kind: "serveSpending", delta: "-900000" } }, 5));
         out.push(choice<Act>({ web: { kind: "serveSpending", delta: "0" } }, 5));
         out.push(choice<Act>({ web: { kind: "serveSpending", delta: "900000" } }, 5));
@@ -245,32 +243,40 @@ export default test<Act, State>({
     out.push(choice<Act>({ web: { kind: "resize", label: "mobile", width: 390, height: 844 } }, 1));
     out.push(choice<Act>({ web: { kind: "resize", label: "tablet", width: 1024, height: 768 } }, 1));
     out.push(choice<Act>({ web: { kind: "resize", label: "desktop", width: 1440, height: 1050 } }, 1));
+    out.push(choice<Act>({ web: { kind: "settle" } }, 3));
     return out;
   },
   act(w, action) {
-    if (action.web.kind === "settle") {
-      const state = w.state as State;
-      for (const call of w.calls) {
-        w.services.api.reply(call.id, toPart(resolveApi(state, { path: call.path, method: call.method, body: call.body })) as never);
-      }
+    const state = w.state as State;
+    for (const call of w.calls) {
+      const spec = resolveApi(state, { path: call.path, method: call.method, body: call.body });
+      w.services.api.reply(call.id, toPart(spec) as never);
+      if (call.path.startsWith("/api/v1/auth/login") && call.method === "POST") state.path = String((call.body as any)?.password ?? "") === "benar" ? "/" : "/login";
+      if (call.path.startsWith("/api/v1/auth/logout") && call.method === "POST") state.path = "/";
     }
-    if (action.web.kind === "logout") (w.state as State).logoutPending = true;
-    if (action.web.kind === "goto" && action.web.url === "/login") (w.state as State).failedLogin = false;
-    if (action.web.kind === "goto") (w.state as State).expectPath = action.web.url;
-    if (action.web.kind === "login" || action.web.kind === "logout") (w.state as State).expectPath = null;
-    if (action.web.kind === "serveSpending") {
-      (w.state as State).pendingDelta = action.web.delta;
-      (w.state as State).expectPath = "/";
+    const web = action.web;
+    state.settleLeft = web.kind === "settle" ? Math.max(0, state.settleLeft - 1) : 3;
+    if (web.kind === "logout") state.logoutPending = true;
+    if (web.kind === "goto") {
+      if (web.url === "/login") state.failedLogin = false;
+      state.expectPath = web.url;
+      state.path = web.url;
     }
-    if (action.web.kind === "record") {
-      (w.state as State).lastRecord = {
-        type: action.web.type === "income" ? "INCOME" : "EXPENSE",
-        amount: action.web.amount,
-        description: action.web.description,
+    if (web.kind === "login" || web.kind === "logout") state.expectPath = null;
+    if (web.kind === "serveSpending") {
+      state.pendingDelta = web.delta;
+      state.expectPath = "/";
+      state.path = "/";
+    }
+    if (web.kind === "record") {
+      state.lastRecord = {
+        type: web.type === "income" ? "INCOME" : "EXPENSE",
+        amount: web.amount,
+        description: web.description,
       };
     }
-    if (action.web.kind === "confirmReview") (w.state as State).confirmRequested = true;
-    w.hosts.web.send(action.web);
+    if (web.kind === "confirmReview") state.confirmRequested = true;
+    w.hosts.web.send(web);
   },
   reply(w, sent, value: any) {
     const action = sent.action as WebAction;
@@ -291,7 +297,7 @@ export default test<Act, State>({
     const hydration = snap.consoleErrors.filter((line) => /hydrat|did not match|Minified React error #(418|423|425)/i.test(line));
     expect(hydration, "no-hydration-error").toEqual([]);
     assert(snap.scrollWidth <= snap.clientWidth, "no-horizontal-overflow", `scrollWidth ${snap.scrollWidth} > clientWidth ${snap.clientWidth} at ${snap.pathname}`);
-    if (state.signedIn && state.expectPath && snap.appFrame && w.calls.length === 0) {
+    if (state.signedIn && state.expectPath && snap.appFrame && state.settleLeft === 0) {
       expect(snap.pathname, "navigated").toEqual(state.expectPath);
       assert(snap.landmarks[state.expectPath] === true, "navigated", `${snap.pathname} did not render its own page`);
     }
@@ -315,7 +321,7 @@ export default test<Act, State>({
           expect(snap.compare.direction, "unchanged-spending-is-same").toEqual("same");
         }
       }
-      if (state.lastRecord && snap.pathname === "/transactions" && w.calls.length === 0) {
+      if (state.lastRecord && snap.pathname === "/transactions" && state.settleLeft === 0) {
         const record = state.lastRecord;
         const row = snap.rows.find((item) => item.label.includes(record.description));
         assert(Boolean(row), "recorded-entry-visible", `${record.description} is not in the ledger`);
@@ -327,7 +333,7 @@ export default test<Act, State>({
           expect(row.amountColor, "recorded-entry-colour").toEqual(expectedColor);
         }
       }
-      if (state.confirmRequested && snap.pathname === "/inbox" && w.calls.length === 0) {
+      if (state.confirmRequested && snap.pathname === "/inbox" && state.settleLeft === 0) {
         expect(snap.reviewCards, "review-cleared").toEqual(0);
         expect(snap.reviewEmpty, "review-empty-state").toEqual(true);
       }
@@ -340,7 +346,7 @@ export default test<Act, State>({
       expect(snap.appFrame, "public-screen-hides-app").toEqual(false);
       expect(snap.transactionRows, "public-screen-hides-data").toEqual(0);
     }
-    if (state.failedLogin && snap.login && w.calls.length === 0) {
+    if (state.failedLogin && snap.login && state.settleLeft === 0) {
       expect(snap.loginError, "login-error-named").toEqual("Email atau kata sandi tidak cocok.");
     }
   },
