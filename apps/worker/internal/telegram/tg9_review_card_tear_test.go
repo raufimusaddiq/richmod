@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -318,6 +319,65 @@ func tg9RecipState(a *tg9App, recip string) (string, int64, int) {
 	return d, m, retire
 }
 
+func tg9PrepClean(a *tg9App) {
+	for try := 0; try < 6; try++ {
+		reqs, _, items := tg9Tracked(a)
+		for j := range reqs {
+			tg9Close(a, reqs[j], items[j])
+		}
+		_, err := a.pool.Exec(a.ctx, `SELECT release_review_cards($1)`, a.chat)
+		tg9Must(err)
+		if tg9Live(a, a.chat) == 0 {
+			return
+		}
+	}
+}
+
+func tg9Last(a *tg9App) (string, string, string) {
+	reqs, recips, items := tg9Tracked(a)
+	if len(reqs) == 0 {
+		return "", "", ""
+	}
+	return reqs[len(reqs)-1], recips[len(recips)-1], items[len(items)-1]
+}
+
+func tg9MarkupJSON(a *tg9App, recip string) string {
+	var raw string
+	err := a.pool.QueryRow(a.ctx, `SELECT COALESCE(queued_payload->'reply_markup','null'::jsonb)::text FROM review_request_recipient WHERE id=$1`, recip).Scan(&raw)
+	tg9Must(err)
+	return raw
+}
+
+func tg9SameMarkup(x, y string) bool {
+	var vx, vy any
+	if json.Unmarshal([]byte(x), &vx) != nil || json.Unmarshal([]byte(y), &vy) != nil {
+		return false
+	}
+	return fmt.Sprintf("%#v", vx) == fmt.Sprintf("%#v", vy)
+}
+
+func tg9ReplyResult(a *tg9App, msgID int64) interactionResult {
+	upd := telegramUpdate{}
+	upd.Message.Chat.ID, upd.Message.From.ID = a.chat, a.chat
+	upd.Message.ReplyToMessage = &struct {
+		MessageID int64 `json:"message_id"`
+	}{MessageID: msgID}
+	res, err := tg9Processor(a).resolveReply(a.ctx, a.household, upd)
+	tg9Must(err)
+	return res
+}
+
+func tg9TapResult(a *tg9App, msgID int64) interactionResult {
+	upd := telegramUpdate{}
+	upd.CallbackQuery = &telegramCallbackQuery{ID: "cb"}
+	upd.CallbackQuery.From.ID = a.chat
+	upd.CallbackQuery.Message.Chat.ID = a.chat
+	upd.CallbackQuery.Message.MessageID = msgID
+	res, err := tg9Processor(a).resolveTap(a.ctx, a.household, upd)
+	tg9Must(err)
+	return res
+}
+
 func tg9Event(a *tg9App, ev tg9CardAct, st *tg9CardState) error {
 	reqs, recips, items := tg9Tracked(a)
 	if ev.Op == "admit" {
@@ -377,6 +437,121 @@ func tg9Event(a *tg9App, ev tg9CardAct, st *tg9CardState) error {
 		}
 		if tg9Waiting(a) > 0 && tg9Live(a, a.chat) == 0 {
 			return tearhost.Assert("failed-send-frees-slot", "slot not freed: waiting cards with no live card after fail")
+		}
+		return nil
+	}
+	if ev.Op == "late-yield" {
+		tg9PrepClean(a)
+		tg9Admit(a)
+		reqA, recipA, _ := tg9Last(a)
+		tg9Deliver(a, reqA, recipA)
+		_, msgA, _ := tg9RecipState(a, recipA)
+		var markupA string
+		tg9Must(a.pool.QueryRow(a.ctx, `SELECT COALESCE(m.delivered_markup,'null'::jsonb)::text FROM review_request_message m WHERE m.recipient_id=$1 AND m.telegram_message_id=$2`, recipA, msgA).Scan(&markupA))
+		tg9ExpireCopy(a, reqA, recipA)
+		tg9Admit(a)
+		reqB, recipB, itemB := tg9Last(a)
+		tg9Deliver(a, reqB, recipB)
+		_, msgB, _ := tg9RecipState(a, recipB)
+		tg9Admit(a)
+		reqC, recipC, itemC := tg9Last(a)
+		var itemBID string
+		tg9Must(a.pool.QueryRow(a.ctx, `SELECT review_item_id::text FROM review_request WHERE id=$1`, reqB).Scan(&itemBID))
+		tg9Close(a, reqB, itemBID)
+		_, err := a.pool.Exec(a.ctx, `SELECT release_review_cards($1)`, a.chat)
+		tg9Must(err)
+		sendC := tg9ClaimSend(a, reqC)
+		tg9Renew(a, recipA)
+		tg9CompleteSend(a, sendC)
+		var lateMsg int64
+		tg9Must(a.pool.QueryRow(a.ctx, `SELECT COALESCE(max(telegram_message_id),0) FROM review_request_message WHERE recipient_id=$1`, recipC).Scan(&lateMsg))
+		if lateMsg != 0 {
+			if res := tg9ReplyResult(a, lateMsg); res.Kind != interactionWaitingCard {
+				if res.Kind == interactionCardStep {
+					return tearhost.Assert("demoted-reply-resolves-waiting", fmt.Sprintf("kind=%s want WAITING_CARD req=%s", res.Kind, res.Card.ReviewRequestID))
+				}
+			}
+		}
+		dC, msgC, retireC := tg9RecipState(a, recipC)
+		if dC != "QUEUED" || msgC != 0 {
+			return tearhost.Assert("late-send-yields", fmt.Sprintf("late card d=%s msg=%d want QUEUED/0", dC, msgC))
+		}
+		if retireC < 1 {
+			return tearhost.Assert("late-send-retires-demoted", fmt.Sprintf("retire=%d want >=1", retireC))
+		}
+		if live := tg9Live(a, a.chat); live != 1 {
+			return tearhost.Assert("late-send-yields-to-live", fmt.Sprintf("live=%d want 1 (revived A must stay live)", live))
+		}
+		dA, msgA2, _ := tg9RecipState(a, recipA)
+		if dA != "SENT" || msgA2 != msgA {
+			return tearhost.Assert("revived-card-stays-live", fmt.Sprintf("revived d=%s msg=%d->%d", dA, msgA, msgA2))
+		}
+		if markupA != "null" && strings.Contains(markupA, "inline_keyboard") {
+			qm := tg9MarkupJSON(a, recipC)
+			if !tg9SameMarkup(qm, markupA) {
+				return tearhost.Assert("late-send-preserves-markup", fmt.Sprintf("queued markup=%s want %s", qm, markupA))
+			}
+		}
+		var itemAID string
+		tg9Must(a.pool.QueryRow(a.ctx, `SELECT review_item_id::text FROM review_request WHERE id=$1`, reqA).Scan(&itemAID))
+		tg9Close(a, reqA, itemAID)
+		_, err = a.pool.Exec(a.ctx, `SELECT release_review_cards($1)`, a.chat)
+		tg9Must(err)
+		if d, _, _ := tg9Row(a, recipB); d == "PENDING" {
+			tg9Deliver(a, reqB, recipB)
+		}
+		if d, _, _ := tg9Row(a, recipC); d == "PENDING" {
+			tg9Deliver(a, reqC, recipC)
+		}
+		dC2, msgC2, _ := tg9RecipState(a, recipC)
+		if dC2 == "SENT" {
+			if msgC2 == msgA || msgC2 == 0 {
+				return tearhost.Assert("demoted-redelivery-new-message", fmt.Sprintf("msg=%d old=%d", msgC2, msgA))
+			}
+			var markupC string
+			tg9Must(a.pool.QueryRow(a.ctx, `SELECT COALESCE(m.delivered_markup,'null'::jsonb)::text FROM review_request_message m WHERE m.recipient_id=$1 AND m.telegram_message_id=$2`, recipC, msgC2).Scan(&markupC))
+			if markupA != "null" && strings.Contains(markupA, "inline_keyboard") && !tg9SameMarkup(markupC, markupA) {
+				return tearhost.Assert("demoted-redelivery-preserves-markup", fmt.Sprintf("redelivered markup=%s want %s", markupC, markupA))
+			}
+			if res := tg9ReplyResult(a, msgC2); res.Kind != interactionCardStep || res.Card.ReviewRequestID != reqC {
+				return tearhost.Assert("redelivered-reply-rebinds", fmt.Sprintf("kind=%s req=%s want %s", res.Kind, res.Card.ReviewRequestID, reqC))
+			}
+			if res := tg9TapResult(a, msgC2); res.Kind != interactionCardStep || res.Card.ReviewRequestID != reqC {
+				return tearhost.Assert("redelivered-tap-rebinds", fmt.Sprintf("kind=%s req=%s want %s", res.Kind, res.Card.ReviewRequestID, reqC))
+			}
+			if res := tg9ReplyResult(a, msgA); res.Kind == interactionCardStep && res.Card.ReviewRequestID == reqC {
+				return tearhost.Assert("old-message-rebinds-to-new-card", "reply to old message bound to demoted card request")
+			}
+		}
+		_ = msgB
+		_ = itemB
+		_ = itemC
+		return nil
+	}
+	if ev.Op == "release-oldest" {
+		tg9PrepClean(a)
+		tg9Admit(a)
+		reqLive, recipLive, itemLive := tg9Last(a)
+		tg9Admit(a)
+		_, recipW1, _ := tg9Last(a)
+		tg9Admit(a)
+		_, recipW2, _ := tg9Last(a)
+		if recipLive == "" || recipW1 == "" || recipW2 == "" {
+			return nil
+		}
+		if d, _, _ := tg9Row(a, recipW1); d != "QUEUED" {
+			return nil
+		}
+		if d, _, _ := tg9Row(a, recipW2); d != "QUEUED" {
+			return nil
+		}
+		tg9Close(a, reqLive, itemLive)
+		_, err := a.pool.Exec(a.ctx, `SELECT release_review_cards($1)`, a.chat)
+		tg9Must(err)
+		dW1, _, _ := tg9RecipState(a, recipW1)
+		dW2, _, _ := tg9RecipState(a, recipW2)
+		if dW1 != "PENDING" {
+			return tearhost.Assert("release-promotes-oldest", fmt.Sprintf("oldest waiting d=%s want PENDING (newest d=%s w1=%s w2=%s)", dW1, dW2, recipW1, recipW2))
 		}
 		return nil
 	}
@@ -521,6 +696,16 @@ func tg9CardDef() tearhost.TestDef {
 				), 2),
 				tearhost.Generated("fail-fresh", tearhost.GObject(
 					tearhost.GenField{Name: "op", Gen: tearhost.GConst("fail-fresh")},
+					tearhost.GenField{Name: "i", Gen: tearhost.GConst(0)},
+					tearhost.GenField{Name: "other", Gen: tearhost.GConst(-1)},
+				), 2),
+				tearhost.Generated("late-yield", tearhost.GObject(
+					tearhost.GenField{Name: "op", Gen: tearhost.GConst("late-yield")},
+					tearhost.GenField{Name: "i", Gen: tearhost.GConst(0)},
+					tearhost.GenField{Name: "other", Gen: tearhost.GConst(-1)},
+				), 2),
+				tearhost.Generated("release-oldest", tearhost.GObject(
+					tearhost.GenField{Name: "op", Gen: tearhost.GConst("release-oldest")},
 					tearhost.GenField{Name: "i", Gen: tearhost.GConst(0)},
 					tearhost.GenField{Name: "other", Gen: tearhost.GConst(-1)},
 				), 2),

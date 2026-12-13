@@ -140,6 +140,18 @@ func tg9StepDef() tearhost.TestDef {
 				if !has || kindName != "choice" || fact != "bankaccount" {
 					return fail("bank-account-is-choice", fmt.Sprintf("has=%v step=%s fact=%s", has, kindName, fact))
 				}
+			case in.Kind == "bank" && rev == bankReviewType && in.Phase == "AMOUNT":
+				if !has || kindName != "fact" || fact != "amount" {
+					return fail("bank-amount-is-fact", fmt.Sprintf("has=%v step=%s fact=%s", has, kindName, fact))
+				}
+			case in.Kind == "facts" && engineOwnedType(rev) && in.Phase == "DATE":
+				if !has || kindName != "fact" || fact != "date" {
+					return fail("facts-date-is-fact", fmt.Sprintf("has=%v step=%s fact=%s", has, kindName, fact))
+				}
+			case in.Kind == "cycle" && rev == cycleReviewType && in.Phase == "DETAIL":
+				if !has || kindName != "choice" || fact != "cycle" {
+					return fail("cycle-detail-is-choice", fmt.Sprintf("has=%v step=%s fact=%s", has, kindName, fact))
+				}
 			case in.Kind == "bank" && rev == bankReviewType && in.Phase == "CONFIRMATION":
 				if !has || kindName != "choice" || fact != "bankconfirm" {
 					return fail("bank-confirmation-is-choice", fmt.Sprintf("has=%v step=%s fact=%s", has, kindName, fact))
