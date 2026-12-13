@@ -54,6 +54,19 @@ func claimIn(ctx context.Context, tx pgx.Tx, workerID, lane string) (Job, bool, 
 	if err != nil {
 		return Job{}, false, fmt.Errorf("select job: %w", err)
 	}
+	if job.HouseholdID != "" && (job.Type == "PROCESS_TELEGRAM_TEXT" || job.Type == "PROCESS_TELEGRAM_CARD_ANSWER") {
+		serJob := job
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1),0)`, "chat-serial:"+serJob.HouseholdID); err != nil {
+			return Job{}, false, fmt.Errorf("serialize chat claim: %w", err)
+		}
+		var blocked bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM job o WHERE o.id<>$1 AND o.household_id=$2::uuid AND o.type IN (`+serializedChatTypesSQL+`) AND ((o.status='RUNNING' AND o.locked_at>=now()-interval '5 minutes') OR (o.status IN ('PENDING','RUNNING') AND (o.created_at,o.id)<(SELECT created_at,id FROM job WHERE id=$1) AND (o.status='RUNNING' OR o.deferrals=0 OR o.run_after<=now() OR $3>0))))`, serJob.ID, serJob.HouseholdID, serJob.Deferrals).Scan(&blocked); err != nil {
+			return Job{}, false, fmt.Errorf("recheck chat serialization: %w", err)
+		}
+		if blocked {
+			return Job{}, false, nil
+		}
+	}
 	job.LockedBy = workerID
 	tag, err := tx.Exec(ctx, `UPDATE job SET status='RUNNING',attempts=$2,locked_at=now(),locked_by=$3,started_at=now(),finished_at=NULL,updated_at=now()
 		WHERE id=$1 AND ((status='PENDING' AND run_after<=now()) OR (status='RUNNING' AND locked_at<now()-interval '5 minutes'))`, job.ID, job.Attempts, workerID)
@@ -74,7 +87,7 @@ const claimSQL = `
 		   OR (j.status='RUNNING' AND j.locked_at<now()-interval '5 minutes'))
 		  AND NOT (j.type IN (` + serializedChatTypesSQL + `) AND j.household_id IS NOT NULL AND EXISTS (
 			SELECT 1 FROM job o
-			WHERE o.lane=$1 AND o.household_id=j.household_id AND o.id<>j.id
+			WHERE o.household_id=j.household_id AND o.id<>j.id
 			  AND o.type IN (` + serializedChatTypesSQL + `)
 			  AND ((o.status='RUNNING' AND o.locked_at>=now()-interval '5 minutes')
 			    OR (o.status IN ('PENDING','RUNNING') AND (o.created_at,o.id)<(j.created_at,j.id)
@@ -175,7 +188,7 @@ func (q *Queue) Succeed(ctx context.Context, job Job) error {
 	return err
 }
 
-const leaseRenewal = time.Minute
+var leaseRenewal = time.Minute
 
 func (q *Queue) KeepLease(ctx context.Context, job Job) (stop func()) {
 	done := make(chan struct{})
