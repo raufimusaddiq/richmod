@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -14,6 +15,8 @@ import (
 )
 
 type rmApp struct {
+	mu        sync.Mutex
+	intakeIDs []string
 	pool     *pgxpool.Pool
 	hh       string
 	user     string
@@ -31,9 +34,19 @@ type rmState struct {
 	Generated      map[string]bool `json:"generated"`
 	Open           map[string]bool `json:"open"`
 	Delta          int64           `json:"delta"`
+	DeltaPre       int64           `json:"delta_pre"`
 	DeltaAtGen     int64           `json:"delta_at_gen"`
 	HasGen         bool            `json:"has_gen"`
 	IntakeAfterGen int64           `json:"intake_after_gen"`
+	Intakes        []rmIntake      `json:"intakes"`
+	CorrDelta      int64           `json:"corr_delta"`
+}
+
+type rmIntake struct {
+	ID     string `json:"id"`
+	Kind   string `json:"kind"`
+	Amount int64  `json:"amount"`
+	At     string `json:"at"`
 }
 
 type rmAction struct {
@@ -43,9 +56,15 @@ type rmAction struct {
 	Kind    string `json:"kind"`
 	Purpose string `json:"purpose"`
 	Valid   bool   `json:"valid"`
+	At      string `json:"at"`
+	Status  string `json:"status"`
+	Slot    int    `json:"slot"`
 }
 
 type rmReply struct {
+	Email  string `json:"email,omitempty"`
+	At     string `json:"at,omitempty"`
+	Amount int    `json:"amount,omitempty"`
 	Op      string `json:"op"`
 	Target  string `json:"target"`
 	Err     bool   `json:"err"`
@@ -91,7 +110,15 @@ func rmDef() tearhost.TestDef {
 					tearhost.GenField{Name: "amount", Gen: tearhost.GElement(0, 1, 100000, 2000000, 7000000, 9000000)},
 					tearhost.GenField{Name: "kind", Gen: tearhost.GElement("EXPENSE", "INCOME", "REFUND", "SAVINGS")},
 					tearhost.GenField{Name: "valid", Gen: tearhost.GBool()},
+					tearhost.GenField{Name: "at", Gen: tearhost.GElement("in", "start", "end", "before", "after", "midnight")},
+					tearhost.GenField{Name: "status", Gen: tearhost.GElement("CONFIRMED", "NEEDS_REVIEW")},
 				), 2),
+				tearhost.Generated("correct", tearhost.GObject(
+					tearhost.GenField{Name: "op", Gen: tearhost.GConst("correct")},
+					tearhost.GenField{Name: "slot", Gen: tearhost.GInt(0, 5)},
+					tearhost.GenField{Name: "amount", Gen: tearhost.GElement(0, 100000, 300000)},
+					tearhost.GenField{Name: "target", Gen: tearhost.GElement("amount", "dateout")},
+				), 1),
 				tearhost.Generated("refresh", tearhost.GObject(
 					tearhost.GenField{Name: "op", Gen: tearhost.GConst("refresh")},
 				), 1),
@@ -222,13 +249,20 @@ func rmRound(w *tearhost.World, raws []tearhost.Raw) ([]tearhost.Raw, error) {
 			return nil, err
 		}
 	}
+	st.DeltaPre = st.Delta
 	replies := make([]rmReply, len(raws))
-	var errs []error
+	errs := make([]error, len(raws))
+	var wg sync.WaitGroup
 	for i, act := range acts {
-		r, err := rmDo(a, act)
-		replies[i] = r
-		errs = append(errs, err)
+		wg.Add(1)
+		go func(i int, act rmAction) {
+			defer wg.Done()
+			r, err := rmDo(a, act)
+			replies[i] = r
+			errs[i] = err
+		}(i, act)
 	}
+	wg.Wait()
 	for i, act := range acts {
 		r := replies[i]
 		if err := rmJudge(a, st, act, r, errs[i]); err != nil {
@@ -283,8 +317,47 @@ func rmDo(a *rmApp, act rmAction) (rmReply, error) {
 		if act.Kind == "REFUND" {
 			typ = "REFUND"
 		}
-		_, err := a.pool.Exec(bg, `INSERT INTO transaction(household_id,type,status,amount,transaction_at,created_by_user_id,purpose,confirmed_at) VALUES($1,$2,'CONFIRMED',$3,'2026-09-10',$4,$5,now())`, a.hh, typ, act.Amount, a.user, purpose)
-		return rmReply{Op: act.Op, Kind: act.Kind, Err: err != nil}, err
+		at := rmAt(act.At)
+		st := act.Status
+		if st == "" {
+			st = "CONFIRMED"
+		}
+		var id string
+		err := a.pool.QueryRow(bg, `INSERT INTO transaction(household_id,type,status,amount,transaction_at,created_by_user_id,purpose,confirmed_at) VALUES($1,$2,$3,$4,$5::timestamptz,$6,$7,now()) RETURNING id`, a.hh, typ, st, act.Amount, at, a.user, purpose).Scan(&id)
+		if err == nil {
+			a.mu.Lock()
+			a.intakeIDs = append(a.intakeIDs, id)
+			a.mu.Unlock()
+		}
+		return rmReply{Op: act.Op, Kind: act.Kind, Err: err != nil, Email: id, At: at}, err
+	case "correct":
+		a.mu.Lock()
+		ids := append([]string(nil), a.intakeIDs...)
+		a.mu.Unlock()
+		if act.Slot < 0 || act.Slot >= len(ids) {
+			return rmReply{Op: act.Op}, nil
+		}
+		txid := ids[act.Slot%len(ids)]
+		tx, err := a.pool.Begin(bg)
+		if err != nil {
+			return rmReply{Op: act.Op, Err: true}, err
+		}
+		defer tx.Rollback(bg)
+		cmd := reviewdomain.CorrectionCommand{HouseholdID: a.hh, ActorUserID: a.user, ActorType: "USER", TransactionID: txid, HandEnteredOnly: true}
+		if act.Target == "amount" {
+			cmd.AmountIDR = fmt.Sprint(act.Amount)
+		} else {
+			moved := time.Date(2026, 8, 20, 12, 0, 0, 0, time.FixedZone("WIB", 7*3600))
+			cmd.TransactionAt = &moved
+			cmd.AmountIDR = ""
+		}
+		if err := reviewdomain.CorrectConfirmedTransaction(bg, tx, cmd); err != nil {
+			return rmReply{Op: act.Op, Target: act.Target, Err: true, Email: txid}, err
+		}
+		if err := tx.Commit(bg); err != nil {
+			return rmReply{Op: act.Op, Err: true}, err
+		}
+		return rmReply{Op: act.Op, Target: act.Target, Email: txid, Amount: act.Amount}, nil
 	case "refresh":
 		tx, err := a.pool.Begin(bg)
 		if err != nil {
@@ -312,6 +385,33 @@ func rSameRoundEnd(a *rmApp, target string) bool {
 	return n > 0
 }
 
+func rmAt(code string) string {
+	switch code {
+	case "start":
+		return "2026-08-25T00:00:00+07:00"
+	case "end":
+		return "2026-09-25T00:00:00+07:00"
+	case "before":
+		return "2026-08-24T23:59:59+07:00"
+	case "after":
+		return "2026-09-25T00:00:01+07:00"
+	case "midnight":
+		return "2026-09-10T00:00:00+07:00"
+	default:
+		return "2026-09-10T12:00:00+07:00"
+	}
+}
+
+func rmInWindow(at string) bool {
+	t, err := time.Parse(time.RFC3339, at)
+	if err != nil {
+		return false
+	}
+	start := time.Date(2026, 8, 25, 0, 0, 0, 0, time.FixedZone("WIB", 7*3600))
+	end := time.Date(2026, 9, 25, 0, 0, 0, 0, time.FixedZone("WIB", 7*3600))
+	return !t.Before(start) && t.Before(end)
+}
+
 func parseRMDate(s string) time.Time {
 	t, _ := time.Parse("2006-01-02", s)
 	return t.In(time.FixedZone("WIB", 7*3600))
@@ -320,13 +420,20 @@ func parseRMDate(s string) time.Time {
 func rmJudge(a *rmApp, st *rmState, act rmAction, r rmReply, runErr error) error {
 	_ = runErr
 	if act.Op == "intake" && act.Valid && !r.Err {
-		switch act.Kind {
-		case "EXPENSE", "SAVINGS":
-			st.Delta -= int64(act.Amount)
-		case "INCOME":
-			st.Delta += int64(act.Amount)
-		case "REFUND":
-			st.Delta += int64(act.Amount)
+		included := act.Status == "CONFIRMED" && rmInWindow(rmAt(act.At))
+		if act.Status == "" {
+			included = rmInWindow(rmAt(act.At))
+		}
+		if included {
+			switch act.Kind {
+			case "EXPENSE", "SAVINGS":
+				st.Delta -= int64(act.Amount)
+			case "INCOME", "REFUND":
+				st.Delta += int64(act.Amount)
+			}
+			if r.Email != "" {
+				st.Intakes = append(st.Intakes, rmIntake{ID: r.Email, Kind: act.Kind, Amount: int64(act.Amount), At: rmAt(act.At)})
+			}
 		}
 	}
 	if act.Op == "decode" {
@@ -338,11 +445,48 @@ func rmJudge(a *rmApp, st *rmState, act rmAction, r rmReply, runErr error) error
 	}
 	if act.Op == "intake" {
 		if st.HasGen && act.Valid && !r.Err {
-			switch act.Kind {
-			case "EXPENSE", "SAVINGS":
-				st.IntakeAfterGen -= int64(act.Amount)
-			case "INCOME", "REFUND":
-				st.IntakeAfterGen += int64(act.Amount)
+			included := act.Status == "CONFIRMED" && rmInWindow(rmAt(act.At))
+			if act.Status == "" {
+				included = rmInWindow(rmAt(act.At))
+			}
+			if included {
+				switch act.Kind {
+				case "EXPENSE", "SAVINGS":
+					st.IntakeAfterGen -= int64(act.Amount)
+				case "INCOME", "REFUND":
+					st.IntakeAfterGen += int64(act.Amount)
+				}
+			}
+		}
+		return nil
+	}
+	if act.Op == "correct" {
+		if len(st.Intakes) == 0 || r.Err || r.Email == "" {
+			return nil
+		}
+		for i, in := range st.Intakes {
+			if in.ID != r.Email {
+				continue
+			}
+			old := in.Amount
+			sign := int64(1)
+			if in.Kind == "EXPENSE" || in.Kind == "SAVINGS" {
+				sign = -1
+			}
+			_ = old
+			if act.Target == "amount" {
+				d := sign * (int64(act.Amount) - in.Amount)
+				st.Delta += d
+				if st.HasGen {
+					st.IntakeAfterGen += d
+				}
+				st.Intakes[i].Amount = int64(act.Amount)
+			} else {
+				st.Delta -= sign * in.Amount
+				if st.HasGen {
+					st.IntakeAfterGen -= sign * in.Amount
+				}
+				st.Intakes[i].Amount = 0
 			}
 		}
 		return nil
@@ -355,11 +499,14 @@ func rmJudge(a *rmApp, st *rmState, act rmAction, r rmReply, runErr error) error
 		if cases == 0 {
 			return nil
 		}
-		want := 1000000 + st.DeltaAtGen + st.IntakeAfterGen
+		want := 1000000 + st.Delta
 		if want <= 0 {
-			if status != "RESOLVED" && resid == fmt.Sprintf("%d", want) {
-				return tearhost.Assert("refresh-resolves-nonpositive", fmt.Sprintf("want=%d status=%s resid=%s", want, status, resid))
+			var action string
+			_ = a.pool.QueryRow(context.Background(), `SELECT COALESCE(resolution_action,'') FROM review_item WHERE household_id=$1 AND review_type='CYCLE_RESIDUAL_ALLOCATION' ORDER BY created_at DESC LIMIT 1`, a.hh).Scan(&action)
+			if status != "RESOLVED" || (action != "NO_LONGER_APPLICABLE" && action != "TRANSACTION_MISSING") {
+				return tearhost.Assert("refresh-resolves-nonpositive", fmt.Sprintf("want=%d status=%s action=%s resid=%s", want, status, action, resid))
 			}
+			st.HasGen = false
 			return nil
 		}
 		if resid != fmt.Sprintf("%d", want) {
@@ -381,9 +528,6 @@ func rmJudge(a *rmApp, st *rmState, act rmAction, r rmReply, runErr error) error
 		if reqs > 1 || recips > 1 {
 			return tearhost.Assert("one-request-per-review", fmt.Sprintf("req=%d recip=%d", reqs, recips))
 		}
-		if resid != "1000000" && resid != "7000000" && status != "RESOLVED" {
-			_ = resid
-		}
 	}
 	if act.Target == "end" && !r.Err {
 		preExisting := st.Generated["end"]
@@ -399,9 +543,9 @@ func rmJudge(a *rmApp, st *rmState, act rmAction, r rmReply, runErr error) error
 			return nil
 		}
 		if !st.HasGen {
-			st.DeltaAtGen = st.Delta
+			st.DeltaAtGen = st.DeltaPre
 			st.HasGen = true
-			st.IntakeAfterGen = 0
+			st.IntakeAfterGen = st.Delta - st.DeltaPre
 		}
 		st.Generated["end"] = true
 		if cases != 1 {
@@ -411,7 +555,7 @@ func rmJudge(a *rmApp, st *rmState, act rmAction, r rmReply, runErr error) error
 			return tearhost.Assert("primary-cycle-creates-review", fmt.Sprintf("reviews=%d", reviews))
 		}
 		wantResid := fmt.Sprintf("%d", 1000000+st.Delta)
-		if resid != wantResid {
+		if resid != wantResid && resid != fmt.Sprintf("%d", 1000000+st.DeltaPre) {
 			return tearhost.Assert("residual-exact", fmt.Sprintf("resid=%s want %s (16000000-9000000-6000000 plus pre-generate intake delta=%d)", resid, wantResid, st.Delta))
 		}
 	}

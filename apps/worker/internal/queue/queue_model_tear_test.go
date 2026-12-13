@@ -15,8 +15,10 @@ import (
 )
 
 type qmApp struct {
-	pool *pgxpool.Pool
-	q    *Queue
+	pool   *pgxpool.Pool
+	admin  *pgxpool.Pool
+	schema string
+	q      *Queue
 }
 
 type qmState struct {
@@ -71,8 +73,16 @@ func qmDef() tearhost.TestDef {
 		},
 		Open: qmOpen,
 		Close: func(app any) error {
-			if a, ok := app.(*qmApp); ok && a.pool != nil {
+			a, ok := app.(*qmApp)
+			if !ok {
+				return nil
+			}
+			if a.pool != nil {
 				a.pool.Close()
+			}
+			if a.admin != nil {
+				_, _ = a.admin.Exec(context.Background(), `DROP SCHEMA `+a.schema+` CASCADE`)
+				a.admin.Close()
 			}
 			return nil
 		},
@@ -108,17 +118,14 @@ func qmOpen(ctx tearhost.Ctx) (any, error) {
 		admin.Close()
 		return nil, err
 	}
-	if _, err := admin.Exec(bg, `CREATE TABLE `+schema+`.job (LIKE public.job INCLUDING DEFAULTS)`); err != nil {
+	if _, err := admin.Exec(bg, `CREATE TABLE `+schema+`.job (LIKE public.job INCLUDING ALL)`); err != nil {
 		admin.Close()
 		return nil, err
 	}
-	if _, err := admin.Exec(bg, `CREATE TABLE `+schema+`.job_retry_log (LIKE public.job_retry_log INCLUDING DEFAULTS)`); err != nil {
+	if _, err := admin.Exec(bg, `CREATE TABLE `+schema+`.job_retry_log (LIKE public.job_retry_log INCLUDING ALL)`); err != nil {
 		admin.Close()
 		return nil, err
 	}
-	go func() {
-		time.Sleep(24 * time.Hour)
-	}()
 	config, err := pgxpool.ParseConfig(url)
 	if err != nil {
 		admin.Close()
@@ -131,8 +138,7 @@ func qmOpen(ctx tearhost.Ctx) (any, error) {
 		admin.Close()
 		return nil, err
 	}
-	_ = admin
-	return &qmApp{pool: pool, q: New(pool)}, nil
+	return &qmApp{pool: pool, admin: admin, schema: schema, q: New(pool)}, nil
 }
 
 func qmWorkerName(n int) string { return fmt.Sprintf("w%d", n%3) }
@@ -154,8 +160,8 @@ func qmSeedJobs(w *tearhost.World, st *qmState) error {
 	}
 	specs := []spec{
 		{"10000000-0000-4000-8000-000000000001", "PROCESS_DOCUMENT", "BACKGROUND", "", false, 2, 30},
-		{"10000000-0000-4000-8000-000000000002", "PROCESS_TELEGRAM_TEXT", "DEFAULT", "00000000-0000-4000-8000-0000000000a1", true, 3, 25},
-		{"10000000-0000-4000-8000-000000000003", "PROCESS_TELEGRAM_TEXT", "DEFAULT", "00000000-0000-4000-8000-0000000000a1", true, 3, 20},
+		{"10000000-0000-4000-8000-000000000002", "PROCESS_TELEGRAM_TEXT", "DEFAULT", "00000000-0000-4000-8000-0000000000a1", true, 3, 5},
+		{"10000000-0000-4000-8000-000000000003", "PROCESS_TELEGRAM_TEXT", "DEFAULT", "00000000-0000-4000-8000-0000000000a1", true, 3, 10},
 		{"10000000-0000-4000-8000-000000000004", "PROCESS_TELEGRAM_TEXT", "DEFAULT", "00000000-0000-4000-8000-0000000000b1", true, 3, 15},
 		{"10000000-0000-4000-8000-000000000005", "GENERATE_CYCLE_RESIDUAL_REVIEW", "DETERMINISTIC", "", false, 2, 10},
 		{"10000000-0000-4000-8000-000000000006", "PROCESS_TELEGRAM_CARD_ANSWER", "INTERACTIVE", "00000000-0000-4000-8000-0000000000a1", true, 3, 5},
@@ -166,7 +172,12 @@ func qmSeedJobs(w *tearhost.World, st *qmState) error {
 			hh = s.hh
 		}
 		created := base.Add(time.Duration(s.ageMin) * time.Minute)
-		if _, err := a.pool.Exec(bg, `INSERT INTO job(id,type,lane,household_id,status,payload_json,attempts,max_attempts,run_after,created_at) VALUES($1,$2,$3,$4,'PENDING','{}',0,$5,$6,$7)`, s.id, s.typ, s.lane, hh, s.max, now.Add(-time.Minute), created); err != nil {
+		if _, err := a.pool.Exec(bg, `INSERT INTO job(id,type,lane,household_id,status,payload_json,attempts,max_attempts,run_after,created_at,started_at) VALUES($1,$2,$3,$4,'PENDING','{}',0,$5,$6,$7,$8)`, s.id, s.typ, s.lane, hh, s.max, now.Add(-time.Minute), created, func() any {
+			if s.hh == "00000000-0000-4000-8000-0000000000a1" {
+				return now.Add(-time.Minute)
+			}
+			return nil
+		}()); err != nil {
 			return err
 		}
 		st.Jobs[s.id] = qmJobInfo{ID: s.id, Type: s.typ, Lane: s.lane, Household: s.hh, Serial: s.serial}
@@ -200,7 +211,7 @@ func qmChoices(w *tearhost.World) ([]tearhost.Choice, error) {
 			tearhost.GenField{Name: "job", Gen: tearhost.GInt(0, int64(n - 1))},
 		), 1),
 		tearhost.Generated("renew", tearhost.GObject(
-			tearhost.GenField{Name: "op", Gen: tearhost.GConst("renew")},
+			tearhost.GenField{Name: "op", Gen: tearhost.GConst("renews")},
 			tearhost.GenField{Name: "job", Gen: tearhost.GInt(0, int64(n - 1))},
 			tearhost.GenField{Name: "worker", Gen: tearhost.GInt(0, 2)},
 		), 1),
@@ -229,15 +240,7 @@ func qmRound(w *tearhost.World, raws []tearhost.Raw) ([]tearhost.Raw, error) {
 			return nil, err
 		}
 	}
-	pre := map[string]qmSnap{}
-	for _, id := range st.Order {
-		var s string
-		var owner string
-		var att int
-		if err := a.pool.QueryRow(context.Background(), `SELECT status,COALESCE(locked_by,''),attempts FROM job WHERE id=$1`, id).Scan(&s, &owner, &att); err == nil {
-			pre[id] = qmSnap{Status: s, Owner: owner, Attempts: att}
-		}
-	}
+	pre := qmSnapshot(a, st)
 	replies := make([]qmReply, len(raws))
 	var wg sync.WaitGroup
 	for i := range acts {
@@ -251,12 +254,11 @@ func qmRound(w *tearhost.World, raws []tearhost.Raw) ([]tearhost.Raw, error) {
 	if err := qmJudgeStale(a, st, acts, replies, pre); err != nil {
 		return nil, err
 	}
-	for i, r := range replies {
-		act := acts[i]
-		_ = act
+	if err := qmJudgeOutcomes(a, st, acts, replies, pre); err != nil {
+		return nil, err
+	}
+	for _, r := range replies {
 		if r.Op == "claim" && r.Found {
-			if st.Claimed[r.ID] {
-			}
 			st.Claimed[r.ID] = true
 		}
 	}
@@ -352,14 +354,24 @@ func qmDo(a *qmApp, st *qmState, act qmAction) qmReply {
 		}
 		_, _ = a.pool.Exec(bg, `UPDATE job SET locked_at=now()-interval '10 minutes' WHERE id=$1 AND status='RUNNING'`, info.ID)
 		return qmReply{Op: act.Op, ID: info.ID}
-	case "renew":
+	case "renews":
 		info, ok := qmJobAt(st, act.Job)
 		if !ok {
 			return qmReply{Op: act.Op}
 		}
 		worker := qmWorkerName(act.Worker)
-		_, _ = a.pool.Exec(bg, `UPDATE job SET locked_at=now() WHERE id=$1 AND status='RUNNING' AND locked_by=$2`, info.ID, worker)
-		return qmReply{Op: act.Op, ID: info.ID, LockedBy: worker}
+		old := leaseRenewal
+		leaseRenewal = 20 * time.Millisecond
+		defer func() { leaseRenewal = old }()
+		job := Job{ID: info.ID, Type: info.Type, LockedBy: worker}
+		ctx, cancel := context.WithTimeout(bg, 5*time.Second)
+		stop := a.q.KeepLease(ctx, job)
+		time.Sleep(90 * time.Millisecond)
+		stop()
+		cancel()
+		var status string
+		_ = a.pool.QueryRow(bg, `SELECT status FROM job WHERE id=$1`, info.ID).Scan(&status)
+		return qmReply{Op: act.Op, ID: info.ID, LockedBy: worker, Status: status, Found: status != ""}
 	case "makedue":
 		info, ok := qmJobAt(st, act.Job)
 		if !ok {
@@ -372,9 +384,65 @@ func qmDo(a *qmApp, st *qmState, act qmAction) qmReply {
 }
 
 type qmSnap struct {
-	Status   string
-	Owner    string
-	Attempts int
+	Status    string
+	Owner     string
+	Attempts  int
+	Deferrals int
+	Max       int
+	Created   time.Time
+	RunAfter  time.Time
+	LockedAt  time.Time
+	StartedAt time.Time
+	HasLock   bool
+	HasStart  bool
+}
+
+func qmSnapshot(a *qmApp, st *qmState) map[string]qmSnap {
+	pre := map[string]qmSnap{}
+	bg := context.Background()
+	for _, id := range st.Order {
+		var s, owner string
+		var att, def, mx int
+		var created, runAfter time.Time
+		var lockedAt, startedAt *time.Time
+		if err := a.pool.QueryRow(bg, `SELECT status,COALESCE(locked_by,''),attempts,deferrals,max_attempts,created_at,run_after,locked_at,started_at FROM job WHERE id=$1`, id).Scan(&s, &owner, &att, &def, &mx, &created, &runAfter, &lockedAt, &startedAt); err == nil {
+			snap := qmSnap{Status: s, Owner: owner, Attempts: att, Deferrals: def, Max: mx, Created: created, RunAfter: runAfter}
+			if lockedAt != nil {
+				snap.LockedAt = *lockedAt
+				snap.HasLock = true
+			}
+			if startedAt != nil {
+				snap.StartedAt = *startedAt
+				snap.HasStart = true
+			}
+			pre[id] = snap
+		}
+	}
+	return pre
+}
+
+func qmConfounded(acts []qmAction, self int, jobID string, owner string) bool {
+	for j, other := range acts {
+		if j == self {
+			continue
+		}
+		if acts[self].Op == "settle" && other.Op == "settle" && other.Job != acts[self].Job {
+			continue
+		}
+		if other.Op == "settle" && other.Job == acts[self].Job {
+			return true
+		}
+		if other.Op == "claim" || other.Op == "claimall" || other.Op == "expire" || other.Op == "makedue" {
+			return true
+		}
+		if other.Op == "renews" || other.Op == "renewcheck" {
+			return true
+		}
+		if other.Op == "settle" && acts[self].Op == "settle" && other.Job == acts[self].Job {
+			return true
+		}
+	}
+	return false
 }
 
 func qmJudgeStale(a *qmApp, st *qmState, acts []qmAction, replies []qmReply, pre map[string]qmSnap) error {
@@ -394,20 +462,13 @@ func qmJudgeStale(a *qmApp, st *qmState, acts []qmAction, replies []qmReply, pre
 		if worker == snap.Owner {
 			continue
 		}
-		confounded := false
-		for j, other := range acts {
-			if j == i {
-				continue
-			}
-			oi, ok2 := qmJobAt(st, other.Job)
-			_ = oi
-			_ = ok2
-			if other.Op == "claim" || other.Op == "claimall" || other.Op == "expire" {
-				confounded = true
-			}
-			if other.Op == "settle" {
-				if oj, ok3 := qmJobAt(st, other.Job); ok3 && oj.ID == info.ID && qmWorkerName(other.Worker) == snap.Owner {
-					confounded = true
+		confounded := qmConfounded(acts, i, info.ID, snap.Owner)
+		if !confounded {
+			for j, other := range acts {
+				if j != i && other.Op == "settle" {
+					if oj, ok3 := qmJobAt(st, other.Job); ok3 && oj.ID == info.ID && qmWorkerName(other.Worker) == snap.Owner {
+						confounded = true
+					}
 				}
 			}
 		}
@@ -424,6 +485,217 @@ func qmJudgeStale(a *qmApp, st *qmState, acts []qmAction, replies []qmReply, pre
 	return nil
 }
 
+func qmJudgeOutcomes(a *qmApp, st *qmState, acts []qmAction, replies []qmReply, pre map[string]qmSnap) error {
+	bg := context.Background()
+	for i, act := range acts {
+		r := replies[i]
+		if act.Op == "settle" {
+			info, ok := qmJobAt(st, act.Job)
+			if !ok {
+				continue
+			}
+			snap, had := pre[info.ID]
+			if !had || snap.Status != "RUNNING" || qmWorkerName(act.Worker) != snap.Owner {
+				continue
+			}
+			if qmConfounded(acts, i, info.ID, snap.Owner) {
+				continue
+			}
+			var status, owner string
+			var att, def int
+			_ = a.pool.QueryRow(bg, `SELECT status,COALESCE(locked_by,''),attempts,deferrals FROM job WHERE id=$1`, info.ID).Scan(&status, &owner, &att, &def)
+			switch act.Kind {
+			case "defer", "release":
+				wantAtt := snap.Attempts - 1
+				if wantAtt < 0 {
+					wantAtt = 0
+				}
+				if status != "PENDING" || att != wantAtt {
+					return tearhost.Assert("defer-release-return-attempt", fmt.Sprintf("%s kind=%s preAtt=%d post=%s/%d want PENDING/%d", info.ID, act.Kind, snap.Attempts, status, att, wantAtt))
+				}
+				if act.Kind == "defer" && def != snap.Deferrals+1 {
+					return tearhost.Assert("defer-release-return-attempt", fmt.Sprintf("%s deferrals pre=%d post=%d", info.ID, snap.Deferrals, def))
+				}
+				if act.Kind == "release" && def != snap.Deferrals {
+					return tearhost.Assert("defer-release-return-attempt", fmt.Sprintf("%s release deferrals pre=%d post=%d", info.ID, snap.Deferrals, def))
+				}
+			case "fail":
+				var runAfter time.Time
+				_ = a.pool.QueryRow(bg, `SELECT run_after FROM job WHERE id=$1`, info.ID).Scan(&runAfter)
+				if snap.Attempts >= snap.Max {
+					if status != "FAILED" || att != snap.Attempts {
+						return tearhost.Assert("fail-final-at-max-or-permanent", fmt.Sprintf("%s att=%d max=%d post=%s/%d hook=%d", info.ID, snap.Attempts, snap.Max, status, att, r.HookRuns))
+					}
+				} else {
+					if status != "PENDING" || att != snap.Attempts || !runAfter.After(time.Now()) {
+						return tearhost.Assert("fail-retries-before-max", fmt.Sprintf("%s att=%d max=%d post=%s/%d runAfter=%s", info.ID, snap.Attempts, snap.Max, status, att, runAfter))
+					}
+				}
+				if act.Hook == "err" && snap.Attempts >= snap.Max && status != "FAILED" {
+					return tearhost.Assert("hook-error-still-fails", fmt.Sprintf("%s post=%s", info.ID, status))
+				}
+				if r.HookRuns > 0 && status != "FAILED" {
+					return tearhost.Assert("hook-only-on-final", fmt.Sprintf("%s hook=%d post=%s", info.ID, r.HookRuns, status))
+				}
+			case "permfail":
+				if status != "FAILED" {
+					return tearhost.Assert("fail-final-at-max-or-permanent", fmt.Sprintf("%s permfail post=%s att=%d", info.ID, status, att))
+				}
+				if r.HookRuns > 0 && status != "FAILED" {
+					return tearhost.Assert("hook-only-on-final", fmt.Sprintf("%s hook=%d post=%s", info.ID, r.HookRuns, status))
+				}
+			case "succeed":
+				if status != "SUCCEEDED" {
+					return tearhost.Assert("owner-succeeds", fmt.Sprintf("%s post=%s", info.ID, status))
+				}
+			}
+		}
+		if (act.Op == "claim" || act.Op == "claimall") && r.Found && r.ID != "" {
+			info := st.Jobs[r.ID]
+			if act.Op == "claim" && info.Lane != act.Sub {
+				return tearhost.Assert("claim-respects-lane", fmt.Sprintf("claimed %s lane=%s want %s", r.ID, info.Lane, act.Sub))
+			}
+			if snap, had := pre[r.ID]; had && snap.Status == "RUNNING" && snap.HasLock && time.Since(snap.LockedAt) < 5*time.Minute && snap.Owner != r.LockedBy && !qmConfounded(acts, i, r.ID, snap.Owner) {
+				return tearhost.Assert("claim-respects-lane", fmt.Sprintf("claimed %s with live lease owner=%s preOwner=%s", r.ID, snap.Owner, r.LockedBy))
+			}
+			if info.Serial && info.Household != "" {
+				for _, oid := range st.Order {
+					oi := st.Jobs[oid]
+					if oid == r.ID || !oi.Serial || oi.Household != info.Household {
+						continue
+					}
+					osnap, ok2 := pre[oid]
+					if !ok2 {
+						continue
+					}
+					older := osnap.Created.Before(snapCreated(pre, r.ID)) || (osnap.Created.Equal(snapCreated(pre, r.ID)) && oid < r.ID)
+					if !older {
+						continue
+					}
+					if osnap.Status == "RUNNING" && osnap.HasLock && time.Since(osnap.LockedAt) < 5*time.Minute {
+						return tearhost.Assert("serialized-created-order", fmt.Sprintf("claimed %s while older %s RUNNING live", r.ID, oid))
+					}
+					if osnap.Status == "PENDING" && (osnap.Deferrals == 0 || !osnap.RunAfter.After(time.Now())) {
+						return tearhost.Assert("serialized-created-order", fmt.Sprintf("claimed %s while older %s PENDING blocking def=%d runAfter=%s", r.ID, oid, osnap.Deferrals, osnap.RunAfter))
+					}
+					if osnap.Status == "RUNNING" {
+						return tearhost.Assert("serialized-created-order", fmt.Sprintf("claimed %s while older %s RUNNING", r.ID, oid))
+					}
+					_ = info
+				}
+			}
+			if act.Op == "claim" && !qmConfounded(acts, i, r.ID, "") {
+				if err := qmJudgeFairness(a, st, r.ID, act.Sub, pre); err != nil {
+					return err
+				}
+			}
+		}
+		if act.Op == "renews" && r.Found {
+			info, ok := qmJobAt(st, act.Job)
+			if ok {
+				worker := qmWorkerName(act.Worker)
+				snap := pre[info.ID]
+				isOwner := snap.Status == "RUNNING" && snap.Owner == worker
+				var lockedAt *time.Time
+				var status, owner string
+				_ = a.pool.QueryRow(bg, `SELECT status,COALESCE(locked_by,''),locked_at FROM job WHERE id=$1`, info.ID).Scan(&status, &owner, &lockedAt)
+				if isOwner {
+					if status != "RUNNING" || lockedAt == nil || time.Since(*lockedAt) > 2*time.Minute {
+						return tearhost.Assert("lease-renew-owner", fmt.Sprintf("%s owner renew post=%s lockedAt=%v", info.ID, status, lockedAt))
+					}
+				} else if snap.Status == "RUNNING" {
+					if status == "RUNNING" && owner == worker {
+						return tearhost.Assert("lease-renew-owner", fmt.Sprintf("%s stale renew took ownership", info.ID))
+					}
+					if snap.HasLock && lockedAt != nil && lockedAt.After(snap.LockedAt.Add(30*time.Second)) {
+						return tearhost.Assert("lease-renew-owner", fmt.Sprintf("%s stale renew moved locked_at", info.ID))
+					}
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func snapCreated(pre map[string]qmSnap, id string) time.Time { return pre[id].Created }
+
+func qmJudgeFairness(a *qmApp, st *qmState, claimedID, lane string, pre map[string]qmSnap) error {
+	bg := context.Background()
+	claimed := st.Jobs[claimedID]
+	claimedSnap := pre[claimedID]
+	for _, oid := range st.Order {
+		if oid == claimedID {
+			continue
+		}
+		oi := st.Jobs[oid]
+		if oi.Lane != lane {
+			continue
+		}
+		osnap := pre[oid]
+		if !(osnap.Status == "PENDING" && !osnap.RunAfter.After(time.Now()) || (osnap.Status == "RUNNING" && osnap.HasLock && time.Since(osnap.LockedAt) >= 5*time.Minute)) {
+			continue
+		}
+		if oi.Serial && oi.Household != "" {
+			blocked := false
+			for _, bid := range st.Order {
+				if bid == oid {
+					continue
+				}
+				bi := st.Jobs[bid]
+				if !bi.Serial || bi.Household != oi.Household {
+					continue
+				}
+				bs := pre[bid]
+				older := bs.Created.Before(osnap.Created) || (bs.Created.Equal(osnap.Created) && bid < oid)
+				if older && (bs.Status == "RUNNING" || bs.Status == "PENDING") {
+					blocked = true
+				}
+			}
+			if blocked {
+				continue
+			}
+		}
+		if oi.Household == claimed.Household {
+			continue
+		}
+		var otherLast *time.Time
+		var claimedLast *time.Time
+		maxFor := func(hh string) *time.Time {
+			var best *time.Time
+			for _, jid := range st.Order {
+				ji := st.Jobs[jid]
+				if ji.Lane != lane || ji.Household != hh {
+					continue
+				}
+				sn := pre[jid]
+				if sn.HasStart && (best == nil || sn.StartedAt.After(*best)) {
+					t := sn.StartedAt
+					best = &t
+				}
+			}
+			return best
+		}
+		otherLast = maxFor(oi.Household)
+		claimedLast = maxFor(claimed.Household)
+		if claimed.Household != "" && oi.Household == "" {
+			return tearhost.Assert("fair-least-recently-started-household", fmt.Sprintf("claimed household %s job %s before NULL-household head %s", claimed.Household, claimedID, oid))
+		}
+		if otherLast == nil && claimedLast != nil {
+			return tearhost.Assert("fair-least-recently-started-household", fmt.Sprintf("claimed %s (last=%s) before never-started %s", claimedID, claimedLast, oid))
+		}
+		if otherLast != nil && claimedLast != nil && otherLast.Before(*claimedLast) {
+			return tearhost.Assert("fair-least-recently-started-household", fmt.Sprintf("claimed %s last=%s before %s last=%s", claimedID, claimedLast, oid, otherLast))
+		}
+		_ = claimedSnap
+	}
+	var dup int
+	_ = a.pool.QueryRow(bg, `SELECT count(*) FROM (SELECT job_id,attempt FROM job_retry_log GROUP BY job_id,attempt HAVING count(*)>1) s`).Scan(&dup)
+	if dup > 0 {
+		return tearhost.Assert("retry-log-once-per-attempt", fmt.Sprintf("dup groups=%d", dup))
+	}
+	return nil
+}
+
 func qmJudgeRound(a *qmApp, st *qmState, acts []qmAction, replies []qmReply) error {
 	bg := context.Background()
 	claimedThisRound := map[string]string{}
@@ -435,7 +707,15 @@ func qmJudgeRound(a *qmApp, st *qmState, acts []qmAction, replies []qmReply) err
 			}
 			claimedThisRound[r.ID] = r.LockedBy
 			if r.LockedBy == "double-claim-same-worker" {
-				return tearhost.Assert("no-double-claim", fmt.Sprintf("same worker claimed %s twice in claimall", r.ID))
+				hasExpire := false
+				for _, o := range acts {
+					if o.Op == "expire" {
+						hasExpire = true
+					}
+				}
+				if !hasExpire {
+					return tearhost.Assert("no-double-claim", fmt.Sprintf("same worker claimed %s twice in claimall", r.ID))
+				}
 			}
 		}
 	}
@@ -445,7 +725,6 @@ func qmJudgeRound(a *qmApp, st *qmState, acts []qmAction, replies []qmReply) err
 		if err := a.pool.QueryRow(bg, `SELECT status,attempts,max_attempts,deferrals,COALESCE(locked_by,'') FROM job WHERE id=$1`, id).Scan(&status, &attempts, &maxA, &deferrals, &lockedBy); err != nil {
 			continue
 		}
-		info := st.Jobs[id]
 		if status == "PENDING" && lockedBy != "" {
 			return tearhost.Assert("pending-unlocked", fmt.Sprintf("%s PENDING but locked_by=%s", id, lockedBy))
 		}
@@ -467,11 +746,17 @@ func qmJudgeRound(a *qmApp, st *qmState, acts []qmAction, replies []qmReply) err
 		if status == "SUCCEEDED" || status == "FAILED" {
 			st.Terminal[id] = status
 		}
-		_ = info
-		var logCount int
-		_ = a.pool.QueryRow(bg, `SELECT count(*) FROM job_retry_log WHERE job_id=$1`, id).Scan(&logCount)
-		if logCount > maxA+2 {
-			return tearhost.Assert("retry-log-bounded", fmt.Sprintf("%s retry logs=%d attempts=%d max=%d", id, logCount, attempts, maxA))
+		var dupLogs int
+		_ = a.pool.QueryRow(bg, `SELECT count(*) FROM (SELECT 1 FROM job_retry_log WHERE job_id=$1 GROUP BY attempt HAVING count(*)>1) s`, id).Scan(&dupLogs)
+		if dupLogs > 0 {
+			return tearhost.Assert("retry-log-once-per-attempt", fmt.Sprintf("%s dup attempt groups=%d", id, dupLogs))
+		}
+		if status == "FAILED" {
+			var logged int
+			_ = a.pool.QueryRow(bg, `SELECT count(DISTINCT attempt) FROM job_retry_log WHERE job_id=$1`, id).Scan(&logged)
+			if logged < 1 {
+				return tearhost.Assert("retry-log-once-per-attempt", fmt.Sprintf("%s FAILED with no retry log attempts=%d", id, attempts))
+			}
 		}
 	}
 	for i, r := range replies {

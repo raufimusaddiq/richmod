@@ -12,6 +12,7 @@ import (
 	"github.com/raufimusaddiq/richmod/apps/reviewdomain/tearhost"
 	"github.com/raufimusaddiq/richmod/apps/worker/internal/gateway"
 	"github.com/raufimusaddiq/richmod/apps/worker/internal/queue"
+	"github.com/raufimusaddiq/richmod/apps/worker/internal/telegram"
 )
 
 type wm2Action struct {
@@ -65,7 +66,7 @@ func wm2Def() tearhost.TestDef {
 				tearhost.Generated("settle", tearhost.GObject(
 					tearhost.GenField{Name: "op", Gen: tearhost.GConst("settle")},
 					tearhost.GenField{Name: "job", Gen: tearhost.GElement("PROCESS_BANK_EMAIL", "PROCESS_FINANCIAL_EMAIL_PREVIEW", "PROCESS_DOCUMENT", "GENERATE_INSIGHT", "GENERATE_CYCLE_RESIDUAL_REVIEW", "PROCESS_TELEGRAM_TEXT", "PROCESS_RECEIPT", "SEND_TELEGRAM_MESSAGE")},
-					tearhost.GenField{Name: "kind", Gen: tearhost.GElement("down503", "unreach", "reject400", "timeout408", " ordinary", "cancel")},
+					tearhost.GenField{Name: "kind", Gen: tearhost.GElement("down503", "unreach", "reject400", "timeout408", "ordinary", "cancel", "gatedef")},
 					tearhost.GenField{Name: "att", Gen: tearhost.GInt(0, 5)},
 					tearhost.GenField{Name: "def", Gen: tearhost.GInt(0, 31)},
 					tearhost.GenField{Name: "stopping", Gen: tearhost.GBool()},
@@ -110,6 +111,8 @@ func wm2Err(kind string) error {
 		return &gateway.StatusError{StatusCode: 400}
 	case "timeout408":
 		return &gateway.StatusError{StatusCode: 408}
+	case "gatedef":
+		return &telegram.GatewayDeferral{Err: errors.New("gateway down")}
 	case "cancel":
 		return fmt.Errorf("process: %w", context.Canceled)
 	default:
@@ -208,16 +211,21 @@ func wm2Judge(act wm2Action, r wm2Reply) error {
 		isPreview := act.Job == "PROCESS_FINANCIAL_EMAIL_PREVIEW"
 		isModel := modelJobTypes[act.Job]
 		if act.Job == "PROCESS_TELEGRAM_TEXT" {
-			if act.Kind == "down503" || act.Kind == "unreach" {
-				want := "fail"
-				if act.Att >= 2 {
-					want = "fail"
+			if act.Kind == "gatedef" {
+				if r.Action != "defer" {
+					return tearhost.Assert("text-gateway-deferral-defers", fmt.Sprintf("att=%d action=%s", act.Att, r.Action))
 				}
-				if r.Action != want && r.Action != "defer" {
+				return nil
+			}
+			if act.Kind == "down503" || act.Kind == "unreach" {
+				if r.Action != "fail" {
 					return tearhost.Assert("text-settle-policy", fmt.Sprintf("att=%d action=%s", act.Att, r.Action))
 				}
 				if act.Att >= 2 && !r.Perm {
 					return tearhost.Assert("text-terminal-attempt2", fmt.Sprintf("att=%d action=%s perm=%v", act.Att, r.Action, r.Perm))
+				}
+				if act.Att < 2 && r.Perm {
+					return tearhost.Assert("text-terminal-attempt2", fmt.Sprintf("att=%d perm before cap", act.Att))
 				}
 			}
 			if act.Kind == "reject400" && !r.Perm {
@@ -262,7 +270,7 @@ func wm2Judge(act wm2Action, r wm2Reply) error {
 		if act.Kind == "timeout408" && r.Perm {
 			return tearhost.Assert("408-retryable", "408 marked permanent")
 		}
-		if act.Kind == " ordinary" || act.Kind == "ordinary" {
+		if act.Kind == "ordinary" {
 			if r.Action != "fail" {
 				return tearhost.Assert("ordinary-fails-on-budget", fmt.Sprintf("action=%s", r.Action))
 			}

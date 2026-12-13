@@ -188,7 +188,7 @@ func (q *Queue) Succeed(ctx context.Context, job Job) error {
 	return err
 }
 
-const leaseRenewal = time.Minute
+var leaseRenewal = time.Minute
 
 func (q *Queue) KeepLease(ctx context.Context, job Job) (stop func()) {
 	done := make(chan struct{})

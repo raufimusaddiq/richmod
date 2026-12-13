@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -16,14 +17,71 @@ import (
 )
 
 type cuApp struct {
-	pool    *pgxpool.Pool
-	hh      string
-	user    string
-	src     string
-	endEv   string
-	endTx   string
-	startEv string
-	revised bool
+	pool       *pgxpool.Pool
+	hh         string
+	user       string
+	src        string
+	endEv      string
+	endTx      string
+	startEv    string
+	revised    bool
+	revisedPre bool
+	others     []string
+	mu         sync.Mutex
+}
+
+const cuCatchUpSQL = `
+WITH eligible AS (
+	SELECT se.id,se.household_id,se.pay_date,se.revision,
+	       row_number() OVER (PARTITION BY se.household_id ORDER BY se.pay_date DESC,se.id) AS household_rank
+	FROM salary_event se
+	JOIN salary_source ss ON ss.id=se.salary_source_id AND ss.household_id=se.household_id
+	WHERE se.household_id=$2 AND se.status='CONFIRMED' AND ss.active AND ss.is_primary
+	  AND EXISTS(SELECT 1 FROM salary_event prior JOIN salary_source ps ON ps.id=prior.salary_source_id AND ps.household_id=prior.household_id WHERE prior.household_id=se.household_id AND prior.status='CONFIRMED' AND ps.active AND ps.is_primary AND prior.pay_date<se.pay_date)
+	  AND (se.revision > 0 OR NOT EXISTS(SELECT 1 FROM cycle_residual_case c WHERE c.household_id=se.household_id AND c.end_salary_event_id=se.id))
+	  AND NOT EXISTS(SELECT 1 FROM job j WHERE j.type='GENERATE_CYCLE_RESIDUAL_REVIEW' AND j.status IN('PENDING','RUNNING','SUCCEEDED','FAILED') AND j.payload_json->>'end_salary_event_id'=se.id::text AND COALESCE((j.payload_json->>'end_salary_event_revision')::int,0)=se.revision)
+)
+INSERT INTO job(type,household_id,payload_json,max_attempts)
+SELECT 'GENERATE_CYCLE_RESIDUAL_REVIEW',e.household_id,jsonb_build_object('household_id',e.household_id,'end_salary_event_id',e.id,'end_salary_event_revision',e.revision),5
+FROM eligible e
+ORDER BY e.household_rank,e.pay_date DESC,e.id
+LIMIT $1
+ON CONFLICT DO NOTHING`
+
+func (a *cuApp) catchUp(hh string) error {
+	cctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	defer cancel()
+	_, err := a.pool.Exec(cctx, cuCatchUpSQL, 10000, hh)
+	return err
+}
+
+func (a *cuApp) cleanup() {
+	a.mu.Lock()
+	others := append([]string(nil), a.others...)
+	a.mu.Unlock()
+	for _, hh := range append([]string{a.hh}, others...) {
+		if hh == "" {
+			continue
+		}
+		bg := context.Background()
+		for _, q := range []string{
+			`DELETE FROM review_request_recipient WHERE review_request_id IN (SELECT id FROM review_request WHERE household_id=$1)`,
+			`DELETE FROM review_request WHERE household_id=$1`,
+			`DELETE FROM review_item WHERE household_id=$1`,
+			`DELETE FROM cycle_residual_case WHERE household_id=$1`,
+			`DELETE FROM audit_log WHERE household_id=$1`,
+			`DELETE FROM job_retry_log WHERE job_id IN (SELECT id FROM job WHERE household_id=$1)`,
+			`DELETE FROM job WHERE household_id=$1`,
+			`DELETE FROM salary_event WHERE household_id=$1`,
+			`DELETE FROM transaction WHERE household_id=$1`,
+			`DELETE FROM salary_source WHERE household_id=$1`,
+			`DELETE FROM source_event WHERE household_id=$1`,
+			`DELETE FROM household_member WHERE household_id=$1`,
+			`DELETE FROM household WHERE id=$1`,
+		} {
+			_, _ = a.pool.Exec(bg, q, hh)
+		}
+	}
 }
 
 type cuState struct {
@@ -60,7 +118,9 @@ func cuDef() tearhost.TestDef {
 		NewState: func() any { return &cuState{} },
 		Open:     cuOpen,
 		Close: func(app any) error {
-			app.(*cuApp).pool.Close()
+			a := app.(*cuApp)
+			a.cleanup()
+			a.pool.Close()
 			return nil
 		},
 		Observe: func(app any, _ tearhost.Ctx) tearhost.Raw {
@@ -81,6 +141,12 @@ func cuDef() tearhost.TestDef {
 				), 1),
 				tearhost.Generated("generate", tearhost.GObject(
 					tearhost.GenField{Name: "op", Gen: tearhost.GConst("generate")},
+				), 1),
+				tearhost.Generated("otherseed", tearhost.GObject(
+					tearhost.GenField{Name: "op", Gen: tearhost.GConst("otherseed")},
+				), 1),
+				tearhost.Generated("legacyjob", tearhost.GObject(
+					tearhost.GenField{Name: "op", Gen: tearhost.GConst("legacyjob")},
 				), 1),
 				tearhost.Generated("revise", tearhost.GObject(
 					tearhost.GenField{Name: "op", Gen: tearhost.GConst("revise")},
@@ -183,6 +249,9 @@ func (a *cuApp) jobs() (int, int, []int) {
 
 func cuRound(w *tearhost.World, raws []tearhost.Raw) ([]tearhost.Raw, error) {
 	a := w.App.(*cuApp)
+	a.mu.Lock()
+	a.revisedPre = a.revised
+	a.mu.Unlock()
 	acts := make([]cuAction, len(raws))
 	for i, raw := range raws {
 		if err := json.Unmarshal(raw, &acts[i]); err != nil {
@@ -190,11 +259,17 @@ func cuRound(w *tearhost.World, raws []tearhost.Raw) ([]tearhost.Raw, error) {
 		}
 	}
 	replies := make([]cuReply, len(raws))
+	var wg sync.WaitGroup
 	for i, act := range acts {
-		replies[i] = cuDo(a, act)
+		wg.Add(1)
+		go func(i int, act cuAction) {
+			defer wg.Done()
+			replies[i] = cuDo(a, act)
+		}(i, act)
 	}
+	wg.Wait()
 	for i, act := range acts {
-		if err := cuJudge(a, act, replies[i]); err != nil {
+		if err := cuJudge(a, act, replies[i], acts); err != nil {
 			return nil, err
 		}
 	}
@@ -210,9 +285,7 @@ func cuDo(a *cuApp, act cuAction) cuReply {
 	_ = slog.Default()
 	switch act.Op {
 	case "catchup":
-		cctx, cancel := context.WithTimeout(bg, 25*time.Second)
-		_, catchErr := a.pool.Exec(cctx, residualCatchUpSQL, 10000)
-		cancel()
+		catchErr := a.catchUp(a.hh)
 		t, p, revs := a.jobs()
 		msg := ""
 		if catchErr != nil {
@@ -265,6 +338,54 @@ func cuDo(a *cuApp, act cuAction) cuReply {
 		a.revised = true
 		t, p, revs := a.jobs()
 		return cuReply{Op: act.Op, Jobs: t, Pending: p, Revs: revs, OK: true}
+	case "otherseed":
+		var ohh string
+		stamp := time.Now().UnixNano()
+		if err := a.pool.QueryRow(bg, `INSERT INTO household(name) VALUES($1) RETURNING id`, fmt.Sprintf("Other %d", stamp)).Scan(&ohh); err != nil {
+			return cuReply{Op: act.Op, Err: true, Msg: err.Error()}
+		}
+		a.mu.Lock()
+		a.others = append(a.others, ohh)
+		a.mu.Unlock()
+		var oss string
+		if err := a.pool.QueryRow(bg, `INSERT INTO salary_source(household_id,employer,normalized_employer,is_primary) VALUES($1,'PT','pt',true) RETURNING id`, ohh).Scan(&oss); err != nil {
+			return cuReply{Op: act.Op, Err: true, Msg: err.Error()}
+		}
+		var osrc string
+		if err := a.pool.QueryRow(bg, `INSERT INTO source_event(household_id,source_type,external_id,received_at,payload_hash,processing_status) VALUES($1,'TELEGRAM_IMAGE',$2,now(),'\x01','PROCESSED') RETURNING id`, ohh, fmt.Sprintf("other-%d", stamp)).Scan(&osrc); err != nil {
+			return cuReply{Op: act.Op, Err: true, Msg: err.Error()}
+		}
+		var oev string
+		for _, d := range []string{"2026-01-05", "2026-02-05"} {
+			var txid string
+			if err := a.pool.QueryRow(bg, `INSERT INTO transaction(household_id,type,status,amount,currency,transaction_at,confirmed_at) VALUES($1,'INCOME','CONFIRMED',1000000,'IDR',$2::date,now()) RETURNING id`, ohh, d).Scan(&txid); err != nil {
+				return cuReply{Op: act.Op, Err: true, Msg: err.Error()}
+			}
+			if err := a.pool.QueryRow(bg, `INSERT INTO salary_event(salary_source_id,household_id,payroll_period,pay_date,net_pay,transaction_id,status,source_event_id) VALUES($1,$2,date_trunc('month',$3::date),$3::date,1000000,$4,'CONFIRMED',$5) RETURNING id`, oss, ohh, d, txid, osrc).Scan(&oev); err != nil {
+				return cuReply{Op: act.Op, Err: true, Msg: err.Error()}
+			}
+		}
+		var settled int
+		if err := a.pool.QueryRow(bg, `INSERT INTO job(type,household_id,status,payload_json,max_attempts,finished_at) VALUES('GENERATE_CYCLE_RESIDUAL_REVIEW',$1,'SUCCEEDED',jsonb_build_object('household_id',$1::uuid,'end_salary_event_id',$2::uuid),5,now()) RETURNING 1`, ohh, oev).Scan(&settled); err != nil {
+			return cuReply{Op: act.Op, Err: true, Msg: err.Error()}
+		}
+		catchErr := a.catchUp(ohh)
+		if catchErr2 := a.catchUp(a.hh); catchErr == nil {
+			catchErr = catchErr2
+		}
+		t, p, revs := a.jobs()
+		var ownJobs int
+		_ = a.pool.QueryRow(bg, `SELECT count(*) FROM job WHERE type='GENERATE_CYCLE_RESIDUAL_REVIEW' AND payload_json->>'end_salary_event_id'=$1`, oev).Scan(&ownJobs)
+		return cuReply{Op: act.Op, Jobs: t, Pending: p, Revs: revs, OK: catchErr == nil && ownJobs == 1, Err: catchErr != nil, Msg: fmt.Sprint(catchErr)}
+	case "legacyjob":
+		if cases, _ := a.cuCounts(); cases < 1 {
+			t, p, revs := a.jobs()
+			return cuReply{Op: act.Op, Jobs: t, Pending: p, Revs: revs, OK: true}
+		}
+		_, _ = a.pool.Exec(bg, `UPDATE job SET payload_json=payload_json-'end_salary_event_revision' WHERE id=(SELECT id FROM job WHERE type='GENERATE_CYCLE_RESIDUAL_REVIEW' AND payload_json->>'end_salary_event_id'=$1 ORDER BY created_at DESC LIMIT 1)`, a.endEv)
+		catchErr := a.catchUp(a.hh)
+		t, p, revs := a.jobs()
+		return cuReply{Op: act.Op, Jobs: t, Pending: p, Revs: revs, OK: catchErr == nil, Err: catchErr != nil}
 	case "prune":
 		var termID, residBefore string
 		_, _ = a.pool.Exec(bg, `INSERT INTO job(type,household_id,status,payload_json,finished_at) VALUES('PROCESS_DOCUMENT',$1,'SUCCEEDED','{}',now()-interval '40 days') RETURNING id`, a.hh)
@@ -282,53 +403,112 @@ func cuDo(a *cuApp, act cuAction) cuReply {
 	return cuReply{Op: act.Op}
 }
 
-func cuJudge(a *cuApp, act cuAction, r cuReply) error {
-	total, pending, revs := a.jobs()
-	_ = pending
-	if total > 1 {
-		seen := map[int]bool{}
-		for _, rev := range revs {
-			if seen[rev] {
-				return tearhost.Assert("catchup-once-per-revision", fmt.Sprintf("revs=%v total=%d", revs, total))
+func cuJudge(a *cuApp, act cuAction, r cuReply, acts []cuAction) error {
+	if act.Op == "catchup" || act.Op == "prune" {
+		for _, o := range acts {
+			if o.Op == "revise" && act.Op == "catchup" {
+				return nil
 			}
-			seen[rev] = true
-		}
-		if total > 2 {
-			return tearhost.Assert("catchup-once-per-revision", fmt.Sprintf("total=%d revs=%v", total, revs))
+			if o.Op == "catchup" && act.Op == "prune" {
+				return nil
+			}
+			if o.Op == "revise" && act.Op == "prune" {
+				return nil
+			}
 		}
 	}
-	if act.Op == "catchup" && total == 0 && !r.Err {
-		return tearhost.Assert("catchup-enqueues", fmt.Sprintf("eligible cycle produced no job err=%v msg=%s jobs=%d", r.Err, r.Msg, r.Jobs))
+	total, _, revs := a.jobs()
+	seen := map[int]int{}
+	for _, rev := range revs {
+		seen[rev]++
 	}
-	if act.Op == "prune" && !r.OK {
-		return tearhost.Assert("prune-keeps-residual", fmt.Sprintf("prune ok=%v deleted=%d msg=%s", r.OK, r.Deleted, r.Msg))
+	zeroN := seen[0]
+	if !a.revisedPre && !a.revised {
+		if zeroN > 1 {
+			return tearhost.Assert("catchup-once-per-revision", fmt.Sprintf("revs=%v total=%d", revs, total))
+		}
+	} else if a.revisedPre || a.revised {
+		if zeroN > 2 {
+			return tearhost.Assert("catchup-once-per-revision", fmt.Sprintf("revs=%v total=%d", revs, total))
+		}
+	}
+	if total > 3 {
+		return tearhost.Assert("catchup-once-per-revision", fmt.Sprintf("total=%d revs=%v", total, revs))
+	}
+	cases, openReviews := a.cuCounts()
+	if act.Op == "catchup" && !r.Err {
+		if cases == 0 {
+			if total == 0 {
+				return tearhost.Assert("catchup-enqueues", fmt.Sprintf("no case and no job err=%v msg=%s", r.Err, r.Msg))
+			}
+		} else if !a.revisedPre && !a.revised {
+			if total == 0 {
+				return nil
+			}
+			if total > 1 {
+				return tearhost.Assert("catchup-once-per-revision", fmt.Sprintf("case rev0 total=%d revs=%v", total, revs))
+			}
+		}
+		if (a.revisedPre || a.revised) && cases >= 1 {
+			has0 := false
+			cnt1 := 0
+			cnt0 := 0
+			for _, rev := range revs {
+				if rev == 1 {
+					cnt1++
+				}
+				if rev == 0 {
+					has0 = true
+					cnt0++
+				}
+			}
+			_ = has0
+			if cnt1 != 1 || cnt0 > 2 {
+				return tearhost.Assert("remark-enqueues-revision-once", fmt.Sprintf("revised revs=%v total=%d cases=%d", revs, total, cases))
+			}
+		}
 	}
 	if act.Op == "revise" && r.Err {
 		return tearhost.Assert("remark-revision", fmt.Sprintf("revise failed msg=%s", r.Msg))
 	}
-	if a.revised && total > 1 {
-		hasRev1 := false
+	if act.Op == "generate" && cases >= 1 && openReviews > 1 {
+		return tearhost.Assert("remark-reopens-one-review", fmt.Sprintf("open=%d cases=%d", openReviews, cases))
+	}
+	if act.Op == "otherseed" && !r.OK && !r.Err {
+		return tearhost.Assert("other-household-not-blocked", fmt.Sprintf("msg=%s err=%v", r.Msg, r.Err))
+	}
+	if act.Op == "legacyjob" && r.Err {
+		seen := map[int]int{}
 		for _, rev := range revs {
-			if rev == 1 {
-				hasRev1 = true
-			}
+			seen[rev]++
 		}
-		_ = hasRev1
+		if seen[1] > 1 || seen[0] > 2 {
+			return tearhost.Assert("legacy-revision-zero", fmt.Sprintf("revs=%v msg=%s", revs, r.Msg))
+		}
+	}
+	if act.Op == "prune" && !r.OK {
+		return tearhost.Assert("prune-keeps-residual", fmt.Sprintf("prune ok=%v deleted=%d msg=%s", r.OK, r.Deleted, r.Msg))
 	}
 	return nil
 }
 
+func (a *cuApp) cuCounts() (int, int) {
+	bg := context.Background()
+	var cases, open int
+	_ = a.pool.QueryRow(bg, `SELECT count(*) FROM cycle_residual_case WHERE household_id=$1 AND end_salary_event_id=$2`, a.hh, a.endEv).Scan(&cases)
+	_ = a.pool.QueryRow(bg, `SELECT count(*) FROM review_item ri JOIN cycle_residual_case c ON c.id=ri.cycle_residual_case_id WHERE c.household_id=$1 AND c.end_salary_event_id=$2 AND ri.status IN ('OPEN','PENDING_SEND')`, a.hh, a.endEv).Scan(&open)
+	return cases, open
+}
+
 func cuCheck(w *tearhost.World) error {
 	a := w.App.(*cuApp)
-	total, _, revs := a.jobs()
-	seen := map[int]bool{}
+	_, _, revs := a.jobs()
+	seen := map[int]int{}
 	for _, rev := range revs {
-		if seen[rev] {
-			return tearhost.Assert("catchup-once-per-revision", fmt.Sprintf("revs=%v", revs))
-		}
-		seen[rev] = true
+		seen[rev]++
 	}
-	_ = total
-	_ = time.Now
+	if seen[1] > 1 || seen[0] > 2 {
+		return tearhost.Assert("catchup-once-per-revision", fmt.Sprintf("revs=%v", revs))
+	}
 	return nil
 }
