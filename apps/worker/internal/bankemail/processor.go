@@ -797,8 +797,7 @@ func resolveLegacyMerchantID(ctx context.Context, tx pgx.Tx, household, raw stri
 	if runes := []rune(stored); len(runes) > 160 {
 		stored = string(runes[:160])
 	}
-	err = tx.QueryRow(ctx, `INSERT INTO merchant(household_id,normalized_name) VALUES($1,regexp_replace(trim($2), '[[:space:]]+', ' ', 'g')) ON CONFLICT(household_id,(lower(regexp_replace(btrim(normalized_name), '[[:space:]]+', ' ', 'g')))) DO UPDATE SET updated_at=merchant.updated_at RETURNING id`, household, stored).Scan(&id)
-	return id, err
+	return reviewdomain.InsertMerchantRow(ctx, tx, household, stored, `INSERT INTO merchant(household_id,normalized_name) VALUES($1,regexp_replace(trim($2), '[[:space:]]+', ' ', 'g')) ON CONFLICT(household_id,(lower(regexp_replace(btrim(normalized_name), '[[:space:]]+', ' ', 'g')))) DO UPDATE SET updated_at=merchant.updated_at RETURNING id`)
 }
 
 func resolveMerchantLink(ctx context.Context, tx pgx.Tx, household, raw string) (string, bool, error) {

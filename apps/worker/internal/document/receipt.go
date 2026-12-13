@@ -578,7 +578,8 @@ func legacyMerchantID(ctx context.Context, tx pgx.Tx, householdID, name string) 
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return nil, err
 	}
-	if err := tx.QueryRow(ctx, `INSERT INTO merchant(household_id,normalized_name) VALUES($1,regexp_replace(trim($2), '[[:space:]]+', ' ', 'g')) ON CONFLICT(household_id,(lower(regexp_replace(btrim(normalized_name), '[[:space:]]+', ' ', 'g')))) DO UPDATE SET updated_at=now() RETURNING id`, householdID, name).Scan(&id); err != nil {
+	id, err = reviewdomain.InsertMerchantRow(ctx, tx, householdID, name, `INSERT INTO merchant(household_id,normalized_name) VALUES($1,regexp_replace(trim($2), '[[:space:]]+', ' ', 'g')) ON CONFLICT(household_id,(lower(regexp_replace(btrim(normalized_name), '[[:space:]]+', ' ', 'g')))) DO UPDATE SET updated_at=now() RETURNING id`)
+	if err != nil {
 		return nil, err
 	}
 	return &id, nil

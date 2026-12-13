@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 var ErrAmbiguousMerchantMatch = errors.New("reviewdomain: normalized payee matches more than one merchant")
@@ -267,8 +268,54 @@ func ResolveOrCreateMerchant(ctx context.Context, q MerchantQuerier, household, 
 	if runes := []rune(stored); len(runes) > 160 {
 		stored = string(runes[:160])
 	}
-	err = q.QueryRow(ctx, `INSERT INTO merchant(household_id,normalized_name) VALUES($1,$2) ON CONFLICT(household_id,(lower(regexp_replace(btrim(normalized_name), '[[:space:]]+', ' ', 'g')))) DO UPDATE SET updated_at=merchant.updated_at RETURNING id`, household, stored).Scan(&id)
+	return InsertMerchantRow(ctx, q, household, stored, merchantUpsertSQL)
+}
+
+const merchantUpsertSQL = `INSERT INTO merchant(household_id,normalized_name) VALUES($1,$2) ON CONFLICT(household_id,(lower(regexp_replace(btrim(normalized_name), '[[:space:]]+', ' ', 'g')))) DO UPDATE SET updated_at=merchant.updated_at RETURNING id`
+
+type savepointBeginner interface {
+	Begin(context.Context) (pgx.Tx, error)
+}
+
+func InsertMerchantRow(ctx context.Context, q MerchantQuerier, household, stored, upsertSQL string) (string, error) {
+	if beginner, ok := q.(savepointBeginner); ok {
+		sp, err := beginner.Begin(ctx)
+		if err != nil {
+			return "", err
+		}
+		id, insertErr := scanMerchantID(ctx, sp, upsertSQL, household, stored)
+		if insertErr == nil {
+			if err := sp.Commit(ctx); err != nil {
+				return "", err
+			}
+			return id, nil
+		}
+		_ = sp.Rollback(ctx)
+		return merchantAfterConflict(ctx, q, household, stored, insertErr)
+	}
+	id, err := scanMerchantID(ctx, q, upsertSQL, household, stored)
+	if err != nil {
+		return merchantAfterConflict(ctx, q, household, stored, err)
+	}
+	return id, nil
+}
+
+func scanMerchantID(ctx context.Context, q MerchantQuerier, upsertSQL, household, stored string) (string, error) {
+	var id string
+	err := q.QueryRow(ctx, upsertSQL, household, stored).Scan(&id)
 	return id, err
+}
+
+func merchantAfterConflict(ctx context.Context, q MerchantQuerier, household, stored string, insertErr error) (string, error) {
+	var pgErr *pgconn.PgError
+	if !errors.As(insertErr, &pgErr) || pgErr.Code != "23505" {
+		return "", insertErr
+	}
+	id, err := ExistingMerchantID(ctx, q, household, stored)
+	if err != nil || id == "" {
+		return "", insertErr
+	}
+	return id, nil
 }
 
 func CheckMerchantLink(ctx context.Context, q MerchantQuerier, household, raw string) error {
