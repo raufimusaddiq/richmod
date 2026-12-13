@@ -614,6 +614,24 @@ type eiUnknownRec struct {
 	MsgKey    string `json:"msgKey"`
 }
 
+type eiRec struct {
+	SenderKind int    `json:"senderKind"`
+	ContentIdx int    `json:"contentIdx"`
+	AuthKind   int    `json:"authKind"`
+	Variant    int    `json:"variant"`
+	NoTrust    int    `json:"noTrust"`
+	Local      string `json:"local"`
+	ObjectKey  string `json:"objectKey"`
+}
+
+type eiRowSnap struct {
+	ID       string
+	Status   string
+	Received string
+	Count    int
+	Found    bool
+}
+
 type eiApp struct {
 	pool       *pgxpool.Pool
 	svc        *Service
@@ -630,6 +648,8 @@ type eiApp struct {
 	otherLocal string
 	otherAddr  string
 	lastCursor map[string]string
+	lastRec    eiRec
+	hasRec     bool
 }
 
 type eiAction struct {
@@ -643,6 +663,9 @@ type eiAction struct {
 	CursorKind   int    `json:"cursorKind"`
 	Variant      int    `json:"variant"`
 	NoTrust      int    `json:"noTrust"`
+	Redeliver    int    `json:"redeliver"`
+	ReplayKey    string `json:"replayKey,omitempty"`
+	ReplayLocal  string `json:"replayLocal,omitempty"`
 }
 
 type eiReply struct {
@@ -672,6 +695,8 @@ type eiReply struct {
 	Leak          bool      `json:"leak"`
 	Variant       int       `json:"variant"`
 	NoTrust       int       `json:"noTrust"`
+	Redeliver     int       `json:"redeliver"`
+	OrigLocal     string    `json:"origLocal,omitempty"`
 }
 
 type eiSnap struct {
@@ -740,6 +765,11 @@ func eiModelDef() tearhost.TestDef {
 					tearhost.GenField{Name: "authKind", Gen: tearhost.GInt(0, 2)},
 					tearhost.GenField{Name: "variant", Gen: tearhost.GInt(0, 1)},
 					tearhost.GenField{Name: "noTrust", Gen: tearhost.GInt(0, 1)},
+					tearhost.GenField{Name: "redeliver", Gen: tearhost.GFrequency(
+						tearhost.GenWeighted{Weight: 6, Gen: tearhost.GConst(0)},
+						tearhost.GenWeighted{Weight: 1, Gen: tearhost.GConst(1)},
+						tearhost.GenWeighted{Weight: 1, Gen: tearhost.GConst(2)},
+					)},
 				), 5),
 				tearhost.Generated("provision", tearhost.GObject(
 					tearhost.GenField{Name: "op", Gen: tearhost.GConst("provision")},
@@ -985,6 +1015,42 @@ func eiRound(w *tearhost.World, raws []tearhost.Raw) ([]tearhost.Raw, error) {
 		}
 	}
 	pre := a.syncDB()
+	a.mu.Lock()
+	rec, hasRec := a.lastRec, a.hasRec
+	a.mu.Unlock()
+	preKeys := map[string]eiRowSnap{}
+	for i := range acts {
+		if acts[i].Op != "deliver" || acts[i].Redeliver == 0 || !hasRec {
+			continue
+		}
+		if rec.Local == eiUnknownLocal {
+			continue
+		}
+		var snap eiRowSnap
+		snap.Count = 1
+		row := a.pool.QueryRow(context.Background(), `SELECT count(*) FROM email_ingress_delivery WHERE object_key=$1`, rec.ObjectKey)
+		_ = row.Scan(&snap.Count)
+		if snap.Count != 1 {
+			continue
+		}
+		acts[i].SenderKind = rec.SenderKind
+		acts[i].ContentIdx = rec.ContentIdx
+		acts[i].AuthKind = rec.AuthKind
+		acts[i].Variant = rec.Variant
+		acts[i].NoTrust = rec.NoTrust
+		acts[i].RecipientIdx = 0
+		acts[i].ReplayKey = rec.ObjectKey
+		if acts[i].Redeliver == 2 {
+			acts[i].ReplayLocal = rec.Local
+		}
+		if snap.Count == 1 {
+			var id, status, received string
+			if err := a.pool.QueryRow(context.Background(), `SELECT id::text,status,received_at::text FROM email_ingress_delivery WHERE object_key=$1`, rec.ObjectKey).Scan(&id, &status, &received); err == nil {
+				snap.ID, snap.Status, snap.Received, snap.Found = id, status, received, true
+			}
+		}
+		preKeys[rec.ObjectKey] = snap
+	}
 	preExisted := map[string]string{}
 	for _, act := range acts {
 		if act.Op != "deliver" {
@@ -1020,7 +1086,7 @@ func eiRound(w *tearhost.World, raws []tearhost.Raw) ([]tearhost.Raw, error) {
 	}
 	wg.Wait()
 	post := a.syncDB()
-	if err := eiJudge(a, st, pre, preExisted, post, acts, replies); err != nil {
+	if err := eiJudge(a, st, pre, preExisted, post, acts, replies, preKeys); err != nil {
 		return nil, err
 	}
 	out := make([]tearhost.Raw, len(replies))
@@ -1105,6 +1171,13 @@ func eiDo(a *eiApp, act eiAction) eiReply {
 		default:
 			local = eiUnknownLocal
 		}
+		if act.Redeliver == 2 && act.ReplayLocal != "" {
+			local = act.ReplayLocal
+			reply.Redeliver = 2
+			reply.OrigLocal = act.ReplayLocal
+		} else if act.Redeliver == 1 && act.ReplayKey != "" {
+			reply.Redeliver = 1
+		}
 		raw := eiRaw(act.SenderKind, act.ContentIdx, act.AuthKind, act.Variant, marker)
 		digest := sha256.Sum256(raw)
 		ts := time.Now().UTC().Unix()
@@ -1112,6 +1185,9 @@ func eiDo(a *eiApp, act eiAction) eiReply {
 		mac := hmac.New(sha256.New, []byte(eiSecret))
 		_, _ = mac.Write([]byte(canonical))
 		objectKey := fmt.Sprintf("ei/%s/%s-s%dc%da%dv%d.eml", marker, local, act.SenderKind, act.ContentIdx, act.AuthKind, act.Variant)
+		if act.ReplayKey != "" {
+			objectKey = act.ReplayKey
+		}
 		req := httptest.NewRequest(http.MethodPost, "/finance/v1/email/inbond", strings.NewReader(string(raw)))
 		req.Header.Set("Content-Type", "message/rfc822")
 		req.Header.Set("X-Richmod-Timestamp", strconv.FormatInt(ts, 10))
@@ -1134,6 +1210,23 @@ func eiDo(a *eiApp, act eiAction) eiReply {
 		reply.HashHex = hex.EncodeToString(digest[:])
 		reply.MsgKey = eiMsgKey(marker, act)
 		reply.ObjectKey = objectKey
+		if reply.Redeliver == 1 && reply.OrigLocal == "" {
+			a.mu.Lock()
+			if a.hasRec {
+				reply.OrigLocal = a.lastRec.Local
+			}
+			a.mu.Unlock()
+		}
+		if reply.Redeliver == 0 && rec.Code == http.StatusAccepted && act.RecipientIdx != 2 && local != eiUnknownLocal {
+			var persisted bool
+			_ = a.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM email_ingress_delivery WHERE object_key=$1)`, objectKey).Scan(&persisted)
+			if persisted {
+				a.mu.Lock()
+				a.lastRec = eiRec{SenderKind: act.SenderKind, ContentIdx: act.ContentIdx, AuthKind: act.AuthKind, Variant: act.Variant, NoTrust: act.NoTrust, Local: local, ObjectKey: objectKey}
+				a.hasRec = true
+				a.mu.Unlock()
+			}
+		}
 	case "get-integration":
 		p := a.principal(act.Role, act.HH)
 		rec := serve(http.MethodGet, "/api/v1/integrations/email-ingress", p, a.h.Integration)
@@ -1225,7 +1318,7 @@ func (a *eiApp) syncDBLite() eiLite {
 
 var eiAllAllowed = []string{"", "PROVISIONED_RECEIVED", "INGESTED", "IGNORED_UNMATCHED", "IGNORED_AUTH", "DUPLICATE"}
 
-func eiJudge(a *eiApp, st *eiState, pre eiSnap, preExisted map[string]string, post eiSnap, acts []eiAction, replies []eiReply) error {
+func eiJudge(a *eiApp, st *eiState, pre eiSnap, preExisted map[string]string, post eiSnap, acts []eiAction, replies []eiReply, preKeys map[string]eiRowSnap) error {
 	mixed := false
 	roundHasToggle := false
 	roundHasDeliver := false
@@ -1314,6 +1407,31 @@ func eiJudge(a *eiApp, st *eiState, pre eiSnap, preExisted map[string]string, po
 				}
 			}
 		case "deliver":
+			if r.Redeliver > 0 && r.ResolvedLocal != eiUnknownLocal {
+				if r.Status != http.StatusAccepted {
+					return tearhost.Assert("redelivered-object-key-noop", fmt.Sprintf("redeliver mode=%d got %d code=%q resolved=%s orig=%s key=%s", r.Redeliver, r.Status, r.Code, r.ResolvedLocal, r.OrigLocal, r.ObjectKey))
+				}
+				if snap, ok := preKeys[r.ObjectKey]; ok && snap.Found {
+					var count int
+					var id, status, received string
+					_ = a.pool.QueryRow(context.Background(), `SELECT count(*) FROM email_ingress_delivery WHERE object_key=$1`, r.ObjectKey).Scan(&count)
+					if count == 1 {
+						_ = a.pool.QueryRow(context.Background(), `SELECT id::text,status,received_at::text FROM email_ingress_delivery WHERE object_key=$1`, r.ObjectKey).Scan(&id, &status, &received)
+					}
+					strict := r.ResolvedLocal != r.OrigLocal
+					if count != 1 || id != snap.ID || (strict && (status != snap.Status || received != snap.Received)) {
+						return tearhost.Assert("redelivered-object-key-noop", fmt.Sprintf("key=%s count=%d id=%s/%s status=%s/%s received=%s/%s", r.ObjectKey, count, id, snap.ID, status, snap.Status, received, snap.Received))
+					}
+				}
+				if r.ResolvedLocal == r.OrigLocal {
+					k := r.ResolvedLocal + "|" + r.HashHex
+					if exp, ok := st.Contents[k]; ok {
+						exp.Allowed = append(exp.Allowed, "PROVISIONED_RECEIVED", "INGESTED", "IGNORED_UNMATCHED", "IGNORED_AUTH", "DUPLICATE")
+						st.Contents[k] = exp
+					}
+				}
+				continue
+			}
 			if r.Status != http.StatusAccepted {
 				return tearhost.Assert("inbound-accepted", fmt.Sprintf("deliver got %d code=%q resolved=%s", r.Status, r.Code, r.ResolvedLocal))
 			}
@@ -1462,6 +1580,7 @@ func eiJudge(a *eiApp, st *eiState, pre eiSnap, preExisted map[string]string, po
 			return ok
 		}
 		switch {
+		case act.Op == "deliver" && r.Redeliver > 0 && r.ResolvedLocal != r.OrigLocal:
 		case act.Op == "deliver" && r.ResolvedLocal != eiUnknownLocal && act.SenderKind == 5 && act.AuthKind == 0 && act.NoTrust == 0 && pre.StatusByLocal[r.ResolvedLocal] == "PROVISIONED":
 			if postOpen != preOpen && postOpen != preOpen+1 {
 				return tearhost.Assert("control-action-created", fmt.Sprintf("open %d->%d", preOpen, postOpen))
