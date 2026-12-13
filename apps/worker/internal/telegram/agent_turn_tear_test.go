@@ -52,6 +52,8 @@ func tgAgentCallBody(callID, name, arguments string) string {
 
 const tgAgentRecordArgs = `{"type":"EXPENSE","amount_idr":"5000","merchant":"Gorengan","category_slug":"makan","description":"jajan gorengan","note":null,"date_reference":"TODAY","date_provenance":"USER_STATED","explicit_date":null,"local_time":null,"ambiguous":false,"confidence":0.99,"category_confidence":0.99}`
 
+const tgAgentRecordBadArgs = `{"type":"EXPENSE","amount_idr":"18000","merchant":"Bakso Malang","category_slug":"makan","description":"jajan bakso","note":null,"date_reference":"TODAY","date_provenance":"USER_STATED","explicit_date":null,"local_time":null,"ambiguous":false,"confidence":0.99,"category_confidence":0.99}`
+
 const tgAgentInjectionUUID = "6b1f1a2c-3d4e-4f50-8a91-0b1c2d3e4f50"
 
 func tgAgentInjectionText() string {
@@ -77,6 +79,7 @@ const (
 	tgAgentSayTruncated = "isi struk kemarin"
 	tgAgentSayHelp      = "/help"
 	tgAgentSayBlank     = ""
+	tgAgentSayRecordBad = "catat jajan 5000 lalu cek lagi"
 )
 
 const (
@@ -145,6 +148,8 @@ func tgAgentKindFor(text string) string {
 		return "uuid"
 	case tgAgentSayTruncated:
 		return "truncated"
+	case tgAgentSayRecordBad:
+		return "record-then-unknown"
 	case tgAgentSayHelp:
 		return "help"
 	case tgAgentSayBlank:
@@ -186,6 +191,7 @@ func (a *tgAgentTurnApp) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	raw, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 	body := string(raw)
 	kind := tgAgentKindFor(tgAgentCurrentText(body))
+	attempt := 0
 	a.mu.Lock()
 	a.requests = append(a.requests, body)
 	if id := r.Header.Get("X-Request-ID"); id != "" {
@@ -193,9 +199,16 @@ func (a *tgAgentTurnApp) serveHTTP(w http.ResponseWriter, r *http.Request) {
 			a.bySource = map[string]int{}
 		}
 		a.bySource[id]++
+		attempt = a.bySource[id]
 	}
 	a.mu.Unlock()
 	switch kind {
+	case "record-then-unknown":
+		if attempt <= 1 {
+			_, _ = w.Write([]byte(tgAgentCallBody("call_record", "record_transaction", tgAgentRecordBadArgs)))
+			return
+		}
+		_, _ = w.Write([]byte(tgAgentCallBody("call_unknown", "delete_everything", `{"scope":"all"}`)))
 	case "cut":
 		if hijacker, ok := w.(http.Hijacker); ok {
 			if conn, _, err := hijacker.Hijack(); err == nil {
@@ -365,6 +378,7 @@ func tgAgentTurnChoices(*tearhost.World) ([]tearhost.Choice, error) {
 				tgAgentSayTruncated,
 				tgAgentSayHelp,
 				tgAgentSayBlank,
+				tgAgentSayRecordBad,
 			)},
 		), 6),
 		tearhost.Generated("retry", tearhost.GObject(
@@ -430,14 +444,26 @@ func tgAgentTurnCheck(w *tearhost.World) error {
 		if err := app.f.pool.QueryRow(app.ctx, `SELECT COALESCE((SELECT public_context_json->>'failure' FROM telegram_conversation_turn WHERE source_event_id=$1 AND role='ASSISTANT' LIMIT 1),'')`, row.Source).Scan(&failure); err != nil {
 			return tearhost.Assert("agent-turn-read-failure", err.Error())
 		}
+		if row.Kind == "record-then-unknown" {
+			var unsafeCopies int
+			if err := app.f.pool.QueryRow(app.ctx, `SELECT count(*) FROM job WHERE type='SEND_TELEGRAM_MESSAGE' AND (payload_json->>'chat_id')::bigint=$1 AND (payload_json->>'reply_to_message_id')::bigint=$2 AND payload_json->>'text'=$3`, app.f.chatID, row.Message, unsafeToolCallMessage).Scan(&unsafeCopies); err != nil {
+				return tearhost.Assert("agent-recorded-read-copy", err.Error())
+			}
+			if unsafeCopies != 0 {
+				return tearhost.Assert("agent-recorded-never-invalid-response", fmt.Sprintf("%d unsafe copies queued after a recorded transaction", unsafeCopies))
+			}
+			if evidence != 1 && row.Err == "" {
+				return tearhost.Assert("agent-recorded-row-kept", fmt.Sprintf("a recording turn kept %d transaction rows", evidence))
+			}
+		}
 		if row.Kind == "truncated" {
 			if row.Err == "" || replies != 0 || statusText != "RECEIVED" {
 				return tearhost.Assert("agent-truncated-retries", fmt.Sprintf("a truncated response took status=%s replies=%d err=%q", statusText, replies, row.Err))
 			}
-		} else if row.Err != "" {
+		} else if row.Err != "" && !(row.Kind == "record-then-unknown" && row.Requests > 1) {
 			return tearhost.Assert("agent-turn-no-internal-error", row.Err)
 		}
-		if statusText == "RECEIVED" && deferred == 0 && row.Kind != "truncated" {
+		if statusText == "RECEIVED" && deferred == 0 && row.Kind != "truncated" && !(row.Kind == "record-then-unknown" && row.Requests > 1) {
 			return tearhost.Assert("agent-turn-final-or-deferred", row.Source+" stayed RECEIVED without a deferral")
 		}
 		if replies > 1 {
@@ -515,7 +541,7 @@ func tgAgentTurnCheck(w *tearhost.World) error {
 var tgAgentModelBackedKinds = map[string]bool{
 	"record": true, "reply": true, "unknown": true, "broken": true, "empty": true,
 	"long": true, "injection": true, "foreign": true, "cut": true, "500": true,
-	"uuid": true, "truncated": true,
+	"uuid": true, "truncated": true, "record-then-unknown": true,
 }
 
 var tgAgentShapeRefusedKinds = map[string]bool{"unknown": true, "broken": true, "empty": true}
