@@ -35,7 +35,7 @@ func (h *Handler) Sources(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		defer tx.Rollback(r.Context())
-		if _, err = tx.Exec(r.Context(), `SELECT id FROM household WHERE id=$1 FOR UPDATE`, household); err != nil {
+		if _, err = tx.Exec(r.Context(), `SELECT pg_advisory_xact_lock(hashtext($1::text),0)`, household); err != nil {
 			http.Error(w, `{"error":"unable to update salary source"}`, 500)
 			return
 		}
