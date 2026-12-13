@@ -50,12 +50,13 @@ type qmJobInfo struct {
 }
 
 type qmAction struct {
-	Op     string `json:"op"`
-	Job    int    `json:"job"`
-	Worker int    `json:"worker"`
-	Kind   string `json:"kind"`
-	Sub    string `json:"sub"`
-	Hook   string `json:"hook"`
+	Op      string `json:"op"`
+	Job     int    `json:"job"`
+	Worker  int    `json:"worker"`
+	Kind    string `json:"kind"`
+	Sub     string `json:"sub"`
+	Hook    string `json:"hook"`
+	Variant string `json:"variant,omitempty"`
 }
 
 type qmReply struct {
@@ -241,6 +242,7 @@ func qmChoices(w *tearhost.World) ([]tearhost.Choice, error) {
 		tearhost.Generated("fairstate", tearhost.GObject(
 			tearhost.GenField{Name: "op", Gen: tearhost.GConst("fairstate")},
 			tearhost.GenField{Name: "sub", Gen: tearhost.GElement("BACKGROUND", "DETERMINISTIC", "INTERACTIVE")},
+			tearhost.GenField{Name: "variant", Gen: tearhost.GElement("started", "never")},
 		), 2),
 	}
 	if st.Fair.Ready && st.Fair.Lane != "" {
@@ -260,7 +262,7 @@ func qmFairType(lane string) string {
 	}
 }
 
-func qmFairSeed(a *qmApp, st *qmState, lane string) error {
+func qmFairSeed(a *qmApp, st *qmState, lane, variant string) error {
 	bg := context.Background()
 	st.mu.Lock()
 	st.Fair.Seq++
@@ -270,6 +272,7 @@ func qmFairSeed(a *qmApp, st *qmState, lane string) error {
 	hotHouse, coldHouse := fmt.Sprintf("00000000-0000-4000-8000-%012d", 700000+seq*10), fmt.Sprintf("00000000-0000-4000-8000-%012d", 700000+seq*10+1)
 	hotJob, coldJob := fmt.Sprintf("20000000-0000-4000-8000-%012d", 700000+seq*10), fmt.Sprintf("20000000-0000-4000-8000-%012d", 700000+seq*10+1)
 	hotOld, coldOld := fmt.Sprintf("20000000-0000-4000-8000-%012d", 700000+seq*10+2), fmt.Sprintf("20000000-0000-4000-8000-%012d", 700000+seq*10+3)
+	newHouse, newJob := fmt.Sprintf("00000000-0000-4000-8000-%012d", 700000+seq*10+4), fmt.Sprintf("20000000-0000-4000-8000-%012d", 700000+seq*10+4)
 	now := qmDBNow(a)
 	if _, err := a.pool.Exec(bg, `UPDATE job SET status='SUCCEEDED',locked_at=NULL,locked_by=NULL,finished_at=now(),updated_at=now() WHERE lane=$1 AND status IN ('PENDING','RUNNING')`, lane); err != nil {
 		return err
@@ -294,13 +297,24 @@ func qmFairSeed(a *qmApp, st *qmState, lane string) error {
 	if err := old(coldJob, coldHouse, 2*time.Minute, time.Minute); err != nil {
 		return err
 	}
+	cohort := map[string]string{hotHouse: hotJob, coldHouse: coldJob}
+	expect := hotJob
+	rows := []struct{ id, hh string }{{hotOld, hotHouse}, {coldOld, coldHouse}, {hotJob, hotHouse}, {coldJob, coldHouse}}
+	if variant == "never" {
+		if err := old(newJob, newHouse, 5*time.Second, 0); err != nil {
+			return err
+		}
+		cohort[newHouse] = newJob
+		expect = newJob
+		rows = append(rows, struct{ id, hh string }{newJob, newHouse})
+	}
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	for _, row := range []struct{ id, hh string }{{hotOld, hotHouse}, {coldOld, coldHouse}, {hotJob, hotHouse}, {coldJob, coldHouse}} {
+	for _, row := range rows {
 		st.Jobs[row.id] = qmJobInfo{ID: row.id, Type: typ, Lane: lane, Household: row.hh}
 		st.Order = append(st.Order, row.id)
 	}
-	st.Fair = qmFair{Lane: lane, Cohort: map[string]string{hotHouse: hotJob, coldHouse: coldJob}, Expect: hotJob, Ready: true, Seq: seq}
+	st.Fair = qmFair{Lane: lane, Cohort: cohort, Expect: expect, Ready: true, Seq: seq}
 	return nil
 }
 
@@ -1006,7 +1020,7 @@ func qmDo(a *qmApp, st *qmState, act qmAction) qmReply {
 		_, _ = a.pool.Exec(bg, `UPDATE job SET run_after=now()-interval '1 second' WHERE id=$1 AND status='PENDING'`, info.ID)
 		return qmReply{Op: act.Op, ID: info.ID}
 	case "fairstate":
-		if err := qmFairSeed(a, st, act.Sub); err != nil {
+		if err := qmFairSeed(a, st, act.Sub, act.Variant); err != nil {
 			return qmReply{Op: act.Op}
 		}
 		st.mu.Lock()
