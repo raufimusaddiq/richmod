@@ -484,6 +484,36 @@ func qmOwnerSettleUnblocks(a *qmApp, st *qmState, acts []qmAction, self int, oid
 	return false
 }
 
+func qmOwnerSettleInRound(acts []qmAction, st *qmState, self int, oid string, owner string) bool {
+	for j, other := range acts {
+		if j == self || other.Op != "settle" || qmWorkerName(other.Worker) != owner {
+			continue
+		}
+		if oi, ok := qmJobAt(st, other.Job); ok && oi.ID == oid {
+			return true
+		}
+	}
+	return false
+}
+
+func qmRoundTouches(acts []qmAction, st *qmState, self int, oid string) bool {
+	for j, other := range acts {
+		if j == self {
+			continue
+		}
+		if other.Op == "claimall" {
+			return true
+		}
+		if other.Op != "settle" && other.Op != "claim" && other.Op != "makedue" && other.Op != "expire" && other.Op != "renews" {
+			continue
+		}
+		if oi, ok := qmJobAt(st, other.Job); ok && oi.ID == oid {
+			return true
+		}
+	}
+	return false
+}
+
 func qmJudgeStale(a *qmApp, st *qmState, acts []qmAction, replies []qmReply, pre map[string]qmSnap) error {
 	for i, act := range acts {
 		if act.Op != "settle" {
@@ -637,20 +667,19 @@ func qmJudgeOutcomes(a *qmApp, st *qmState, acts []qmAction, replies []qmReply, 
 			if ok {
 				worker := qmWorkerName(act.Worker)
 				snap := pre[info.ID]
-				isOwner := snap.Status == "RUNNING" && snap.Owner == worker
 				var lockedAt *time.Time
 				var status, owner string
 				_ = a.pool.QueryRow(bg, `SELECT status,COALESCE(locked_by,''),locked_at FROM job WHERE id=$1`, info.ID).Scan(&status, &owner, &lockedAt)
-				if isOwner {
-					if status != "RUNNING" || lockedAt == nil || time.Since(*lockedAt) > 2*time.Minute {
+				if snap.Status == "RUNNING" && snap.Owner == worker {
+					if !qmOwnerSettleInRound(acts, st, i, info.ID, worker) && (status != "RUNNING" || lockedAt == nil || time.Since(*lockedAt) > 2*time.Minute) {
 						return tearhost.Assert("lease-renew-owner", fmt.Sprintf("%s owner renew post=%s lockedAt=%v", info.ID, status, lockedAt))
 					}
 				} else if snap.Status == "RUNNING" {
 					if status == "RUNNING" && owner == worker {
 						return tearhost.Assert("lease-renew-owner", fmt.Sprintf("%s stale renew took ownership", info.ID))
 					}
-					if snap.HasLock && lockedAt != nil && lockedAt.After(snap.LockedAt.Add(30*time.Second)) {
-						return tearhost.Assert("lease-renew-owner", fmt.Sprintf("%s stale renew moved locked_at", info.ID))
+					if snap.HasLock && !qmRoundTouches(acts, st, i, info.ID) && (lockedAt == nil || !lockedAt.Equal(snap.LockedAt)) {
+						return tearhost.Assert("lease-renew-owner", fmt.Sprintf("%s stale renew moved locked_at pre=%v post=%v", info.ID, snap.LockedAt, lockedAt))
 					}
 				}
 			}
