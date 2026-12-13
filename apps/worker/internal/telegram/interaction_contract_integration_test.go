@@ -57,6 +57,7 @@ type contractHarness struct {
 	chatB         int64
 	reviewID      string
 	txID          string
+	otherTxID     string
 	itemID        string
 	imageID       string
 	caseID        string
@@ -360,6 +361,11 @@ func (h *contractHarness) deliverOne(jobID, kind string, raw []byte) {
 	case "SEND_TELEGRAM_MESSAGE":
 		var payload SendPayload
 		mustAgentTest(h.t, json.Unmarshal(raw, &payload))
+		if open, err := h.p.ReviewProjectionOpen(h.ctx, payload.ReviewRequestID); err != nil {
+			mustAgentTest(h.t, err)
+		} else if !open {
+			return
+		}
 		messageID := nextMessageID()
 		h.exec(`INSERT INTO telegram_outbound_delivery(job_id,household_id,telegram_chat_id,telegram_message_id) VALUES($1,$2,$3,$4)`, jobID, h.f.householdID, payload.ChatID, messageID)
 		if payload.ReviewRequestID != "" {
