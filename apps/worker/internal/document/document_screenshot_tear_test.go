@@ -128,6 +128,7 @@ type daShotReply struct {
 	ResolveTxAmt string     `json:"resolveTxAmt,omitempty"`
 	ResolveTxType string    `json:"resolveTxType,omitempty"`
 	ResolveTxCat string     `json:"resolveTxCat,omitempty"`
+	ResolveTxAt  string     `json:"resolveTxAt,omitempty"`
 	ResolveHasMerchID bool  `json:"resolveHasMerchID,omitempty"`
 	AfterDupReviews int     `json:"afterDupReviews,omitempty"`
 	AfterMerchReviews int   `json:"afterMerchReviews,omitempty"`
@@ -654,6 +655,9 @@ func daShotDo(w *tearhost.World, act daShotAction) daShotReply {
 		row := a.dataRow("EXPENSE", "54000", "Warung")
 		row.Value.Amount = nil
 		row.Value.Direction = "OUT"
+		if act.Scenario == "plain" && act.DayOff == 2 {
+			row.DateKnown = false
+		}
 		if act.Scenario == "income-dup" {
 			row.Type = "INCOME"
 			row.Value.Direction = "IN"
@@ -773,7 +777,9 @@ func daShotDo(w *tearhost.World, act daShotAction) daShotReply {
 		r.TxID = txID
 		var status, amtS, typ, catS string
 		var merchID *string
-		_ = a.pool.QueryRow(a.ctx, `SELECT status,amount::text,type,COALESCE(category_id::text,''),merchant_id::text FROM transaction WHERE id=$1`, txID).Scan(&status, &amtS, &typ, &catS, &merchID)
+		var atS string
+		_ = a.pool.QueryRow(a.ctx, `SELECT status,amount::text,type,COALESCE(category_id::text,''),merchant_id::text,transaction_at::text FROM transaction WHERE id=$1`, txID).Scan(&status, &amtS, &typ, &catS, &merchID, &atS)
+		r.ResolveTxAt = atS
 		r.TxStatus = status
 		r.ResolveTxAmt = amtS
 		r.ResolveTxType = typ
@@ -1186,7 +1192,12 @@ func daShotReplyCheck(_ *tearhost.World, sent tearhost.Sent, raw tearhost.Raw) e
 			if r.TxStatus != "CONFIRMED" {
 				return tearhost.Assert("missing-amount-resolve-confirmed", fmt.Sprintf("status=%s amt=%s", r.TxStatus, r.ResolveTxAmt))
 			}
-			if act.DayOff == 2 {
+			wantDate := daShotRowTime().AddDate(0, 0, 2).Format("2006-01-02")
+			if act.DayOff == 2 && !strings.Contains(r.ResolveTxAt, wantDate) {
+				utcWant := daShotRowTime().AddDate(0, 0, 1).Format("2006-01-02") + " 17:00:00"
+				if !strings.Contains(r.ResolveTxAt, utcWant) {
+					return tearhost.Assert("missing-amount-resolve-date", fmt.Sprintf("at=%s wantDay=%s", r.ResolveTxAt, wantDate))
+				}
 			}
 		}
 	case "persist-candidates":
@@ -1246,7 +1257,13 @@ func daShotReplyCheck(_ *tearhost.World, sent tearhost.Sent, raw tearhost.Raw) e
 		case "inactive-identity", "inactive-member", "no-identity":
 			wantCards, wantSummary = nil, nil
 	}
-		_ = foreign
+		if foreign != 0 && foreign != primary {
+			for _, c := range append(append([]int64(nil), r.CardChatsDoc...), r.SummaryChatsDoc...) {
+				if c == foreign {
+					return tearhost.Assert("recipient-foreign-never-preferred", fmt.Sprintf("mode=%s foreign=%d cards=%v summary=%v", act.Recipient, foreign, r.CardChatsDoc, r.SummaryChatsDoc))
+				}
+			}
+		}
 		if !eq(sorted(r.CardChatsDoc), sorted(wantCards)) || !eq(sorted(r.SummaryChatsDoc), sorted(wantSummary)) {
 			return tearhost.Assert("recipient-cards-summary", fmt.Sprintf("mode=%s cards=%v want=%v summary=%v wantS=%v primary=%d fallback=%d", act.Recipient, sorted(r.CardChatsDoc), sorted(wantCards), sorted(r.SummaryChatsDoc), sorted(wantSummary), primary, fallback))
 		}

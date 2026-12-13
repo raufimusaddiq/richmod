@@ -2,7 +2,6 @@ package document
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -102,6 +101,7 @@ type daLifeReply struct {
 	ReprocExtractions int `json:"reprocExtractions,omitempty"`
 	IgnoreStatus string `json:"ignoreStatus,omitempty"`
 	IgnoreSrc   string `json:"ignoreSrc,omitempty"`
+	RerunID     string `json:"rerunId,omitempty"`
 	PromptHasKind bool `json:"promptHasKind,omitempty"`
 	PromptHasDup bool `json:"promptHasDup,omitempty"`
 }
@@ -289,6 +289,14 @@ func daLifeOpen(ctx tearhost.Ctx) (any, error) {
 		return fail(err)
 	}
 	return a, nil
+}
+
+func (a *daLifeApp) nextSeq() int64 {
+	a.mu.Lock()
+	a.seq++
+	n := a.seq
+	a.mu.Unlock()
+	return n
 }
 
 func (a *daLifeApp) uniq(prefix string) string {
@@ -505,10 +513,11 @@ func daLifeDo(w *tearhost.World, act daLifeAction) daLifeReply {
 		calls := 0
 		at := time.Date(2026, 9, 23, 15, 30, 0, 0, time.FixedZone("WIB", 7*3600)).Format(time.RFC3339)
 		var rowJSON []string
+		baseAmt := 500000 + a.nextSeq()*1000
 		for i, page := range pages {
 			_ = page
-			amt := fmt.Sprint(1000 + i)
-			rowJSON = append(rowJSON, fmt.Sprintf(`{"direction":"OUT","amount":%q,"currency":"IDR","transaction_at":%q,"merchant":"Synthetic page %d","category_slug":"food-and-drink","category_confidence":0.99,"confidence":0.99}`, amt, at, i))
+			amt := fmt.Sprint(baseAmt + int64(i))
+			rowJSON = append(rowJSON, fmt.Sprintf(`{"direction":"OUT","amount":%q,"currency":"IDR","transaction_at":%q,"merchant":"Synthetic page %s %d","category_slug":"food-and-drink","category_confidence":0.99,"confidence":0.99}`, amt, at, d.document[:8], i))
 		}
 		ext := `{"confidence":0.99,"transactions":[` + strings.Join(rowJSON, ",") + `]}`
 		gw := &daLifeGW{extraction: json.RawMessage(ext), calls: &calls}
@@ -532,10 +541,12 @@ func daLifeDo(w *tearhost.World, act daLifeAction) daLifeReply {
 		r.PageCount = linked
 		if act.Mode == "album" {
 			var unfinished int
+			var statuses string
 			_ = a.pool.QueryRow(a.ctx, `SELECT count(*) FROM document_page dp JOIN source_event s ON s.id=dp.source_event_id WHERE dp.document_id=$1 AND s.processing_status<>'PROCESSED'`, d.document).Scan(&unfinished)
+			_ = a.pool.QueryRow(a.ctx, `SELECT COALESCE(string_agg(s.processing_status,','),'') FROM document_page dp JOIN source_event s ON s.id=dp.source_event_id WHERE dp.document_id=$1`, d.document).Scan(&statuses)
+			r.DocStatus = statuses
 			r.Reviews = unfinished
 		}
-		_ = base64.StdEncoding
 	case "notice-db":
 		if err := daLifeNotice(a, act, &r); err != nil {
 			r.Err = err.Error()
@@ -768,11 +779,11 @@ func daLifeIdentity(a *daLifeApp, act daLifeAction) daLifeReply {
 			return r
 		}
 		var rid2 string
+		var count2 int
+		_ = a.pool.QueryRow(a.ctx, `SELECT count(*) FROM review_item WHERE household_id=$1 AND document_id=$2`, a.household, d.document).Scan(&count2)
 		_ = a.pool.QueryRow(a.ctx, `SELECT id::text FROM review_item WHERE household_id=$1 AND document_id=$2 ORDER BY created_at DESC LIMIT 1`, a.household, d.document).Scan(&rid2)
-		if rid2 != rid {
-			r.ReviewID = rid2 + "-dup"
-		}
-		r.Reviews = 1
+		r.Reviews = count2
+		r.RerunID = rid2
 		{
 			tx, terr := a.pool.Begin(a.ctx)
 			if terr != nil {
@@ -980,7 +991,8 @@ func daLifeReplyCheck(_ *tearhost.World, sent tearhost.Sent, raw tearhost.Raw) e
 		if r.Proposals != want {
 			return tearhost.Assert("pages-every-page-proposal", fmt.Sprintf("mode=%s props=%d want=%d linked=%d", act.Mode, r.Proposals, want, r.PageCount))
 		}
-		if act.Mode == "album" {
+		if act.Mode == "album" && r.Reviews != 0 {
+			return tearhost.Assert("pages-album-sources-finished", fmt.Sprintf("unfinished=%d statuses=%s", r.Reviews, r.DocStatus))
 		}
 	case "notice-db":
 		switch act.Kind {
@@ -1043,8 +1055,8 @@ func daLifeReplyCheck(_ *tearhost.World, sent tearhost.Sent, raw tearhost.Raw) e
 			if r.Proposals != 0 || r.Transactions != 0 {
 				return tearhost.Assert("unrecov-nothing-created", fmt.Sprintf("props=%d tx=%d", r.Proposals, r.Transactions))
 			}
-			if r.Reviews != 1 || r.ReviewType != "DOCUMENT_EXTRACTION_LOW_CONFIDENCE" || r.ReviewStatus != "OPEN" {
-				return tearhost.Assert("unrecov-one-review", fmt.Sprintf("revs=%d type=%s status=%s id=%s", r.Reviews, r.ReviewType, r.ReviewStatus, r.ReviewID))
+			if r.Reviews != 1 || r.ReviewType != "DOCUMENT_EXTRACTION_LOW_CONFIDENCE" || r.ReviewStatus != "OPEN" || r.RerunID != r.ReviewID {
+				return tearhost.Assert("unrecov-one-review", fmt.Sprintf("revs=%d type=%s status=%s id=%s rerun=%s", r.Reviews, r.ReviewType, r.ReviewStatus, r.ReviewID, r.RerunID))
 			}
 			if r.RepairCount != 1 || !r.PromptHasKind || !r.PromptHasDup {
 				return tearhost.Assert("unrecov-repair-attempt", fmt.Sprintf("repairs=%d kind=%v dup=%v", r.RepairCount, r.PromptHasKind, r.PromptHasDup))

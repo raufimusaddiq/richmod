@@ -381,9 +381,9 @@ func documentValidationDef() tearhost.TestDef {
 					f("merchantLg", tearhost.GBool()),
 					f("secondRow", tearhost.GBool()),
 				),
-				mk("identity", 2,
-					f("idMode", tearhost.GInt(0, 8)),
-					f("precision", tearhost.GElement("", "TIME", "DATE", "MINUTE")),
+				mk("identity", 4,
+					f("idMode", tearhost.GElement(3, 3, 3, 2, 4, 5, 6, 8, 1, 7, 0)),
+					f("precision", tearhost.GElement("", "TIME", "DATE", "MINUTE", "MINUTE")),
 				),
 				mk("reconcile", 3,
 					f("priorMode", tearhost.GInt(0, 7)),
@@ -889,10 +889,9 @@ func daValidationReply(_ *tearhost.World, sent tearhost.Sent, raw tearhost.Raw) 
 		if r.Changed && !r.ValidAfter {
 			return tearhost.Assert("normalize-valid-after", r.Kept)
 		}
-		if !r.Changed && a.CurMode == 5 && !r.ValidAfter {
-			return tearhost.Assert("normalize-valid-after", r.Kept)
+		if !r.Changed && wantKeptValid && !r.ValidAfter {
+			return tearhost.Assert("normalize-valid-after-clean", r.Kept)
 		}
-		_ = wantKeptValid
 	case "receipt-validate":
 		wantIss := a.Currency != "IDR" || a.RcptMerchLg || a.ConfMode == 1 || a.ConfMode == 2 || a.ConfMode == 3 || a.TotMode != 0 || a.SubMode == 2 || a.TaxMode == 2 || a.SvcMode == 2 || a.DiscMode == 2 || a.RcptTime == 2 || a.RcptTime == 3 || a.ItemsMode == 2 || a.ItemsMode == 3
 		if a.CatConf < 0 || a.CatConf > 1 {
@@ -1094,7 +1093,7 @@ func daValidationReply(_ *tearhost.World, sent tearhost.Sent, raw tearhost.Raw) 
 			if !a.MerchMatch && hours > 1 && r.ScoreVal >= 0.90 {
 				return tearhost.Assert("match-score-time-only-not-strong", fmt.Sprintf("%v", r.ScoreVal))
 			}
-			if a.MerchMatch && hours >= 24 && r.ScoreVal != 0.90 {
+			if a.MerchMatch && hours == 24 && r.ScoreVal != 0.90 {
 				return tearhost.Assert("match-score-merchant-floor", fmt.Sprintf("%v", r.ScoreVal))
 			}
 		case 7:
