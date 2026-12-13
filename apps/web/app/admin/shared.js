@@ -30,7 +30,7 @@ export function Badge({ value }) {
   );
 }
 
-const badgeLabel = { ACTIVE: "Aktif", INACTIVE: "Nonaktif", DISABLED: "Dinonaktifkan", PENDING: "Menunggu", RUNNING: "Berjalan", SUCCEEDED: "Berhasil", FAILED: "Gagal", HEALTHY: "Sehat", WARN: "Peringatan", ERROR: "Galat" };
+const badgeLabel = { ACTIVE: "Aktif", INACTIVE: "Nonaktif", DISABLED: "Dinonaktifkan", PENDING: "Menunggu", PENDING_SEND: "Menunggu kirim", OPEN: "Terbuka", RESOLVED: "Selesai", EXPIRED: "Kedaluwarsa", CANCELLED: "Dibatalkan", RUNNING: "Berjalan", SUCCEEDED: "Berhasil", FAILED: "Gagal", HEALTHY: "Sehat", WARN: "Peringatan", ERROR: "Galat" };
 
 export function Metric({ label, value, note }) {
   return (
@@ -98,33 +98,35 @@ export function useLoad(url, setError, { keepPrevious = false } = {}) {
   return [keepPrevious || result.url === url ? result.data : null, load, state];
 }
 
-export function useAdminList(path, filters, setError) {
+export function useAdminList(path, filters, setError, { enabled = true } = {}) {
   const query = useMemo(() => new URLSearchParams(filters).toString(), [filters]);
+  const scope = `${path}?${query}`;
   const [data, setData] = useState(null);
-  const [state, setState] = useState({ error: "", loading: true, more: false });
+  const [state, setState] = useState({ error: "", loading: true, more: false, scope: "" });
   const generation = useRef(0), controller = useRef(null), moreFlight = useRef(false), cursor = useRef("");
   const load = useCallback(async () => {
+    if (!enabled) return;
     controller.current?.abort();
     const own = new AbortController();
     controller.current = own;
     const id = ++generation.current;
     moreFlight.current = false;
     setError("");
-    setState({ error: "", loading: true, more: false });
+    setState(current => ({ error: "", loading: true, more: false, scope: current.scope }));
     try {
       const next = await get(`${path}?${query}`, own.signal);
       if (id !== generation.current) return;
       cursor.current = next.nextCursor || "";
       setData(next);
-      setState({ error: "", loading: false, more: false });
+      setState({ error: "", loading: false, more: false, scope });
     } catch (err) {
       if (id !== generation.current || err?.name === "AbortError") return;
       setError(err.message);
-      setState({ error: err.message, loading: false, more: false });
+      setState(current => ({ error: err.message, loading: false, more: false, scope: current.scope }));
     }
-  }, [path, query, setError]);
+  }, [path, query, setError, enabled, scope]);
   const more = useCallback(async () => {
-    if (!cursor.current || moreFlight.current) return;
+    if (!enabled || !cursor.current || moreFlight.current) return;
     const id = generation.current, signal = controller.current?.signal;
     moreFlight.current = true;
     setError("");
@@ -138,15 +140,16 @@ export function useAdminList(path, filters, setError) {
     } catch (err) {
       if (id !== generation.current || err?.name === "AbortError") return;
       setError(err.message);
-      setState(current => ({ ...current, more: false }));
+      setState(current => ({ error: err.message, loading: false, more: false, scope: current.scope }));
     } finally {
       if (id === generation.current) moreFlight.current = false;
     }
-  }, [path, query, setError]);
+  }, [path, query, setError, scope, enabled]);
   useEffect(() => {
+    if (!enabled) { generation.current += 1; controller.current?.abort(); return undefined; }
     load();
     return () => { generation.current += 1; controller.current?.abort(); };
-  }, [load]);
+  }, [load, enabled]);
   return [data, load, more, state];
 }
 

@@ -100,9 +100,9 @@ test("route titles are unique and transactions keeps its exact title", () => {
     titles.set(title, route);
   }
   expect(titles.size).toBe(10);
-  expect(routeMeta["/transactions"].title).toBe("Transaksi · Richmod");
+  expect(routeMeta["/transactions"].title).toBe("Catatan · Richmod");
   expect(metaFor("/")).toEqual({ title: siteMeta.title, description: siteMeta.description });
-  expect(metaFor("/transactions").title).toBe("Transaksi · Richmod");
+  expect(metaFor("/transactions").title).toBe("Catatan · Richmod");
 });
 
 test("snapshot source labels cover exactly the schema values", () => {

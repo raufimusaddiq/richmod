@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
 import { OTHER_CATEGORY_COLOR } from "../app/lib/categoryColors.js";
-import { addMonths, calendarCategoryView, calendarErrorMessage, calendarKpiCells, calendarPeriodLabel, calendarTransactionHref, calendarVerdict, currentMonthKey, firstActiveMonth, hasActivity, hasRefunds, monthChoices, monthName, monthRowLabel, monthSpan, nextMonthKey, rangeSummary, validateCustomRange } from "../app/lib/calendarReview.js";
+import { addMonths, calendarCategoryView, calendarErrorMessage, calendarKpiCells, calendarPeriodLabel, calendarTransactionHref, calendarVerdict, currentMonthKey, hasActivity, hasRefunds, monthChoices, monthName, monthRowLabel, monthSpan, nextMonthKey, rangeSummary, validateCustomRange } from "../app/lib/calendarReview.js";
 
 const october = new Date("2026-10-02T05:00:00Z");
 const pad = value => String(value).padStart(2, "0");
@@ -115,32 +115,12 @@ propTest("zero-filled months are marked and the running month says so", property
   expect(monthRowLabel(period, october).startsWith(shortMonthLabel(period))).toBe(true);
 }).example([{ income: 0, expense: 0, refund: 250 }, "2026-10"]));
 
-test("months before the first transaction collapse into one line, and the refund column only appears when it has a value", () => {
-  const months = [
-    { period: "2026-06", income: "0", expense: "0", refund: "0", netCashflow: "0" },
-    { period: "2026-07", income: "0", expense: "0", refund: "0", netCashflow: "0" },
-    { period: "2026-08", income: "12500000", expense: "8100000", refund: "0", netCashflow: "4400000" },
-    { period: "2026-09", income: "12500000", expense: "2590000", refund: "0", netCashflow: "9910000" },
-  ];
-  expect(firstActiveMonth(months)).toBe(2);
-  expect(firstActiveMonth(months.slice(2))).toBe(0);
-  expect(firstActiveMonth([{ period: "2026-06", income: "0", expense: "0" }])).toBe(-1);
-  expect(firstActiveMonth([])).toBe(-1);
-  expect(firstActiveMonth()).toBe(-1);
-  expect(hasRefunds(months)).toBe(false);
-  expect(hasRefunds([{ refund: "0" }, { refund: "250" }])).toBe(true);
-  expect(hasRefunds([{ period: "2026-08" }])).toBe(false);
-  expect(hasRefunds([])).toBe(false);
-});
-
-propTest("firstActiveMonth and hasRefunds follow the activity facts over generated months", property(gen.array(gen.record({
+propTest("hasRefunds follows the activity facts over generated months", property(gen.array(gen.record({
   income: gen.int({ min: 0, max: 1 }),
   expense: gen.int({ min: 0, max: 1 }),
   refund: gen.int({ min: 0, max: 1 }),
 }), { maxLength: 6 }), (flags) => {
   const items = flags.map(flag => ({ income: String(flag.income), expense: String(flag.expense), refund: String(flag.refund) }));
-  const expectedFirst = items.findIndex(item => [item.income, item.expense, item.refund].some(amount => Number(amount) !== 0));
-  expect(firstActiveMonth(items)).toBe(expectedFirst);
   expect(hasRefunds(items)).toBe(items.some(item => Number(item.refund) !== 0));
 }));
 
@@ -291,4 +271,3 @@ propTest("range months are offered by Indonesian name, newest first, and an olde
   expect(withOld.map(choice => choice.value)).toEqual([...withOld.map(choice => choice.value)].sort().reverse());
   expect(new Set(withOld.map(choice => choice.value)).size).toBe(withOld.length);
 }).example([{ year: 2026, month: 12, delta: 0 }, "2022-05"]));
-

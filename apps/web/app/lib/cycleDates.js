@@ -20,10 +20,3 @@ export function cycleRangeLabel({ start, end, active = false }) {
   if (active || !end) return `${from} – berjalan`;
   return `${from} – ${formatDay(inclusiveEnd(end)) || "—"}`;
 }
-
-export function windowLabel({ kind, cycles, start, end }) {
-  const label = kind === "SALARY_CYCLES" && cycles > 0 ? `${cycles} siklus gaji` : "3 bulan kalender";
-  const from = formatDay(start);
-  const to = formatDay(end);
-  return from && to ? `${label} · ${from} – ${to}` : label;
-}

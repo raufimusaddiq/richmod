@@ -12,7 +12,7 @@ import Invite from "./invite/page";
 import Privacy from "./privacy/page";
 import Terms from "./terms/page";
 import NotFound from "./not-found";
-import { metaFor, notFoundMeta, routeMeta } from "./lib/siteMeta";
+import { metaFor, notFoundMeta } from "./lib/siteMeta";
 
 const components = {
   "/": Home,
@@ -35,5 +35,3 @@ export function matchRoute(pathname) {
   if (!meta) return { path: pathname, component: NotFound, ...notFoundMeta };
   return { path: pathname, component: components[pathname] ?? null, ...meta };
 }
-
-export const routePaths = Object.keys(routeMeta);

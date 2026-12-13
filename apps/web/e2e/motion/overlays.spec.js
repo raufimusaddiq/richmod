@@ -43,7 +43,7 @@ test.beforeEach(async ({ api }) => {
 
 test("content that replaces the skeleton is revealed once, never nested", async ({ page }) => {
   await page.goto("/", { waitUntil: "networkidle" });
-  await page.click(".sidebar nav a[href='/transactions']");
+  await page.click(".top-nav a[href='/transactions']");
   await page.waitForSelector(".ledger-panel");
   const nested = await page.evaluate(() => ({ tagged: document.querySelectorAll("[data-reveal]").length, compounded: [...document.querySelectorAll("[data-reveal]")].filter(node => node.parentElement.closest("[data-reveal]")).length }));
   expect(nested.tagged, "content that replaces the skeleton is revealed").toBeGreaterThan(0);
@@ -93,12 +93,12 @@ test("a second confirm raised during the exit opens, and Escape in it leaves the
 test("Catat reopened during its exit opens, and closing unmounts it", async ({ page }) => {
   await page.goto("/transactions", { waitUntil: "networkidle" });
   await page.waitForSelector(".ledger-panel");
-  await page.click(".page-actions button:has-text('Tambah transaksi')");
+  await page.getByRole("button", { name: "Tambah transaksi", exact: true }).click();
   await page.waitForSelector("dialog.quick-record[open]");
   await pause(450);
   await page.click("dialog.quick-record .dialog-close");
   await pause(60);
-  await page.click(".page-actions button:has-text('Tambah transaksi')");
+  await page.getByRole("button", { name: "Tambah transaksi", exact: true }).click();
   await page.waitForSelector("dialog.quick-record[open]", { timeout: 2000 });
   await pause(450);
   await expect(page.locator("dialog.quick-record[open]"), "Catat reopened during the exit opens").toHaveCount(1);
@@ -106,7 +106,7 @@ test("Catat reopened during its exit opens, and closing unmounts it", async ({ p
   await page.waitForFunction(() => !document.querySelector("dialog.quick-record"), null, { timeout: 3000 });
 });
 
-test("a sidebar navigation starts a view transition that runs the page-swap animation", async ({ page }) => {
+test("a top-nav navigation starts a view transition that runs the page-swap animation", async ({ page }) => {
   await page.goto("/", { waitUntil: "networkidle" });
   await page.evaluate(() => {
     const record = { calls: 0, animations: [] };
@@ -119,11 +119,11 @@ test("a sidebar navigation starts a view transition that runs the page-swap anim
       return transition;
     };
   });
-  await page.click(".sidebar nav a[href='/transactions']");
+  await page.click(".top-nav a[href='/transactions']");
   await page.waitForSelector(".ledger-panel");
   await pause(600);
   const swap = await page.evaluate(() => window.__viewTransitions);
-  expect(swap.calls, "a sidebar navigation starts a view transition").toBeGreaterThanOrEqual(1);
+  expect(swap.calls, "a top-nav navigation starts a view transition").toBeGreaterThanOrEqual(1);
   expect(swap.animations, "the entering page runs the page-swap animation").toContain("page-enter");
 });
 
@@ -145,11 +145,11 @@ test("closing the detail drawer returns focus to its opener as the exit starts",
 
 test("the category drawer hands focus back to its opener as it starts leaving", async ({ page }) => {
   await page.goto("/analytics", { waitUntil: "networkidle" });
-  const category = page.locator("#where .cat-list > li:not([data-other]) button").first();
+  const category = page.locator("#category-comparison button").first();
   await category.click();
   await page.waitForSelector("#category-drawer");
   await pause(450);
-  await recordExitFocus(page, "#where .cat-list > li:not([data-other]) button");
+  await recordExitFocus(page, "#category-comparison button");
   await page.click("#category-drawer .drawer-close");
   const samples = await exitFocusSamples(page);
   expect(samples.length, "the exit was observed while the drawer was leaving").toBeGreaterThan(0);

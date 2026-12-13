@@ -32,7 +32,7 @@ export function deltaView(value, { relative = null, lowerIsBetter = false } = {}
   if (value == null) return { tone: "none", empty: true, mark: "", text: "—", percent: "" };
   if (isZero(value)) return { tone: "none", zero: true, mark: "", text: money("0"), percent: "" };
   const percent = percentText(relative);
-  return { tone: deltaTone(value, lowerIsBetter), mark: isNegative(value) ? "▼" : "▲", word: isNegative(value) ? "turun" : "naik", text: money(magnitude(value)), percent: percent ? `(${percent})` : "" };
+  return { tone: deltaTone(value, lowerIsBetter), mark: isNegative(value) ? "▼" : "▲", word: isNegative(value) ? "lebih rendah" : "lebih tinggi", text: money(magnitude(value)), percent: percent ? `(${percent})` : "" };
 }
 
 export function baselineFor(period, days) {

@@ -1,8 +1,8 @@
 export const SETTINGS_TABS = [
   ["anggota", "Anggota"],
-  ["akun", "Akun & kekayaan"],
-  ["kategori", "Kategori & aturan"],
-  ["sumber", "Sumber otomatis"],
+  ["akun", "Rekening"],
+  ["kategori", "Kategori"],
+  ["sumber", "Sumber"],
   ["notifikasi", "Notifikasi"],
 ];
 

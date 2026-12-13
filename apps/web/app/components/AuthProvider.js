@@ -9,6 +9,28 @@ export default function AuthProvider({ children }) {
   const [loaded, setLoaded] = useState(false);
   const [unavailable, setUnavailable] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const [family, setFamily] = useState(null);
+  const householdId = user?.household?.id;
+
+  useEffect(() => {
+    if (!householdId) {
+      setFamily(null);
+      return;
+    }
+    const controller = new AbortController();
+    async function loadFamily() {
+      try {
+        const response = await fetch("/api/v1/household", { signal: controller.signal });
+        if (!response.ok) return;
+        const data = await response.json();
+        if (!controller.signal.aborted && data?.id === householdId) setFamily(data);
+      } catch {
+        if (!controller.signal.aborted) setFamily(null);
+      }
+    }
+    loadFamily();
+    return () => controller.abort();
+  }, [householdId]);
 
   useEffect(() => {
     let active = true, timer = 0;
@@ -55,7 +77,7 @@ export default function AuthProvider({ children }) {
   }
 
   return (
-    <AuthContext.Provider value={{ user, loaded, unavailable, reload }}>
+    <AuthContext.Provider value={{ user, loaded, unavailable, reload, family: family?.id === householdId ? family : null }}>
       {children}
     </AuthContext.Provider>
   );

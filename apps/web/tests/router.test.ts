@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { existsSync, readdirSync } from "node:fs";
 import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
-import { matchRoute, routePaths } from "../app/routes.js";
+import { matchRoute } from "../app/routes.js";
 import { routeMeta } from "../app/lib/siteMeta.js";
 import { isPlainLeftClick, normalizePath } from "../app/router/location.js";
 
@@ -23,8 +23,7 @@ const modifierGen = gen.constantFrom("metaKey", "ctrlKey", "shiftKey", "altKey")
 
 
 test("every route in the table has a component or redirect and metadata", () => {
-  expect([...routePaths].sort()).toEqual(Object.keys(routeMeta).sort());
-  for (const path of routePaths) {
+  for (const path of Object.keys(routeMeta)) {
     const route = matchRoute(path);
     expect(Boolean(route.redirect) || typeof route.component === "function", path).toBe(true);
     expect(Boolean(route.title && route.description), path).toBe(true);

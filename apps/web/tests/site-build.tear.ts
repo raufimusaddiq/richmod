@@ -24,7 +24,7 @@ const PRERENDERED: Record<string, RegExp> = {
 };
 const SHELL_STATUS = ["/", "/login", "/transactions", "/documents", "/household", "/inbox", "/settings"];
 const SHELL_LOADING = ["/analytics", "/wealth", "/admin"];
-const STATIC_FILES = ["manifest.webmanifest", "sw.js", "build-id.txt", "icon.svg", "icons/icon-192.png", "fonts/inter-latin.woff2"];
+const STATIC_FILES = ["manifest.webmanifest", "sw.js", "build-id.txt", "icon.svg", "icons/icon-192.png", "fonts/geist-latin-wght-normal.woff2", "fonts/archivo-latin-wght-normal.woff2"];
 
 type Act =
   | { op: "visit"; path: string }
@@ -42,6 +42,20 @@ interface Ref {
 
 function openBuilt(): Built {
   return buildWeb3SiteCached("tear") as Built;
+}
+
+function chunksReachable(app: Built) {
+  const entry = app.site.script.slice("/assets/".length);
+  const css = app.site.stylesheet.slice("/assets/".length);
+  const scripts = app.assets.filter(name => name.endsWith(".js"));
+  if (!app.assets.includes(css) || scripts.length < 2 || scripts.length + 1 !== app.assets.length) return false;
+  if (!scripts.includes(entry) || scripts.some(name => !/^[^/]+-[a-z0-9]{6,}\.js$/i.test(name))) return false;
+  const seen = new Set([entry]);
+  for (const name of seen) {
+    const source = app.readBytes(`assets/${name}`).toString();
+    for (const chunk of scripts) if (source.includes(`/${chunk}`)) seen.add(chunk);
+  }
+  return seen.size === scripts.length;
 }
 
 const siteObserve = (app: Built) => ({
@@ -82,12 +96,14 @@ async function siteAct(app: Built, action: Act): Promise<string> {
           app.tag(html, /<meta name="twitter:card" content="([^"]*)"/) === "summary_large_image" &&
           /^https:\/\/finance\.musaddiqr\.com\/opengraph-image\?[0-9a-f]{16}$/.test(app.tag(html, /<meta property="og:image" content="([^"]*)"/) ?? "") &&
           app.tag(html, /<meta name="viewport" content="([^"]*)"/) === "width=device-width, initial-scale=1, viewport-fit=cover" &&
-          app.tag(html, /<meta name="theme-color" content="([^"]*)"/) === "#245C54" &&
+          app.tag(html, /<meta name="theme-color" content="([^"]*)"/) === "#000000" &&
           head.includes('<link rel="manifest" href="/manifest.webmanifest"/>') &&
-          head.includes('<link rel="icon" href="/icon.svg" type="image/svg+xml"/>') &&
+          /rel="icon" href="\/icon\.svg\?[a-f0-9]{16}"/.test(head) &&
+          head.includes(`/icons/apple-touch-icon-180.png?${app.tag(html, /href="\/icon\.svg\?([^"]+)"/)}`) &&
           head.includes('<meta name="apple-mobile-web-app-capable" content="yes"/>') &&
           head.split('rel="apple-touch-startup-image"').length - 1 === splashDevices.length &&
           html.includes(`href="${app.site.stylesheet}"`) &&
+          html.split('<script type="module"').length === 2 &&
           html.includes(`<script type="module" src="${app.site.script}"></script>`);
         return ok ? "ok" : "bad";
       }
@@ -121,7 +137,7 @@ async function siteAct(app: Built, action: Act): Promise<string> {
         return app.existsAsFile(action.file) ? "ok" : "bad";
       }
       case "assets":
-        return app.assets.length === 2 && /^\/assets\/main-[a-z0-9]+\.js$/.test(app.site.script) && /^\/assets\/main-[a-z0-9]+\.css$/.test(app.site.stylesheet) ? "ok" : "bad";
+        return chunksReachable(app) ? "ok" : "bad";
       case "framework": {
         const dirty = app.topLevel.some(name => name.startsWith("_next") || name.startsWith("__next")) || /__next_f|NEXT_REDIRECT/.test(app.readScript());
         return dirty ? "bad" : "ok";
@@ -159,7 +175,7 @@ export default test<Act, Ref, { site: typeof siteHost }>({
     const snap = w.snapshots.site;
     assert(snap.scriptOk, "script-name-ok");
     assert(snap.stylesheetOk, "stylesheet-name-ok");
-    assert(snap.assetCount === 2, "two-assets", `assets=${snap.assetCount}`);
+    assert(snap.assetCount >= 3, "entry-stylesheet-and-lazy-chunks", `assets=${snap.assetCount}`);
     assert(snap.frameworkFree, "no-framework-dirs");
     assert(routeMeta["/404"] === undefined, "404-not-a-route");
     assert("/actions" in routeMeta && "/reviews" in routeMeta, "redirect-routes-present");

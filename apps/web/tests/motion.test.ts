@@ -1,5 +1,4 @@
 import { expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
 import { createElement } from "react";
 import { renderToString } from "react-dom/server";
 import { gen, property } from "@anomaly/tear/pbt";
@@ -7,8 +6,30 @@ import { propTest } from "@anomaly/tear/pbt/bun";
 import { CHART_DRAW_MS, CHART_EASING, COUNT_UP_MS, chartMotionProps, countUpText, countUpValue, datasetKey, easeOutCubic, parseCountUpText, prefersReducedMotion, startCountUp, subscribeReducedMotion } from "../app/lib/motion.js";
 import { usePrefersReducedMotion } from "../app/lib/useMotion.js";
 import { money } from "../app/lib/format.js";
+import { reportMoney } from "../app/lib/reportMoney.js";
 
-const text = path => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
+propTest("report values preserve every rupiah and animate only safe integers", property(
+  gen.int({ min: -99999, max: 99999 }), gen.constantFrom(1, 10000, 10000000, 10000000000), gen.constantFrom(-1, 0, 1),
+  (units, scale, offset) => {
+    const amount = BigInt(units) * BigInt(scale) + BigInt(offset);
+    const label = reportMoney(amount);
+    expect(reportMoney(String(amount))).toBe(label);
+    const parts = /^(−?)Rp([\d.]+)(?:,(\d{1,2}))?(?: (juta|miliar|triliun))?$/.exec(label);
+    expect(parts).not.toBeNull();
+    const [, sign, whole, fraction = "", suffix] = parts!;
+    const factor = { juta: 1000000n, miliar: 1000000000n, triliun: 1000000000000n }[suffix] ?? 1n;
+    const hundredths = BigInt(whole.replaceAll(".", "") + fraction.padEnd(2, "0"));
+    expect(hundredths * factor * (sign ? -1n : 1n)).toBe(amount * 100n);
+    if (Math.abs(units) >= 100 && offset === 0 && scale > 1) expect(factor).toBeGreaterThanOrEqual(BigInt(scale) * 100n);
+    const parsed = parseCountUpText(label);
+    expect(parsed?.value).toBe(Number(amount));
+    expect(countUpText(parsed, parsed.value)).toBe(label);
+    if (suffix) expect(countUpText(parsed, 0)).toBe(`Rp0 ${suffix}`);
+    const unsafe = 9007199254740993n + BigInt(Math.abs(units));
+    expect(parseCountUpText(reportMoney(unsafe))).toBeNull();
+  }
+).example([488, 10000, 0]).example([389, 10000, 1]));
+
 
 function withMatchMedia(matches) {
   const listeners = new Set();

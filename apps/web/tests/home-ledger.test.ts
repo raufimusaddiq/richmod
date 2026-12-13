@@ -3,7 +3,7 @@ import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
 import { buildCategoryParents, categoryColorFor, categoryColorMap, categoryIconColorFor, OTHER_CATEGORY_COLOR } from "../app/lib/categoryColors.js";
 import { FALLBACK_ICON, categoryVisual, normalizeCategoryName } from "../app/lib/categoryIcons.js";
-import { categoryLedgerHref, clippedBarLabels, comparisonLine, dailyAxis, dailyChartModel, dayLedgerHref, formatDailyTick, homeState, rankedCategories, spendingShare } from "../app/lib/home.js";
+import { categoryLedgerHref, clippedBarLabels, comparisonLine, dailyAxis, dailyChartModel, dayLedgerHref, formatDailyTick, homeState, rankedCategories } from "../app/lib/home.js";
 import { groupByDay, jakartaDay } from "../app/lib/ledgerDays.js";
 import { hidesVoided, originTimeline, periodRange, periodValue, transactionDisplayName, withVoidedPolicy } from "../app/lib/transactionView.js";
 
@@ -257,14 +257,6 @@ propTest("comparison line direction follows the delta sign for generated deltas"
   }
 }));
 
-propTest("spending share is clamped and zero without income", property(gen.int({ min: 0, max: 20000000 }), gen.int({ min: 0, max: 20000000 }), (income, expense) => {
-  const share = spendingShare({ income: String(income), expense: String(expense) });
-  expect(share >= 0 && share <= 100).toBe(true);
-  if (income <= 0) expect(share).toBe(0);
-  else expect(share).toBe(Math.max(0, Math.min(100, Math.round((expense / income) * 100))));
-}));
-
-
 const rankedGen = gen.array(gen.record({ id: gen.string({ minLength: 1, maxLength: 4, charset: "alphanumeric" }), name: gen.string({ minLength: 1, maxLength: 6, charset: "alphanumeric" }), amount: gen.int({ min: -100, max: 1000 }).map(value => String(value)) }), { maxLength: 10 });
 
 propTest("ranked categories keep the top six and fold the rest into Kategori lain", property(rankedGen, gen.int({ min: 1, max: 8 }), (items, limit) => {
@@ -301,6 +293,7 @@ test("the ledger groups by Jakarta day and subtotals confirmed net spending", ()
   expect(days[0].heading).toBe("Jumat, 20 Nov");
   expect(days[0].spend).toBe("25000");
   expect(days[1].spend).toBe("0");
+  expect(days[1].income).toBe("9000000");
   expect(days[1].reviewCount).toBe(1);
 });
 

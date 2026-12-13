@@ -49,7 +49,7 @@ test("transfer date residual renders a required date field and blocks finalizati
   }));
   expect(html).toMatch(/type="date" required=""/);
   expect(html).toMatch(/<button disabled="">Rekening sendiri/);
-  expect(html).toMatch(/<button disabled="">Rekening rumah tangga/);
+  expect(html).toMatch(/<button disabled="">Rekening keluarga/);
   expect(html).toMatch(/<button class="danger">Abaikan/);
 });
 
@@ -59,7 +59,7 @@ test("incoming screenshot review offers income and internal transfers, never out
     categories: [], wealthAccounts: [], action() {},
   }));
   expect(html).toMatch(/Rekening sendiri/);
-  expect(html).toMatch(/Rekening rumah tangga/);
+  expect(html).toMatch(/Rekening keluarga/);
   expect(html).toMatch(/Catat sebagai penghasilan/);
   expect(html).not.toMatch(/Investasi \/ RDN|Beli aset|Catat sebagai pengeluaran/);
 });

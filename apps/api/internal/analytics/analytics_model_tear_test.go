@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -628,7 +629,43 @@ func amBig(raw string) *big.Int {
 	return v
 }
 
-func amJudgeOverview(a *amApp, reviewWanted int) error {
+func amPreviousCurve(a *amApp) ([]byte, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	anchors := slices.Clone(a.anchors)
+	slices.Sort(anchors)
+	last := sort.SearchStrings(anchors, a.now.AddDate(0, 0, 1).Format(time.DateOnly)) - 1
+	if last < 1 {
+		return []byte("null"), nil
+	}
+	first, err := time.ParseInLocation(time.DateOnly, anchors[last-1], a.now.Location())
+	if err != nil {
+		return nil, err
+	}
+	start, err := time.ParseInLocation(time.DateOnly, anchors[last], a.now.Location())
+	if err != nil {
+		return nil, err
+	}
+	var curve []string
+	for end := first.AddDate(0, 0, 1); !end.After(start); end = end.AddDate(0, 0, 1) {
+		balance := new(big.Int)
+		for _, tx := range a.txs {
+			if tx.Status != "CONFIRMED" || tx.At.Before(first) || !tx.At.Before(end) {
+				continue
+			}
+			switch tx.Type {
+			case "INCOME", "REFUND":
+				balance.Add(balance, amBig(tx.Amount))
+			case "EXPENSE":
+				balance.Sub(balance, amBig(tx.Amount))
+			}
+		}
+		curve = append(curve, balance.String())
+	}
+	return json.Marshal(curve)
+}
+
+func amJudgeOverview(a *amApp, reviewWanted int, wantCurve []byte) error {
 	loc := time.FixedZone("Asia/Jakarta", 7*60*60)
 	nowD := a.now.In(loc)
 	a.mu.Lock()
@@ -690,18 +727,22 @@ func amJudgeOverview(a *amApp, reviewWanted int) error {
 		return tearhost.Assert("overview-ok", fmt.Sprintf("status %d", w.Code))
 	}
 	var ov struct {
-		Income           string  `json:"income"`
-		Expense          string  `json:"expense"`
-		NetCashflow      string  `json:"netCashflow"`
-		SavingsRate      *string `json:"savingsRate"`
-		SavingsAllocated string  `json:"savingsAllocated"`
-		Unallocated      string  `json:"unallocatedSurplus"`
-		ReviewCount      int     `json:"reviewCount"`
-		PeriodKind       string  `json:"periodKind"`
-		ConfirmedCount   int     `json:"confirmedCount"`
+		Curve            json.RawMessage `json:"previousCycleCashflow"`
+		Income           string          `json:"income"`
+		Expense          string          `json:"expense"`
+		NetCashflow      string          `json:"netCashflow"`
+		SavingsRate      *string         `json:"savingsRate"`
+		SavingsAllocated string          `json:"savingsAllocated"`
+		Unallocated      string          `json:"unallocatedSurplus"`
+		ReviewCount      int             `json:"reviewCount"`
+		PeriodKind       string          `json:"periodKind"`
+		ConfirmedCount   int             `json:"confirmedCount"`
 	}
 	if err := json.Unmarshal(w.Body.Bytes(), &ov); err != nil {
 		return err
+	}
+	if !slices.Equal(ov.Curve, wantCurve) {
+		return tearhost.Assert("overview-full-previous-cycle", fmt.Sprintf("got %s want %s", ov.Curve, wantCurve))
 	}
 	wantNet := new(big.Int).Sub(oi, wantExpense)
 	if ov.Income != oi.String() || ov.Expense != wantExpense.String() || ov.NetCashflow != wantNet.String() {
@@ -935,12 +976,13 @@ func amJudgeCycle(a *amApp) error {
 	return nil
 }
 
-func amJudgeReview(a *amApp) error {
+func amJudgeReview(a *amApp, wantCurve []byte) error {
 	w := a.serve(a.mine, a.h.CycleReview, "cycle-review")
 	if w.Code != 200 {
-		return nil
+		return tearhost.Assert("cycle-review-ok", fmt.Sprint(w.Code))
 	}
 	var facts struct {
+		Curve    json.RawMessage `json:"previousCycleCashflow"`
 		Cashflow struct {
 			Expense string `json:"expense"`
 		} `json:"cashflow"`
@@ -962,7 +1004,10 @@ func amJudgeReview(a *amApp) error {
 		} `json:"categoryHistory"`
 	}
 	if err := json.Unmarshal(w.Body.Bytes(), &facts); err != nil {
-		return nil
+		return err
+	}
+	if !slices.Equal(facts.Curve, wantCurve) {
+		return tearhost.Assert("review-full-previous-cycle", fmt.Sprintf("got %s want %s", facts.Curve, wantCurve))
 	}
 	expense := facts.Cashflow.Expense
 	if expense == "" {
@@ -1100,7 +1145,11 @@ func amCheck(w *tearhost.World) error {
 			reviewWanted++
 		}
 	}
-	if err := amJudgeOverview(a, reviewWanted); err != nil {
+	wantCurve, err := amPreviousCurve(a)
+	if err != nil {
+		return err
+	}
+	if err := amJudgeOverview(a, reviewWanted, wantCurve); err != nil {
 		return err
 	}
 	if err := amJudgeRankings(a, wantExpense); err != nil {
@@ -1109,7 +1158,7 @@ func amCheck(w *tearhost.World) error {
 	if err := amJudgeCycle(a); err != nil {
 		return err
 	}
-	if err := amJudgeReview(a); err != nil {
+	if err := amJudgeReview(a, wantCurve); err != nil {
 		return err
 	}
 	mw := a.serve(a.mine, a.h.Merchants, "merchants?range=3")

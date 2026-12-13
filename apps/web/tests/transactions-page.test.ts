@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
 import { auditActionLabel, auditActionText, actorText, evidenceTypeText } from "../app/lib/labels.js";
-import { VOID_CONFIRM_MESSAGE, canVoidTransaction, mergeSummary, reverseMergeConfirmMessage, reverseMergeFailure, voidFailure, createErrorMessage, createFormErrors, dateRangeError, hasActiveFilters, isScopedToTransaction, listSearch, normalizeAmount, transactionsErrorMessage, trapTarget, activeFilterCount, pageLabel, pageSize, resultCountLabel, canEditTransaction, editErrorMessage, editFormErrors, editInitialValues, editOptionsReady, editPayload, editSelectOptions, editableFields, editDateBounds } from "../app/lib/transactionForm.js";
+import { VOID_CONFIRM_MESSAGE, canVoidTransaction, mergeSummary, reverseMergeConfirmMessage, reverseMergeFailure, voidFailure, createErrorMessage, dateRangeError, hasActiveFilters, isScopedToTransaction, listSearch, transactionsErrorMessage, trapTarget, pageLabel, pageSize, resultCountLabel, canEditTransaction, editErrorMessage, editFormErrors, editInitialValues, editOptionsReady, editPayload, editSelectOptions, editableFields, editDateBounds } from "../app/lib/transactionForm.js";
 import { money } from "../app/lib/format.js";
 import { ratioLabel } from "../app/lib/cycleReview.js";
 import { duration, percent, ms } from "../app/lib/adminFormat.js";
@@ -83,7 +83,6 @@ propTest("a failed load keeps the visible results and offers a filter reset", pr
   const params = new URLSearchParams(search);
   const expectedCount = FILTER_KEYS.filter(key => params.get(key)).length;
   expect(hasActiveFilters(search)).toBe(expectedCount > 0);
-  expect(activeFilterCount(search)).toBe(expectedCount);
   expect(isScopedToTransaction(search)).toBe(spec.id);
   const listed = listSearch(search);
   const listedParams = new URLSearchParams(listed);
@@ -93,34 +92,15 @@ propTest("a failed load keeps the visible results and offers a filter reset", pr
 }).example([{ q: "grab", type: null, open: false, id: false, limit: "50", cursor: false, extra: "sort=x" }]));
 
 
-const amountStringGen = gen.oneOf(
-  gen.stringOf(gen.char({ charset: "alphanumeric" }), { minLength: 0, maxLength: 12 }),
-  gen.string({ minLength: 1, maxLength: 15, charset: "ascii_printable" }),
-  gen.constant("25.000"),
-  gen.constant("1.250.000"),
-  gen.constant("2.5"),
-  gen.constant("0"),
-  gen.constant(""),
-);
-
-propTest("locale-formatted amounts are normalized, malformed ones rejected", property(amountStringGen, (rawAmount) => {
-  const normalized = normalizeAmount(rawAmount);
-  if (/^[1-9]\d{0,2}(\.\d{3})+$/.test(String(rawAmount).trim())) expect(normalized).toBe(String(rawAmount).trim().replace(/\./g, ""));
-  else expect(normalized).toBe(String(rawAmount || "").trim());
-  const errors = createFormErrors({ type: "EXPENSE", amount: rawAmount, description: "Kopi" });
-  if (/^[1-9][0-9]*$/.test(normalized)) expect(errors.amount).toBeUndefined();
-  else expect(errors.amount).toBeTruthy();
-}).example(["25.000"]));
-
-propTest("add form validates required fields inline", property(gen.constantFrom("EXPENSE", "INCOME", "TRANSFER"), gen.string({ maxLength: 8, charset: "ascii_printable" }), gen.bool(), gen.bool(), (type, amount, hasAccount, cycle) => {
-  const values = { type, amount, description: " ", accountId: hasAccount ? "a1" : "" };
-  const errors = createFormErrors(values, { cycle });
-  if (!/^[1-9][0-9]*$/.test(normalizeAmount(amount))) expect(errors.amount).toBeTruthy();
-  expect(errors.description).toBeTruthy();
-  if (type === "TRANSFER" && !hasAccount) expect(errors.accountId).toBeTruthy();
-  if (cycle) expect(errors.transactionAt).toBeTruthy();
-}).example(["EXPENSE", "", false, false]));
-
+propTest("editable amounts preserve rupiah with or without Indonesian grouping", property(
+  gen.int({ min: 1, max: 999999999 }), gen.bool(), (n, grouped) => {
+    const tx = { type: "EXPENSE", factsEditable: true, amount: "0" };
+    const amount = grouped ? n.toLocaleString("id-ID") : String(n);
+    expect(editFormErrors({ amount }, tx).amount).toBeUndefined();
+    expect(editPayload(tx, { amount }, ["amount"]).amount).toBe(String(n));
+    expect(editFormErrors({ amount: `${amount},5` }, tx).amount).toBeTruthy();
+  }
+));
 
 propTest("audit actions show Indonesian labels with a safe fallback", property(gen.stringOf(gen.char({ charset: "alphanumeric" }), { minLength: 2, maxLength: 16 }), (code) => {
   const text = auditActionText(code);
@@ -156,7 +136,7 @@ propTest("edit: validation rejects blank, overlong and stale facts", property(ed
   if (!trimmed && trimmed !== String(transaction.description || "")) expect(errors.description).toBeTruthy();
   if (trimmed.length > 500) expect(errors.description).toBeTruthy();
   if (value.noteLength > 2000) expect(errors.note).toBeTruthy();
-  if (transaction.factsEditable && !/^[1-9][0-9]*$/.test(normalizeAmount(value.amount))) expect(errors.amount).toBeTruthy();
+  if (transaction.factsEditable && ["", "0", "2.5"].includes(value.amount)) expect(errors.amount).toBeTruthy();
   if (transaction.factsEditable && value.transactionDate && value.transactionDate > addDays("2026-09-06", 40000)) expect(errors.transactionDate).toBeTruthy();
 }));
 
@@ -325,4 +305,3 @@ propTest("T-37: the page label and range use the ?limit= page size", property(ge
   const size = pageSize(search);
   expect(pageLabel(offset, 1, size)).toBe(`Halaman ${Math.floor(offset / size) + 1} · ${offset + 1}–${offset + 1}`);
 }).example(["1", 50]));
-

@@ -70,8 +70,8 @@ export default function CycleDecisions({ cycleStart, closed, body, onBodyChange,
   const count = decisionCount(body);
   return <section id="decisions" className="family-talk-part" aria-labelledby="decisions-title">
     {dialogs}
-    <h3 id="decisions-title" tabIndex={-1}>Keputusan rumah tangga</h3>
-    <p className="review-description">Ditulis dan disimpan anggota rumah tangga. Bukan transaksi, perubahan saldo, atau kesimpulan model.</p>
+    <h3 id="decisions-title" tabIndex={-1}>Keputusan keluarga</h3>
+    <p className="review-description">Catatan ini ditulis oleh anggota keluarga. Menyimpannya tidak mengubah saldo atau membuat transaksi.</p>
     <ErrorNotice message={error} retry={() => setReload(value => value + 1)}/>
     {!data && !error && <p role="status">Memuat keputusan…</p>}
     {data && <div className="decision-columns">
@@ -85,6 +85,7 @@ export default function CycleDecisions({ cycleStart, closed, body, onBodyChange,
         <p className="review-description">Konteks yang dicatat keluarga, bukan bukti bahwa keputusan menyebabkan perubahan keuangan.</p>
       </div>
     </div>}
+    {closed ? <p className="decision-closed-note">Siklus ini sudah ditutup. Tulis keputusan untuk siklus ini di bawah.</p> : null}
     {closed ? <form className="decision-form" onSubmit={save} aria-busy={busy}>
       <label htmlFor="decision-body">Keputusan baru untuk siklus ini</label>
       <textarea ref={field} id="decision-body" name="body" rows={4} autoCapitalize="sentences" value={body} disabled={busy} aria-describedby={`decision-hint${saveError ? " decision-error" : ""}`} aria-invalid={Boolean(saveError)} onChange={event => { onBodyChange(event.target.value); setSaveError(""); setStatus(""); }} onKeyDown={event => { if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) event.currentTarget.form.requestSubmit(); }}/>

@@ -125,8 +125,8 @@ test("manifest is installable on iOS Safari and Android Chrome", () => {
   expect(manifest.start_url).toBe("/login");
   expect(manifest.scope).toBe("/");
   expect(manifest.display).toBe("standalone");
-  expect(manifest.background_color).toMatch(/^#[0-9a-f]{6}$/i);
-  expect(manifest.theme_color).toMatch(/^#[0-9a-f]{6}$/i);
+  expect(manifest.background_color).toBe("#000000");
+  expect(manifest.theme_color).toBe("#000000");
   expect(manifest.id).toBe("/");
 });
 
@@ -191,7 +191,7 @@ test("maskable icon keeps its mark inside the 80% safe circle", () => {
   for (let y = 0; y < png.height && !outside; y += 1) {
     for (let x = 0; x < png.width; x += 1) {
       const at = (y * png.width + x) * png.channels;
-      if (png.pixels[at] > 180 && png.pixels[at + 1] > 180) {
+      if (png.pixels[at] > 180 && png.pixels[at + 2] < 180 && png.pixels[at + 1] > 120) {
         mark += 1;
         const dx = x + 0.5 - centre;
         const dy = y + 0.5 - centre;

@@ -10,7 +10,7 @@ const markSource = `data:image/svg+xml;base64,${Buffer.from(mark).toString("base
 const page = width => {
   const size = Math.round(width * 0.2);
   return `<!doctype html><html><head><style>
-html, body { margin: 0; width: 100%; height: 100%; background: #f7f3e8; }
+html, body { margin: 0; width: 100%; height: 100%; background: #000000; }
 body { display: grid; place-items: center; }
 img { display: block; width: ${size}px; height: ${size}px; border-radius: 22.37%; }
 </style></head><body><img src="${markSource}" alt=""></body></html>`;

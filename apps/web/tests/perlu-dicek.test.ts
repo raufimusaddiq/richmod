@@ -70,7 +70,7 @@ test("an expense card renders ready answers, a Kategori lain disclosure and Inga
   expect(html).toMatch(/Masuk kategori apa\?/);
   expect(html).toMatch(/<button[^>]*class="answer top"[^>]*>Transport<small>sering dipakai<\/small>/);
   expect(html).toMatch(/>Makan<\/button>/);
-  expect(html).toMatch(/Kategori lain…/);
+  expect(html).toMatch(/>Kategori lain<\/button>/);
   expect(html).toMatch(/Ingat untuk Grab/);
   expect(html).not.toMatch(/<select name="categoryId"/);
 });
@@ -81,7 +81,7 @@ test("a card with no suggestions still offers Kategori lain, and no memory optio
     items: [{ id: "t2", type: "EXPENSE", amount: "1000", transactionAt: "2026-11-20T07:20:00Z", description: "Warung", missingFacts: ["category"], allowedActions: ["CONFIRM_REVIEW", "IGNORE"], presentation: "DECISION" }],
     categories, accounts: [], wealthAccounts: [], busy: {}, action() {},
   }));
-  expect(html).toMatch(/Kategori lain…/);
+  expect(html).toMatch(/>Kategori lain<\/button>/);
   expect(html).not.toMatch(/sering dipakai/);
 });
 
@@ -161,4 +161,3 @@ propTest("Tempat · Ubah: merchantName is sent only when it changes and only for
   expect(editErrorMessage(409, { code: "TRANSFER_FIELD_LOCKED" })).toMatch(/tempat/);
 })
   .example([{ id: "x", type: "EXPENSE", merchantName: "QRIS GRAB*1234", counterpartyName: "QRIS GRAB*1234", description: "d", note: null, factsEditable: false }, { merchantName: "  Grab   Ride ", description: "d", note: "" }]));
-

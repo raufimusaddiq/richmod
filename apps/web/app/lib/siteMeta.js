@@ -1,15 +1,15 @@
 export const siteOrigin = "https://finance.musaddiqr.com";
-export const themeColor = "#245C54";
+export const themeColor = "#000000";
 
 const socialTitle = "Richmod · Keuangan keluarga, tanpa menebak";
-const defaultDescription = "Richmod menyatukan bukti keuangan rumah tangga menjadi satu ledger keluarga yang dapat dijelaskan.";
+const defaultDescription = "Catatan keluarga yang bisa ditelusuri ke buktinya — struk, email, dan pesan.";
 
 export const siteMeta = {
   title: socialTitle,
   description: defaultDescription,
   social: {
     title: socialTitle,
-    description: "Bukti masuk. Richmod memahami. Kamu tetap memegang keputusan.",
+    description: defaultDescription,
     siteName: "Richmod",
     locale: "id_ID",
     image: { path: "/opengraph-image", width: 1200, height: 630, alt: "Richmod — keuangan keluarga, tanpa menebak" },
@@ -18,13 +18,13 @@ export const siteMeta = {
 
 export const routeMeta = {
   "/": {},
-  "/transactions": { title: "Transaksi · Richmod", description: "Daftar transaksi rumah tangga: cari, saring, dan tinjau bukti setiap transaksi." },
-  "/analytics": { title: "Laporan · Richmod", description: "Laporan arus kas siklus gaji dan kalender serta kekayaan bersih keluarga." },
-  "/documents": { title: "Dokumen · Richmod", description: "Dokumen keuangan yang diunggah dan hasil ekstraksinya." },
+  "/transactions": { title: "Catatan · Richmod", description: "Daftar catatan keluarga: cari, saring, dan periksa bukti setiap catatan." },
+  "/analytics": { title: "Pola · Richmod", description: "Pola arus kas siklus gaji dan kalender serta kekayaan bersih keluarga." },
+  "/documents": { title: "Bukti · Richmod", description: "Bukti keuangan keluarga yang diunggah dan hasil pemeriksaannya." },
   "/household": { title: "Keluarga · Richmod", description: "Anggota keluarga, undangan, dan koneksi Telegram." },
-  "/settings": { title: "Pengaturan · Richmod", description: "Kategori, sumber email, integrasi, dan preferensi rumah tangga." },
+  "/settings": { title: "Pengaturan · Richmod", description: "Kategori, sumber email, integrasi, dan preferensi keluarga." },
   "/wealth": { title: "Kekayaan · Richmod", description: "Posisi kekayaan bersih keluarga, riwayat catatan, dan rekap siklus tabungan." },
-  "/inbox": { title: "Tinjauan · Richmod", description: "Transaksi yang perlu dikonfirmasi sebelum masuk ke ledger." },
+  "/inbox": { title: "Periksa · Richmod", description: "Catatan yang perlu dikonfirmasi sebelum masuk ke catatan keluarga." },
   "/admin": { title: "Admin · Richmod", description: "Konsol operasional platform." },
   "/login": { title: "Masuk · Richmod", description: "Masuk ke Richmod untuk melihat keuangan keluarga." },
   "/invite": { title: "Undangan · Richmod", description: "Terima undangan untuk bergabung ke keluarga di Richmod." },

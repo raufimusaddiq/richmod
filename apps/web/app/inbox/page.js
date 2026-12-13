@@ -10,8 +10,36 @@ import ReviewHistory from "../components/review/ReviewHistory";
 import { money } from "../lib/format";
 import { inboxView, legacyViewTarget, resolvedLine } from "../lib/reviewInbox";
 import { missingTransactionHref } from "../lib/missingTransaction";
+import { transactionHref } from "../components/LedgerTabs";
 
-const VIEWS = ["transactions", "history"];
+const VIEWS = ["transactions", "history", "source"];
+
+const SOURCE_SETTINGS = [
+  { id: "notifikasi-bank", title: "Notifikasi bank", body: "Pengirim email bank yang dipercaya. Email yang jelas dicatat, yang belum pasti masuk ke Kotak Tinjauan.", label: "Atur notifikasi bank" },
+  { id: "provider-finansial", title: "Email keuangan", body: "Email otomatis dari dompet digital atau investasi.", label: "Atur email keuangan" },
+  { id: "email-telegram-dan-pemrosesan-otomatis", title: "Email, Telegram, dan pemrosesan otomatis", body: "Hubungkan email dan Telegram, lalu ikuti langkah pemrosesannya.", label: "Atur sumber otomatis" },
+  { id: "status-pemrosesan", title: "Status pemrosesan", body: "Lihat kesiapan pemrosesan email dan dokumen.", label: "Lihat status pemrosesan" },
+];
+
+const SOURCE_OWNER = [
+  { id: "tindakan", title: "Tindakan", body: "Langkah penyiapan sumber otomatis yang masih menunggu.", label: "Buka tindakan" },
+  { id: "email-masuk-terakhir", title: "Email masuk terakhir", body: "Email yang terakhir diterima dari sumber otomatis.", label: "Lihat email masuk" },
+];
+
+const sourceHref = id => `/household?tab=sumber#${id}`;
+
+function SourceData({ owner }) {
+  const links = owner ? [...SOURCE_SETTINGS, ...SOURCE_OWNER] : [];
+  return <section className="inbox-sources" aria-label="Sumber data">
+    <p className="muted">Sumber otomatis yang mengisi catatan keluarga.</p>
+    {owner ? <div className="settings-list inbox-source-list">
+      {links.map(item => <article key={item.id}>
+        <div><b>{item.title}</b><small>{item.body}</small></div>
+        <Link className="button secondary" href={sourceHref(item.id)}>{item.label}</Link>
+      </article>)}
+    </div> : <p className="muted">Hanya pemilik keluarga yang dapat mengatur sumber otomatis. Transaksi dari email dan Telegram tetap masuk ke Kotak Tinjauan.</p>}
+  </section>;
+}
 
 export default function InboxPage() {
   const user = useAuth();
@@ -52,6 +80,7 @@ export default function InboxPage() {
   }, []);
   useEffect(() => { if (user) load(); }, [user, load]);
   const decisions = decisionCount ?? reviews.filter(item => item.presentation !== "NOTICE").length;
+  const owner = user?.household?.role === "OWNER";
   useEffect(() => { if (loader.status === LOAD.READY && complete) publishInboxCount({ reviewCount: decisions }); }, [loader.status, complete, decisions]);
   const historyOpen = view === "history";
   useEffect(() => {
@@ -88,7 +117,7 @@ export default function InboxPage() {
   }
   const closeToast = useCallback(() => setToast(""), []);
 
-  function selectView(next) { setView(next); window.history.pushState({}, "", next === "history" ? "/inbox?view=history" : "/inbox"); }
+  function selectView(next) { setView(next); window.history.pushState({}, "", next === "history" ? "/inbox?view=history" : next === "source" ? "/inbox?view=source" : "/inbox"); }
   function tabKeys(event) {
     const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
     const edge = event.key === "Home" ? 0 : event.key === "End" ? VIEWS.length - 1 : null;
@@ -124,12 +153,17 @@ export default function InboxPage() {
   }
   if (!user) return <main className="loading" role="status" aria-live="polite">Memuat…</main>;
   const empty = view === "transactions" && reviews.length === 0;
-  return <AppShell user={user} eyebrow="Perlu dicek" title="Perlu dicek" actions={<span className="header-meta">Satu pertanyaan, satu ketukan</span>}>
-    <div className="inbox-tabs" data-slide data-slide-panel="#inbox-panel" role="tablist" aria-label="Tampilan Perlu dicek"><button role="tab" id="inbox-tab-transactions" aria-controls="inbox-panel" data-view="transactions" tabIndex={view === "transactions" ? 0 : -1} aria-selected={view === "transactions"} className={view === "transactions" ? "active" : ""} onKeyDown={tabKeys} onClick={() => selectView("transactions")}>Menunggu ({decisions})</button><button role="tab" id="inbox-tab-history" aria-controls="inbox-panel" data-view="history" tabIndex={view === "history" ? 0 : -1} aria-selected={view === "history"} className={view === "history" ? "active" : ""} onKeyDown={tabKeys} onClick={() => selectView("history")}>Riwayat 30 hari</button></div>
+  return <AppShell user={user} title="Periksa transaksi">
+    <div className="inbox-tabs" data-slide data-slide-panel="#inbox-panel" role="tablist" aria-label="Tampilan Periksa">
+      <button role="tab" id="inbox-tab-transactions" aria-controls="inbox-panel" data-view="transactions" tabIndex={view === "transactions" ? 0 : -1} aria-selected={view === "transactions"} className={view === "transactions" ? "active" : ""} onKeyDown={tabKeys} onClick={() => selectView("transactions")}>Menunggu · {decisions}</button>
+      <button role="tab" id="inbox-tab-history" aria-controls="inbox-panel" data-view="history" tabIndex={view === "history" ? 0 : -1} aria-selected={view === "history"} className={view === "history" ? "active" : ""} onKeyDown={tabKeys} onClick={() => selectView("history")}>Sudah kamu periksa</button>
+      <button role="tab" id="inbox-tab-source" aria-controls="inbox-panel" data-view="source" tabIndex={view === "source" ? 0 : -1} aria-selected={view === "source"} className={view === "source" ? "active" : ""} onKeyDown={tabKeys} onClick={() => selectView("source")}>Sumber data</button>
+    </div>
     <ErrorNotice message={error || loader.error} retry={() => load()}/>
-    <div role="tabpanel" id="inbox-panel" aria-labelledby={`inbox-tab-${view}`}>{!loader.hasLoaded && !loader.failed ? <Skeleton cards={2}/> : !loader.hasLoaded ? null : view === "history" ? <section className="review-history" aria-label="Keputusan 30 hari terakhir">{history.status === "error" ? <p role="alert">Riwayat belum dapat dimuat. <button type="button" className="secondary" onClick={() => setHistoryTick(tick => tick + 1)}>Coba lagi</button></p> : history.status === "idle" || history.status === "loading" ? <p className="muted">Memuat…</p> : history.items.length === 0 ? <p className="muted">Belum ada keputusan dalam 30 hari terakhir.</p> : <ReviewHistory items={history.items} busy={busy} reopen={reopen}/>}</section> : <>
-      {resolved.length > 0 && <ul className="resolved-lines" aria-label="Baru saja diputuskan">{resolved.map(line => <li key={line.id} className="resolved-line"><span aria-hidden="true">✓</span><span className="resolved-text">{line.label}{line.amount ? <> · <b className="num">{money(line.amount)}</b></> : null} {line.summary}</span>{line.canUndo ? <button type="button" className="link-button" disabled={Boolean(busy[line.reopenId])} onClick={() => reopen(line.reopenId)}>Urungkan</button> : line.transactionId ? <Link className="link-button" href={`/transactions?id=${line.transactionId}`}>Lihat transaksi</Link> : null}</li>)}</ul>}
-      {empty ? <div className="empty-state"><span aria-hidden="true">✓</span><h2>Semua sudah tercatat rapi</h2><p>Tidak ada yang perlu kamu putuskan sekarang. Richmod akan memberi tahu bila ada yang perlu dicek.</p><p><Link href="/">Ke Beranda</Link> · <Link href="/transactions">Lihat Transaksi</Link></p></div> : <ReviewCards items={reviews} categories={categories} accounts={accounts} wealthAccounts={wealthAccounts} busy={busy} action={reviewAction}/>}
+    {view === "transactions" && reviews.length > 0 && <h2 className="review-queue-title">Perlu diperiksa</h2>}
+    <div role="tabpanel" id="inbox-panel" aria-labelledby={`inbox-tab-${view}`}>{view === "source" ? <SourceData owner={owner}/> : !loader.hasLoaded && !loader.failed ? <Skeleton cards={2}/> : !loader.hasLoaded ? null : view === "history" ? <section className="review-history" aria-label="Keputusan 30 hari terakhir">{history.status === "error" ? <p role="alert">Riwayat belum dapat dimuat. <button type="button" className="secondary" onClick={() => setHistoryTick(tick => tick + 1)}>Coba lagi</button></p> : history.status === "idle" || history.status === "loading" ? <p className="muted">Memuat…</p> : history.items.length === 0 ? <p className="muted">Belum ada keputusan dalam 30 hari terakhir.</p> : <ReviewHistory items={history.items} busy={busy} reopen={reopen}/>}</section> : <>
+      {resolved.length > 0 && <ul className="resolved-lines" aria-label="Baru saja diputuskan">{resolved.map(line => <li key={line.id} className="resolved-line"><span aria-hidden="true">✓</span><span className="resolved-text">{line.label}{line.amount ? <> · <b className="num">{money(line.amount)}</b></> : null} {line.summary}</span>{line.canUndo ? <button type="button" className="link-button" disabled={Boolean(busy[line.reopenId])} onClick={() => reopen(line.reopenId)}>Urungkan</button> : line.transactionId && transactionHref(line.transactionId) ? <Link className="link-button" href={transactionHref(line.transactionId)}>Lihat transaksi</Link> : null}</li>)}</ul>}
+      {empty ? <div className="empty-state"><span aria-hidden="true">✓</span><h2>Semua sudah tercatat rapi</h2><p>Tidak ada yang perlu kamu putuskan sekarang. Richmod akan memberi tahu bila ada yang perlu dicek.</p><p><Link href="/">Ke Beranda</Link> · <Link href="/transactions">Lihat Transaksi</Link> · <Link href="/documents">Lihat Bukti</Link></p></div> : <ReviewCards items={reviews} categories={categories} accounts={accounts} wealthAccounts={wealthAccounts} busy={busy} action={reviewAction}/>}
       {nextCursor && <div className="review-actions"><button className="secondary" disabled={loadingMore} onClick={loadMore}>{loadingMore ? "Memuat…" : "Muat lagi"}</button></div>}
     </>}</div>
     <Toast message={toast} onClose={closeToast}/>

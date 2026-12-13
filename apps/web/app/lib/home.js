@@ -22,12 +22,6 @@ export function comparisonLine(overview) {
   return { direction: lower ? "down" : "up", amount, text: `${lower ? "lebih rendah" : "lebih tinggi"} dari ${unit}${days}` };
 }
 
-export function spendingShare(overview) {
-  const income = Number(toRupiahInt(overview?.income)), expense = Number(toRupiahInt(overview?.expense));
-  if (income <= 0) return 0;
-  return Math.max(0, Math.min(100, Math.round((expense / income) * 100)));
-}
-
 function median(values) {
   if (!values.length) return 0;
   const sorted = [...values].sort((a, b) => a - b), mid = Math.floor(sorted.length / 2);

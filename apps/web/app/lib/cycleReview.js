@@ -64,14 +64,14 @@ export function selectionHref(selection) {
 }
 
 export const reviewSteps = [
-  ["position", "Posisi siklus"], ["spending-shape", "Pola pengeluaran"],
-  ["changes", "Perubahan"], ["drivers", "Bukti pendukung"],
-  ["quality", "Tindak lanjut"],
-  ["discussion", "Pembahasan"], ["decisions", "Keputusan"],
+  ["position", "Sisa uang"], ["drivers", "Pengeluaran per kategori"],
+  ["changes", "Perubahan"], ["spending-shape", "Belanja harian"],
+  ["quality", "Catatan yang perlu diperiksa"],
+  ["discussion", "Bahan diskusi"], ["decisions", "Keputusan"],
 ];
 
 export const qualityCopy = {
-  OPEN_REVIEWS: ["tinjauan belum selesai", "Buka Inbox", true],
+  OPEN_REVIEWS: ["tinjauan belum selesai", "Buka Kotak Tinjauan", true],
   UNCATEGORIZED_EXPENSE: ["pengeluaran belum dikategorikan", "Lihat transaksi", true],
   PROCESSING_INCOMPLETE: ["sumber belum selesai diproses", "Buka Tindakan", true],
   MISSING_SALARY_ANCHOR: ["Belum ada gaji utama terkonfirmasi untuk menentukan siklus", "Buka pengaturan", true],

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
-import { adjacentCycles, buildLedger, buildMatrix, directionMark, directionText, hasPace, mapPace, millionTickFormatter, paceAxis, paceCeiling, paceCurves, paceEndLabels, paceMarkerNote, paceReferences, paceTicks, provisionalDays, compactMillions, signedMillions } from "../app/lib/cycleLedger.js";
+import { adjacentCycles, buildLedger, directionMark, hasPace, mapPace, millionTickFormatter, paceAxis, paceCeiling, paceCurves, paceEndLabels, paceMarkerNote, paceReferences, paceTicks, provisionalDays, compactMillions, signedMillions } from "../app/lib/cycleLedger.js";
 import { readReviewSelection, selectionHref } from "../app/lib/cycleReview.js";
 import { cycleFacts, stableCycleFacts } from "./fixtures/cycle-review.mjs";
 
@@ -40,15 +40,12 @@ const directionGen = gen.oneOf(
   gen.constant("-abc"),
 );
 
-propTest("direction is a neutral marker, text follows the signed money", property(directionGen, (value) => {
+propTest("direction is a neutral marker following signed money", property(directionGen, (value) => {
   const mark = directionMark(value);
   if (value == null) expect(mark).toBe("");
   else if (/^[-+]?0+(\.0+)?$/.test(String(value).trim())) expect(mark).toBe("");
   else if (String(value).startsWith("-")) expect(mark).toBe("▼");
   else expect(mark).toBe("▲");
-  const text = directionText(value);
-  if (value == null) expect(text).toBe("—");
-  else expect(text.startsWith(directionMark(value))).toBe(true);
 }));
 
 
@@ -420,35 +417,6 @@ test("buildLedger supports SAME_DAY totals and passes served per-day fields in F
   expect(full.columns[0].averageDailyExpenseRounded).toBe(facts.history[0].averageDailyExpenseRounded);
 });
 
-const matrixRowGen = gen.record({
-  id: gen.option(gen.string({ minLength: 1, maxLength: 6, charset: "alphanumeric" })),
-  name: gen.string({ minLength: 1, maxLength: 8, charset: "ascii_printable" }),
-  amounts: gen.array(gen.int({ min: 0, max: 1000000 }).map(value => String(value)), { maxLength: 4 }),
-});
-
-propTest("buildMatrix aligns rows, tints to the row peak and appends the other row", property(gen.array(matrixRowGen, { maxLength: 3 }), gen.int({ min: 1, max: 3 }), (rows, width) => {
-  const aligned = rows.map(row => ({ ...row, amounts: Array.from({ length: width }, (_, index) => row.amounts[index] ?? "0") }));
-  const otherAmounts = Array.from({ length: width }, () => "100");
-  const history = Array.from({ length: width }, (_, index) => ({ start: `2026-0${index + 1}-01` }));
-  const categoryHistory = { cycleStarts: history.map(item => item.start), rows: aligned, other: { amounts: otherAmounts } };
-  const matrix = buildMatrix(categoryHistory, history, aligned[0]?.id || "", aligned.map(row => row.id || "uncategorized"));
-  if (!aligned.length) {
-    expect(matrix).toEqual([]);
-    return;
-  }
-  expect(matrix.length).toBe(aligned.length + 1);
-  expect(matrix.at(-1)).toMatchObject({ key: "other", id: "", name: "Kategori lain", other: true, selected: false, selectable: false });
-  aligned.forEach((row, index) => {
-    const peak = Math.max(0, ...row.amounts.map(Number));
-    const out = matrix[index];
-    expect(out.key).toBe(row.id || "uncategorized");
-    expect(out.selected).toBe((row.id || "uncategorized") === (aligned[0]?.id || ""));
-    expect(out.tints).toEqual(row.amounts.map(value => (peak > 0 ? Math.max(0, Number(value)) / peak : 0)));
-  });
-  const misaligned = buildMatrix({ ...categoryHistory, cycleStarts: ["x"] }, history);
-  expect(misaligned).toEqual([]);
-}));
-
 propTest("mapPace extends the x-domain using served provisionalDays on active cycles", property(gen.int({ min: 0, max: 40 }), gen.constantFrom("ACTIVE", "CLOSED"), (days, state) => {
   const period = { state, start: "2026-09-05", end: state === "CLOSED" ? "2026-10-05" : null, provisionalDays: days };
   const expected = state === "ACTIVE" && Number.isInteger(days) && days > 0 ? days : 0;
@@ -459,4 +427,3 @@ propTest("mapPace extends the x-domain using served provisionalDays on active cy
   if (extended.length > 1) expect(extended[1].runningTotal).toBe(250);
   if (extended.length > 2) expect(extended[2].runningTotal).toBeNull();
 }));
-

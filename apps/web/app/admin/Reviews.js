@@ -1,5 +1,8 @@
 import { useState } from "react";
 import { time, number, percent, ms, duration, Badge, Metric, Empty, Pending, useLoad, useAdminList, Table } from "./shared";
+import { reviewLabel } from "../components/review/shared";
+import { traceSuffix } from "./trace";
+const surfaceLabel = (surface) => ({ TELEGRAM: "Telegram", USER: "Web", SYSTEM: "Sistem" })[surface] || "—";
 
 export default function Reviews({ setError }) {
   const [range, setRange] = useState("24h");
@@ -56,14 +59,6 @@ export default function Reviews({ setError }) {
       <div className="admin-metrics" data-stagger=".admin-metric">
         <Metric label="Tinjauan terbuka" value={number(summary.openReviews)} />
         <Metric
-          label="Memenuhi syarat Telegram"
-          value={number(summary.eligibleTelegramReviews)}
-        />
-        <Metric
-          label="Proyeksi dapat ditindak"
-          value={number(summary.actionableTelegramProjections)}
-        />
-        <Metric
           label="Cakupan aksi Telegram"
           value={percent(summary.telegramActionableCoverageRate)}
           note={
@@ -78,80 +73,98 @@ export default function Reviews({ setError }) {
           note="Target 0%"
         />
         <Metric
-          label="Kirim berhasil"
-          value={number(summary.deliverySucceeded)}
-          note={`${number(summary.deliveryFailed)} gagal`}
-        />
-        <Metric
-          label="Keberhasilan kirim"
-          value={percent(summary.deliverySuccessRate)}
-          note={`${number(summary.deliveryRetried)} ulang`}
-        />
-        <Metric
-          label="P50 selesai"
-          value={ms(summary.resolutionLatencyP50Ms)}
-        />
-        <Metric
-          label="P95 selesai"
-          value={ms(summary.resolutionLatencyP95Ms)}
-        />
-        <Metric
-          label="Aksi basi"
-          value={number(summary.staleActionAttempts)}
-        />
-        <Metric
-          label="Selesai via Telegram"
-          value={number(summary.resolvedByTelegram)}
-        />
-        <Metric label="Selesai via Web" value={number(summary.resolvedByWeb)} />
-        <Metric
-          label="Selesai via Sistem"
-          value={number(summary.resolvedBySystem)}
+          label="Kirim gagal"
+          value={number(summary.deliveryFailed)}
+          note={`${number(summary.deliverySucceeded)} berhasil`}
         />
       </div>
-      <article className="surface admin-panel">
-        <div className="section-title">
-          <h2>Per jenis tinjauan</h2>
+      <details className="admin-summary-details">
+        <summary>Rincian kesehatan tinjauan</summary>
+        <div className="admin-metrics admin-metrics-secondary">
+          <Metric
+            label="Memenuhi syarat Telegram"
+            value={number(summary.eligibleTelegramReviews)}
+          />
+          <Metric
+            label="Proyeksi dapat ditindak"
+            value={number(summary.actionableTelegramProjections)}
+          />
+          <Metric
+            label="Kirim berhasil"
+            value={number(summary.deliverySucceeded)}
+            note={`${number(summary.deliveryFailed)} gagal`}
+          />
+          <Metric
+            label="Keberhasilan kirim"
+            value={percent(summary.deliverySuccessRate)}
+            note={`${number(summary.deliveryRetried)} ulang`}
+          />
+          <Metric
+            label="P50 selesai"
+            value={ms(summary.resolutionLatencyP50Ms)}
+          />
+          <Metric
+            label="P95 selesai"
+            value={ms(summary.resolutionLatencyP95Ms)}
+          />
+          <Metric
+            label="Aksi basi"
+            value={number(summary.staleActionAttempts)}
+          />
+          <Metric
+            label="Selesai via Telegram"
+            value={number(summary.resolvedByTelegram)}
+          />
+          <Metric label="Selesai via Web" value={number(summary.resolvedByWeb)} />
+          <Metric
+            label="Selesai via Sistem"
+            value={number(summary.resolvedBySystem)}
+          />
         </div>
-        <Table
-          headers={[
-            "Jenis",
-            "Dibuat",
-            "Terbuka",
-            "Memenuhi syarat",
-            "Proyeksi",
-            "Cakupan",
-            "Telegram",
-            "Web",
-            "Sistem",
-            "Ke web",
-            "Gagal",
-          ]}
-        >
-          {breakdown.rows?.length ? (
-            breakdown.rows.map((row) => (
-              <tr key={row.reviewType}>
-                <td>{row.reviewType}</td>
-                <td>{number(row.created)}</td>
-                <td>{number(row.open)}</td>
-                <td>{number(row.telegramEligible)}</td>
-                <td>{number(row.actionableProjected)}</td>
-                <td>{percent(row.coverageRate)}</td>
-                <td>{number(row.resolvedTelegram)}</td>
-                <td>{number(row.resolvedWeb)}</td>
-                <td>{number(row.resolvedSystem)}</td>
-                <td>{percent(row.webEscapeRate)}</td>
-                <td>{number(row.deliveryFailed)}</td>
+      </details>
+      <article className="surface admin-panel">
+        <details className="admin-disclosure">
+          <summary><h2>Per jenis tinjauan</h2></summary>
+          <Table
+            headers={[
+              "Jenis",
+              "Dibuat",
+              "Terbuka",
+              "Memenuhi syarat",
+              "Proyeksi",
+              "Cakupan",
+              "Telegram",
+              "Web",
+              "Sistem",
+              "Ke web",
+              "Gagal",
+            ]}
+          >
+            {breakdown.rows?.length ? (
+              breakdown.rows.map((row) => (
+                <tr key={row.reviewType}>
+                  <td>{reviewLabel(row.reviewType)}</td>
+                  <td>{number(row.created)}</td>
+                  <td>{number(row.open)}</td>
+                  <td>{number(row.telegramEligible)}</td>
+                  <td>{number(row.actionableProjected)}</td>
+                  <td>{percent(row.coverageRate)}</td>
+                  <td>{number(row.resolvedTelegram)}</td>
+                  <td>{number(row.resolvedWeb)}</td>
+                  <td>{number(row.resolvedSystem)}</td>
+                  <td>{percent(row.webEscapeRate)}</td>
+                  <td>{number(row.deliveryFailed)}</td>
+                </tr>
+              ))
+            ) : (
+              <tr>
+                <td colSpan="11">
+                  <Empty>Tidak ada data review pada rentang ini.</Empty>
+                </td>
               </tr>
-            ))
-          ) : (
-            <tr>
-              <td colSpan="11">
-                <Empty>Tidak ada data review pada rentang ini.</Empty>
-              </td>
-            </tr>
-          )}
-        </Table>
+            )}
+          </Table>
+        </details>
       </article>
       <article className="surface admin-panel">
         <div className="section-title">
@@ -171,27 +184,26 @@ export default function Reviews({ setError }) {
             <option value="CANCELLED">Dibatalkan</option>
           </select>
           <input
-            aria-label="Jenis review"
-            placeholder="Jenis review"
+            aria-label="Jenis tinjauan"
+            placeholder="Jenis tinjauan"
             value={filters.reviewType}
             onChange={(e) =>
               setFilters({ ...filters, reviewType: e.target.value })
             }
           />
           <input
-            aria-label="Cari referensi proyeksi"
+            aria-label="Cari berdasarkan ID tinjauan"
             type="search"
             enterKeyHint="search"
-            placeholder="Cari referensi"
+            placeholder="Cari berdasarkan ID tinjauan"
             value={filters.q}
             onChange={(e) => setFilters({ ...filters, q: e.target.value })}
           />
         </div>
         <Table
           headers={[
-            "Referensi",
-            "Jenis",
-            "Status review",
+            "Tinjauan",
+            "Status tinjauan",
             "Status proyeksi",
             "Pengiriman",
             "Ulang",
@@ -203,8 +215,11 @@ export default function Reviews({ setError }) {
           {projections?.items?.length ? (
             projections.items.map((item) => (
               <tr key={item.projectionId}>
-                <td className="admin-id">{item.projectionId}</td>
-                <td>{item.reviewType}</td>
+                <td>
+                  <b>{reviewLabel(item.reviewType)}</b>{" "}
+                  <span>{traceSuffix(item.projectionId)}</span>{" "}
+                  <small>{time(item.createdAt)}</small>
+                </td>
                 <td>
                   <Badge value={item.reviewStatus} />
                 </td>
@@ -216,13 +231,13 @@ export default function Reviews({ setError }) {
                 </td>
                 <td>{number(item.retryCount)}</td>
                 <td>{duration(item.ageMs)}</td>
-                <td>{item.resolvedSurface || "—"}</td>
+                <td>{surfaceLabel(item.resolvedSurface)}</td>
                 <td>{time(item.updatedAt)}</td>
               </tr>
             ))
           ) : (
             <tr>
-              <td colSpan="9">
+              <td colSpan="8">
                 <Empty>Tidak ada proyeksi pada rentang ini.</Empty>
               </td>
             </tr>

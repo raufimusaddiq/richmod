@@ -5,7 +5,7 @@ import { MEMBER_TAB_KEYS, SETTINGS_SECTIONS, SETTINGS_TABS, filterItems, tabFrom
 
 test("Keluarga has exactly the five deep-linkable tabs", () => {
   expect(SETTINGS_TABS.map(([key]) => key)).toEqual(["anggota", "akun", "kategori", "sumber", "notifikasi"]);
-  expect(SETTINGS_TABS.map(([, label]) => label)).toEqual(["Anggota", "Akun & kekayaan", "Kategori & aturan", "Sumber otomatis", "Notifikasi"]);
+  expect(SETTINGS_TABS.map(([, label]) => label)).toEqual(["Anggota", "Rekening", "Kategori", "Sumber", "Notifikasi"]);
 });
 
 const sectionGen = gen.record({

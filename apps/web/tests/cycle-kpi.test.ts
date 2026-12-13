@@ -41,7 +41,7 @@ propTest("deltaView never invents a percentage and marks direction as text", pro
   }
   const negative = String(value).trim().startsWith("-");
   expect(view.mark).toBe(negative ? "▼" : "▲");
-  expect(view.word).toBe(negative ? "turun" : "naik");
+  expect(view.word).toBe(negative ? "lebih rendah" : "lebih tinggi");
   expect(view.tone).toBe(negative === lowerIsBetter ? "good" : "bad");
   expect(text(view.text)).not.toContain("-");
   if (relative == null || !Number.isFinite(Number(relative))) expect(view.percent).toBe("");

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
-import { cycleRangeLabel, inclusiveEnd, windowLabel } from "../app/lib/cycleDates.js";
+import { cycleRangeLabel, inclusiveEnd } from "../app/lib/cycleDates.js";
 import { cycleLabel } from "../app/lib/cycleReview.js";
 
 const DAY_MS = 86400000;
@@ -64,15 +64,3 @@ test("invalid input degrades to a dash", () => {
   expect(cycleRangeLabel({ start: "bukan", end: "2026-10-23" })).toBe("—");
   expect(cycleRangeLabel({ start: "", end: null })).toBe("—");
 });
-
-propTest("windowLabel spells out what the server resolved", property(gen.int({ min: 1, max: 12 }), (cycles) => {
-  const salary = windowLabel({ kind: "SALARY_CYCLES", cycles, start: "2026-08-24", end: "2026-11-15" });
-  expect(salary.startsWith(`${cycles} siklus gaji · `)).toBe(true);
-  expect(salary).toContain("24 Agu 2026");
-  expect(salary).toContain("15 Nov 2026");
-  const calendar = windowLabel({ kind: "CALENDAR_MONTHS", cycles: 0, start: "2026-09-01", end: "2026-11-30" });
-  expect(calendar).toBe("3 bulan kalender · 1 Sep 2026 – 30 Nov 2026");
-  expect(windowLabel({})).toBe("3 bulan kalender");
-  expect(windowLabel({ kind: "SALARY_CYCLES", cycles: 0, start: "2026-08-24", end: "2026-11-15" })).toContain("3 bulan kalender");
-}));
-
