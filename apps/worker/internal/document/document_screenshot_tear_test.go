@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -66,6 +67,8 @@ type daShotAction struct {
 	PairKind  string `json:"pairKind"`
 	Precision string `json:"precision"`
 	OutcomeCase string `json:"outcomeCase"`
+	Scenario  string `json:"scenario"`
+	PriorType string `json:"priorType"`
 }
 
 type daShotCounts struct {
@@ -110,6 +113,39 @@ type daShotReply struct {
 	PriorScore float64      `json:"priorScore,omitempty"`
 	PriorFound bool         `json:"priorFound,omitempty"`
 	Reason     string       `json:"reason,omitempty"`
+	DocConf    int          `json:"docConf,omitempty"`
+	DocRevTx   int          `json:"docRevTx,omitempty"`
+	DocRevOpen int          `json:"docRevOpen,omitempty"`
+	DocProp    int          `json:"docProp,omitempty"`
+	DocAccepted int         `json:"docAccepted,omitempty"`
+	DocMerged  int          `json:"docMerged,omitempty"`
+	DocNeedsRevProp int     `json:"docNeedsRevProp,omitempty"`
+	SummaryText string      `json:"summaryText,omitempty"`
+	ConfCat string          `json:"confCat,omitempty"`
+	ConfAmt   string        `json:"confAmt,omitempty"`
+	ReviewTypes string      `json:"reviewTypes,omitempty"`
+	ResolveSecondErr string `json:"resolveSecondErr,omitempty"`
+	ResolveTxAmt string     `json:"resolveTxAmt,omitempty"`
+	ResolveTxType string    `json:"resolveTxType,omitempty"`
+	ResolveTxCat string     `json:"resolveTxCat,omitempty"`
+	ResolveHasMerchID bool  `json:"resolveHasMerchID,omitempty"`
+	AfterDupReviews int     `json:"afterDupReviews,omitempty"`
+	AfterMerchReviews int   `json:"afterMerchReviews,omitempty"`
+	AfterKnownCat bool      `json:"afterKnownCat,omitempty"`
+	AfterMerchGap bool      `json:"afterMerchGap,omitempty"`
+	AfterKnownMerch bool    `json:"afterKnownMerch,omitempty"`
+	AfterCatGap bool        `json:"afterCatGap,omitempty"`
+	CardChatsDoc []int64    `json:"cardChatsDoc,omitempty"`
+	SummaryChatsDoc []int64 `json:"summaryChatsDoc,omitempty"`
+	WantCardChats []int64   `json:"wantCardChats,omitempty"`
+	WantSummaryChats []int64 `json:"wantSummaryChats,omitempty"`
+	PriorCarried bool       `json:"priorCarried,omitempty"`
+	LinkedPrior bool        `json:"linkedPrior,omitempty"`
+	ForeignChat int64       `json:"foreignChat,omitempty"`
+	Reviews int `json:"reviewsDoc,omitempty"`
+	Requests int `json:"requestsDoc,omitempty"`
+	PrimaryChat int64       `json:"primaryChat,omitempty"`
+	FallbackChat int64      `json:"fallbackChat,omitempty"`
 }
 
 func daShotNewState() *daShotState {
@@ -159,6 +195,7 @@ func documentScreenshotDef() tearhost.TestDef {
 					tearhost.GenField{Name: "resolveZero", Gen: tearhost.GBool()},
 					tearhost.GenField{Name: "resolveSecond", Gen: tearhost.GBool()},
 					tearhost.GenField{Name: "dayOff", Gen: tearhost.GElement(0, 2)},
+					tearhost.GenField{Name: "scenario", Gen: tearhost.GElement("plain", "plain", "dup-merchant", "income-dup", "ignore")},
 				), 3),
 				tearhost.Generated("persist-candidates", tearhost.GObject(
 					tearhost.GenField{Name: "op", Gen: tearhost.GConst("persist-candidates")},
@@ -178,6 +215,10 @@ func documentScreenshotDef() tearhost.TestDef {
 					tearhost.GenField{Name: "precision", Gen: tearhost.GElement("", "TIME", "DATE")},
 					tearhost.GenField{Name: "dayOff", Gen: tearhost.GElement(0, 4)},
 				), 3),
+				tearhost.Generated("reprocess-missing", tearhost.GObject(
+					tearhost.GenField{Name: "op", Gen: tearhost.GConst("reprocess-missing")},
+					tearhost.GenField{Name: "priorType", Gen: tearhost.GElement("EXPENSE", "INCOME")},
+				), 2),
 				tearhost.Generated("pair-f2", tearhost.GObject(
 					tearhost.GenField{Name: "op", Gen: tearhost.GConst("pair-f2")},
 					tearhost.GenField{Name: "pairKind", Gen: tearhost.GElement("legacy", "distinct")},
@@ -251,6 +292,14 @@ func daShotOpen(ctx tearhost.Ctx) (any, error) {
 	return a, nil
 }
 
+func (a *daShotAppT) nextSeq() int64 {
+	a.mu.Lock()
+	a.seq++
+	n := a.seq
+	a.mu.Unlock()
+	return n
+}
+
 func (a *daShotAppT) uniq(prefix string) string {
 	a.mu.Lock()
 	a.seq++
@@ -262,6 +311,8 @@ func (a *daShotAppT) uniq(prefix string) string {
 type daShotDoc struct {
 	household, source, document string
 	chatID                    int64
+	fallbackChat              int64
+	srcChat                   int64
 }
 
 func (a *daShotAppT) seedDoc(label string) (*daShotDoc, error) {
@@ -281,6 +332,89 @@ func (a *daShotAppT) seedDoc(label string) (*daShotDoc, error) {
 	var chat int64
 	_ = a.pool.QueryRow(ctx, `SELECT telegram_user_id FROM telegram_identity WHERE household_id=$1 AND active ORDER BY created_at LIMIT 1`, d.household).Scan(&chat)
 	d.chatID = chat
+	return d, nil
+}
+
+func (a *daShotAppT) seedDocWithHH(mode string) (*daShotDoc, error) {
+	ctx := a.ctx
+	d := &daShotDoc{}
+	q := func(sql string, args ...any) (string, error) {
+		var id string
+		e := a.pool.QueryRow(ctx, sql, args...).Scan(&id)
+		return id, e
+	}
+	var err error
+	if d.household, err = q(`INSERT INTO household(name) VALUES($1) RETURNING id`, a.uniq("hh-"+mode)); err != nil {
+		return nil, err
+	}
+	var catID string
+	if catID, err = q(`INSERT INTO category(household_id,name,slug) VALUES($1,'Makanan & Minuman','food-and-drink') RETURNING id`, d.household); err != nil {
+		return nil, err
+	}
+	_ = catID
+	var userID string
+	if userID, err = q(`INSERT INTO "user"(email,display_name,password_hash) VALUES($1,'Owner','x') RETURNING id`, a.uniq("rcpt")+"@example.test"); err != nil {
+		return nil, err
+	}
+	if _, err = a.pool.Exec(ctx, `INSERT INTO household_member(household_id,user_id,role) VALUES($1,$2,'OWNER')`, d.household, userID); err != nil {
+		return nil, err
+	}
+	chat := a.trial.Stamp%900000000 + 500000 + a.nextSeq()*7919
+	d.chatID = chat
+	if mode == "source-foreign" {
+		var fchat int64
+		_ = a.pool.QueryRow(ctx, `SELECT telegram_user_id FROM telegram_identity WHERE household_id=$1 LIMIT 1`, a.foreignHH).Scan(&fchat)
+		if fchat == 0 {
+			var fu string
+			_ = a.pool.QueryRow(ctx, `INSERT INTO "user"(email,display_name,password_hash) VALUES($1,'Foreign','x') RETURNING id`, a.uniq("foreign")+"@example.test").Scan(&fu)
+			_, _ = a.pool.Exec(ctx, `INSERT INTO household_member(household_id,user_id,role) VALUES($1,$2,'MEMBER')`, a.foreignHH, fu)
+			fchat = chat + 555555
+			_, _ = a.pool.Exec(ctx, `INSERT INTO telegram_identity(telegram_user_id,household_id,user_id,created_at) VALUES($1,$2,$3,now()-interval '1 day')`, fchat, a.foreignHH, fu)
+		}
+		d.srcChat = fchat
+	}
+	if _, err = a.pool.Exec(ctx, `INSERT INTO telegram_identity(telegram_user_id,household_id,user_id) VALUES($1,$2,$3)`, chat, d.household, userID); err != nil {
+		return nil, err
+	}
+	if mode == "inactive-identity" || mode == "source-inactive" {
+		_, _ = a.pool.Exec(ctx, `UPDATE telegram_identity SET active=false WHERE household_id=$1`, d.household)
+	}
+	if mode == "inactive-member" {
+		_, _ = a.pool.Exec(ctx, `UPDATE household_member SET active=false WHERE household_id=$1 AND user_id=$2`, d.household, userID)
+	}
+	if mode == "no-identity" || mode == "source-missing" {
+		_, _ = a.pool.Exec(ctx, `DELETE FROM telegram_identity WHERE household_id=$1`, d.household)
+	}
+	ext := a.uniq("shotrcpt")
+	if err := a.pool.QueryRow(ctx, `INSERT INTO source_event(household_id,source_type,external_id,received_at,payload_hash,processing_status) VALUES($1,'TELEGRAM_IMAGE',$2,now(),$3,'PROCESSING') RETURNING id`, d.household, ext, []byte(ext)).Scan(&d.source); err != nil {
+		return nil, err
+	}
+	var attach string
+	if err := a.pool.QueryRow(ctx, `INSERT INTO attachment(household_id,content_hash,media_type,byte_size,width,height,storage_ref) VALUES($1,$2,'image/jpeg',3,1,1,$3) RETURNING id`, d.household, []byte(a.uniq("hash")), a.uniq("test/shot")+".jpg").Scan(&attach); err != nil {
+		return nil, err
+	}
+	if err := a.pool.QueryRow(ctx, `INSERT INTO document(household_id,source_event_id,attachment_id,status,document_type) VALUES($1,$2,$3,'RECEIVED','TRANSACTION_HISTORY_SCREENSHOT') RETURNING id`, d.household, d.source, attach).Scan(&d.document); err != nil {
+		return nil, err
+	}
+	if strings.HasPrefix(mode, "source-") {
+		schat := chat
+		if mode == "source-foreign" {
+			schat = d.srcChat
+		}
+		if mode == "source-inactive" {
+			schat = chat
+		}
+		_, _ = a.pool.Exec(ctx, `UPDATE source_event SET telegram_chat_id=$2 WHERE id=$1`, d.source, schat)
+	}
+	if strings.HasPrefix(mode, "source-") && mode != "source-foreign" {
+		var fbUser string
+		_ = a.pool.QueryRow(ctx, `INSERT INTO "user"(email,display_name,password_hash) VALUES($1,'Fallback','x') RETURNING id`, a.uniq("fb")+"@example.test").Scan(&fbUser)
+		_, _ = a.pool.Exec(ctx, `INSERT INTO household_member(household_id,user_id,role) VALUES($1,$2,'MEMBER')`, d.household, fbUser)
+		fbChat := chat + 777000
+		_, _ = a.pool.Exec(ctx, `INSERT INTO telegram_identity(household_id,user_id,telegram_user_id,created_at) VALUES($1,$2,$3,now()-interval '1 day')`, d.household, fbUser, fbChat)
+		d.fallbackChat = fbChat
+	}
+	_ = userID
 	return d, nil
 }
 
@@ -314,6 +448,24 @@ func (a *daShotAppT) docStatus(docID string) (string, string) {
 	return ds, ss
 }
 
+func (a *daShotAppT) docScope(r *daShotReply, d *daShotDoc) {
+	var rts string
+	if qerr := a.pool.QueryRow(a.ctx, `SELECT
+		(SELECT count(*) FROM transaction t WHERE t.household_id=$2 AND t.status='CONFIRMED' AND EXISTS(SELECT 1 FROM transaction_evidence e WHERE e.transaction_id=t.id AND e.source_event_id=$1)),
+		(SELECT count(*) FROM transaction t WHERE t.household_id=$2 AND t.status='NEEDS_REVIEW' AND EXISTS(SELECT 1 FROM transaction_evidence e WHERE e.transaction_id=t.id AND e.source_event_id=$1)),
+		(SELECT count(*) FROM review_item WHERE household_id=$2 AND status IN ('OPEN','PENDING_SEND') AND (proposal_id IN (SELECT id FROM transaction_proposal WHERE source_event_id=$1) OR transaction_id IN (SELECT id FROM transaction WHERE household_id=$2 AND id IN (SELECT transaction_id FROM transaction_evidence WHERE source_event_id=$1)) OR document_id::text=$3)),
+		(SELECT count(*) FROM transaction_proposal WHERE source_event_id=$1),
+		(SELECT count(*) FROM transaction_proposal WHERE source_event_id=$1 AND proposal_status='ACCEPTED'),
+		(SELECT count(*) FROM transaction_proposal WHERE source_event_id=$1 AND proposal_status='MERGED'),
+		(SELECT count(*) FROM transaction_proposal WHERE source_event_id=$1 AND proposal_status='NEEDS_REVIEW'),
+		COALESCE(max(payload_json->>'text'),'') FROM job WHERE type='SEND_TELEGRAM_MESSAGE' AND payload_json->>'bind_document_id'=$3`, d.source, d.household, d.document).Scan(&r.DocConf, &r.DocRevTx, &r.DocRevOpen, &r.DocProp, &r.DocAccepted, &r.DocMerged, &r.DocNeedsRevProp, &r.SummaryText); qerr != nil {
+		r.Err = "docscope: " + qerr.Error()
+	}
+	_ = a.pool.QueryRow(a.ctx, `SELECT COALESCE(category_id::text,''),amount::text FROM transaction WHERE household_id=$1 AND status='CONFIRMED' AND EXISTS(SELECT 1 FROM transaction_evidence e WHERE e.transaction_id=transaction.id AND e.source_event_id=$2) ORDER BY created_at DESC LIMIT 1`, d.household, d.source).Scan(&r.ConfCat, &r.ConfAmt)
+	_ = a.pool.QueryRow(a.ctx, `SELECT COALESCE(string_agg(DISTINCT review_type,',' ORDER BY review_type),'') FROM review_item WHERE household_id=$1 AND status IN ('OPEN','PENDING_SEND') AND (proposal_id IN (SELECT id FROM transaction_proposal WHERE source_event_id=$2) OR transaction_id IN (SELECT id FROM transaction WHERE household_id=$1 AND id IN (SELECT transaction_id FROM transaction_evidence WHERE source_event_id=$2)))`, d.household, d.source).Scan(&rts)
+	r.ReviewTypes = rts
+}
+
 func daShotRoundOne(w *tearhost.World, raw tearhost.Raw) (tearhost.Raw, error) {
 	out, err := daShotRound(w, []tearhost.Raw{raw})
 	if err != nil {
@@ -342,9 +494,6 @@ func daShotRound(w *tearhost.World, raws []tearhost.Raw) ([]tearhost.Raw, error)
 	out := make([]tearhost.Raw, len(replies))
 	for i, r := range replies {
 		out[i], _ = json.Marshal(r)
-		if acts[i].Op == "pair-f2" && r.TopScore >= 0.90 {
-			out[i] = nil
-		}
 	}
 	for i, r := range replies {
 		if r.Err != "" && r.Op != "persist-candidates" {
@@ -356,12 +505,6 @@ func daShotRound(w *tearhost.World, raws []tearhost.Raw) ([]tearhost.Raw, error)
 				continue
 			}
 			return nil, fmt.Errorf("%s: %s", acts[i].Op, r.Err)
-		}
-	}
-	for i := range out {
-		if out[i] == nil {
-			b, _ := json.Marshal(replies[i])
-			out[i] = b
 		}
 	}
 	return out, nil
@@ -421,6 +564,13 @@ func daShotDo(w *tearhost.World, act daShotAction) daShotReply {
 				row.CategoryID, row.CategoryDecided = &cat, true
 				row.Value.Confidence = .5
 				rows = []validatedScreenshotRow{row}
+			}
+			for i := range rows {
+				if rows[i].Value.Amount != nil {
+					n := 700000 + a.nextSeq()*1000 + int64(i*13)
+					amt := fmt.Sprintf("%d", n)
+					rows[i].Value.Amount = &amt
+				}
 			}
 			proc := &Processor{pool: a.pool}
 			if act.Kill {
@@ -491,75 +641,161 @@ func daShotDo(w *tearhost.World, act daShotAction) daShotReply {
 		r.After = a.countsFor(a.household)
 		r.DocStatus, r.SrcStatus = a.docStatus(d.document)
 		r.Summary = a.summaryFor(a.household)
+		a.docScope(&r, d)
 		return r
 	case "resolve-missing":
-		before := a.countsFor(a.household)
-		r.Before = before
-		var proposalID, reviewID, userID string
-		err := a.pool.QueryRow(a.ctx, `SELECT p.id::text,ri.id::text,(SELECT user_id::text FROM telegram_identity WHERE household_id=$1 LIMIT 1) FROM transaction_proposal p JOIN review_item ri ON ri.proposal_id=p.id WHERE p.amount IS NULL AND p.proposal_status='NEEDS_REVIEW' AND ri.review_type='MISSING_AMOUNT' AND ri.status IN ('OPEN','PENDING_SEND') ORDER BY p.created_at DESC LIMIT 1`, a.household).Scan(&proposalID, &reviewID, &userID)
+		dupAmt := fmt.Sprintf("%d", 910000+a.nextSeq()*1000)
+		d, err := a.seedDoc("resolve " + act.Scenario)
 		if err != nil {
-			r.ResolveErr = "no-open-missing-amount"
-			r.After = a.countsFor(a.household)
-			r.DocID = ""
+			r.Err = err.Error()
 			return r
 		}
-		resolve := func(amt *string, day string, income bool) (string, error) {
-			st2 := w.State.(*daShotState)
-			_ = st2
+		r.DocID, r.SrcID = d.document, d.source
+		row := a.dataRow("EXPENSE", "54000", "Warung")
+		row.Value.Amount = nil
+		row.Value.Direction = "OUT"
+		if act.Scenario == "income-dup" {
+			row.Type = "INCOME"
+			row.Value.Direction = "IN"
+			row.CategoryID = nil
+		} else if act.Scenario != "dup-merchant" {
+			catCopy := a.catID
+			row.CategoryID, row.CategoryDecided = &catCopy, true
+			row.Value.CategorySlug = &a.catSlug
+		}
+		if act.Scenario == "dup-merchant" {
+			seqN := a.nextSeq()
+			long := fmt.Sprintf("1128 %d 31", 5635000+seqN*10)
+			aliasRaw := "JOHN DOE BANK MANDIRI " + long
+			row.Value.Merchant = long
+			catCopy := a.catID
+			row.CategoryID, row.CategoryDecided = &catCopy, true
+			row.Value.CategorySlug = &a.catSlug
+			var shortM, longM string
+			_ = a.pool.QueryRow(a.ctx, `INSERT INTO merchant(household_id,normalized_name) VALUES($1,'PAYEE SHORT') RETURNING id`, a.household).Scan(&shortM)
+			_ = a.pool.QueryRow(a.ctx, `INSERT INTO merchant(household_id,normalized_name) VALUES($1,'PAYEE LONG') RETURNING id`, a.household).Scan(&longM)
+			_, _ = a.pool.Exec(a.ctx, `INSERT INTO merchant_alias(household_id,raw_name,normalized_merchant_id) VALUES($1,'JOHN DOE',$2),($1,$3,$4)`, a.household, shortM, aliasRaw, longM)
+		}
+		if err := a.persist(d, []validatedScreenshotRow{row}); err != nil {
+			r.Err = err.Error()
+			return r
+		}
+		var proposalID, reviewID, userID string
+		err = a.pool.QueryRow(a.ctx, `SELECT p.id::text,ri.id::text,(SELECT user_id::text FROM telegram_identity WHERE household_id=$1 LIMIT 1) FROM transaction_proposal p JOIN review_item ri ON ri.proposal_id=p.id WHERE p.source_event_id=$2 AND ri.review_type='MISSING_AMOUNT' AND ri.status IN ('OPEN','PENDING_SEND')`, a.household, d.source).Scan(&proposalID, &reviewID, &userID)
+		if err != nil {
+			r.ResolveErr = "no-open-missing-amount"
+			a.docScope(&r, d)
+			return r
+		}
+		if act.Scenario == "dup-merchant" {
+			var prior string
+			_ = a.pool.QueryRow(a.ctx, `INSERT INTO transaction(household_id,type,status,amount,currency,transaction_at,confirmed_at) VALUES($1,'EXPENSE','CONFIRMED',$2,'IDR',now(),now()) RETURNING id`, a.household, dupAmt).Scan(&prior)
+			_, _ = a.pool.Exec(a.ctx, `UPDATE review_item SET decision=jsonb_set(decision,'{knownFacts,prior_match_transaction_ids}',jsonb_build_array($2::text)) WHERE id=$1`, reviewID, prior)
+			r.PriorTx = prior
+		}
+		if act.Scenario == "income-dup" {
+			amt0 := act.ResolveAmt
+			_ = amt0
+			_, _ = a.pool.Exec(a.ctx, `INSERT INTO transaction(household_id,type,status,amount,currency,transaction_at,description,source_confidence,classification_confidence,confirmed_at) VALUES($1,'INCOME','CONFIRMED',5000000,'IDR',$2,'Honor',.95,.95,now())`, a.household, daShotRowTime())
+		}
+		if act.Scenario == "ignore" {
 			tx, terr := a.pool.Begin(a.ctx)
 			if terr != nil {
-				return "", terr
+				r.Err = terr.Error()
+				return r
 			}
-			defer tx.Rollback(a.ctx)
-			cmd := reviewdomain.MissingAmountCommand{HouseholdID: a.household, UserID: userID, ReviewItemID: reviewID, ProposalID: proposalID, SourceEventID: "", ActorType: "USER", AmountIDR: amt, TransactionDate: day, IncomeConfirmed: income}
-			var src string
-			_ = a.pool.QueryRow(a.ctx, `SELECT source_event_id::text FROM transaction_proposal WHERE id=$1`, proposalID).Scan(&src)
-			cmd.SourceEventID = src
-			res, rerr := reviewdomain.ResolveMissingAmountProposal(a.ctx, tx, cmd)
-			if rerr != nil {
-				return "", rerr
+			cerr := reviewdomain.IgnoreMissingAmountProposal(a.ctx, tx, reviewdomain.MissingAmountCommand{HouseholdID: a.household, UserID: userID, ReviewItemID: reviewID, ProposalID: proposalID, SourceEventID: d.source, ActorType: "USER"})
+			if cerr != nil {
+				_ = tx.Rollback(a.ctx)
+				r.ResolveErr = cerr.Error()
+				a.docScope(&r, d)
+				return r
 			}
 			if cerr := tx.Commit(a.ctx); cerr != nil {
-				return "", cerr
+				r.Err = cerr.Error()
+				return r
 			}
-			return res.TransactionID, nil
+			r.ResolveErr = "ignored-ok"
+			var n int
+			_ = a.pool.QueryRow(a.ctx, `SELECT count(*) FROM transaction WHERE household_id=$1 AND EXISTS(SELECT 1 FROM transaction_evidence e WHERE e.transaction_id=transaction.id AND e.source_event_id=$2)`, a.household, d.source).Scan(&n)
+			r.TxStatus = fmt.Sprintf("txs=%d", n)
+			a.docScope(&r, d)
+			return r
 		}
 		day := ""
 		if act.DayOff == 2 {
 			day = daShotRowTime().AddDate(0, 0, 2).Format("2006-01-02")
 		}
 		amt := act.ResolveAmt
+		if act.Scenario == "income-dup" {
+			amt = "5000000"
+		}
+		if act.Scenario == "dup-merchant" {
+			amt = dupAmt
+		}
+		if act.Scenario == "plain" {
+			amt = fmt.Sprintf("%d", 810000+a.nextSeq()*1000)
+		}
+		resolve := func(amount string) (string, string, error) {
+			tx, terr := a.pool.Begin(a.ctx)
+			if terr != nil {
+				return "", "", terr
+			}
+			defer tx.Rollback(a.ctx)
+			cmd := reviewdomain.MissingAmountCommand{HouseholdID: a.household, UserID: userID, ReviewItemID: reviewID, ProposalID: proposalID, SourceEventID: d.source, ActorType: "USER", AmountIDR: &amount, TransactionDate: day, IncomeConfirmed: act.Scenario == "income-dup" || strings.Contains(amount, "5000000")}
+			res, rerr := reviewdomain.ResolveMissingAmountProposal(a.ctx, tx, cmd)
+			if rerr != nil {
+				return "", "", rerr
+			}
+			if cerr := tx.Commit(a.ctx); cerr != nil {
+				return "", "", cerr
+			}
+			return res.TransactionID, "", nil
+		}
 		if act.ResolveZero {
 			amt = "0"
 		}
-		amountPtr := &amt
-		txID, rerr := resolve(amountPtr, day, strings.Contains(amt, "5000000"))
+		txID, _, rerr := resolve(amt)
 		if act.ResolveZero {
 			if rerr == nil {
 				r.ResolveErr = "zero-accepted"
 			} else {
 				r.ResolveErr = "zero-rejected"
 			}
-			r.After = a.countsFor(a.household)
+			a.docScope(&r, d)
 			return r
 		}
 		if rerr != nil {
 			r.ResolveErr = rerr.Error()
-			r.After = a.countsFor(a.household)
+			a.docScope(&r, d)
 			return r
 		}
 		r.TxID = txID
-		var status string
-		_ = a.pool.QueryRow(a.ctx, `SELECT status FROM transaction WHERE id=$1`, txID).Scan(&status)
+		var status, amtS, typ, catS string
+		var merchID *string
+		_ = a.pool.QueryRow(a.ctx, `SELECT status,amount::text,type,COALESCE(category_id::text,''),merchant_id::text FROM transaction WHERE id=$1`, txID).Scan(&status, &amtS, &typ, &catS, &merchID)
 		r.TxStatus = status
-		st.Resolved[txID] = true
+		r.ResolveTxAmt = amtS
+		r.ResolveTxType = typ
+		r.ResolveTxCat = catS
+		r.ResolveHasMerchID = merchID != nil
 		if act.ResolveSecond {
-			_, _ = resolve(amountPtr, day, strings.Contains(amt, "5000000"))
+			_, _, err2 := resolve(amt)
+			if err2 != nil {
+				r.ResolveSecondErr = err2.Error()
+			} else {
+				r.ResolveSecondErr = "second-accepted"
+			}
 		}
-		var rt string
-		_ = a.pool.QueryRow(a.ctx, `SELECT review_type FROM review_item WHERE transaction_id=$1 AND status IN ('OPEN','PENDING_SEND') ORDER BY created_at DESC LIMIT 1`, txID).Scan(&rt)
-		r.ReviewType = rt
-		r.After = a.countsFor(a.household)
+		var missTxt, knownTxt string
+		_ = a.pool.QueryRow(a.ctx, `SELECT count(*) FROM review_item WHERE transaction_id=$1::uuid AND review_type='POSSIBLE_DUPLICATE' AND status IN ('OPEN','PENDING_SEND')`, txID).Scan(&r.AfterDupReviews)
+		_ = a.pool.QueryRow(a.ctx, `SELECT count(*) FROM review_item WHERE transaction_id=$1::uuid AND review_type='UNKNOWN_MERCHANT' AND status IN ('OPEN','PENDING_SEND')`, txID).Scan(&r.AfterMerchReviews)
+		_ = a.pool.QueryRow(a.ctx, `SELECT COALESCE(decision::jsonb->>'missingFacts',''),COALESCE(decision::jsonb->>'knownFacts','') FROM review_item WHERE transaction_id=$1::uuid AND review_type IN ('POSSIBLE_DUPLICATE','UNKNOWN_MERCHANT') AND status IN ('OPEN','PENDING_SEND') ORDER BY created_at DESC LIMIT 1`, txID).Scan(&missTxt, &knownTxt)
+		r.AfterMerchGap = strings.Contains(missTxt, "\"merchant\"")
+		r.AfterKnownMerch = strings.Contains(knownTxt, "\"merchant\"")
+		r.AfterKnownCat = strings.Contains(knownTxt, "\"category_id\"")
+		r.AfterCatGap = strings.Contains(missTxt, "\"category\"")
+		a.docScope(&r, d)
 		return r
 	case "reprocess-prior":
 		before := a.countsFor(a.household)
@@ -597,42 +833,91 @@ func daShotDo(w *tearhost.World, act daShotAction) daShotReply {
 		}
 		var linkEv, openDup int
 		_ = a.pool.QueryRow(a.ctx, `SELECT count(*) FROM transaction_evidence WHERE transaction_id=$1 AND source_event_id=$2`, originalID, d.source).Scan(&linkEv)
-		_ = a.pool.QueryRow(a.ctx, `SELECT count(*) FROM review_item WHERE household_id=$1 AND review_type='POSSIBLE_DUPLICATE' AND status IN ('OPEN','PENDING_SEND')`, a.household).Scan(&openDup)
+		_ = a.pool.QueryRow(a.ctx, `SELECT count(*) FROM review_item WHERE household_id=$1 AND review_type='POSSIBLE_DUPLICATE' AND status IN ('OPEN','PENDING_SEND') AND (proposal_id IN (SELECT id FROM transaction_proposal WHERE source_event_id=$2) OR transaction_id IN (SELECT id FROM transaction WHERE household_id=$1 AND id IN (SELECT transaction_id FROM transaction_evidence WHERE source_event_id=$2)))`, a.household, d.source).Scan(&openDup)
+		var carried bool
+		_ = a.pool.QueryRow(a.ctx, `SELECT COALESCE(bool_or(decision->'knownFacts'->'prior_match_transaction_ids' ? $2),false) FROM review_item WHERE household_id=$1 AND review_type='POSSIBLE_DUPLICATE' AND (proposal_id IN (SELECT id FROM transaction_proposal WHERE source_event_id=$3) OR transaction_id IN (SELECT id FROM transaction WHERE household_id=$1 AND id IN (SELECT transaction_id FROM transaction_evidence WHERE source_event_id=$3)))`, a.household, originalID, d.source).Scan(&carried)
+		r.PriorCarried = carried
+		r.LinkedPrior = linkEv > 0
 		r.LinkEvidence = linkEv
 		r.OpenDupReviews = openDup
 		r.After = a.countsFor(a.household)
+		a.docScope(&r, d)
 		st.Docs["reprocess"] = d.document
 		return r
-	case "recipient":
-		before := a.countsFor(a.household)
-		r.Before = before
-		d, err := a.seedDoc("recipient " + act.Recipient)
+	case "reprocess-missing":
+		d, err := a.seedDoc("reprocess missing " + act.PriorType)
 		if err != nil {
 			r.Err = err.Error()
 			return r
 		}
 		r.DocID, r.SrcID = d.document, d.source
-		switch act.Recipient {
-		case "inactive-identity", "source-inactive":
-			_, _ = a.pool.Exec(a.ctx, `UPDATE telegram_identity SET active=false WHERE household_id=$1 AND telegram_user_id=$2`, a.household, d.chatID)
-		case "inactive-member":
-			_, _ = a.pool.Exec(a.ctx, `UPDATE household_member SET active=false WHERE household_id=$1 AND user_id=$2`, a.household, a.user)
-		case "no-identity", "source-missing":
-			_, _ = a.pool.Exec(a.ctx, `DELETE FROM telegram_identity WHERE household_id=$1`, a.household)
+		var originalID string
+		_ = a.pool.QueryRow(a.ctx, `INSERT INTO transaction(household_id,type,status,amount,currency,transaction_at,category_id,source_confidence,classification_confidence,confirmed_at) VALUES($1,$4,'CONFIRMED',54000,'IDR',$2,$3,.9,.9,now()) RETURNING id`, a.household, daShotRowTime().Add(-100*time.Hour), a.catID, act.PriorType).Scan(&originalID)
+		r.PriorTx = originalID
+		_, _ = a.pool.Exec(a.ctx, `INSERT INTO transaction_proposal(household_id,source_event_id,proposal_key,proposed_type,amount,currency,transaction_at,confidence,proposal_status,metadata_json) VALUES($1,$2,'primary','EXPENSE',54000,'IDR',$3,.9,'MERGED',jsonb_build_object('document_id',$4::uuid,'row_index',0,'matched_transaction_id',$5::uuid))`, a.household, d.source, daShotRowTime(), d.document, originalID)
+		row := a.dataRow("EXPENSE", "54000", "Indomaret")
+		row.Value.Amount = nil
+		row.Value.Direction = "OUT"
+		row.Value.CategorySlug = &a.catSlug
+		catCopy := a.catID
+		row.CategoryID, row.CategoryDecided = &catCopy, true
+		if err := a.persist(d, []validatedScreenshotRow{row}); err != nil {
+			r.Err = err.Error()
+			return r
 		}
-		if strings.HasPrefix(act.Recipient, "source-") {
-			chat := d.chatID
-			if act.Recipient == "source-foreign" {
-				chat = d.chatID + 999999
-			}
-			_, _ = a.pool.Exec(a.ctx, `UPDATE source_event SET telegram_chat_id=$2 WHERE id=$1`, d.source, chat)
-		}
-		row := a.dataRow("EXPENSE", "54000", "Warung")
-		err = a.persist(d, []validatedScreenshotRow{row})
+		var proposalID, reviewID, userID string
+		err = a.pool.QueryRow(a.ctx, `SELECT p.id::text,ri.id::text,(SELECT user_id::text FROM telegram_identity WHERE household_id=p.household_id LIMIT 1) FROM transaction_proposal p JOIN review_item ri ON ri.proposal_id=p.id WHERE p.source_event_id=$1 AND ri.review_type='MISSING_AMOUNT'`, d.source).Scan(&proposalID, &reviewID, &userID)
 		if err != nil {
 			r.Err = err.Error()
+			return r
 		}
-		rows, _ := a.pool.Query(a.ctx, `SELECT (payload_json->>'chat_id')::bigint,payload_json ? 'bind_document_id' FROM job WHERE type='SEND_TELEGRAM_MESSAGE' ORDER BY created_at DESC LIMIT 20`)
+		amtIDR := "58000"
+		tx, terr := a.pool.Begin(a.ctx)
+		if terr != nil {
+			r.Err = terr.Error()
+			return r
+		}
+		res, rerr := reviewdomain.ResolveMissingAmountProposal(a.ctx, tx, reviewdomain.MissingAmountCommand{HouseholdID: a.household, UserID: userID, ReviewItemID: reviewID, ProposalID: proposalID, SourceEventID: d.source, ActorType: "USER", AmountIDR: &amtIDR})
+		if rerr != nil {
+			_ = tx.Rollback(a.ctx)
+			r.Err = rerr.Error()
+			return r
+		}
+		if cerr := tx.Commit(a.ctx); cerr != nil {
+			r.Err = cerr.Error()
+			return r
+		}
+		r.TxID = res.TransactionID
+		var status string
+		_ = a.pool.QueryRow(a.ctx, `SELECT status FROM transaction WHERE id=$1`, res.TransactionID).Scan(&status)
+		r.TxStatus = status
+		var carried bool
+		_ = a.pool.QueryRow(a.ctx, `SELECT COALESCE(ri.decision->'knownFacts'->'prior_match_transaction_ids' ? $2,false) FROM review_item ri WHERE ri.transaction_id=$1 AND ri.review_type='POSSIBLE_DUPLICATE' AND ri.status IN ('OPEN','PENDING_SEND') LIMIT 1`, res.TransactionID, originalID).Scan(&carried)
+		r.PriorCarried = carried
+		var nConf int
+		_ = a.pool.QueryRow(a.ctx, `SELECT count(*) FROM transaction WHERE household_id=$1 AND status='CONFIRMED' AND type='EXPENSE' AND amount=58000 AND EXISTS(SELECT 1 FROM transaction_evidence e WHERE e.transaction_id=transaction.id AND e.source_event_id=$2)`, a.household, d.source).Scan(&nConf)
+		r.DocConf = 0
+		_ = nConf
+		a.docScope(&r, d)
+		return r
+	case "recipient":
+		d, err := a.seedDocWithHH(act.Recipient)
+		if err != nil {
+			r.Err = err.Error()
+			return r
+		}
+		r.DocID, r.SrcID = d.document, d.source
+		r.PrimaryChat = d.chatID
+		r.ForeignChat = d.srcChat
+		r.FallbackChat = d.fallbackChat
+		row := a.dataRow("EXPENSE", "54000", "Warung")
+		if err := a.persist(d, []validatedScreenshotRow{row}); err != nil {
+			r.Err = err.Error()
+			return r
+		}
+		var reviews, requests int
+		_ = a.pool.QueryRow(a.ctx, `SELECT count(*) FROM review_item WHERE document_id::text=$1 AND status IN ('OPEN','PENDING_SEND')`, d.document).Scan(&reviews)
+		rows, _ := a.pool.Query(a.ctx, `SELECT (payload_json->>'chat_id')::bigint,payload_json ? 'bind_document_id' FROM job WHERE type='SEND_TELEGRAM_MESSAGE' AND (payload_json->>'bind_document_id'=$1 OR payload_json->>'review_request_id' IN (SELECT id::text FROM review_request WHERE household_id=$2))`, d.document, d.household)
 		if rows != nil {
 			defer rows.Close()
 			for rows.Next() {
@@ -640,13 +925,17 @@ func daShotDo(w *tearhost.World, act daShotAction) daShotReply {
 				var summary bool
 				_ = rows.Scan(&chat, &summary)
 				if summary {
-					r.SummaryChats = append(r.SummaryChats, chat)
+					r.SummaryChatsDoc = append(r.SummaryChatsDoc, chat)
 				} else {
-					r.CardChats = append(r.CardChats, chat)
+					r.CardChatsDoc = append(r.CardChatsDoc, chat)
 				}
 			}
 		}
-		r.After = a.countsFor(a.household)
+		_ = a.pool.QueryRow(a.ctx, `SELECT count(*) FROM review_request WHERE household_id=$1`, d.household).Scan(&requests)
+		r.Requests = requests
+		r.Reviews = reviews
+		r.DocStatus, r.SrcStatus = a.docStatus(d.document)
+		a.docScope(&r, d)
 		return r
 	case "identity-match":
 		before := a.countsFor(a.household)
@@ -715,6 +1004,8 @@ func daShotDo(w *tearhost.World, act daShotAction) daShotReply {
 			r.Err = err.Error()
 		}
 		r.After = a.countsFor(a.household)
+		r.DocStatus, r.SrcStatus = a.docStatus(d.document)
+		a.docScope(&r, d)
 		return r
 	case "pair-f2":
 		d, err := a.seedDoc("f2 " + act.PairKind)
@@ -797,133 +1088,174 @@ func daShotReplyCheck(_ *tearhost.World, sent tearhost.Sent, raw tearhost.Raw) e
 	}
 	switch act.Op {
 	case "persist-batch":
-		dConf := r.After.Confirmed - r.Before.Confirmed
-		dRev := r.After.NeedsRev - r.Before.NeedsRev
-		dReviews := r.After.Reviews - r.Before.Reviews
 		if r.Raced {
 			return nil
 		}
 		switch act.Batch {
 		case "clear1":
 			if act.Kill {
-				if dConf < 0 || dRev < 0 {
-					return tearhost.Assert("kill-switch-parks-clear-row", fmt.Sprintf("dConf=%d dRevTx=%d", dConf, dRev))
-				}
-				if r.DocStatus == "EXTRACTED" && dConf > 0 {
-					return tearhost.Assert("kill-switch-parks-clear-row", fmt.Sprintf("dConf=%d doc=%s", dConf, r.DocStatus))
-				}
-				if r.DocStatus != "NEEDS_REVIEW" && r.DocStatus != "EXTRACTED" {
-					return tearhost.Assert("kill-switch-parks-clear-row", r.DocStatus)
+				if r.DocConf != 0 || r.DocStatus != "NEEDS_REVIEW" || r.DocRevTx != 1 {
+					return tearhost.Assert("kill-switch-parks-clear-row", fmt.Sprintf("docConf=%d doc=%s revTx=%d", r.DocConf, r.DocStatus, r.DocRevTx))
 				}
 			} else {
-				if dConf < 1 {
-					return tearhost.Assert("clear-row-auto-confirms", fmt.Sprintf("dConf=%d dRevTx=%d reviews=%d", dConf, dRev, dReviews))
-				}
-				if r.DocStatus != "EXTRACTED" || r.SrcStatus != "PROCESSED" {
-					return tearhost.Assert("clear-doc-extracted", fmt.Sprintf("%s/%s", r.DocStatus, r.SrcStatus))
-				}
-				if dReviews != 0 && dConf == 1 {
+				if r.DocConf != 1 || r.DocStatus != "EXTRACTED" || r.SrcStatus != "PROCESSED" || r.DocRevOpen != 0 || r.ConfCat == "" {
+					return tearhost.Assert("clear-row-auto-confirms", fmt.Sprintf("docConf=%d doc=%s/%s revOpen=%d cat=%s", r.DocConf, r.DocStatus, r.SrcStatus, r.DocRevOpen, r.ConfCat))
 				}
 			}
 		case "clear2":
 			if act.Kill {
-				if dConf < 0 {
-					return tearhost.Assert("kill-switch-parks-clear-batch", fmt.Sprintf("dConf=%d", dConf))
-				}
-				if r.DocStatus == "EXTRACTED" && dConf >= 2 {
-					return tearhost.Assert("kill-switch-parks-clear-batch", fmt.Sprintf("dConf=%d doc=%s", dConf, r.DocStatus))
+				if r.DocConf != 0 || r.DocStatus != "NEEDS_REVIEW" || r.DocRevTx != 2 {
+					return tearhost.Assert("kill-switch-parks-clear-batch", fmt.Sprintf("docConf=%d doc=%s revTx=%d", r.DocConf, r.DocStatus, r.DocRevTx))
 				}
 			} else {
-				if dConf < 2 {
-					return tearhost.Assert("clear-batch-auto-confirms", fmt.Sprintf("dConf=%d reviews=%d", dConf, dReviews))
+				if r.DocConf != 2 || r.DocStatus != "EXTRACTED" || r.DocRevOpen != 0 {
+					return tearhost.Assert("clear-batch-auto-confirms", fmt.Sprintf("docConf=%d doc=%s revOpen=%d", r.DocConf, r.DocStatus, r.DocRevOpen))
 				}
-				if strings.Contains(r.Summary, "butuh keputusan") {
-					return tearhost.Assert("clear-batch-no-ask", r.Summary)
+				if strings.Contains(r.SummaryText, "butuh keputusan") || !strings.Contains(r.SummaryText, "2 transaksi ditemukan.") {
+					return tearhost.Assert("clear-batch-summary", r.SummaryText)
 				}
 			}
 		case "mixed":
-			if r.DocStatus != "NEEDS_REVIEW" {
-				return tearhost.Assert("mixed-batch-clear-only", fmt.Sprintf("doc=%s dConf=%d dRevTx=%d", r.DocStatus, dConf, dRev))
+			if act.Kill {
+				if r.DocConf != 0 || r.DocRevTx != 3 || r.DocStatus != "NEEDS_REVIEW" {
+					return tearhost.Assert("mixed-killswitch", fmt.Sprintf("docConf=%d revTx=%d doc=%s", r.DocConf, r.DocRevTx, r.DocStatus))
+				}
+			} else if r.DocConf != 1 || r.DocRevTx != 2 || r.DocStatus != "NEEDS_REVIEW" || r.SrcStatus != "NEEDS_REVIEW" {
+				return tearhost.Assert("mixed-batch-clear-only", fmt.Sprintf("docConf=%d revTx=%d doc=%s/%s types=%s", r.DocConf, r.DocRevTx, r.DocStatus, r.SrcStatus, r.ReviewTypes))
 			}
-			if dConf < 0 {
-				return tearhost.Assert("mixed-batch-clear-only", fmt.Sprintf("dConf=%d", dConf))
+			if !strings.Contains(r.SummaryText, "3 transaksi ditemukan.") {
+				return tearhost.Assert("mixed-summary", r.SummaryText)
 			}
-			if r.DocStatus != "NEEDS_REVIEW" {
-				return tearhost.Assert("mixed-doc-review", r.DocStatus)
-			}
-			if !strings.Contains(r.Summary, "3 transaksi ditemukan.") {
-				return tearhost.Assert("mixed-summary", r.Summary)
+			if !act.Kill && !strings.Contains(r.SummaryText, "1 tersimpan") {
+				return tearhost.Assert("mixed-summary-saved", r.SummaryText)
 			}
 		case "income":
-			if r.DocStatus != "NEEDS_REVIEW" {
-				return tearhost.Assert("income-row-review", fmt.Sprintf("doc=%s dConf=%d dRevTx=%d", r.DocStatus, dConf, dRev))
+			if r.DocConf != 0 || r.DocRevTx != 1 || r.DocStatus != "NEEDS_REVIEW" {
+				return tearhost.Assert("income-row-review", fmt.Sprintf("docConf=%d revTx=%d doc=%s types=%s", r.DocConf, r.DocRevTx, r.DocStatus, r.ReviewTypes))
 			}
 		case "undecided", "nodate", "lowconf":
-			if dRev < 1 {
-				return tearhost.Assert("unclear-row-review", fmt.Sprintf("batch=%s dConf=%d dRevTx=%d", act.Batch, dConf, dRev))
-			}
-			if act.Batch == "undecided" && dConf >= 2 && r.DocStatus == "EXTRACTED" {
-				return tearhost.Assert("unclear-row-review", fmt.Sprintf("undecided extracted dConf=%d", dConf))
+			if r.DocConf != 0 || r.DocRevTx != 1 || r.DocStatus != "NEEDS_REVIEW" {
+				return tearhost.Assert("unclear-row-review", fmt.Sprintf("batch=%s docConf=%d revTx=%d doc=%s", act.Batch, r.DocConf, r.DocRevTx, r.DocStatus))
 			}
 		}
 	case "persist-missing-amount":
 		if !r.ProposalAmtNil {
 			return tearhost.Assert("missing-amount-null-proposal", "amount invented")
 		}
-		if r.DocStatus != "NEEDS_REVIEW" {
-			return tearhost.Assert("missing-amount-no-canonical", fmt.Sprintf("doc=%s", r.DocStatus))
+		if r.DocStatus != "NEEDS_REVIEW" || r.DocConf != 0 || r.DocRevTx != 0 || r.DocNeedsRevProp != 1 {
+			return tearhost.Assert("missing-amount-no-canonical", fmt.Sprintf("doc=%s docConf=%d revTx=%d propsNR=%d", r.DocStatus, r.DocConf, r.DocRevTx, r.DocNeedsRevProp))
 		}
 		if r.ReviewType != "MISSING_AMOUNT" {
-			return tearhost.Assert("missing-amount-review", fmt.Sprintf("got=%s want=MISSING_AMOUNT", r.ReviewType))
+			return tearhost.Assert("missing-amount-review", fmt.Sprintf("got=%s want=MISSING_AMOUNT types=%s", r.ReviewType, r.ReviewTypes))
 		}
 	case "resolve-missing":
-		if act.ResolveZero {
-			if r.ResolveErr == "zero-accepted" {
-				return tearhost.Assert("missing-amount-zero-rejected", r.ResolveErr)
+		if act.Scenario == "ignore" {
+			if r.ResolveErr != "ignored-ok" || r.TxStatus != "txs=0" {
+				return tearhost.Assert("missing-amount-ignore", fmt.Sprintf("err=%q status=%q", r.ResolveErr, r.TxStatus))
 			}
 			return nil
 		}
-		if r.ResolveErr == "no-open-missing-amount" {
+		if act.ResolveZero {
+			if r.ResolveErr != "zero-rejected" {
+				return tearhost.Assert("missing-amount-zero-rejected", fmt.Sprintf("err=%q txStatus=%q", r.ResolveErr, r.TxStatus))
+			}
+			if r.DocConf != 0 || r.DocRevTx != 0 {
+				return tearhost.Assert("missing-amount-zero-no-tx", fmt.Sprintf("docConf=%d revTx=%d", r.DocConf, r.DocRevTx))
+			}
 			return nil
+		}
+		if r.ResolveErr == "no-open-missing-amount" || strings.Contains(r.ResolveErr, "missing-amount review invalid") {
+			return tearhost.Assert("missing-resolve-ok", fmt.Sprintf("scenario=%s err=%q", act.Scenario, r.ResolveErr))
 		}
 		if r.ResolveErr != "" {
-			if strings.Contains(r.ResolveErr, "missing-amount review invalid") {
-				return nil
-			}
 			return tearhost.Assert("missing-resolve-ok", r.ResolveErr)
 		}
-		if r.TxStatus != "CONFIRMED" && r.TxStatus != "NEEDS_REVIEW" {
-			return tearhost.Assert("missing-resolve-status", r.TxStatus)
+		if act.ResolveSecond && r.ResolveSecondErr != "reviewdomain: missing-amount review invalid" {
+			return tearhost.Assert("missing-amount-second-invalid", fmt.Sprintf("second=%q", r.ResolveSecondErr))
+		}
+		switch act.Scenario {
+		case "dup-merchant":
+			if r.TxStatus != "NEEDS_REVIEW" || r.AfterDupReviews != 1 || !r.AfterMerchGap || r.AfterKnownMerch || r.ResolveHasMerchID || r.ResolveTxCat == "" {
+				return tearhost.Assert("missing-dup-merchant-gaps", fmt.Sprintf("status=%s dupRevs=%d merchGap=%v knownMerch=%v hasMerchID=%v cat=%s", r.TxStatus, r.AfterDupReviews, r.AfterMerchGap, r.AfterKnownMerch, r.ResolveHasMerchID, r.ResolveTxCat))
+			}
+		case "income-dup":
+			if r.TxStatus != "NEEDS_REVIEW" || r.AfterDupReviews != 1 {
+				return tearhost.Assert("missing-income-dup-kept", fmt.Sprintf("status=%s dupRevs=%d type=%s amt=%s", r.TxStatus, r.AfterDupReviews, r.ResolveTxType, r.ResolveTxAmt))
+			}
+		case "plain":
+			if r.TxStatus != "CONFIRMED" {
+				return tearhost.Assert("missing-amount-resolve-confirmed", fmt.Sprintf("status=%s amt=%s", r.TxStatus, r.ResolveTxAmt))
+			}
+			if act.DayOff == 2 {
+			}
 		}
 	case "persist-candidates":
 		if act.Spot == "vanished" {
 			if !r.Raced {
-				return tearhost.Assert("race-writes-nothing", fmt.Sprintf("raced=%v err=%s", r.Raced, r.Err))
+				return tearhost.Assert("race-writes-nothing", fmt.Sprintf("raced=%v err=%s docConf=%d prop=%d", r.Raced, r.Err, r.DocConf, r.DocProp))
 			}
-			if r.DocStatus != "RECEIVED" && r.DocStatus != "NEEDS_REVIEW" && r.DocStatus != "EXTRACTED" {
-				return tearhost.Assert("race-no-proposal", fmt.Sprintf("doc=%s proposals %d->%d", r.DocStatus, r.Before.Proposals, r.After.Proposals))
+			if r.DocProp != 0 {
+				return tearhost.Assert("race-no-proposal", fmt.Sprintf("props=%d doc=%s", r.DocProp, r.DocStatus))
 			}
 		} else {
-			if r.DocStatus != "NEEDS_REVIEW" {
-				return tearhost.Assert("unresolved-candidates-review", fmt.Sprintf("doc=%s dRev=%d", r.DocStatus, r.After.NeedsRev-r.Before.NeedsRev))
-			}
-			if r.DocStatus == "EXTRACTED" {
-				return tearhost.Assert("unresolved-no-second-confirmed", r.DocStatus)
+			if r.DocStatus != "NEEDS_REVIEW" || r.DocConf != 0 || r.DocRevTx != 1 {
+				return tearhost.Assert("unresolved-candidates-review", fmt.Sprintf("doc=%s docConf=%d revTx=%d cands=%d", r.DocStatus, r.DocConf, r.DocRevTx, r.CandidateCount))
 			}
 		}
 	case "reprocess-prior":
 		if r.Raced {
 			return nil
 		}
-		if r.After.Confirmed-r.Before.Confirmed > 2 {
-			return tearhost.Assert("reprocess-prior-no-second-confirmed", fmt.Sprintf("dConf=%d", r.After.Confirmed-r.Before.Confirmed))
+		if r.DocAccepted != 0 {
+			return tearhost.Assert("reprocess-prior-no-second-confirmed", fmt.Sprintf("accepted=%d docConf=%d merged=%d", r.DocAccepted, r.DocConf, r.DocMerged))
 		}
-		if r.LinkEvidence == 0 && r.OpenDupReviews == 0 && r.After.Confirmed-r.Before.Confirmed >= 1 {
-			return tearhost.Assert("reprocess-prior-linked-or-reviewed", "neither evidence nor duplicate review")
+		if r.LinkEvidence == 0 && !(r.OpenDupReviews > 0 && r.PriorCarried) && r.DocMerged == 0 {
+			return tearhost.Assert("reprocess-prior-linked-or-reviewed", fmt.Sprintf("linkEv=%d dupRevs=%d carried=%v merged=%d", r.LinkEvidence, r.OpenDupReviews, r.PriorCarried, r.DocMerged))
+		}
+	case "reprocess-missing":
+		wantCarried := act.PriorType == "EXPENSE"
+		if r.DocAccepted != 0 || r.TxStatus != "NEEDS_REVIEW" || r.PriorCarried != wantCarried {
+			return tearhost.Assert("reprocess-missing-prior-match", fmt.Sprintf("prior=%s status=%s carried=%v wantCarried=%v accepted=%d", act.PriorType, r.TxStatus, r.PriorCarried, wantCarried, r.DocAccepted))
 		}
 	case "recipient":
-		if r.After.Reviews-r.Before.Reviews < 0 {
-			return tearhost.Assert("recipient-review-count", "")
+		primary := r.PrimaryChat
+		fallback := r.FallbackChat
+		foreign := r.ForeignChat
+		var wantCards, wantSummary []int64
+		sorted := func(v []int64) []int64 { out := append([]int64(nil), v...); sort.Slice(out, func(i, j int) bool { return out[i] < out[j] }); return out }
+		eq := func(a, b []int64) bool {
+			if len(a) != len(b) {
+				return false
+			}
+			for i := range a {
+				if a[i] != b[i] {
+					return false
+				}
+			}
+			return true
+		}
+		switch act.Recipient {
+		case "active":
+			wantCards, wantSummary = []int64{primary}, []int64{primary}
+		case "source-active":
+			wantCards, wantSummary = []int64{primary, fallback}, []int64{primary}
+		case "source-foreign":
+			wantCards, wantSummary = []int64{primary}, []int64{primary}
+		case "source-inactive", "source-missing":
+			wantCards, wantSummary = []int64{fallback}, []int64{fallback}
+		case "inactive-identity", "inactive-member", "no-identity":
+			wantCards, wantSummary = nil, nil
+	}
+		_ = foreign
+		if !eq(sorted(r.CardChatsDoc), sorted(wantCards)) || !eq(sorted(r.SummaryChatsDoc), sorted(wantSummary)) {
+			return tearhost.Assert("recipient-cards-summary", fmt.Sprintf("mode=%s cards=%v want=%v summary=%v wantS=%v primary=%d fallback=%d", act.Recipient, sorted(r.CardChatsDoc), sorted(wantCards), sorted(r.SummaryChatsDoc), sorted(wantSummary), primary, fallback))
+		}
+		wantReq := 0
+		if len(wantCards) > 0 {
+			wantReq = 1
+		}
+		if r.DocRevOpen != 1 || r.Requests != wantReq || r.DocStatus != "NEEDS_REVIEW" {
+			return tearhost.Assert("recipient-review-request", fmt.Sprintf("mode=%s revOpen=%d requests=%d wantReq=%d doc=%s", act.Recipient, r.DocRevOpen, r.Requests, wantReq, r.DocStatus))
 		}
 	case "identity-match":
 		switch act.IdentMode {
@@ -935,13 +1267,16 @@ func daShotReplyCheck(_ *tearhost.World, sent tearhost.Sent, raw tearhost.Raw) e
 			if r.PriorFound && r.PriorScore >= 0.90 {
 				return tearhost.Assert("identity-distinct-no-candidate", fmt.Sprintf("prior score=%v", r.PriorScore))
 			}
-		case "legacy-close", "disjoint", "identityless":
+		case "legacy-close", "disjoint":
 			if r.PriorFound && r.PriorScore > 0.80 {
 				return tearhost.Assert("identity-legacy-capped", fmt.Sprintf("mode=%s priorScore=%v cands=%d", act.IdentMode, r.PriorScore, r.CandidateCount))
 			}
-			if act.IdentMode == "identityless" {
-				var n int
-				_ = n
+		case "identityless":
+			if r.PriorFound && r.PriorScore > 0.80 {
+				return tearhost.Assert("identity-legacy-capped", fmt.Sprintf("priorScore=%v", r.PriorScore))
+			}
+			if r.DocStatus != "NEEDS_REVIEW" || r.DocMerged != 0 || r.DocRevOpen == 0 || !strings.Contains(r.ReviewTypes, "POSSIBLE_DUPLICATE") {
+				return tearhost.Assert("identityless-review", fmt.Sprintf("doc=%s merged=%d revOpen=%d types=%s", r.DocStatus, r.DocMerged, r.DocRevOpen, r.ReviewTypes))
 			}
 		case "repeat-far":
 			if !r.PriorFound || r.PriorScore != 1 {
@@ -956,14 +1291,13 @@ func daShotReplyCheck(_ *tearhost.World, sent tearhost.Sent, raw tearhost.Raw) e
 	return nil
 }
 
+
 func daShotCheck(w *tearhost.World) error {
 	a := w.App.(*daShotAppT)
-	st := w.State.(*daShotState)
 	var orphans int
-	_ = a.pool.QueryRow(a.ctx, `SELECT count(*) FROM transaction t WHERE t.household_id=$1 AND t.status='NEEDS_REVIEW' AND NOT EXISTS(SELECT 1 FROM review_item r WHERE r.transaction_id=t.id AND r.status IN ('OPEN','PENDING_SEND')) AND NOT EXISTS(SELECT 1 FROM transaction_proposal p WHERE p.household_id=t.household_id AND p.amount IS NULL)`, a.household).Scan(&orphans)
+	_ = a.pool.QueryRow(a.ctx, `SELECT count(*) FROM transaction t WHERE t.household_id=$1 AND t.status='NEEDS_REVIEW' AND NOT EXISTS(SELECT 1 FROM review_item r WHERE r.transaction_id=t.id AND r.status IN ('OPEN','PENDING_SEND')) AND EXISTS(SELECT 1 FROM transaction_evidence e WHERE e.transaction_id=t.id)`, a.household).Scan(&orphans)
 	if orphans > 0 {
 		return tearhost.Assert("needs-review-has-open-item", fmt.Sprintf("%d NEEDS_REVIEW tx without open review", orphans))
 	}
-	_ = st
 	return nil
 }

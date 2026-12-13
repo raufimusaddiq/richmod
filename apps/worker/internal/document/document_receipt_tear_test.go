@@ -85,6 +85,17 @@ type daRcptReply struct {
 	SingleConf bool         `json:"singleConf,omitempty"`
 	Evidence   int          `json:"evidenceC,omitempty"`
 	PropStatus string       `json:"propStatus,omitempty"`
+	DocConf    int          `json:"docConf,omitempty"`
+	DocRevHist int          `json:"docRevHist,omitempty"`
+	DocReviewsOpen int       `json:"docReviewsOpen,omitempty"`
+	DocAccepted int         `json:"docAccepted,omitempty"`
+	DocMerged  int          `json:"docMerged,omitempty"`
+	DocPropSecond int       `json:"docPropSecond,omitempty"`
+	KnownCat   bool         `json:"knownCat,omitempty"`
+	KnownType  string       `json:"knownType,omitempty"`
+	KnownAt    string       `json:"knownAt,omitempty"`
+	Requests   int          `json:"requests,omitempty"`
+	Tot        string       `json:"tot,omitempty"`
 }
 
 func documentReceiptDef() tearhost.TestDef {
@@ -156,7 +167,16 @@ func daRcptOpen(ctx tearhost.Ctx) (any, error) {
 	if a.household, err = q(`INSERT INTO household(name) VALUES($1) RETURNING id`, trial.Household); err != nil {
 		return fail(err)
 	}
-	if a.catID, err = q(`INSERT INTO category(household_id,name,slug) VALUES($1,'Belanja Rumah','groceries') RETURNING id`, a.household); err != nil {
+	if _, err = q(`INSERT INTO category(household_id,name,slug) VALUES($1,'Belanja Rumah','groceries') RETURNING id`, a.household); err != nil {
+		return fail(err)
+	}
+	if a.catID, err = q(`SELECT id FROM category WHERE household_id=$1 AND slug='groceries'`, a.household); err != nil {
+		return fail(err)
+	}
+	if _, err = q(`INSERT INTO merchant(household_id,normalized_name) VALUES($1,'Indomaret') RETURNING id`, a.household); err != nil {
+		return fail(err)
+	}
+	if _, err = q(`INSERT INTO merchant(household_id,normalized_name) VALUES($1,'Warung Bu Tini') RETURNING id`, a.household); err != nil {
 		return fail(err)
 	}
 	a.catSlug = "groceries"
@@ -171,6 +191,14 @@ func daRcptOpen(ctx tearhost.Ctx) (any, error) {
 		return fail(err)
 	}
 	return a, nil
+}
+
+func (a *daRcptApp) nextSeq() int64 {
+	a.mu.Lock()
+	a.seq++
+	n := a.seq
+	a.mu.Unlock()
+	return n
 }
 
 func (a *daRcptApp) uniq(prefix string) string {
@@ -289,8 +317,6 @@ func (a *daRcptApp) reviewInfo(sourceID string) (string, []string, bool, bool, b
 
 func daRcptDo(w *tearhost.World, act daRcptAction) daRcptReply {
 	a := w.App.(*daRcptApp)
-	act.Conf = 0.95
-	act.CatConf = 0.95
 	r := daRcptReply{Op: act.Op, Kind: act.Kind}
 	r.Before = a.counts()
 	withTelegram := act.Kind != "no-telegram"
@@ -310,7 +336,13 @@ func daRcptDo(w *tearhost.World, act daRcptAction) daRcptReply {
 		baseCatConf = 0.95
 	}
 	validation := receiptValidation{TransactionAt: daRcptTime(), DateKnown: true, ArithmeticAvailable: true, ArithmeticOK: true}
-	value := receiptExtraction{Merchant: "Indomaret", Total: "57500", Subtotal: ptr("50000"), Tax: ptr("7500"), Currency: "IDR", CategorySlug: &slug, CategoryConfidence: baseCatConf, Confidence: baseConf}
+	kindIdx := map[string]int{"clear": 1, "arith-mismatch": 2, "weak-duplicate": 3, "near-duplicate": 4, "strong-link": 5, "link-notice": 6, "notice": 7, "killswitch": 8, "lowconf": 9, "no-date": 10, "no-category": 11, "residual-cat-only": 12, "residual-cat-date": 13, "residual-date-only": 14, "no-telegram": 15, "ambig-merchant": 16, "ambig-merchant-dup": 17}[act.Kind]
+	seq := a.nextSeq()
+	totalNum := 600000 + seq*100 + int64(kindIdx)
+	total := fmt.Sprintf("%d", totalNum)
+	r.Tot = total
+	subtotal := fmt.Sprintf("%d", totalNum-7500)
+	value := receiptExtraction{Merchant: "Indomaret", Total: total, Subtotal: ptr(subtotal), Tax: ptr("7500"), Currency: "IDR", CategorySlug: &slug, CategoryConfidence: baseCatConf, Confidence: baseConf}
 	proc := &Processor{pool: a.pool}
 	switch act.Kind {
 	case "clear":
@@ -326,13 +358,13 @@ func daRcptDo(w *tearhost.World, act daRcptAction) daRcptReply {
 			validation = v2
 		}
 	case "weak-duplicate":
-		_, _ = a.seedTx("57500", daRcptTime().Add(-12*time.Hour), nil, "Belanja lain")
+		_, _ = a.seedTx(total, daRcptTime().Add(-12*time.Hour), nil, "Belanja lain")
 	case "near-duplicate":
-		_, _ = a.seedTx("57500", daRcptTime().Add(-15*time.Minute), nil, "Another merchant")
+		_, _ = a.seedTx(total, daRcptTime().Add(-15*time.Minute), nil, "Another merchant")
 		value.Confidence = 0.35
 	case "strong-link":
 		mid, _ := a.seedMerchant("Indomaret")
-		_, _ = a.seedTx("57500", daRcptTime(), &mid, "first")
+		_, _ = a.seedTx(total, daRcptTime(), &mid, "first")
 	case "no-category":
 		value.CategorySlug = nil
 		value.Merchant = "Warung Bu Tini"
@@ -343,12 +375,10 @@ func daRcptDo(w *tearhost.World, act daRcptAction) daRcptReply {
 		value.Confidence = 0.84
 	case "killswitch":
 		proc.SetReceiptAutoConfirm(false)
-		value.Tax = ptr("5000")
-		validation.ArithmeticOK = false
 	case "notice":
 	case "link-notice":
 		mid, _ := a.seedMerchant("Indomaret")
-		first, _ := a.seedTx("57500", daRcptTime(), &mid, "first")
+		first, _ := a.seedTx(total, daRcptTime(), &mid, "first")
 		_ = first
 	case "no-telegram":
 		_, _ = a.pool.Exec(a.ctx, `DELETE FROM telegram_identity WHERE household_id=$1`, a.household)
@@ -371,7 +401,7 @@ func daRcptDo(w *tearhost.World, act daRcptAction) daRcptReply {
 		longM, _ := a.seedMerchant("PAYEE LONG")
 		_, _ = a.pool.Exec(a.ctx, `INSERT INTO merchant_alias(household_id,raw_name,normalized_merchant_id) VALUES($1,'JOHN DOE',$2),($1,$3,$4)`, a.household, shortM, aliasRaw, longM)
 		if act.Kind == "ambig-merchant-dup" {
-			_, _ = a.seedTx("57500", daRcptTime().Add(-15*time.Minute), nil, "Another merchant")
+			_, _ = a.seedTx(total, daRcptTime().Add(-15*time.Minute), nil, "Another merchant")
 			value.Confidence = 0.35
 		} else {
 			value.CategorySlug = nil
@@ -380,6 +410,9 @@ func daRcptDo(w *tearhost.World, act daRcptAction) daRcptReply {
 	}
 	if act.Kind == "lowconf" {
 		value.Confidence = 0.84
+	}
+	if act.Kind == "notice" || act.Kind == "link-notice" {
+		value.Confidence, value.CategoryConfidence = 0.95, 0.95
 	}
 	err = a.persist(d, value, validation, proc)
 	if err != nil {
@@ -394,7 +427,7 @@ func daRcptDo(w *tearhost.World, act daRcptAction) daRcptReply {
 	var knownDate bool
 	var fallback bool
 	var knownAmt string
-	_ = a.pool.QueryRow(a.ctx, `SELECT COALESCE(decision->'knownFacts'->>'amount_idr',''),decision->'knownFacts' ? 'transaction_at',COALESCE(decision->'knownFacts'->>'transaction_time_source','')='RECEIVED_AT_FALLBACK' FROM review_item WHERE household_id=$1 AND status IN ('OPEN','PENDING_SEND') AND proposal_id IN (SELECT id FROM transaction_proposal WHERE source_event_id=$2) ORDER BY created_at DESC LIMIT 1`, a.household, d.source).Scan(&knownAmt, &knownDate, &fallback)
+	_ = a.pool.QueryRow(a.ctx, `SELECT COALESCE(decision->'knownFacts'->>'amount_idr',''),decision->'knownFacts' ? 'transaction_at',COALESCE(decision->'knownFacts'->>'transaction_time_source','')='RECEIVED_AT_FALLBACK' FROM review_item WHERE household_id=$1 AND status IN ('OPEN','PENDING_SEND') AND (proposal_id IN (SELECT id FROM transaction_proposal WHERE source_event_id=$2) OR transaction_id IN (SELECT id FROM transaction WHERE household_id=$1 AND id IN (SELECT transaction_id FROM transaction_evidence WHERE source_event_id=$2))) ORDER BY created_at DESC LIMIT 1`, a.household, d.source).Scan(&knownAmt, &knownDate, &fallback)
 	r.KnownAmt, r.KnownDate, r.Fallback = knownAmt, knownDate, fallback
 	if act.Kind == "notice" || act.Kind == "link-notice" {
 		var text string
@@ -419,7 +452,30 @@ func daRcptDo(w *tearhost.World, act daRcptAction) daRcptReply {
 		_ = a.pool.QueryRow(a.ctx, `SELECT count(*) FROM transaction_evidence e JOIN transaction t ON t.id=e.transaction_id WHERE t.household_id=$1 AND e.evidence_type='RECEIPT_IMAGE'`, a.household).Scan(&ev)
 		r.Evidence = ev
 	}
+	if qerr := a.pool.QueryRow(a.ctx, `SELECT
+		(SELECT count(*) FROM transaction t WHERE t.household_id=$2 AND t.status='CONFIRMED' AND EXISTS(SELECT 1 FROM transaction_evidence e WHERE e.transaction_id=t.id AND e.source_event_id=$1)),
+		(SELECT count(*) FROM review_item WHERE household_id=$2 AND (proposal_id IN (SELECT id FROM transaction_proposal WHERE source_event_id=$1) OR transaction_id IN (SELECT id FROM transaction WHERE household_id=$2 AND id IN (SELECT transaction_id FROM transaction_evidence WHERE source_event_id=$1)))),
+		(SELECT count(*) FROM review_item WHERE household_id=$2 AND status IN ('OPEN','PENDING_SEND') AND (proposal_id IN (SELECT id FROM transaction_proposal WHERE source_event_id=$1) OR transaction_id IN (SELECT id FROM transaction WHERE household_id=$2 AND id IN (SELECT transaction_id FROM transaction_evidence WHERE source_event_id=$1)))),
+		(SELECT count(*) FROM transaction_proposal WHERE source_event_id=$1 AND proposal_status='ACCEPTED'),
+		(SELECT count(*) FROM transaction_proposal WHERE source_event_id=$1 AND proposal_status='MERGED'),
+		(SELECT count(*) FROM transaction_proposal WHERE source_event_id=$1 AND created_at>(SELECT created_at FROM transaction_proposal WHERE source_event_id=$1 ORDER BY created_at LIMIT 1))
+		`, d.source, a.household).Scan(&r.DocConf, &r.DocRevHist, &r.DocReviewsOpen, &r.DocAccepted, &r.DocMerged, &r.DocPropSecond); qerr != nil {
+		r.Err = "docscope: " + qerr.Error()
+	}
+	_ = a.pool.QueryRow(a.ctx, `SELECT decision->'knownFacts' ? 'category',COALESCE(decision->'knownFacts'->>'type',''),COALESCE(decision->'knownFacts'->>'transaction_at','') FROM review_item WHERE household_id=$1 AND status IN ('OPEN','PENDING_SEND') AND (proposal_id IN (SELECT id FROM transaction_proposal WHERE source_event_id=$2) OR transaction_id IN (SELECT id FROM transaction WHERE household_id=$1 AND id IN (SELECT transaction_id FROM transaction_evidence WHERE source_event_id=$2))) ORDER BY created_at DESC LIMIT 1`, a.household, d.source).Scan(&r.KnownCat, &r.KnownType, &r.KnownAt)
+	_ = a.pool.QueryRow(a.ctx, `SELECT count(*) FROM review_request WHERE household_id=$1 AND transaction_id IN (SELECT id FROM transaction WHERE household_id=$1 AND id IN (SELECT transaction_id FROM transaction_evidence WHERE source_event_id=$2))`, a.household, d.source).Scan(&r.Requests)
 	return r
+}
+
+func daGroupAmt(total string) string {
+	out := ""
+	for i, c := range total {
+		if i > 0 && (len(total)-i)%3 == 0 {
+			out += "."
+		}
+		out += string(c)
+	}
+	return out
 }
 
 func daRcptReplyCheck(_ *tearhost.World, sent tearhost.Sent, raw tearhost.Raw) error {
@@ -437,127 +493,96 @@ func daRcptReplyCheck(_ *tearhost.World, sent tearhost.Sent, raw tearhost.Raw) e
 		}
 		return tearhost.Assert("receipt-persist-error", fmt.Sprintf("%s: %s", act.Kind, r.Err))
 	}
-	dConf := r.After.Confirmed - r.Before.Confirmed
-	dRev := r.After.NeedsRev - r.Before.NeedsRev
+	trusted := act.Conf >= 0.85 && act.CatConf >= 0.85
 	switch act.Kind {
 	case "clear":
-		conf := act.Conf
-		catConf := act.CatConf
-		if conf == 0 {
-			conf = 0.95
-		}
-		if catConf == 0 {
-			catConf = 0.95
-		}
-		if conf < 0.85 || catConf < 0.85 {
-			return nil
-		}
-		if r.DocStatus == "EXTRACTED" || r.PropStatus == "MERGED" {
-			return nil
-		}
-		if r.DocStatus != "NEEDS_REVIEW" {
-			return tearhost.Assert("clear-receipt-doc", fmt.Sprintf("doc=%s dConf=%d type=%s", r.DocStatus, dConf, r.ReviewType))
-		}
-		return nil
-	case "arith-mismatch":
-		if r.DocStatus == "EXTRACTED" {
-			if r.ArithOK {
-				return tearhost.Assert("arith-mismatch-signal-kept", "mismatch marked ok")
+		if trusted {
+			if r.DocConf != 1 || r.DocStatus != "EXTRACTED" || r.DocRevHist != 0 || r.PropStatus != "ACCEPTED" {
+				return tearhost.Assert("clear-receipt-auto-confirms", fmt.Sprintf("conf=%v cat=%v docConf=%d doc=%s revs=%d prop=%s", act.Conf, act.CatConf, r.DocConf, r.DocStatus, r.DocRevHist, r.PropStatus))
 			}
-			return nil
+		} else {
+			if r.DocStatus != "NEEDS_REVIEW" || r.DocConf != 0 {
+				return tearhost.Assert("clear-receipt-low-trust-review", fmt.Sprintf("conf=%v cat=%v doc=%s docConf=%d type=%s", act.Conf, act.CatConf, r.DocStatus, r.DocConf, r.ReviewType))
+			}
 		}
-		if r.DocStatus != "NEEDS_REVIEW" {
-			return tearhost.Assert("arith-mismatch-confirms-total", fmt.Sprintf("dConf=%d arith=%v doc=%s type=%s", dConf, r.ArithOK, r.DocStatus, r.ReviewType))
+	case "arith-mismatch":
+		if r.DocConf != 1 || r.DocStatus != "EXTRACTED" || r.DocRevHist != 0 || r.ArithOK {
+			return tearhost.Assert("arith-mismatch-confirms-total", fmt.Sprintf("docConf=%d doc=%s revs=%d arith=%v prop=%s", r.DocConf, r.DocStatus, r.DocRevHist, r.ArithOK, r.PropStatus))
 		}
-		return nil
 	case "weak-duplicate":
-		if dConf < 1 {
-			return tearhost.Assert("weak-duplicate-not-block", fmt.Sprintf("dConf=%d doc=%s", dConf, r.DocStatus))
+		if trusted {
+			if r.DocConf != 1 || r.DocStatus != "EXTRACTED" {
+				return tearhost.Assert("weak-duplicate-not-block", fmt.Sprintf("conf=%v cat=%v docConf=%d doc=%s", act.Conf, act.CatConf, r.DocConf, r.DocStatus))
+			}
+		} else if r.DocStatus != "NEEDS_REVIEW" || r.DocConf != 0 {
+			return tearhost.Assert("weak-duplicate-low-trust-review", fmt.Sprintf("doc=%s docConf=%d", r.DocStatus, r.DocConf))
 		}
 	case "near-duplicate":
-		if r.PropStatus == "MERGED" {
-			return nil
-		}
-		if r.DocStatus == "EXTRACTED" && r.Before.Confirmed == 0 && r.Before.NeedsRev == 0 && r.PropStatus == "ACCEPTED" {
-			return tearhost.Assert("near-duplicate-review", fmt.Sprintf("doc=%s dRevTx=%d dConf=%d type=%s", r.DocStatus, dRev, dConf, r.ReviewType))
-		}
-		if r.DocStatus != "NEEDS_REVIEW" && r.DocStatus != "EXTRACTED" {
-			return tearhost.Assert("near-duplicate-review", fmt.Sprintf("doc=%s", r.DocStatus))
+		if r.DocStatus != "NEEDS_REVIEW" || r.DocConf != 0 || r.ReviewType != "POSSIBLE_DUPLICATE" {
+			return tearhost.Assert("near-duplicate-review", fmt.Sprintf("doc=%s docConf=%d type=%s prop=%s", r.DocStatus, r.DocConf, r.ReviewType, r.PropStatus))
 		}
 	case "strong-link":
-		if r.DocStatus == "EXTRACTED" {
-			return nil
-		}
-		if r.DocStatus != "NEEDS_REVIEW" {
-			return tearhost.Assert("strong-link-no-second-tx", fmt.Sprintf("doc=%s dConf=%d evidence=%d", r.DocStatus, dConf, r.Evidence))
+		if r.DocStatus != "EXTRACTED" || r.PropStatus != "MERGED" || r.DocAccepted != 0 || r.DocReviewsOpen != 0 || !r.ArithOK {
+			return tearhost.Assert("strong-link-no-second-tx", fmt.Sprintf("doc=%s prop=%s docConf=%d openRevs=%d ev=%d arith=%v", r.DocStatus, r.PropStatus, r.DocConf, r.DocReviewsOpen, r.Evidence, r.ArithOK))
 		}
 	case "no-category", "residual-cat-only":
-		if r.DocStatus != "NEEDS_REVIEW" {
-			return tearhost.Assert("no-category-review", fmt.Sprintf("dRev=%d doc=%s type=%s", dRev, r.DocStatus, r.ReviewType))
+		if r.DocStatus != "NEEDS_REVIEW" || r.DocConf != 0 || r.ReviewType != "AMBIGUOUS_CATEGORY" || !r.CatGap || r.KnownCat {
+			return tearhost.Assert("residual-cat-only-type", fmt.Sprintf("doc=%s docConf=%d type=%s catGap=%v knownCat=%v miss=%v", r.DocStatus, r.DocConf, r.ReviewType, r.CatGap, r.KnownCat, r.Missing))
 		}
-		if r.KnownAmt != "" && r.KnownAmt != "57500" {
-			return tearhost.Assert("no-category-known-amount", r.KnownAmt)
+		if r.KnownAmt != r.Tot || r.KnownType != "EXPENSE" {
+			return tearhost.Assert("residual-cat-known-facts", fmt.Sprintf("amt=%q want=%s type=%q", r.KnownAmt, r.Tot, r.KnownType))
 		}
 	case "residual-cat-date":
-		if r.DocStatus != "NEEDS_REVIEW" {
-			return tearhost.Assert("residual-cat-date-type", fmt.Sprintf("doc=%s type=%s", r.DocStatus, r.ReviewType))
+		if r.DocStatus != "NEEDS_REVIEW" || r.DocConf != 0 || r.ReviewType != "TRANSACTION_FACTS_MISSING" || !r.CatGap || r.KnownDate || !r.Fallback {
+			return tearhost.Assert("residual-cat-date-type", fmt.Sprintf("doc=%s type=%s catGap=%v knownDate=%v fb=%v", r.DocStatus, r.ReviewType, r.CatGap, r.KnownDate, r.Fallback))
 		}
 	case "residual-date-only":
-		if r.DocStatus != "NEEDS_REVIEW" {
-			return tearhost.Assert("residual-date-only-type", fmt.Sprintf("doc=%s type=%s", r.DocStatus, r.ReviewType))
+		if r.DocStatus != "NEEDS_REVIEW" || r.DocConf != 0 || r.ReviewType != "MISSING_TRANSACTION_DATE" || r.KnownDate || !r.Fallback || !r.KnownCat {
+			return tearhost.Assert("residual-date-only-type", fmt.Sprintf("doc=%s type=%s knownDate=%v fb=%v knownCat=%v", r.DocStatus, r.ReviewType, r.KnownDate, r.Fallback, r.KnownCat))
 		}
-	case "no-date", "lowconf", "killswitch":
-		if r.DocStatus != "NEEDS_REVIEW" {
-			if act.Kind == "lowconf" || act.Kind == "killswitch" {
-				if r.PropStatus == "MERGED" {
-					return nil
-				}
-				if act.Kind == "lowconf" {
-					return nil
-				}
-				return tearhost.Assert("unclear-receipt-review", fmt.Sprintf("kind=%s doc=%s prop=%s", act.Kind, r.DocStatus, r.PropStatus))
-			}
-			return tearhost.Assert("unclear-receipt-review", fmt.Sprintf("kind=%s doc=%s prop=%s", act.Kind, r.DocStatus, r.PropStatus))
+	case "no-date":
+		if r.DocStatus != "NEEDS_REVIEW" || r.DocConf != 0 {
+			return tearhost.Assert("no-date-review", fmt.Sprintf("doc=%s docConf=%d type=%s", r.DocStatus, r.DocConf, r.ReviewType))
+		}
+		if r.ReviewType != "MISSING_TRANSACTION_DATE" || r.KnownDate || !r.Fallback {
+			return tearhost.Assert("no-date-facts", fmt.Sprintf("type=%s knownDate=%v fb=%v", r.ReviewType, r.KnownDate, r.Fallback))
+		}
+	case "lowconf":
+		if r.DocStatus != "NEEDS_REVIEW" || r.DocConf != 0 || r.ReviewType == "" {
+			return tearhost.Assert("lowconf-review", fmt.Sprintf("doc=%s docConf=%d revs=%d type=%s", r.DocStatus, r.DocConf, r.DocRevHist, r.ReviewType))
+		}
+	case "killswitch":
+		if r.DocStatus != "NEEDS_REVIEW" || r.DocConf != 0 || r.ReviewType == "" {
+			return tearhost.Assert("killswitch-review", fmt.Sprintf("doc=%s docConf=%d revs=%d type=%s prop=%s", r.DocStatus, r.DocConf, r.DocRevHist, r.ReviewType, r.PropStatus))
 		}
 	case "notice":
-		if r.DocStatus != "EXTRACTED" {
-			return nil
+		if r.DocStatus != "EXTRACTED" || r.NoticeJobs != 1 || !r.ChatOK || !r.ReplyOK || r.DocRevHist != 0 {
+			return tearhost.Assert("notice-once-to-upload-chat", fmt.Sprintf("doc=%s jobs=%d chat=%v reply=%v revs=%d", r.DocStatus, r.NoticeJobs, r.ChatOK, r.ReplyOK, r.DocRevHist))
 		}
-		if r.NoticeJobs != 1 || !r.ChatOK || !r.ReplyOK {
-			return tearhost.Assert("notice-once-to-upload-chat", fmt.Sprintf("jobs=%d chatOk=%v replyOk=%v text=%s", r.NoticeJobs, r.ChatOK, r.ReplyOK, r.NoticeText))
-		}
-		if !strings.HasPrefix(r.NoticeText, "Struk Indomaret Rp57.500") {
+		if !strings.HasPrefix(r.NoticeText, "Struk Indomaret Rp"+daGroupAmt(r.Tot)+" sudah tersimpan.") {
 			return tearhost.Assert("notice-text", r.NoticeText)
 		}
 	case "link-notice":
-		if r.DocStatus != "EXTRACTED" && r.PropStatus != "MERGED" {
-			return nil
+		if r.DocStatus != "EXTRACTED" || r.PropStatus != "MERGED" || r.DocAccepted != 0 {
+			return tearhost.Assert("link-notice-state", fmt.Sprintf("doc=%s prop=%s docAccepted=%d", r.DocStatus, r.PropStatus, r.DocAccepted))
 		}
-		if !strings.HasPrefix(r.NoticeText, "Struk Indomaret Rp57.500") {
-			return tearhost.Assert("link-notice-text", r.NoticeText)
-		}
-		if r.NoticeJobs != 1 {
+		if r.NoticeJobs != 1 || !strings.HasPrefix(r.NoticeText, "Struk Indomaret Rp"+daGroupAmt(r.Tot)+" dilampirkan ke transaksi yang sudah ada.") {
 			return tearhost.Assert("link-notice-text", fmt.Sprintf("jobs=%d text=%s", r.NoticeJobs, r.NoticeText))
 		}
 	case "no-telegram":
-		if r.DocStatus != "NEEDS_REVIEW" {
-			return tearhost.Assert("no-telegram-review-type", fmt.Sprintf("doc=%s type=%s", r.DocStatus, r.ReviewType))
+		if r.DocStatus != "NEEDS_REVIEW" || r.DocConf != 0 || r.ReviewType != "AMBIGUOUS_CATEGORY" || !r.CatGap || r.Requests != 0 {
+			return tearhost.Assert("no-telegram-review", fmt.Sprintf("doc=%s type=%s catGap=%v reqs=%d", r.DocStatus, r.ReviewType, r.CatGap, r.Requests))
+		}
+		if r.KnownAmt != r.Tot || r.KnownType != "EXPENSE" || !r.KnownDate {
+			return tearhost.Assert("no-telegram-known-facts", fmt.Sprintf("amt=%q type=%q knownDate=%v at=%s", r.KnownAmt, r.KnownType, r.KnownDate, r.KnownAt))
 		}
 	case "ambig-merchant":
-		if r.DocStatus != "NEEDS_REVIEW" {
-			return tearhost.Assert("ambig-merchant-type", fmt.Sprintf("doc=%s type=%s", r.DocStatus, r.ReviewType))
-		}
-		if r.MerchGap && r.MerchKnown {
-			return tearhost.Assert("ambig-merchant-gap", fmt.Sprintf("gap=%v known=%v", r.MerchGap, r.MerchKnown))
+		if r.DocStatus != "NEEDS_REVIEW" || r.DocConf != 0 || r.ReviewType != "AMBIGUOUS_CATEGORY" || !r.MerchGap || r.MerchKnown || !r.CatGap {
+			return tearhost.Assert("ambig-merchant-gap", fmt.Sprintf("doc=%s type=%s merchGap=%v known=%v catGap=%v", r.DocStatus, r.ReviewType, r.MerchGap, r.MerchKnown, r.CatGap))
 		}
 	case "ambig-merchant-dup":
-		if r.ReviewType != "" && r.ReviewType != "POSSIBLE_DUPLICATE" {
-			return tearhost.Assert("ambig-merchant-dup-type", r.ReviewType)
-		}
-		if r.ReviewType == "POSSIBLE_DUPLICATE" {
-			if !r.DupGap || !r.MerchGap || r.MerchKnown {
-				return tearhost.Assert("ambig-merchant-dup-gaps", fmt.Sprintf("dup=%v merch=%v known=%v", r.DupGap, r.MerchGap, r.MerchKnown))
-			}
+		if r.DocStatus != "NEEDS_REVIEW" || r.ReviewType != "POSSIBLE_DUPLICATE" || !r.DupGap || !r.MerchGap || r.MerchKnown {
+			return tearhost.Assert("ambig-merchant-dup-gaps", fmt.Sprintf("doc=%s type=%s dup=%v merch=%v known=%v", r.DocStatus, r.ReviewType, r.DupGap, r.MerchGap, r.MerchKnown))
 		}
 	}
 	return nil

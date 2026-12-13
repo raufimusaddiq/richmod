@@ -4,8 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	"github.com/raufimusaddiq/richmod/apps/reviewdomain/tearhost"
@@ -328,10 +328,18 @@ func daRepairReplyCheck(_ *tearhost.World, sent tearhost.Sent, raw tearhost.Raw)
 			}
 			return nil
 		}
-		want := repairableTopLevelField(a.DocType, a.IssueField)
-		if r.TopLevel != want {
-			return tearhost.Assert("repair-mapping", fmt.Sprintf("doc=%s field=%s top=%s oracle=%s", a.DocType, a.IssueField, r.TopLevel, want))
+		exact := map[string]string{
+			"RECEIPT|currency": "currency", "RECEIPT|total": "total", "RECEIPT|items[0].amount": "items", "RECEIPT|items[2].amount": "items",
+			"RECEIPT|merchant": "merchant", "PAYSLIP|net_pay": "net_pay", "PAYSLIP|allowances[0].amount": "allowances",
+			"PAYSLIP|deductions[1].amount": "deductions", "PAYSLIP|other_components[0].amount": "other_components",
+			"PAYSLIP|pay_date": "pay_date", "EWALLET_SCREENSHOT|transactions[0].amount": "transactions",
+			"EWALLET_SCREENSHOT|transactions[0].transaction_at": "transactions", "TRANSACTION_HISTORY_SCREENSHOT|account_hint": "account_hint",
+			"TRANSACTION_HISTORY_SCREENSHOT|transactions": "transactions", "TRANSACTION_HISTORY_SCREENSHOT|payment_status": "",
 		}
+		if wantExact, ok := exact[a.DocType+"|"+a.IssueField]; ok && r.TopLevel != wantExact {
+			return tearhost.Assert("repair-mapping-exact", fmt.Sprintf("doc=%s field=%s top=%s want=%s", a.DocType, a.IssueField, r.TopLevel, wantExact))
+		}
+		want := repairableTopLevelField(a.DocType, a.IssueField)
 		isShotFamily := a.DocType == "BANK_TRANSACTION_SCREENSHOT" || a.DocType == "TRANSFER_PROOF" || a.DocType == "EWALLET_SCREENSHOT" || a.DocType == "BILL_OR_INVOICE" || a.DocType == "TRANSACTION_HISTORY_SCREENSHOT"
 		isReceiptField := a.DocType == "RECEIPT" && (a.IssueField == "currency" || a.IssueField == "total" || a.IssueField == "merchant" || a.IssueField == "subtotal" || a.IssueField == "tax" || a.IssueField == "service_charge" || a.IssueField == "discount" || a.IssueField == "transaction_at" || a.IssueField == "category_confidence" || a.IssueField == "payment_method_hint" || a.IssueField == "items[0].name" || a.IssueField == "items[0].amount" || a.IssueField == "items[2].amount" || a.IssueField == "confidence")
 		isPayslipField := a.DocType == "PAYSLIP" && (a.IssueField == "currency" || a.IssueField == "confidence" || a.IssueField == "net_pay" || a.IssueField == "gross_pay" || a.IssueField == "period" || a.IssueField == "employer" || a.IssueField == "allowances[0].amount" || a.IssueField == "deductions[1].amount" || a.IssueField == "other_components[0].amount" || a.IssueField == "pay_date")
@@ -428,7 +436,23 @@ func daRepairReplyCheck(_ *tearhost.World, sent tearhost.Sent, raw tearhost.Raw)
 		if docType == "" {
 			docType = "RECEIPT"
 		}
-		if r.SchemaFields != len(repairableFieldNames(docType)) {
+		wantFields := map[string][]string{
+			"RECEIPT": {"category_confidence", "category_slug", "confidence", "currency", "discount", "items", "merchant", "payment_method_hint", "service_charge", "subtotal", "tax", "total", "transaction_at"},
+			"PAYSLIP": {"allowances", "confidence", "currency", "deductions", "employer", "gross_pay", "net_pay", "other_components", "pay_date", "period"},
+			"EWALLET_SCREENSHOT": {"account_hint", "confidence", "due_date", "transactions"},
+		}
+		if wf, ok := wantFields[docType]; ok {
+			got := strings.Split(r.SceneFields, ",")
+			sort.Strings(got)
+			wantSorted := append([]string(nil), wf...)
+			sort.Strings(wantSorted)
+			if strings.Join(got, ",") != strings.Join(wantSorted, ",") {
+				return tearhost.Assert("repair-schema-restricted", fmt.Sprintf("doc=%s fields=%s want=%s", docType, r.SceneFields, strings.Join(wantSorted, ",")))
+			}
+			if r.SchemaFields != len(wf) {
+				return tearhost.Assert("repair-schema-count", fmt.Sprintf("doc=%s fields=%d want=%d", docType, r.SchemaFields, len(wf)))
+			}
+		} else if r.SchemaFields != len(repairableFieldNames(docType)) {
 			return tearhost.Assert("repair-schema-restricted", fmt.Sprintf("doc=%s fields=%d want=%d", docType, r.SchemaFields, len(repairableFieldNames(docType))))
 		}
 		if docType == "EWALLET_SCREENSHOT" {
@@ -443,4 +467,3 @@ func daRepairReplyCheck(_ *tearhost.World, sent tearhost.Sent, raw tearhost.Raw)
 	return nil
 }
 
-var _ = time.Now

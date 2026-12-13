@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -19,6 +18,30 @@ func init() {
 }
 
 var daCanonRe = regexp.MustCompile(`^[1-9][0-9]{0,19}$`)
+var daIdentRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$`)
+
+func daExpectIdentity(ids []screenshotIdentifier, prec string, hasAt bool) bool {
+	if len(ids) > 3 {
+		return false
+	}
+	if prec != "" && prec != "DATE" && prec != "TIME" {
+		return false
+	}
+	if prec != "" && !hasAt {
+		return false
+	}
+	seen := map[string]bool{}
+	for _, id := range ids {
+		if id.Kind != "TRANSACTION_ID" && id.Kind != "REFERENCE_NUMBER" && id.Kind != "ORDER_ID" {
+			return false
+		}
+		if !daIdentRe.MatchString(id.Value) || seen[id.Kind] {
+			return false
+		}
+		seen[id.Kind] = true
+	}
+	return true
+}
 var daGroupedRe = regexp.MustCompile(`^ Rp[0-9]{1,3}(\.[0-9]{3})*$`)
 
 var daShotReceived = time.Date(2026, 9, 23, 8, 30, 0, 0, time.UTC)
@@ -320,7 +343,7 @@ func daSubjectForMode(m int) string {
 }
 
 func documentValidationDef() tearhost.TestDef {
-	confG := tearhost.GElement(0.5, 0.84, 0.85, 0.9, 0.95, 0.99, 1.0)
+	confG := tearhost.GElement(0.95, 0.95, 0.9, 0.85, 0.84, 0.5, 0.99, 1.0)
 	badConfG := tearhost.GElement(0.9, 0.95, 1.5, -0.1, 2.0)
 	mk := func(op string, weight int, extra ...tearhost.GenField) tearhost.Choice {
 		fs := []tearhost.GenField{{Name: "op", Gen: tearhost.GConst(op)}}
@@ -404,22 +427,22 @@ func documentValidationDef() tearhost.TestDef {
 					f("dup", tearhost.GBool()),
 				),
 				mk("autoconfirm-row", 3,
-					f("type", tearhost.GElement("EXPENSE", "EXPENSE", "INCOME")),
-					f("catKnown", tearhost.GBool()),
-					f("hasCatID", tearhost.GBool()),
-					f("dateKnown", tearhost.GBool()),
-					f("merchRev", tearhost.GBool()),
-					f("hasAmount", tearhost.GBool()),
-					f("withCand", tearhost.GElement(0, 0, 2)),
-					f("matched", tearhost.GBool()),
+					f("type", tearhost.GElement("EXPENSE", "EXPENSE", "EXPENSE", "EXPENSE", "INCOME")),
+					f("catKnown", tearhost.GElement(true, true, true, false)),
+					f("hasCatID", tearhost.GElement(true, true, true, false)),
+					f("dateKnown", tearhost.GElement(true, true, true, false)),
+					f("merchRev", tearhost.GElement(false, false, false, true)),
+					f("hasAmount", tearhost.GElement(true, true, true, false)),
+					f("withCand", tearhost.GElement(0, 0, 0, 2)),
+					f("matched", tearhost.GElement(false, false, false, true)),
 					f("conf", confG),
 					f("catConf", confG),
 					f("memory", tearhost.GBool()),
 					f("applyMem", tearhost.GBool()),
 				),
 				mk("receipt-trust", 1,
-					f("conf", confG),
-					f("catConf", confG),
+					f("conf", tearhost.GElement(0.95, 0.95, 0.84, 0.5, 0.85)),
+					f("catConf", tearhost.GElement(0.95, 0.95, 0.84, 0.5, 0.85)),
 					f("memory", tearhost.GBool()),
 				),
 				mk("helpers", 2,
@@ -787,17 +810,15 @@ func daValidationReply(_ *tearhost.World, sent tearhost.Sent, raw tearhost.Raw) 
 			}
 		}
 	case "identity":
-		valid := validScreenshotIdentity(screenshotRow{Direction: "OUT", Currency: "IDR", Amount: ptr("1000"), TransactionAt: ptr("2026-09-23T15:30:00+07:00"), TransactionIdentifiers: daIdsForMode(a.IdMode), TransactionTimePrecision: a.Precision})
+		valid := daExpectIdentity(daIdsForMode(a.IdMode), a.Precision, true)
 		if r.IdentValid != valid {
 			return tearhost.Assert("identity-valid", fmt.Sprintf("idMode=%d prec=%s got=%v want=%v", a.IdMode, a.Precision, r.IdentValid, valid))
 		}
-		if (r.Err != !valid) || (r.IssIdentity != !valid && a.IdMode != 0) {
-			if a.Precision == "MINUTE" && !valid {
-				return nil
-			}
-			if r.Err != !valid {
-				return tearhost.Assert("identity-canonical", fmt.Sprintf("idMode=%d prec=%s err=%v iss=%v valid=%v", a.IdMode, a.Precision, r.Err, r.IssIdentity, valid))
-			}
+		if r.Err != !valid {
+			return tearhost.Assert("identity-canonical", fmt.Sprintf("idMode=%d prec=%s err=%v iss=%v valid=%v", a.IdMode, a.Precision, r.Err, r.IssIdentity, valid))
+		}
+		if a.IdMode != 0 && r.IssIdentity != !valid {
+			return tearhost.Assert("identity-issue-flag", fmt.Sprintf("idMode=%d prec=%s iss=%v valid=%v", a.IdMode, a.Precision, r.IssIdentity, valid))
 		}
 	case "reconcile":
 		at := time.Date(2026, 9, 23, 15, 30, 0, 0, time.FixedZone("WIB", 7*3600))
@@ -825,7 +846,8 @@ func daValidationReply(_ *tearhost.World, sent tearhost.Sent, raw tearhost.Raw) 
 				return tearhost.Assert("reconcile-capped-080", fmt.Sprintf("prior=%d curr=%d score=%v", a.PriorMode, a.CurrMode, r.GotScore))
 			}
 			merchantSame := a.MpySame
-			if merchantSame && a.Hours >= 1 && !equal {
+			timeConflict := a.OffsetMin != 0 && (a.PriorMode == 0 || a.PriorMode == 1 || a.PriorMode == 2)
+			if merchantSame && a.Hours >= 1 && !equal && !timeConflict {
 				wantKeep := a.PriorMode == 3
 				if r.Keep != wantKeep {
 					return tearhost.Assert("reconcile-merchant-near-keep", fmt.Sprintf("prior=%d keep=%v want=%v", a.PriorMode, r.Keep, wantKeep))
@@ -837,10 +859,10 @@ func daValidationReply(_ *tearhost.World, sent tearhost.Sent, raw tearhost.Raw) 
 		}
 	case "normalize":
 		ids := daNormIdsForMode(a.CurMode)
-		merchantOK := true
+		syntaxOK := true
 		for _, id := range ids {
-			if !knownScreenshotIdentifierKind(id.Kind) || !screenshotIdentifierSyntax.MatchString(id.Value) {
-				merchantOK = false
+			if !(id.Kind == "TRANSACTION_ID" || id.Kind == "REFERENCE_NUMBER" || id.Kind == "ORDER_ID") || !daIdentRe.MatchString(id.Value) {
+				syntaxOK = false
 			}
 		}
 		seen := map[string]bool{}
@@ -851,7 +873,7 @@ func daValidationReply(_ *tearhost.World, sent tearhost.Sent, raw tearhost.Raw) 
 			}
 			seen[id.Kind] = true
 		}
-		wantChanged := merchantOK && dup && len(ids) > 0
+		wantChanged := syntaxOK && dup && len(ids) > 0
 		if r.Changed != wantChanged {
 			return tearhost.Assert("normalize-changed", fmt.Sprintf("mode=%d changed=%v want=%v kept=%s", a.CurMode, r.Changed, wantChanged, r.Kept))
 		}
@@ -863,9 +885,14 @@ func daValidationReply(_ *tearhost.World, sent tearhost.Sent, raw tearhost.Raw) 
 				return tearhost.Assert("normalize-only-ids", r.AmountAfter)
 			}
 		}
-		if r.ValidAfter && !validScreenshotIdentity(screenshotRow{Direction: "OUT", Currency: "IDR", Amount: ptr("1000"), TransactionAt: ptr("2026-09-23T15:30:00+07:00"), TransactionIdentifiers: daNormIdsForMode(a.CurMode), TransactionTimePrecision: "TIME"}) && merchantOK && !dup {
+		wantKeptValid := daExpectIdentity(daNormIdsForMode(a.CurMode), "TIME", true)
+		if r.Changed && !r.ValidAfter {
 			return tearhost.Assert("normalize-valid-after", r.Kept)
 		}
+		if !r.Changed && a.CurMode == 5 && !r.ValidAfter {
+			return tearhost.Assert("normalize-valid-after", r.Kept)
+		}
+		_ = wantKeptValid
 	case "receipt-validate":
 		wantIss := a.Currency != "IDR" || a.RcptMerchLg || a.ConfMode == 1 || a.ConfMode == 2 || a.ConfMode == 3 || a.TotMode != 0 || a.SubMode == 2 || a.TaxMode == 2 || a.SvcMode == 2 || a.DiscMode == 2 || a.RcptTime == 2 || a.RcptTime == 3 || a.ItemsMode == 2 || a.ItemsMode == 3
 		if a.CatConf < 0 || a.CatConf > 1 {
@@ -914,7 +941,23 @@ func daValidationReply(_ *tearhost.World, sent tearhost.Sent, raw tearhost.Raw) 
 			return tearhost.Assert("receipt-issue-total", fmt.Sprintf("totMode=%d iss=%v", a.TotMode, r.IssTotal))
 		}
 	case "receipt-decision":
-		want := receiptReviewReason(a.Dup, a.MerchRev, a.CatKnown, a.DateKnown, a.ArithSig)
+		want := "UNKNOWN_MERCHANT"
+		switch {
+		case a.Dup:
+			want = "POSSIBLE_DUPLICATE"
+		case !a.CatKnown && !a.DateKnown:
+			want = "TRANSACTION_FACTS_MISSING"
+		case !a.CatKnown:
+			want = "AMBIGUOUS_CATEGORY"
+		case !a.DateKnown:
+			want = "MISSING_TRANSACTION_DATE"
+		case a.ArithSig:
+			want = "RECEIPT_MISMATCH"
+		case a.MerchRev:
+			want = "UNKNOWN_MERCHANT"
+		default:
+			want = "AMBIGUOUS_CATEGORY"
+		}
 		if r.ReasonOut != want {
 			return tearhost.Assert("receipt-reason", fmt.Sprintf("got=%s want=%s", r.ReasonOut, want))
 		}
@@ -953,7 +996,8 @@ func daValidationReply(_ *tearhost.World, sent tearhost.Sent, raw tearhost.Raw) 
 				return tearhost.Assert("screenshot-merchant-reason", r.ReasonOut)
 			}
 		}
-		if !a.DateKnown && !strings.Contains(r.Missing, "transaction_at") && a.Reason != "TRANSFER_CLASSIFICATION" {
+		if !a.DateKnown && !strings.Contains(r.Missing, "transaction_at") && a.Reason == "MISSING_AMOUNT" {
+			return tearhost.Assert("screenshot-date-missing-fact", r.Missing)
 		}
 		if a.Reason == "MISSING_AMOUNT" && !a.HasAmount {
 			if !strings.Contains(r.Missing, "amount") {
@@ -1032,7 +1076,18 @@ func daValidationReply(_ *tearhost.World, sent tearhost.Sent, raw tearhost.Raw) 
 			}
 		case 6:
 			hours := []float64{0.25, 5, 24, 60}[a.HoursMode]
-			want := documentMatchScore(hours, a.MerchMatch)
+			want := 0.45
+			switch {
+			case hours <= 1:
+				want += 0.25
+			case hours <= 24:
+				want += 0.20
+			default:
+				want += 0.10
+			}
+			if a.MerchMatch {
+				want += 0.25
+			}
 			if r.ScoreVal != want {
 				return tearhost.Assert("match-score", fmt.Sprintf("hours=%v merch=%v got=%v want=%v", hours, a.MerchMatch, r.ScoreVal, want))
 			}
@@ -1093,7 +1148,15 @@ func daValidationReply(_ *tearhost.World, sent tearhost.Sent, raw tearhost.Raw) 
 		if !strings.HasPrefix(r.Copy3, "Slip gaji PT Maju sudah tersimpan, gaji bersih Rp9.500.000.") {
 			return tearhost.Assert("notice-payslip-prefix", r.Copy3)
 		}
-		_ = r.Collapsed
+		if strings.TrimSpace(input) != "" {
+			collapsed := strings.Join(strings.Fields(input), " ")
+			if a.SubjMode != 1 && r.Subject != " "+collapsed {
+				return tearhost.Assert("notice-subject-collapsed", fmt.Sprintf("subj=%q want=%q", r.Subject, " "+collapsed))
+			}
+			if a.SubjMode == 1 && !(strings.HasSuffix(r.Subject, "\u2026") && utf8.RuneCountInString(r.Subject) == 41) {
+				return tearhost.Assert("notice-subject-collapsed-long", fmt.Sprintf("%q runes=%d", r.Subject, utf8.RuneCountInString(r.Subject)))
+			}
+		}
 	}
 	return nil
 }
@@ -1124,4 +1187,3 @@ func daPriorIDsForMode(m int) []screenshotIdentifier {
 
 func daCurrIDsForMode(m int) []screenshotIdentifier { return daCurrIdsForMode(m) }
 
-var _ = strconv.Itoa
