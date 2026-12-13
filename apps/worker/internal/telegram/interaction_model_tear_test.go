@@ -130,6 +130,32 @@ func (tr *tgTrip) itemStatus() string {
 	return s
 }
 
+func (tr *tgTrip) itemStatusFor(txID string) string {
+	var s string
+	tr.shim(func(t *testing.T) {
+		mustAgentTest(t, tr.h.f.pool.QueryRow(tr.h.ctx, `SELECT ri.status FROM review_item ri JOIN review_request r ON r.review_item_id=ri.id WHERE r.transaction_id=$1::uuid`, txID).Scan(&s))
+	})
+	return s
+}
+
+func (tr *tgTrip) txDate(txID string) string {
+	var s string
+	tr.shim(func(t *testing.T) {
+		mustAgentTest(t, tr.h.f.pool.QueryRow(tr.h.ctx, `SELECT COALESCE(to_char(transaction_at AT TIME ZONE 'Asia/Jakarta','YYYY-MM-DD'),'') FROM transaction WHERE id=$1::uuid`, txID).Scan(&s))
+	})
+	return s
+}
+
+func (tr *tgTrip) payslipRecord() (string, int) {
+	var at string
+	var tx int
+	tr.shim(func(t *testing.T) {
+		mustAgentTest(t, tr.h.f.pool.QueryRow(tr.h.ctx, `SELECT COALESCE(p.transaction_at::text,'') FROM transaction_proposal p JOIN review_item ri ON ri.proposal_id=p.id WHERE ri.id=$1`, tr.h.itemID).Scan(&at))
+		mustAgentTest(t, tr.h.f.pool.QueryRow(tr.h.ctx, `SELECT count(*) FROM transaction t JOIN transaction_evidence e ON e.transaction_id=t.id AND e.evidence_type='PAYSLIP_IMAGE' WHERE t.household_id=$1`, tr.h.f.householdID).Scan(&tx))
+	})
+	return at, tx
+}
+
 func (tr *tgTrip) freshHarness(kind string, opts ...contractOption) {
 	var h *contractHarness
 	tg5Shim(func(t *testing.T) { h = newContractHarness(t, kind, opts...) })
@@ -768,6 +794,100 @@ func tgFactsDef() tearhost.TestDef {
 		})
 }
 
+func tgDateAmbiguityDef() tearhost.TestDef {
+	cfg := tgCfg{id: "tg-date-ambiguity", kind: "MISSING_TRANSACTION_DATE", maxSteps: 4, desc: "two open date cards, plain date asks which card and records nothing, tapping a choice binds only that card"}
+	plainDate := func() string { return time.Now().In(jakartaLocation()).AddDate(0, 0, -1).Format("2006-01-02") }
+	return tgDef(cfg,
+		func(tr *tgTrip) []tearhost.Choice {
+			return []tearhost.Choice{
+				tearhost.Generated("twodate", tearhost.GObject(
+					tearhost.GenField{Name: "op", Gen: tearhost.GConst("twodate")},
+					tearhost.GenField{Name: "label", Gen: tearhost.GConst("")},
+					tearhost.GenField{Name: "text", Gen: tearhost.GConst(plainDate())},
+					tearhost.GenField{Name: "mode", Gen: tearhost.GConst("plain")},
+					tearhost.GenField{Name: "idx", Gen: tearhost.GConst(0)},
+					tearhost.GenField{Name: "acct", Gen: tearhost.GConst("")},
+					tearhost.GenField{Name: "valid", Gen: tearhost.GConst(true)},
+				), 3),
+				tearhost.Generated("choose", tearhost.GObject(
+					tearhost.GenField{Name: "op", Gen: tearhost.GConst("choose")},
+					tearhost.GenField{Name: "label", Gen: tearhost.GConst("")},
+					tearhost.GenField{Name: "text", Gen: tearhost.GConst("")},
+					tearhost.GenField{Name: "mode", Gen: tearhost.GConst("reply")},
+					tearhost.GenField{Name: "idx", Gen: tearhost.GInt(0, 1)},
+					tearhost.GenField{Name: "acct", Gen: tearhost.GConst("")},
+					tearhost.GenField{Name: "valid", Gen: tearhost.GConst(true)},
+				), 2),
+			}
+		},
+		func(tr *tgTrip, a tgAct) {
+			pending := `SELECT count(*) FROM telegram_pending_card_choice WHERE household_id=$1 AND status='PENDING'`
+			if a.Op == "twodate" {
+				if tr.h.otherTxID == "" {
+					tr.shim(func(t *testing.T) { tr.h.openOtherDateCard() })
+				}
+				if tr.itemStatusFor(tr.h.txID) == "RESOLVED" || tr.itemStatusFor(tr.h.otherTxID) == "RESOLVED" {
+					return
+				}
+				if tr.count(pending, tr.h.f.householdID) > 0 {
+					return
+				}
+				mainAt, otherAt := tr.txDate(tr.h.txID), tr.txDate(tr.h.otherTxID)
+				tr.must(tr.itemStatusFor(tr.h.txID) != "RESOLVED" && tr.itemStatusFor(tr.h.otherTxID) != "RESOLVED", "date-ambiguity-baseline-open", tr.itemStatusFor(tr.h.txID)+"/"+tr.itemStatusFor(tr.h.otherTxID))
+				tr.shim(func(t *testing.T) {
+					_, err := sendText(t, tr.h.ctx, tr.h.f, tr.h.p, a.Text, 0)
+					mustAgentTest(t, err)
+					tr.h.absorb()
+				})
+				asks := tr.count(`SELECT count(*) FROM job WHERE type='SEND_TELEGRAM_MESSAGE' AND (payload_json->>'chat_id')::bigint=$1 AND payload_json->>'text' LIKE 'Tanggal % cocok untuk 2 kartu yang masih terbuka. Untuk yang mana?%'`, tr.h.f.chatID)
+				tr.must(asks == 1, "date-ambiguity-asks-which", fmt.Sprint(asks))
+				btns := tr.count(`SELECT count(*) FROM job j CROSS JOIN LATERAL jsonb_array_elements(j.payload_json->'reply_markup'->'inline_keyboard') AS r CROSS JOIN LATERAL jsonb_array_elements(r) AS b WHERE j.type='SEND_TELEGRAM_MESSAGE' AND (j.payload_json->>'chat_id')::bigint=$1 AND b->>'callback_data' LIKE 'pending:card:%'`, tr.h.f.chatID)
+				tr.must(btns == 2, "date-ambiguity-one-button-per-card", fmt.Sprint(btns))
+				tr.must(tr.txDate(tr.h.txID) == mainAt && tr.txDate(tr.h.otherTxID) == otherAt, "date-ambiguity-no-record", mainAt+"->"+tr.txDate(tr.h.txID)+" "+otherAt+"->"+tr.txDate(tr.h.otherTxID))
+				tr.must(tr.itemStatusFor(tr.h.txID) != "RESOLVED" && tr.itemStatusFor(tr.h.otherTxID) != "RESOLVED", "date-ambiguity-items-open", tr.itemStatusFor(tr.h.txID)+"/"+tr.itemStatusFor(tr.h.otherTxID))
+				return
+			}
+			if a.Op != "choose" {
+				return
+			}
+			type option struct{ token, tx string }
+			var options []option
+			tr.shim(func(t *testing.T) {
+				rows, err := tr.h.f.pool.Query(tr.h.ctx, `SELECT o.token::text,r.transaction_id::text FROM telegram_pending_card_choice_option o JOIN telegram_pending_card_choice c ON c.id=o.choice_id JOIN review_request r ON r.id=o.review_request_id WHERE c.household_id=$1 AND c.status='PENDING' ORDER BY o.position`, tr.h.f.householdID)
+				mustAgentTest(t, err)
+				defer rows.Close()
+				for rows.Next() {
+					var o option
+					mustAgentTest(t, rows.Scan(&o.token, &o.tx))
+					options = append(options, o)
+				}
+				mustAgentTest(t, rows.Err())
+			})
+			if len(options) != 2 {
+				return
+			}
+			pick, skip := options[a.Idx%len(options)], options[(a.Idx+1)%len(options)]
+			skipAt := tr.txDate(skip.tx)
+			var question string
+			var qerr error
+			tr.shim(func(t *testing.T) {
+				qerr = tr.h.f.pool.QueryRow(tr.h.ctx, `SELECT payload_json->>'text' FROM job WHERE type='SEND_TELEGRAM_MESSAGE' AND (payload_json->>'chat_id')::bigint=$1 AND payload_json->>'text' LIKE '%Untuk yang mana?%' ORDER BY created_at DESC,id DESC LIMIT 1`, tr.h.f.chatID).Scan(&question)
+			})
+			tr.must(qerr == nil, "date-ambiguity-question-present", fmt.Sprint(qerr))
+			var src string
+			tr.shim(func(t *testing.T) {
+				src = tr.h.seedTap(tr.h.f.chatID, nextMessageID(), question, callbackPendingCardPrefix+pick.token)
+			})
+			tr.must(src != "", "date-ambiguity-choice-source", src)
+			tr.must(tr.h.p.Process(tr.h.ctx, src) == nil, "date-ambiguity-choice-processed", "card choice callback failed")
+			tr.must(tr.txDate(pick.tx) == plainDate(), "date-ambiguity-chosen-bound", tr.txDate(pick.tx)+" item="+tr.itemStatusFor(pick.tx))
+			tr.must(tr.txDate(skip.tx) == skipAt, "date-ambiguity-other-unbound", tr.txDate(skip.tx))
+			tr.must(tr.itemStatusFor(pick.tx) == "RESOLVED", "date-ambiguity-chosen-resolved", tr.itemStatusFor(pick.tx))
+			tr.must(tr.itemStatusFor(skip.tx) != "RESOLVED", "date-ambiguity-other-open", tr.itemStatusFor(skip.tx))
+		},
+		func(tr *tgTrip) {})
+}
+
 func tgAmountDef() tearhost.TestDef {
 	cfg := tgCfg{id: "tg-amount-model", kind: "MISSING_AMOUNT", opts: []contractOption{withTransactionType("EXPENSE")}, maxSteps: 8, desc: "missing-amount proposal: parse bounds, expense settle, bad amount re-ask"}
 	return tgDef(cfg,
@@ -927,10 +1047,7 @@ func tgSalaryDef() tearhost.TestDef {
 				}
 				return
 			}
-			status0 := ""
-			if tr.h.txID != "" {
-				status0 = tr.txStatus()
-			}
+			at0, n0 := tr.payslipRecord()
 			_, textBefore, _ := tr.card()
 			tgDoText(tr, a.Mode, a.Text)
 			if strings.Contains(textBefore, "Tanggal pembayarannya") {
@@ -938,19 +1055,17 @@ func tgSalaryDef() tearhost.TestDef {
 				futureS := todayS.AddDate(0, 0, 10).Format("2 Jan 2006")
 				oldS := todayS.AddDate(0, 0, -500).Format("2 Jan 2006")
 				if a.Text == futureS {
+					at1, n1 := tr.payslipRecord()
+					tr.must(at1 == at0 && n1 == n0, "paydate-future-no-record", fmt.Sprintf("%q/%d -> %q/%d", at0, n0, at1, n1))
 					tr.must(tr.itemStatus() != "RESOLVED", "paydate-future-item-open", tr.itemStatus())
-					if status0 != "" {
-						tr.must(tr.txStatus() == status0, "paydate-future-no-record", tr.txStatus())
-					}
 					if a.Mode != "plain" {
 						tr.must(tr.has("Tanggal itu belum terjadi"), "paydate-future-ack-present", tr.labelStr())
 					}
 				}
 				if a.Text == oldS {
+					at1, n1 := tr.payslipRecord()
+					tr.must(at1 == at0 && n1 == n0, "paydate-old-no-record", fmt.Sprintf("%q/%d -> %q/%d", at0, n0, at1, n1))
 					tr.must(tr.itemStatus() != "RESOLVED", "paydate-old-item-open", tr.itemStatus())
-					if status0 != "" {
-						tr.must(tr.txStatus() == status0, "paydate-old-no-record", tr.txStatus())
-					}
 					if a.Mode != "plain" {
 						tr.must(tr.has("Tanggal itu terlalu lama"), "paydate-old-ack-present", tr.labelStr())
 					}
@@ -1473,6 +1588,7 @@ func init() {
 		tgOpenDef(),
 		tgTransferDef(),
 		tgFactsDef(),
+		tgDateAmbiguityDef(),
 		tgAmountDef(),
 		tgBankDef(),
 		tgSalaryDef(),

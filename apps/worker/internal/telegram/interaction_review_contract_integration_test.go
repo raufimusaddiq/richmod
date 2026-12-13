@@ -208,6 +208,18 @@ func (h *contractHarness) openOtherCard() {
 	h.deliver()
 }
 
+func (h *contractHarness) openOtherDateCard() {
+	h.t.Helper()
+	var category string
+	mustAgentTest(h.t, h.f.pool.QueryRow(h.ctx, `SELECT id FROM category WHERE household_id=$1 AND slug='makan'`, h.f.householdID).Scan(&category))
+	mustAgentTest(h.t, h.f.pool.QueryRow(h.ctx, `INSERT INTO transaction(household_id,type,status,amount,currency,transaction_at,category_id,created_by_user_id) VALUES($1,'EXPENSE','NEEDS_REVIEW',9000,'IDR',now(),$2,$3) RETURNING id`, h.f.householdID, category, h.f.userID).Scan(&h.otherTxID))
+	tx, err := h.f.pool.Begin(h.ctx)
+	mustAgentTest(h.t, err)
+	mustAgentTest(h.t, EnqueueReviewRequest(h.ctx, tx, h.otherTxID, "MISSING_TRANSACTION_DATE", h.f.chatID, 0, "Nominal: Rp9.000"))
+	mustAgentTest(h.t, tx.Commit(h.ctx))
+	h.deliver()
+}
+
 func (h *contractHarness) seedTap(chat, messageID int64, text, data string) string {
 	h.t.Helper()
 	update := callbackUpdate(chat, messageID, data)

@@ -57,6 +57,7 @@ type contractHarness struct {
 	chatB         int64
 	reviewID      string
 	txID          string
+	otherTxID     string
 	itemID        string
 	imageID       string
 	caseID        string
