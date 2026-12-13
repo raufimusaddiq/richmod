@@ -37,12 +37,11 @@ test("current repository satisfies all invariant checks", () => {
   assert.deepEqual(runAllChecks(repoRoot), []);
 });
 
-test("checkBunVersionParity catches version drift across the four pinned files", () => {
+test("checkBunVersionParity catches version drift across pinned files", () => {
   const base = {
     "apps/web/.bun-version": "1.4.4\n",
     "apps/web/package.json": JSON.stringify({ packageManager: "bun@1.4.4" }),
     "verify/tear/package.json": JSON.stringify({ packageManager: "bun@1.4.4" }),
-    ".github/workflows/ci.yml": "bun-version: 1.4.4\n",
     "infra/docker/api.Dockerfile": "FROM oven/bun:1.4.4-alpine AS web\n",
   };
   withTempRepo(base, (dir) => assert.deepEqual(checkBunVersionParity(dir), []));

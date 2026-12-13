@@ -6,7 +6,6 @@
 
 Self-hosted household finance: email, Telegram and documents go into one ledger, and anything uncertain goes to a human.
 
-[![CI](https://github.com/raufimusaddiq/richmod/actions/workflows/ci.yml/badge.svg)](https://github.com/raufimusaddiq/richmod/actions/workflows/ci.yml)
 ![Go](https://img.shields.io/badge/Go-1.27-00ADD8?logo=go&logoColor=white)
 ![Bun](https://img.shields.io/badge/Bun-1.4-black?logo=bun)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-17-4169E1?logo=postgresql&logoColor=white)
