@@ -19,6 +19,7 @@ import (
 func init() { RegisterTear(bankPureDef()) }
 
 type beAction struct {
+	MerchantMode   int      `json:"merchantMode"`
 	Op             string   `json:"op"`
 	Kind           string   `json:"kind"`
 	Direction      string   `json:"direction"`
@@ -153,6 +154,7 @@ func bankPureDef() tearhost.TestDef {
 						"Transaksi Berhasil Jenis: Pembelian Reksa Dana Nominal: Rp 3.000.000 Dana dipotong dari RDN",
 						"Dana Masuk Nominal: Rp 1.500.000 Pengirim: Budi Santoso Referensi: 2026082808301234",
 					)},
+					tearhost.GenField{Name: "merchantMode", Gen: tearhost.GInt(0, 3)},
 					tearhost.GenField{Name: "strict", Gen: tearhost.GInt(0, 4)},
 				), 2),
 			}, nil
@@ -628,6 +630,14 @@ func beDo(a beAction) (any, error) {
 			e.Channel = bePtr(a.Channel)
 		}
 		e.Merchant = bePtr("Toko Contoh")
+		switch a.MerchantMode {
+		case 1:
+			e.Merchant = bePtr("1500 330")
+		case 2:
+			e.Merchant = bePtr("0811-1000-330")
+		case 3:
+			e.Merchant = bePtr("Jago Care")
+		}
 		mem := MerchantMemory{MerchantID: "m1", CategoryID: "cat-food", AutoApply: true}
 		res := EvaluateBankEmail(Listener{TrackingPolicy: "SPENDING_ONLY"}, e, nil, mem)
 		evid := applyExtractionEvidence(res, e, "Notifikasi Transaksi", a.Body, received)
@@ -650,7 +660,10 @@ func beDo(a beAction) (any, error) {
 		}
 		if a.Kind == "TRANSACTION" && evid.AutoConfirm && e.Merchant != nil {
 			merchant := strings.TrimSpace(*e.Merchant)
-			if strings.Contains(a.Body, "Hubungi") && (strings.Contains(merchant, "1500 330") || strings.Contains(merchant, "0811-1000-330")) {
+			if strings.Contains(a.Body, "1500 330") && strings.Contains(merchant, "1500 330") {
+				return nil, tearhost.Assert("corpus-merchant-not-from-footer", merchant)
+			}
+			if strings.Contains(a.Body, "0811-1000-330") && strings.Contains(merchant, "0811-1000-330") {
 				return nil, tearhost.Assert("corpus-merchant-not-from-footer", merchant)
 			}
 		}

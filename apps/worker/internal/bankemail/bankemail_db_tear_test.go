@@ -70,6 +70,7 @@ type beDBReply struct {
 	TxStatus   string `json:"txStatus,omitempty"`
 	ReviewType string `json:"reviewType,omitempty"`
 	TxType     string `json:"txType,omitempty"`
+	Nums       map[string]int `json:"nums,omitempty"`
 }
 
 func bankDBDef() tearhost.TestDef {
@@ -100,7 +101,7 @@ func bankDBDef() tearhost.TestDef {
 					tearhost.GenField{Name: "mismatch", Gen: tearhost.GBool()},
 				), 1)
 			}
-			return []tearhost.Choice{mk("process"), mk("race"), mk("persist"), mk("merchant-resolve"), mk("incomplete-review"), mk("schema-failure"), mk("terminal-failure"), mk("complete"), mk("link"), mk("continuation"), mk("project"), mk("complete-projection")}, nil
+			return []tearhost.Choice{mk("process"), mk("race"), mk("persist"), mk("merchant-resolve"), mk("incomplete-review"), mk("schema-failure"), mk("terminal-failure"), mk("complete"), mk("link"), mk("continuation"), mk("project"), mk("complete-projection"), mk("after-continuation")}, nil
 		},
 		Act: func(w *tearhost.World, raw tearhost.Raw) (tearhost.Raw, error) {
 			out, err := beDBRound(w, []tearhost.Raw{raw})
@@ -257,22 +258,23 @@ func beDBRound(w *tearhost.World, raws []tearhost.Raw) ([]tearhost.Raw, error) {
 	}
 	sharedN := 0
 	for _, act := range acts {
-		if act.Op == "continuation" || act.Op == "project" || act.Op == "complete-projection" {
+		if act.Op == "continuation" || act.Op == "project" || act.Op == "complete-projection" || act.Op == "after-continuation" {
 			sharedN++
 		}
 	}
+	solo := len(acts) == 1 && sharedN == 1
 	replies := make([]beDBReply, len(acts))
 	var wg sync.WaitGroup
 	for i := range acts {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			replies[i] = beDBDo(a, acts[i], sharedN == 1)
+			replies[i] = beDBDo(a, acts[i], solo)
 		}(i)
 	}
 	wg.Wait()
 	for i := range acts {
-		if err := beDBJudge(a, st, acts[i], replies[i], sharedN == 1); err != nil {
+		if err := beDBJudge(a, st, acts[i], replies[i], solo); err != nil {
 			return nil, err
 		}
 	}
@@ -300,7 +302,7 @@ func (g *beCountingGW) NativeToolCall(context.Context, string, string, any, []ga
 func beDBDo(a *beDBApp, act beDBAction, soloFlags ...bool) beDBReply {
 	ctx := a.bg
 	proc := &Processor{pool: a.pool}
-	if act.Op == "continuation" || act.Op == "project" || act.Op == "complete-projection" {
+	if act.Op == "continuation" || act.Op == "project" || act.Op == "complete-projection" || act.Op == "after-continuation" {
 		a.serialMu.Lock()
 		defer a.serialMu.Unlock()
 	}
@@ -700,6 +702,48 @@ func beDBDo(a *beDBApp, act beDBAction, soloFlags ...bool) beDBReply {
 			return r
 		}
 		return r
+	case "after-continuation":
+		chat := a.seedBankCardChat()
+		src, itemID, reqID, err := a.seedBankCardFor(true, chat)
+		if err != nil {
+			return beDBReply{Op: act.Op, Src: src, Err: err.Error()}
+		}
+		var tx2, otherSrc string
+		_ = a.pool.QueryRow(ctx, "INSERT INTO transaction(household_id,type,status,amount,transaction_at) VALUES($1,'EXPENSE','NEEDS_REVIEW',42000,now()) RETURNING id", a.household).Scan(&tx2)
+		_ = a.pool.QueryRow(ctx, "INSERT INTO source_event(household_id,source_type,external_id,received_at,payload_hash,processing_status) VALUES($1,'BANK_EMAIL',$2,now(),$3,'PROCESSED') RETURNING id", a.household, fmt.Sprintf("aftercont-%d-%s", a.stamp, src[:8]), []byte(src)).Scan(&otherSrc)
+		_, _ = a.pool.Exec(ctx, "INSERT INTO transaction_evidence(transaction_id,source_event_id,evidence_type) VALUES($1,$2,'TEST')", tx2, otherSrc)
+		tx, terr := a.pool.Begin(ctx)
+		if terr != nil {
+			return beDBReply{Op: act.Op, Src: src, Err: terr.Error()}
+		}
+		if err := workerTelegram.EnqueueReviewRequest(ctx, tx, tx2, "UNKNOWN_PURPOSE", chat, 0, "Perlu ditinjau"); err != nil {
+			_ = tx.Rollback(ctx)
+			return beDBReply{Op: act.Op, Src: src, Err: "enqueue queued card: " + err.Error()}
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return beDBReply{Op: act.Op, Src: src, Err: err.Error()}
+		}
+		var liveB, waitB int
+		_ = a.pool.QueryRow(ctx, "SELECT review_card_live_count($1)", chat).Scan(&liveB)
+		_ = a.pool.QueryRow(ctx, "SELECT count(*) FROM review_request_recipient WHERE telegram_chat_id=$1 AND delivery_status='QUEUED'", chat).Scan(&waitB)
+		var nextReq string
+		_ = a.pool.QueryRow(ctx, "SELECT r.id::text FROM review_request r JOIN review_request_recipient rr ON rr.review_request_id=r.id WHERE rr.telegram_chat_id=$1 AND rr.delivery_status='QUEUED' ORDER BY rr.created_at LIMIT 1", chat).Scan(&nextReq)
+		sendsBefore := a.countChatJobs("SEND_TELEGRAM_MESSAGE", chat, reqID)
+		amount, at := "54000", "2026-09-07T10:00:00+07:00"
+		payload := Payload{SourceEventID: src, ReviewID: itemID, AmountIDR: &amount, TransactionAt: &at, TelegramChatID: chat}
+		if err := proc.Complete(ctx, payload); err != nil {
+			return beDBReply{Op: act.Op, Src: src, Err: "complete first card: " + err.Error()}
+		}
+		var live, waiting, txs, nextPend, nextSends, oldResolved int
+		_ = a.pool.QueryRow(ctx, "SELECT review_card_live_count($1)", chat).Scan(&live)
+		_ = a.pool.QueryRow(ctx, "SELECT count(*) FROM review_request_recipient WHERE telegram_chat_id=$1 AND delivery_status='QUEUED'", chat).Scan(&waiting)
+		_ = a.pool.QueryRow(ctx, "SELECT count(*) FROM review_request_recipient WHERE review_request_id=$1 AND delivery_status='PENDING'", nextReq).Scan(&nextPend)
+		_ = a.pool.QueryRow(ctx, "SELECT count(*) FROM job WHERE type='SEND_TELEGRAM_MESSAGE' AND payload_json->>'review_request_id'=$1", nextReq).Scan(&nextSends)
+		_ = a.pool.QueryRow(ctx, "SELECT count(*) FROM review_request WHERE id=$1 AND status='RESOLVED'", reqID).Scan(&oldResolved)
+		_ = a.pool.QueryRow(ctx, "SELECT count(*) FROM transaction WHERE household_id=$1 AND id IN (SELECT transaction_id FROM transaction_evidence WHERE source_event_id=$2)", a.household, src).Scan(&txs)
+		sendsAfter := a.countChatJobs("SEND_TELEGRAM_MESSAGE", chat, reqID)
+		nums := map[string]int{"beforeLive": liveB, "beforeWait": waitB, "live": live, "wait": waiting, "nextPend": nextPend, "nextSends": nextSends, "oldRes": oldResolved, "sendsDelta": sendsAfter - sendsBefore, "txs": txs}
+		return beDBReply{Op: act.Op, Src: src, Status: fmt.Sprintf("beforeLive=%d beforeWait=%d live=%d wait=%d nextPend=%d nextSends=%d oldRes=%d sends=%d->%d txs=%d", liveB, waitB, live, waiting, nextPend, nextSends, oldResolved, sendsBefore, sendsAfter, txs), Txs: txs, Nums: nums}
 	case "continuation":
 		chat := a.seedBankCardChat()
 		src, itemID, reqID, err := a.seedBankCardFor(act.Mode%4 == 3, chat)
@@ -723,6 +767,15 @@ func beDBDo(a *beDBApp, act beDBAction, soloFlags ...bool) beDBReply {
 			if err := tx.Commit(ctx); err != nil {
 				return beDBReply{Op: act.Op, Src: src, Err: err.Error()}
 			}
+		}
+		var contReqID string
+		var waitBefore, liveBefore int
+		_ = a.pool.QueryRow(ctx, "SELECT review_card_live_count($1)", chat).Scan(&liveBefore)
+		_ = a.pool.QueryRow(ctx, "SELECT count(*) FROM review_request_recipient WHERE telegram_chat_id=$1 AND delivery_status='QUEUED'", chat).Scan(&waitBefore)
+		_ = a.pool.QueryRow(ctx, "SELECT r.id::text FROM review_request r JOIN review_request_recipient rr ON rr.review_request_id=r.id WHERE rr.telegram_chat_id=$1 AND rr.delivery_status='QUEUED' ORDER BY rr.created_at LIMIT 1", chat).Scan(&contReqID)
+		contSendsBefore := 0
+		if contReqID != "" {
+			_ = a.pool.QueryRow(ctx, "SELECT count(*) FROM job WHERE type='SEND_TELEGRAM_MESSAGE' AND payload_json->>'review_request_id'=$1", contReqID).Scan(&contSendsBefore)
 		}
 		var editsAtChatBefore int
 		_ = a.pool.QueryRow(ctx, `SELECT count(*) FROM job WHERE type='EDIT_TELEGRAM_MESSAGE' AND (payload_json->>'chat_id')::bigint=$1`, chat).Scan(&editsAtChatBefore)
@@ -759,7 +812,15 @@ func beDBDo(a *beDBApp, act beDBAction, soloFlags ...bool) beDBReply {
 		_ = dbgSent
 		_ = dbgReqs
 		sendsAfter := a.countChatJobs("SEND_TELEGRAM_MESSAGE", chat, reqID)
-		return beDBReply{Op: act.Op, Src: src, Status: fmt.Sprintf("live=%d wait=%d edits=%d retire=%d txs=%d sends=%d->%d sent=%d reqs=%d recips=%s text=%q", live, waiting, edits, retirePending, txs, sendsBefore, sendsAfter, dbgSent, dbgReqs, dbgRecips, editText), Txs: txs, Evidence: edits}
+		nums := map[string]int{"live": live, "wait": waiting, "liveBefore": liveBefore, "waitBefore": waitBefore, "edits": edits, "sendsDelta": sendsAfter - sendsBefore, "contSendsBefore": contSendsBefore}
+		if contReqID != "" {
+			var cs, cp int
+			_ = a.pool.QueryRow(ctx, "SELECT count(*) FROM job WHERE type='SEND_TELEGRAM_MESSAGE' AND payload_json->>'review_request_id'=$1", contReqID).Scan(&cs)
+			_ = a.pool.QueryRow(ctx, "SELECT count(*) FROM review_request_recipient WHERE review_request_id=$1 AND delivery_status='PENDING'", contReqID).Scan(&cp)
+			nums["contSends"] = cs
+			nums["contPend"] = cp
+		}
+		return beDBReply{Op: act.Op, Src: src, Status: fmt.Sprintf("live=%d wait=%d edits=%d retire=%d txs=%d sends=%d->%d sent=%d reqs=%d recips=%s text=%q", live, waiting, edits, retirePending, txs, sendsBefore, sendsAfter, dbgSent, dbgReqs, dbgRecips, editText), Txs: txs, Evidence: edits, Nums: nums}
 	case "project":
 		src := fresh()
 		jt := "UNKNOWN_BANK_TEMPLATE"
@@ -790,7 +851,10 @@ func beDBDo(a *beDBApp, act beDBAction, soloFlags ...bool) beDBReply {
 		}
 		var afterReqs int
 		_ = a.pool.QueryRow(ctx, `SELECT count(*) FROM review_request WHERE review_item_id=$1`, itemID).Scan(&afterReqs)
-		return beDBReply{Op: act.Op, Src: src, Status: fmt.Sprintf("type=%s reqs=%d recips=%d sends=%d inbox=%d dead=%d after=%d", jt, reqs, recips, sends, inbox, dead, afterReqs), Reviews: inbox}
+		var afterRecips, afterSends int
+		_ = a.pool.QueryRow(ctx, `SELECT count(*) FROM review_request_recipient rr JOIN review_request r ON r.id=rr.review_request_id WHERE r.review_item_id=$1`, itemID).Scan(&afterRecips)
+		_ = a.pool.QueryRow(ctx, `SELECT count(*) FROM job WHERE payload_json->>'review_request_id' IN (SELECT id::text FROM review_request WHERE review_item_id=$1)`, itemID).Scan(&afterSends)
+		return beDBReply{Op: act.Op, Src: src, Status: fmt.Sprintf("type=%s reqs=%d recips=%d sends=%d inbox=%d dead=%d after=%d afterRecips=%d afterSends=%d", jt, reqs, recips, sends, inbox, dead, afterReqs, afterRecips, afterSends), Reviews: inbox, Nums: map[string]int{"reqs": reqs, "recips": recips, "sends": sends, "inbox": inbox, "dead": dead, "after": afterReqs, "afterRecips": afterRecips, "afterSends": afterSends}}
 	case "complete-projection":
 		src := fresh()
 		if _, err := a.pool.Exec(ctx, `INSERT INTO bank_email_extraction(source_event_id,listener_id,protocol,tool_schema_version,output_json,validation_status) VALUES($1,$2,'native_tool','1','{}','VALID') ON CONFLICT(source_event_id) DO NOTHING`, src, a.listenerID); err != nil {
@@ -819,6 +883,8 @@ func beDBDo(a *beDBApp, act beDBAction, soloFlags ...bool) beDBReply {
 		_, _ = a.pool.Exec(ctx, `INSERT INTO job(type,payload_json) VALUES('RETIRE_TELEGRAM_REVIEW_CARD',jsonb_build_object('review_request_id',$1::text,'recipient_id',$2::text,'chat_id',$3::bigint,'message_id',51,'status','RESOLVED')) ON CONFLICT DO NOTHING`, reqID, recipID, a.stamp)
 		amount, at := "54000", "2026-09-07T10:00:00+07:00"
 		payload := Payload{SourceEventID: src, ReviewID: itemID, AmountIDR: &amount, TransactionAt: &at, TelegramChatID: a.stamp}
+		var noticesBefore int
+		_ = a.pool.QueryRow(ctx, `SELECT count(*) FROM job WHERE type='SEND_TELEGRAM_MESSAGE' AND (payload_json->>'chat_id')::text=$1 AND NOT payload_json ? 'review_request_id'`, fmt.Sprint(a.stamp)).Scan(&noticesBefore)
 		if err := proc.Complete(ctx, payload); err != nil {
 			return beDBReply{Op: act.Op, Src: src, Err: "complete: " + err.Error()}
 		}
@@ -828,6 +894,7 @@ func beDBDo(a *beDBApp, act beDBAction, soloFlags ...bool) beDBReply {
 		_ = a.pool.QueryRow(ctx, `SELECT (SELECT status FROM review_item WHERE id=$1),(SELECT status FROM review_request WHERE id=$2),(SELECT state FROM review_conversation WHERE review_request_id=$2),(SELECT resolution_action FROM review_item WHERE id=$1)`, itemID, reqID).Scan(&itemStatus, &reqStatus, &convState, &resolution)
 		_ = a.pool.QueryRow(ctx, `SELECT count(*) FROM job WHERE type='RETIRE_TELEGRAM_REVIEW_CARD' AND payload_json->>'review_request_id'=$1`, reqID).Scan(&retirements)
 		_ = a.pool.QueryRow(ctx, `SELECT count(*) FROM job WHERE type='SEND_TELEGRAM_MESSAGE' AND (payload_json->>'chat_id')::text=$1 AND NOT payload_json ? 'review_request_id'`, fmt.Sprint(a.stamp)).Scan(&notices)
+		notices -= noticesBefore
 		return beDBReply{Op: act.Op, Src: src, Status: fmt.Sprintf("item=%s req=%s conv=%s res=%s retire=%d noticesForStamp=%d", itemStatus, reqStatus, convState, resolution, retirements, notices), Reviews: retirements}
 	}
 	return beDBReply{Op: act.Op}
@@ -938,11 +1005,24 @@ func beDBJudge(a *beDBApp, st *beDBState, act beDBAction, r beDBReply, solo bool
 			return tearhost.Assert("db-continuation-edits-in-place", r.Status)
 		}
 		if act.Foreign {
-			if !strings.Contains(r.Status, "live=1") {
+			n := r.Nums
+			if n["liveBefore"] < 1 || n["waitBefore"] < 1 {
 				return tearhost.Assert("db-continuation-one-live-card", r.Status)
 			}
-			if strings.Contains(r.Status, "wait=0") {
-				return tearhost.Assert("db-continuation-displaced-waits", r.Status)
+			released := n["wait"] == 0 && n["contPend"] == 1 && n["contSends"] == n["contSendsBefore"]+1
+			stillWaiting := n["wait"] == 1 && n["contPend"] == 0
+			demoted := n["wait"] == n["waitBefore"] && n["contSends"] == n["contSendsBefore"]
+			if n["live"] != 1 {
+				return tearhost.Assert("db-continuation-one-live-card", r.Status)
+			}
+			if !released && !stillWaiting && !demoted {
+				return tearhost.Assert("db-continuation-displaced-accounted", r.Status)
+			}
+			if n["live"]+n["wait"] > 3 {
+				return tearhost.Assert("db-continuation-card-conservation", r.Status)
+			}
+			if n["contSends"] > n["contSendsBefore"]+1 {
+				return tearhost.Assert("db-continuation-displaced-accounted", r.Status)
 			}
 		}
 		if strings.Contains(r.Status, "retire=") && !strings.Contains(r.Status, "retire=0") {
@@ -958,10 +1038,16 @@ func beDBJudge(a *beDBApp, st *beDBState, act beDBAction, r beDBReply, solo bool
 			return tearhost.Assert("db-project-ok", r.Err)
 		}
 		if strings.Contains(r.Status, "type=UNKNOWN_BANK_TEMPLATE") {
-			if !strings.Contains(r.Status, "reqs=1") || !strings.Contains(r.Status, "recips=1") || strings.Contains(r.Status, "sends=2") {
+			if r.Nums["reqs"] != 1 || r.Nums["recips"] != 1 || r.Nums["sends"] > 1 {
 				return tearhost.Assert("db-project-household-one-each", r.Status)
 			}
-			if !strings.Contains(r.Status, "after=1") {
+			if r.Nums["sends"] == 0 && r.Nums["recips"] != 1 {
+				return tearhost.Assert("db-project-household-one-each", r.Status)
+			}
+			if r.Nums["sends"] == 0 && r.Nums["afterSends"] != 0 {
+				return tearhost.Assert("db-project-resolved-not-reprojected", r.Status)
+			}
+			if r.Nums["after"] != 1 || r.Nums["afterRecips"] != r.Nums["recips"] || r.Nums["afterSends"] != r.Nums["sends"] {
 				return tearhost.Assert("db-project-resolved-not-reprojected", r.Status)
 			}
 		}
@@ -969,6 +1055,28 @@ func beDBJudge(a *beDBApp, st *beDBState, act beDBAction, r beDBReply, solo bool
 			if !strings.Contains(r.Status, "inbox=1") || !strings.Contains(r.Status, "dead=0") {
 				return tearhost.Assert("db-project-incomplete-inbox-no-dead-card", r.Status)
 			}
+		}
+		return nil
+	}
+	if act.Op == "after-continuation" {
+		if !solo {
+			return nil
+		}
+		if r.Err != "" {
+			return tearhost.Assert("db-after-continuation-ok", r.Err+" "+r.Status)
+		}
+		n := r.Nums
+		if n["beforeLive"] < 1 || n["beforeWait"] < 1 {
+			return tearhost.Assert("db-after-continuation-seeded-queued", r.Status)
+		}
+		if n["oldRes"] != 1 || n["txs"] != 1 {
+			return tearhost.Assert("db-after-continuation-first-closes", r.Status)
+		}
+		if n["nextPend"] != 1 || n["live"] != 1 || n["wait"] > n["beforeWait"] {
+			return tearhost.Assert("db-after-continuation-next-becomes-live", r.Status)
+		}
+		if n["nextSends"] != 1 || n["sendsDelta"] != 1 {
+			return tearhost.Assert("db-after-continuation-next-delivered-once", r.Status)
 		}
 		return nil
 	}
@@ -987,6 +1095,9 @@ func beDBJudge(a *beDBApp, st *beDBState, act beDBAction, r beDBReply, solo bool
 		}
 		if r.Reviews != 1 {
 			return tearhost.Assert("db-complete-retire-once", r.Status)
+		}
+		if !strings.Contains(r.Status, "noticesForStamp=0") {
+			return tearhost.Assert("db-complete-no-loose-notice", r.Status)
 		}
 		return nil
 	}
