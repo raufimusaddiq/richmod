@@ -34,13 +34,14 @@ export type ApiState = {
   path: string;
   settleLeft: number;
   signedIn: boolean;
-  logoutPending: boolean;
   ledger: Tx[];
   reviews: Review[];
   expenseDelta: string;
   pendingDelta: string | null;
   previousExpense: string;
   nextId: number;
+  recordPosts: number;
+  recordCount: number;
   failedLogin: boolean;
   confirmations: number;
   confirmRequested: boolean;
@@ -49,6 +50,8 @@ export type ApiState = {
 };
 
 export type Spec = { status: number; json: unknown; headers?: Record<string, string> };
+
+const HOUSEHOLD = { id: "household-1", name: "Rumah Rafi" };
 
 const OWNER = {
   id: "user-1",
@@ -155,18 +158,31 @@ function pendingReview(): Review {
   };
 }
 
+const FIXTURE_LEDGER = [fixtureTransaction(0), fixtureTransaction(1), fixtureTransaction(2)];
+
+function groupedDigits(digits: string) {
+  return digits.replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+}
+
+export const PUBLIC_FIXTURE_TEXT = [
+  HOUSEHOLD.name,
+  ...new Set(FIXTURE_LEDGER.map((tx) => tx.merchantName)),
+  `Rp ${groupedDigits(FIXTURE_LEDGER.find((tx) => tx.type === "INCOME")!.amount)}`,
+];
+
 export function createInitialState(): ApiState {
   return {
     path: "/",
     settleLeft: 0,
     signedIn: false,
-    logoutPending: false,
-    ledger: [fixtureTransaction(0), fixtureTransaction(1), fixtureTransaction(2)],
+    ledger: [...FIXTURE_LEDGER],
     reviews: [pendingReview()],
     expenseDelta: "-900000",
     pendingDelta: null,
     previousExpense: "3500000",
     nextId: 4,
+    recordPosts: 0,
+    recordCount: 0,
     failedLogin: false,
     confirmations: 0,
     confirmRequested: false,
@@ -234,7 +250,6 @@ export function resolveApi(state: ApiState, call: { path: string; method: string
     }
     state.signedIn = true;
     state.failedLogin = false;
-    state.logoutPending = false;
     return { status: 200, json: {} };
   }
   if (pathname === "/api/v1/auth/logout" && method === "POST") {
@@ -243,14 +258,13 @@ export function resolveApi(state: ApiState, call: { path: string; method: string
   }
   if (pathname === "/api/v1/auth/me") {
     if (!state.signedIn) {
-      state.logoutPending = false;
       return { status: 401, json: {} };
     }
     return { status: 200, json: OWNER };
   }
   if (!state.signedIn) return { status: 401, json: { error: "unauthorized" } };
 
-  if (pathname === "/api/v1/household") return { status: 200, json: { id: "household-1", name: "Rumah Rafi" } };
+  if (pathname === "/api/v1/household") return { status: 200, json: HOUSEHOLD };
   if (pathname === "/api/v1/household/members") return { status: 200, json: MEMBERS };
   if (pathname === "/api/v1/categories") return { status: 200, json: CATEGORIES };
   if (pathname === "/api/v1/accounts") return { status: 200, json: ACCOUNTS };

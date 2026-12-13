@@ -1,6 +1,6 @@
-import { assert, choice, expect, test, type Choice } from "@anomaly/tear/mbt";
+import { assert, choice, expect, generated, g, test, type Choice } from "@anomaly/tear/mbt";
 import { makeHostForViewport } from "./support/host.ts";
-import { createInitialState, resolveApi, toPart, type ApiState } from "./support/api.ts";
+import { createInitialState, PUBLIC_FIXTURE_TEXT, resolveApi, toPart, type ApiState } from "./support/api.ts";
 
 type WebAction =
   | { kind: "goto"; url: string }
@@ -32,16 +32,18 @@ type Snapshot = {
   regions: { topbar: boolean; main: boolean; heading: string; topNav: boolean; mobileNav: boolean };
   targets: Target[];
   colors: { income: string; expense: string };
-  compare: { direction: string; color: string } | null;
+  compare: { direction: string; color: string; glyph: string } | null;
   reviewCards: number;
   reviewAnswers: number;
   reviewEmpty: boolean;
   dialogOpen: boolean;
   toast: string | null;
+  publicText: string;
   landmarks: Record<string, boolean>;
 };
 
 const ICON_TARGETS = new Set([".mobile-review", ".theme-toggle"]);
+const RECORD_AMOUNTS = ["1", "999", "1000", "12500", "2500000", "9007199254740993"];
 
 type State = ApiState;
 
@@ -67,8 +69,10 @@ const OBSERVE = () => {
     ? {
         direction: ["down", "up", "same"].find((name) => compareNode.classList.contains(name)) ?? "",
         color: getComputedStyle(compareNode).color,
+        glyph: (compareNode.textContent ?? "").trim().charAt(0),
       }
     : null;
+  const publicScreen = Boolean(document.querySelector("#landing-title") || document.querySelector("#login-email"));
   const rows = Array.from(document.querySelectorAll(".transaction-row")).map((row) => {
     const amount = row.querySelector(".transaction-amount");
     return {
@@ -80,7 +84,7 @@ const OBSERVE = () => {
     };
   });
   const targets: Target[] = [];
-  for (const selector of [".top-nav a", ".mobile-nav a", ".mobile-nav button", ".profile-button", ".top-cta", ".mobile-review", ".theme-toggle"]) {
+  for (const selector of [".top-nav a", ".mobile-nav a", ".mobile-nav button", ".profile-button", ".top-cta", ".mobile-review", ".theme-toggle", ".review-ask .answer-row .answer:not(.more)"]) {
     for (const element of document.querySelectorAll(selector)) {
       if (!visible(element)) continue;
       const rect = element.getBoundingClientRect();
@@ -114,6 +118,7 @@ const OBSERVE = () => {
     reviewEmpty: Boolean(document.querySelector("#inbox-panel .empty-state")),
     dialogOpen: Boolean(document.querySelector("dialog.quick-record[open]")),
     toast: document.querySelector(".quick-toast")?.textContent?.trim() ?? null,
+    publicText: publicScreen ? document.body.innerText.replace(/[\u00a0\u202f]/g, " ").replace(/\s+/g, " ").slice(0, 3000) : "",
     landmarks: Object.fromEntries(
       Object.entries({
         "/": ".home-page",
@@ -165,8 +170,19 @@ const webHost = makeHostForViewport("desktop", {
         await dialog.locator(".segmented button").nth(action.type === "income" ? 1 : 0).click();
         await dialog.locator('input[name="amount"]').fill(action.amount);
         await dialog.locator('input[name="description"]').fill(action.description);
+        const targets = await dialog.evaluate((node: Element) => {
+          const measured: { tag: string; text: string; width: number; height: number; fontSize: number }[] = [];
+          for (const element of node.querySelectorAll("button, input")) {
+            const style = getComputedStyle(element);
+            const rect = element.getBoundingClientRect();
+            if (style.display === "none" || style.visibility === "hidden" || rect.width === 0 || rect.height === 0) continue;
+            measured.push({ tag: element.tagName, text: ((element.textContent ?? "") + (element.getAttribute("aria-label") ?? "")).trim().slice(0, 16), width: Math.round(rect.width), height: Math.round(rect.height), fontSize: parseFloat(getComputedStyle(element).fontSize) || 0 });
+          }
+          return measured;
+        });
+        const viewportWidth = await page.evaluate(() => window.innerWidth);
         await dialog.locator('button[type="submit"]').click();
-        return { submitted: true };
+        return { submitted: true, targets, viewportWidth };
       }
       if (action.kind === "confirmReview") {
         const answer = page.locator(".review-ask .answer-row .answer:not(.more)").first();
@@ -204,7 +220,13 @@ function grouped(digits: string) {
 
 function drain(w: any) {
   const state = w.state as State;
+  const observedPath = (w.snapshots?.web as Snapshot | undefined)?.pathname;
   for (const call of w.calls) {
+    const pathname = call.path.split("?")[0];
+    if (!state.signedIn && observedPath !== "/settings") {
+      assert(pathname.startsWith("/api/v1/auth/") || pathname === "/api/v1/telemetry/events", "signed-out-no-household-requests", `${call.method} ${pathname} reached while signed out on ${observedPath}`);
+    }
+    if (pathname === "/api/v1/transactions" && call.method === "POST") state.recordPosts += 1;
     const spec = resolveApi(state, { path: call.path, method: call.method, body: call.body });
     w.services.api.reply(call.id, toPart(spec) as never);
     if (call.path.startsWith("/api/v1/auth/login") && call.method === "POST") state.path = String((call.body as any)?.password ?? "") === "benar" ? "/" : "/login";
@@ -238,8 +260,14 @@ export default test<Act, State>({
     if (state.signedIn) {
       out.push(choice<Act>({ web: { kind: "logout" } }, 3));
       if (state.path === "/transactions") {
-        out.push(choice<Act>({ web: { kind: "record", type: "expense", amount: "12500", description: "Kopi susu" } }, 8));
-        out.push(choice<Act>({ web: { kind: "record", type: "income", amount: "2500000", description: "Gaji sampingan" } }, 5));
+        const recordNumber = state.recordCount + 1;
+        const recordActs: Act[] = [];
+        for (const type of ["expense", "income"] as const) {
+          for (const amount of RECORD_AMOUNTS) {
+            recordActs.push({ web: { kind: "record", type, amount, description: type === "income" ? `Gaji sampingan #${recordNumber}` : `Kopi susu #${recordNumber}` } });
+          }
+        }
+        out.push(generated<Act>("record", g.element(recordActs), 13));
       }
       if (state.path === "/inbox" && state.reviews.length > 0) {
         out.push(choice<Act>({ web: { kind: "confirmReview" } }, 20));
@@ -261,7 +289,6 @@ export default test<Act, State>({
     const state = w.state as State;
     const web = action.web;
     state.settleLeft = web.kind === "settle" ? Math.max(0, state.settleLeft - 1) : web.kind === "login" ? 5 : 3;
-    if (web.kind === "logout") state.logoutPending = true;
     if (web.kind === "goto") {
       if (web.url === "/login") state.failedLogin = false;
       state.expectPath = web.url;
@@ -274,6 +301,7 @@ export default test<Act, State>({
       state.path = "/";
     }
     if (web.kind === "record") {
+      state.recordCount += 1;
       state.lastRecord = {
         type: web.type === "income" ? "INCOME" : "EXPENSE",
         amount: web.amount,
@@ -289,7 +317,13 @@ export default test<Act, State>({
     if (action.kind === "serveSpending") expect(value, "beranda-opened").toEqual({ navigated: "/" });
     if (action.kind === "login") expect(value, "login-submitted").toEqual({ submitted: true });
     if (action.kind === "logout") expect(value, "logout-clicked").toEqual({ clicked: true });
-    if (action.kind === "record") expect(value, "record-submitted").toEqual({ submitted: true });
+    if (action.kind === "record") {
+      assert(value.submitted === true, "record-submitted", String(value.error ?? "the dialog did not submit"));
+      for (const target of value.targets ?? []) {
+        assert(target.height >= 44, "record-targets-44", `${target.tag} "${target.text}" is ${target.height}px tall`);
+        if (target.tag === "INPUT" && value.viewportWidth <= 760) assert(target.fontSize >= 16, "record-targets-44", `${target.text} input font is ${target.fontSize}px`);
+      }
+    }
     if (action.kind === "confirmReview") expect(value, "review-confirmed").toEqual({ clicked: true });
     if (action.kind === "resize") expect(value, "resized").toEqual({ resized: action.label });
     if (action.kind === "settle") expect(value, "settled").toEqual({ settled: true });
@@ -314,17 +348,30 @@ export default test<Act, State>({
         assert(target.height >= 44, "shell-targets-44", `${target.selector} "${target.text}" is ${target.height}px tall`);
         if (ICON_TARGETS.has(target.selector)) assert(target.width >= 44, "shell-targets-44", `${target.selector} icon target is ${target.width}px wide`);
       }
+      if (snap.pathname === "/" && state.signedIn && state.settleLeft === 0) {
+        assert(snap.compare !== null, "spending-compare-shown", `home shows no comparison line at ${snap.pathname}`);
+      }
       if (snap.compare && state.settleLeft === 0) {
         const delta = BigInt(state.expenseDelta || "0");
         if (delta < 0n) {
           expect(snap.compare.direction, "lower-spending-is-down").toEqual("down");
+          expect(snap.compare.glyph, "lower-spending-is-down").toEqual("▼");
           expect(snap.compare.color, "lower-spending-is-income").toEqual(snap.colors.income);
         } else if (delta > 0n) {
           expect(snap.compare.direction, "higher-spending-is-up").toEqual("up");
+          expect(snap.compare.glyph, "higher-spending-is-up").toEqual("▲");
           expect(snap.compare.color, "higher-spending-is-expense").toEqual(snap.colors.expense);
         } else {
           expect(snap.compare.direction, "unchanged-spending-is-same").toEqual("same");
+          expect(snap.compare.glyph, "unchanged-spending-is-same").toEqual("•");
+          assert(snap.compare.color !== snap.colors.income && snap.compare.color !== snap.colors.expense, "unchanged-spending-is-same", `unchanged spending is coloured ${snap.compare.color}`);
         }
+      }
+      if (state.settleLeft === 0) {
+        expect(state.recordPosts, "posts-equal-records").toEqual(state.recordCount);
+      }
+      if (snap.pathname === "/transactions" && state.settleLeft === 0) {
+        expect(snap.transactionRows, "ledger-rows-equal-served").toEqual(state.ledger.length);
       }
       if (state.lastRecord && snap.pathname === "/transactions" && state.settleLeft === 0) {
         const record = state.lastRecord;
@@ -343,13 +390,14 @@ export default test<Act, State>({
         expect(snap.reviewEmpty, "review-empty-state").toEqual(true);
       }
     }
-    if (state.signedIn === false && !state.logoutPending) {
+    if (state.signedIn === false && state.settleLeft === 0) {
       assert(!snap.appFrame, "signed-out-hides-app", `${snap.pathname} shows the app shell while signed out`);
     }
 
     if ((snap.landing || snap.login) && state.signedIn === false) {
       expect(snap.appFrame, "public-screen-hides-app").toEqual(false);
-      expect(snap.transactionRows, "public-screen-hides-data").toEqual(0);
+      const leaks = PUBLIC_FIXTURE_TEXT.filter((word) => snap.publicText.includes(word));
+      assert(leaks.length === 0, "public-screen-hides-data", `public screen shows ${leaks.join(", ")}`);
     }
     if (state.failedLogin && snap.login && state.settleLeft === 0) {
       expect(snap.loginError, "login-error-named").toEqual("Email atau kata sandi tidak cocok.");
