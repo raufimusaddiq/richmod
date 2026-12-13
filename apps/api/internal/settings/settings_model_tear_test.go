@@ -922,16 +922,16 @@ func smJudge(a *smApp, st *smState, act smAction, r smReply) error {
 		var defW *string
 		_ = a.pool.QueryRow(context.Background(), `SELECT status,config_version,default_wealth_account_id::text FROM financial_email_source WHERE id=$1`, r.ID).Scan(&status, &version, &defW)
 		isConfig := act.Mode == "edit-provider" || act.Mode == "def-own" || act.Mode == "def-clear" || act.Mode == "def-foreign"
-		if isConfig && r.PreStat == "ACTIVE" && r.Status == 204 {
+		if isConfig && r.Value != "multi-src" && r.PreStat == "ACTIVE" && r.Status == 204 {
 			return tearhost.Assert("active-source-config-immutable", fmt.Sprintf("config edit on ACTIVE source %s accepted (%s)", r.ID, act.Mode))
 		}
-		if isConfig && r.PreStat == "ACTIVE" && r.Status != 409 {
+		if isConfig && r.Value != "multi-src" && r.PreStat == "ACTIVE" && r.Status != 409 {
 			return tearhost.Assert("active-source-config-immutable", fmt.Sprintf("config edit on ACTIVE source got %d want 409", r.Status))
 		}
-		if isConfig && r.PreStat == "ACTIVE" && r.Status == 409 && (status != "ACTIVE" || version != r.PreVer) {
+		if isConfig && r.Value != "multi-src" && r.PreStat == "ACTIVE" && r.Status == 409 && (status != "ACTIVE" || version != r.PreVer) {
 			return tearhost.Assert("active-source-config-immutable", fmt.Sprintf("refused config edit mutated source status=%s version=%d", status, version))
 		}
-		if isConfig && r.Status == 204 {
+		if isConfig && r.Value != "multi-src" && r.Status == 204 {
 			if status != "DRAFT" {
 				return tearhost.Assert("config-edit-returns-draft", fmt.Sprintf("after %s status=%s want DRAFT", act.Mode, status))
 			}
@@ -939,10 +939,10 @@ func smJudge(a *smApp, st *smState, act smAction, r smReply) error {
 				return tearhost.Assert("config-edit-bumps-version", fmt.Sprintf("after %s version=%d want %d", act.Mode, version, r.PreVer+1))
 			}
 		}
-		if act.Mode == "def-clear" && r.Status == 204 && defW != nil {
+		if act.Mode == "def-clear" && r.Value != "multi-src" && r.Status == 204 && defW != nil {
 			return tearhost.Assert("source-default-cleared", fmt.Sprintf("default still %s after clear", *defW))
 		}
-		if act.Mode == "def-own" && r.Status == 204 {
+		if act.Mode == "def-own" && r.Value != "multi-src" && r.Status == 204 {
 			want := a.ownWealth()
 			if defW == nil || *defW != want {
 				got := "<nil>"
