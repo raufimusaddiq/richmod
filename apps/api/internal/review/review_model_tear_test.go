@@ -601,8 +601,14 @@ func rxJudgeRound(a *rxApp, st *rxState, acts []rxAction, replies []rxReply) err
 				if !(r.Status == http.StatusBadRequest || r.Status == http.StatusConflict) {
 					return tearhost.Assert("category-required-refused", fmt.Sprintf("%s subj=%d no-category got %d want 400/409", r.Op, r.Subj, r.Status))
 				}
-				if !rxContainsFact(r.Missing, "category") && r.Status == http.StatusConflict {
-					return tearhost.Assert("category-named-missing", fmt.Sprintf("%s subj=%d 409 missing=%v want category", r.Op, r.Subj, r.Missing))
+				if r.Status == http.StatusConflict {
+					want := "category"
+					if act.Merchant == "Recall Merchant" {
+						want = "transaction_at"
+					}
+					if !rxContainsFact(r.Missing, want) {
+						return tearhost.Assert("category-named-missing", fmt.Sprintf("%s subj=%d 409 missing=%v want %s", r.Op, r.Subj, r.Missing, want))
+					}
 				}
 			}
 			if r.Kind == "expense" && act.Category == "own" && !validDate && act.Date != "2026-99-99" {
