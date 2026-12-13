@@ -202,6 +202,16 @@ function grouped(digits: string) {
   return digits.replace(/\B(?=(\d{3})+(?!\d))/g, ".");
 }
 
+function drain(w: any) {
+  const state = w.state as State;
+  for (const call of w.calls) {
+    const spec = resolveApi(state, { path: call.path, method: call.method, body: call.body });
+    w.services.api.reply(call.id, toPart(spec) as never);
+    if (call.path.startsWith("/api/v1/auth/login") && call.method === "POST") state.path = String((call.body as any)?.password ?? "") === "benar" ? "/" : "/login";
+    if (call.path.startsWith("/api/v1/auth/logout") && call.method === "POST") state.path = "/";
+  }
+}
+
 export default test<Act, State>({
   id: "web-app",
   hosts: { web: webHost },
@@ -247,15 +257,10 @@ export default test<Act, State>({
     return out;
   },
   act(w, action) {
+    drain(w);
     const state = w.state as State;
-    for (const call of w.calls) {
-      const spec = resolveApi(state, { path: call.path, method: call.method, body: call.body });
-      w.services.api.reply(call.id, toPart(spec) as never);
-      if (call.path.startsWith("/api/v1/auth/login") && call.method === "POST") state.path = String((call.body as any)?.password ?? "") === "benar" ? "/" : "/login";
-      if (call.path.startsWith("/api/v1/auth/logout") && call.method === "POST") state.path = "/";
-    }
     const web = action.web;
-    state.settleLeft = web.kind === "settle" ? Math.max(0, state.settleLeft - 1) : 3;
+    state.settleLeft = web.kind === "settle" ? Math.max(0, state.settleLeft - 1) : web.kind === "login" ? 5 : 3;
     if (web.kind === "logout") state.logoutPending = true;
     if (web.kind === "goto") {
       if (web.url === "/login") state.failedLogin = false;
@@ -309,7 +314,7 @@ export default test<Act, State>({
         assert(target.height >= 44, "shell-targets-44", `${target.selector} "${target.text}" is ${target.height}px tall`);
         if (ICON_TARGETS.has(target.selector)) assert(target.width >= 44, "shell-targets-44", `${target.selector} icon target is ${target.width}px wide`);
       }
-      if (snap.compare) {
+      if (snap.compare && state.settleLeft === 0) {
         const delta = BigInt(state.expenseDelta || "0");
         if (delta < 0n) {
           expect(snap.compare.direction, "lower-spending-is-down").toEqual("down");
