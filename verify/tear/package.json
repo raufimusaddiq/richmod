@@ -9,6 +9,7 @@
   "scripts": {
     "test:repo": "bun test repository.test.ts",
     "test:go": "bun run-go-hosts.mjs",
+    "test:infra": "tear test infra/backup.tear.ts infra/compose.tear.ts infra/post-deploy.tear.ts --runs 10",
     "tear": "bunx tear"
   }
 }
