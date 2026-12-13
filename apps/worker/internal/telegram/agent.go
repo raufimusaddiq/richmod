@@ -274,7 +274,7 @@ func (p *Processor) runAgentLoop(ctx context.Context, model conversationalGatewa
 			if finalPhase && !IsGatewayUnavailable(err) && !errors.Is(err, context.DeadlineExceeded) {
 				return p.finishAgentFailure(ctx, state, partialAnswerMessage, "PHASE_LIMIT")
 			}
-			if state.SideEffects == 0 && !IsGatewayUnavailable(err) && !errors.Is(err, context.DeadlineExceeded) && !gateway.IsRejected(err) {
+			if state.SideEffects == 0 && errors.Is(err, gateway.ErrToolCallShape) {
 				return p.finishAgentFailure(ctx, state, unsafeToolCallMessage, "INVALID_RESPONSE")
 			}
 			return fmt.Errorf("%w: %w", errModelPhase, err)
