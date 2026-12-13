@@ -445,6 +445,45 @@ func qmConfounded(acts []qmAction, self int, jobID string, owner string) bool {
 	return false
 }
 
+func qmOwnerSettleUnblocks(a *qmApp, st *qmState, acts []qmAction, self int, oid string, snap qmSnap) bool {
+	if snap.Status != "RUNNING" || snap.Owner == "" {
+		return false
+	}
+	var status string
+	for j, other := range acts {
+		if j == self || other.Op != "settle" {
+			continue
+		}
+		oi, ok := qmJobAt(st, other.Job)
+		if !ok || oi.ID != oid || qmWorkerName(other.Worker) != snap.Owner {
+			continue
+		}
+		switch other.Kind {
+		case "succeed", "permfail", "defer", "fail":
+		default:
+			continue
+		}
+		if err := a.pool.QueryRow(context.Background(), `SELECT status FROM job WHERE id=$1`, oid).Scan(&status); err != nil {
+			continue
+		}
+		switch other.Kind {
+		case "succeed", "permfail":
+			if status == "SUCCEEDED" || status == "FAILED" {
+				return true
+			}
+		case "defer":
+			if status == "PENDING" {
+				return true
+			}
+		case "fail":
+			if status == "FAILED" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func qmJudgeStale(a *qmApp, st *qmState, acts []qmAction, replies []qmReply, pre map[string]qmSnap) error {
 	for i, act := range acts {
 		if act.Op != "settle" {
@@ -570,6 +609,9 @@ func qmJudgeOutcomes(a *qmApp, st *qmState, acts []qmAction, replies []qmReply, 
 					}
 					older := osnap.Created.Before(snapCreated(pre, r.ID)) || (osnap.Created.Equal(snapCreated(pre, r.ID)) && oid < r.ID)
 					if !older {
+						continue
+					}
+					if qmOwnerSettleUnblocks(a, st, acts, i, oid, osnap) {
 						continue
 					}
 					if osnap.Status == "RUNNING" && osnap.HasLock && time.Since(osnap.LockedAt) < 5*time.Minute {
