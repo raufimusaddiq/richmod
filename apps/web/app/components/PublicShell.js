@@ -1,18 +1,26 @@
 import { Link } from "../router";
-import { ArrowUpRight, LockKey, ShieldCheck } from "@phosphor-icons/react";
+import { ArrowUpRight, LockKey } from "@phosphor-icons/react";
+import { PublicTheme } from "./ThemeToggle";
 
-export function PublicNav({ hideLogin = false }) {
-  return <header className="public-nav-wrap"><nav className="public-nav" aria-label="Navigasi publik">
-    <Link className="public-brand" href="/" aria-label="Richmod beranda"><span>R</span><strong>Richmod</strong></Link>
-    <div className="public-nav-links"><a href="/#cara-kerja">Cara kerja</a><a href="/#kepercayaan">Kepercayaan</a><Link href="/privacy">Privasi</Link></div>
+export function PublicNav({ hideLogin = false, waiting = false }) {
+  return <PublicTheme><header className="public-nav-wrap"><nav className="public-nav" aria-label="Navigasi publik">
+    <Link className="public-brand" href="/" aria-label="Richmod beranda"><span className="brand-mark" aria-hidden="true"/><strong>Richmod</strong></Link>
+    <div className="public-nav-links"><a href="/#cara-kerja">Cara kerja</a>{waiting ? <a href="/#kepercayaan">Kepercayaan</a> : <a href="/#jelajahi">Jelajahi Richmod</a>}<Link href="/privacy">Privasi</Link></div>
     {!hideLogin && <Link className="public-nav-login" href="/login">Masuk <ArrowUpRight aria-hidden="true"/></Link>}
-  </nav></header>;
+  </nav></header></PublicTheme>;
 }
 
 export function PublicFooter() {
-  return <footer className="public-footer"><div><Link className="public-brand" href="/" aria-label="Richmod beranda"><span>R</span><strong>Richmod</strong></Link><p>Keuangan keluarga, tanpa menebak.</p></div><nav aria-label="Tautan publik"><Link href="/privacy">Privasi</Link><Link href="/terms">Ketentuan</Link><Link href="/login">Masuk</Link></nav><small><ShieldCheck aria-hidden="true"/> Bukti tetap terhubung dengan catatan</small></footer>;
+  return <footer className="public-footer">
+    <a className="public-brand" href="#landing-title" aria-label="Richmod beranda"><span className="brand-mark" aria-hidden="true"/><strong>Richmod</strong></a>
+    <nav aria-label="Tautan publik">
+      <Link href="/invite">Undangan</Link>
+      <Link href="/privacy">Privasi</Link>
+      <Link href="/terms">Ketentuan</Link>
+    </nav>
+  </footer>;
 }
 
 export function PublicTrustNote() {
-  return <p className="public-trust-note"><LockKey aria-hidden="true"/> Model membantu memahami. Richmod yang memutuskan.</p>;
+  return <p className="public-trust-note"><LockKey aria-hidden="true"/> Catatan yang belum jelas menunggu keputusanmu di Kotak Tinjauan.</p>;
 }

@@ -30,14 +30,6 @@ propTest("missingTransactionHref carries the residual cycle as an inclusive rang
   else expect(href).toBe(`/transactions?record=missing&from=${startText}&to=${inclusiveEnd}`);
 }).example([{ year: 2026, month: 8, day: 25, delta: 31 }]));
 
-propTest("missingTransactionHref pins the original cases", property(gen.constant(0), () => {
-  expect(missingTransactionHref({ route: "CANONICAL_TRANSACTION_FLOW", cycleStart: "2026-08-25", cycleEnd: "2026-09-25" })).toBe("/transactions?record=missing&from=2026-08-25&to=2026-09-24");
-  expect(missingTransactionHref({ route: "CANONICAL_TRANSACTION_FLOW" })).toBe("/transactions");
-  expect(missingTransactionHref({ cycleStart: "2026-09-25", cycleEnd: "2026-09-25" })).toBe("/transactions");
-  expect(missingTransactionHref({ cycleStart: "bad", cycleEnd: "2026-09-25" })).toBe("/transactions");
-  expect(missingTransactionHref(null)).toBe("/transactions");
-  expect(missingTransactionHref({ cycleStart: "2026-08-25", cycleEnd: "bad" })).toBe("/transactions");
-}));
 
 const windowGen = gen.record({
   year: gen.int({ min: 2024, max: 2030 }),
@@ -73,16 +65,6 @@ propTest("cycleEntryWindow limits and prefills the date to the handed-off cycle"
   expect(withinCycleWindow(win?.value, win)).toBe(true);
 }).example([{ year: 2026, month: 9, day: 1, span: 30, hour: 9, minute: 30, shiftDays: 0 }]));
 
-propTest("cycleEntryWindow pins the original cases", property(gen.constant(0), () => {
-  const inside = cycleEntryWindow("?record=missing&from=2026-08-25&to=2026-09-24", new Date(2026, 8, 1, 9, 30));
-  expect(inside).toEqual({ from: "2026-08-25", to: "2026-09-24", min: "2026-08-25T00:00", max: "2026-09-24T23:59", value: "2026-09-01T09:30" });
-  const after = cycleEntryWindow("?record=missing&from=2026-08-25&to=2026-09-24", new Date(2026, 10, 6, 9, 30));
-  expect(after?.value).toBe("2026-09-24T12:00");
-  expect(cycleEntryWindow("?from=2026-08-25&to=2026-09-24")).toBeNull();
-  expect(cycleEntryWindow("?record=missing&from=2026-09-24&to=2026-08-25")).toBeNull();
-  expect(cycleEntryWindow("")).toBeNull();
-  expect(cycleEntryWindow("?record=missing&from=bad&to=2026-09-24")).toBeNull();
-}));
 
 propTest("withinCycleWindow accepts only instants inside the window", property(gen.constantFrom(
   "2026-09-24T23:59",

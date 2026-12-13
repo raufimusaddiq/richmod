@@ -91,6 +91,7 @@ export default test<Act, Ref, { nav: typeof navHost }>({
   id: "router-navigate",
   description: "navigate pushes, replaces, assigns in order and records one pending scroll reset per path change",
   maxSteps: 12,
+  concurrency: 2,
   hosts: { nav: navHost },
   state: (): Ref => ({ path: "/transactions?a=1", scrollPending: false, scrolls: 0, pushes: 0, replaces: 0, assigns: 0 }),
   choices: () => [

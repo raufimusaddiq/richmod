@@ -1,3 +1,5 @@
+import { reportUnit } from "./reportMoney.js";
+
 export const CHART_DRAW_MS = 700;
 export const COUNT_UP_MS = 800;
 export const CHART_EASING = "ease-out";
@@ -40,6 +42,7 @@ export function datasetKey(data) {
 }
 
 const grouped = new Intl.NumberFormat("id-ID", { maximumFractionDigits: 0 });
+const compact = new Intl.NumberFormat("id-ID", { maximumFractionDigits: 2 });
 const NUMBER_TOKEN = /\d+(?:\.\d{3})*/;
 
 const LEADING_SIGN = /^[−+-]/;
@@ -48,19 +51,31 @@ export function parseCountUpText(text) {
   const source = String(text ?? "");
   const match = NUMBER_TOKEN.exec(source);
   if (!match) return null;
-  const magnitude = Number(match[0].replace(/\./g, ""));
+  const digits = match[0].replace(/\./g, "");
+  const tail = source.slice(match.index + match[0].length);
+  const fraction = /^,(\d{1,2})(?= )/.exec(tail);
+  const unit = source.slice(0, match.index).endsWith("Rp") && reportUnit(tail.slice(fraction?.[0].length ?? 0));
+  const magnitude = unit
+    ? Number(BigInt(digits + (fraction?.[1] ?? "").padEnd(2, "0")) * unit / 100n)
+    : Number(digits);
   if (!Number.isSafeInteger(magnitude)) return null;
   const lead = LEADING_SIGN.exec(source.slice(0, match.index))?.[0] ?? "";
   const negative = lead === "−" || lead === "-";
   return {
     prefix: source.slice(lead.length, match.index),
     positiveSign: lead === "+" ? "+" : "",
-    suffix: source.slice(match.index + match[0].length),
+    suffix: unit && fraction ? tail.slice(fraction[0].length) : tail,
+    scale: unit ? Number(unit) : 1,
     value: negative ? -magnitude : magnitude,
   };
 }
 
 export function countUpText(parsed, value) {
+  if (parsed.scale > 1) {
+    const scaled = Math.round(value / (parsed.scale / 100)) / 100;
+    const sign = scaled < 0 ? "−" : scaled > 0 ? parsed.positiveSign : "";
+    return `${sign}${parsed.prefix}${compact.format(Math.abs(scaled))}${parsed.suffix}`;
+  }
   const rounded = Math.round(value);
   const sign = rounded < 0 ? "−" : rounded > 0 ? parsed.positiveSign : "";
   return `${sign}${parsed.prefix}${grouped.format(Math.abs(rounded))}${parsed.suffix}`;

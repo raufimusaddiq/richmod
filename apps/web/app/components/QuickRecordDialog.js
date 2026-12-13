@@ -96,7 +96,7 @@ export default function QuickRecordDialog({ request, onClose, onSaved }) {
     try {
       const response = await fetch("/api/v1/transactions", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(buildQuickPayload(values)) });
       const body = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(createErrorMessage(response.status, body));
+      if (!response.ok) throw new Error(createErrorMessage(response.status));
       if (missingWindow) { const next = new URLSearchParams(window.location.search); next.delete("record"); window.history.replaceState(window.history.state, "", `${window.location.pathname}${next.size ? `?${next}` : ""}`); }
       onSaved(body);
     } catch (failure) {
@@ -131,7 +131,7 @@ export default function QuickRecordDialog({ request, onClose, onSaved }) {
               <div>
                 {chips.map(item => <button key={item.id} type="button" className="chip" aria-pressed={form.categoryId === item.id} onClick={() => { setCategoryTouched(true); set({ categoryId: form.categoryId === item.id ? "" : item.id }); }}>{item.name}</button>)}
                 {chosenOutsideChips && <button type="button" className="chip" aria-pressed="true" onClick={() => set({ categoryId: "" })}>{activeCategories.find(item => item.id === form.categoryId)?.name || "Kategori"}</button>}
-                <button type="button" className="chip chip-more" aria-expanded={moreCategories} onClick={() => setMoreCategories(open => !open)}>Lainnya…</button>
+                <button type="button" className="chip chip-more" aria-expanded={moreCategories} onClick={() => setMoreCategories(open => !open)}>Lainnya</button>
               </div>
               {suggested && !categoryTouched && <div className="quick-suggest" role="status"><span>Saran kategori:</span><button type="button" className="chip chip-suggest" onClick={() => { setCategoryTouched(true); set({ categoryId: suggested.id }); }}>{suggested.name}</button></div>}
               {moreCategories && <label className="quick-other"><span>Semua kategori</span><select name="categoryId" value={form.categoryId} onChange={event => { setCategoryTouched(true); set({ categoryId: event.target.value }); }}><option value="">Tanpa kategori</option>{activeCategories.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>}
@@ -208,7 +208,7 @@ function PhotoProof({ onBack, onClose }) {
       {notice && <p role="status" className="notice">{notice}</p>}
       <div className="quick-recent"><span className="quick-label">Unggahan terbaru</span>
         {recent === null ? <p className="muted">Memuat…</p> : !recent.length ? <p className="muted">Belum ada foto bukti.</p> : <ul>{recent.map(item => { const status = photoStatus(item); return <li key={item.id} data-tone={status.tone}><span>{label(documentTypeLabels, item.documentType) || "Foto bukti"}</span><b>{status.text}</b>{status.retry && <button type="button" className="secondary" disabled={Boolean(retrying)} onClick={() => retry(item)}>{retrying === item.id ? "Memproses…" : "Proses ulang"}</button>}</li>; })}</ul>}
-        <Link href="/documents" onClick={onClose}>Lihat semua riwayat foto bukti ›</Link>
+        <Link href="/documents" onClick={onClose}>Lihat semua bukti di Catatan ›</Link>
       </div>
     </div>
     <div className="quick-savebar"><button type="button" className="secondary" onClick={onBack}>Catat manual</button><button type="submit" disabled={working || !files.length}>{working ? "Mengunggah…" : "Unggah"}</button></div>

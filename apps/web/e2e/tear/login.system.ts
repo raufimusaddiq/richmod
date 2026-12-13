@@ -3,8 +3,6 @@ import { makeHostForViewport } from "./support/host.ts";
 import { createFakeApiResolver, resolveToPart } from "./support/fakeApi.ts";
 import { distinctCalls } from "./support/fakeApi.ts";
 
-type LoginImage = { alt: string | null; hidden: string | null };
-
 type WebSnapshot = {
   pathname: string;
   search: string;
@@ -19,7 +17,8 @@ type WebSnapshot = {
   loginError: string | null;
   loading: boolean;
   loginReady: boolean;
-  images: LoginImage[];
+  decorativeIcons: boolean;
+  controls: (string | null)[];
   inviteReady: boolean;
   inviteError: string | null;
   inviteDivider: string | null;
@@ -137,10 +136,7 @@ const webHost = makeHostForViewport("desktop", {
       };
       const attr = (sel: string, name: string) => document.querySelector(sel)?.getAttribute(name) ?? null;
       const google = document.querySelector('a[href="/api/v1/auth/google/start"]');
-      const images = Array.from(document.querySelectorAll(".login-context img")).map((node) => ({
-        alt: node.getAttribute("alt"),
-        hidden: node.getAttribute("aria-hidden"),
-      }));
+      const icons = Array.from(document.querySelectorAll(".login-shell svg"));
       const pwFields = Array.from(document.querySelectorAll('input[type="password"]'));
       const inviteErrorEl = document.querySelector(".notice.error");
       return {
@@ -157,7 +153,8 @@ const webHost = makeHostForViewport("desktop", {
         loginError: document.querySelector("#login-error")?.textContent?.trim() ?? null,
         loading: Boolean(document.querySelector('[aria-busy="true"]')),
         loginReady: Boolean(document.querySelector("#login-email")),
-        images,
+        decorativeIcons: icons.length > 0 && icons.every(node => !!node.closest('[aria-hidden="true"]')),
+        controls: [text(".login-back"), text('label[for="login-email"]'), text('label[for="login-password"]')],
         inviteReady: Boolean(document.querySelector("h1")?.textContent?.includes("Aktifkan akun")),
         inviteError: inviteErrorEl ? (inviteErrorEl.textContent ?? "").trim() : null,
         inviteDivider: text(".login-divider span"),
@@ -377,10 +374,8 @@ function checkLogin(w: any, snap: WebSnapshot) {
   const loginPending = pendingPath(w, "/api/v1/auth/login");
   if (!loginPending) expect(snap.submit, "submit-label").toEqual("Masuk ke Richmod");
   expect(snap.pathname, "pathname").toEqual("/login");
-  expect(snap.images.length > 0, "login-images-present").toEqual(true);
-  snap.images.forEach((image, index) => {
-    expect(image, `login-image-${index}`).toEqual({ alt: "", hidden: "true" });
-  });
+  expect(snap.decorativeIcons, "decorative-icons-hidden").toEqual(true);
+  expect(snap.controls, "accessible-login-controls").toEqual(["Kembali ke beranda", "Email", "Kata sandi"]);
   if (snap.search.includes("error=google_email_mismatch")) {
     expect(snap.googleError, "google-error-mismatch").toEqual("Email Google tidak cocok dengan email pada undangan. Gunakan akun Google yang sesuai.");
   } else if (snap.search.includes("error=")) {

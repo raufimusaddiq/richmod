@@ -18,7 +18,7 @@ export default function InsightCard({ insight, cycle, days, loading = false, err
   const compact = !succeeded;
 
   return <section className={`surface insight-card${compact ? " insight-card-compact" : ""}`} aria-labelledby={succeeded ? "insight-title" : undefined} aria-label={compact ? "Pembahasan siklus" : undefined}>
-    <p className="discussion-banner">Opsional. Bukan saran keuangan atau keputusan rumah tangga. Ditulis model dari data terkonfirmasi; angka di dasbor tetap acuan.</p>
+    <p className="discussion-banner">AI merangkum catatan yang sudah dikonfirmasi untuk bahan obrolan keluarga. Gunakan angka di dasbor sebagai acuan.</p>
     <div className="section-title insight-header"><div>{succeeded && <h3 id="insight-title">Pembahasan siklus terpilih</h3>}</div>{succeeded && !error && canGenerate && <button className="secondary" type="button" onClick={onGenerate}>Perbarui pembahasan</button>}</div>
     {unsupported && <p className="insight-muted">Pembahasan Richmod untuk rentang beberapa bulan belum tersedia.</p>}
     {!unsupported && error && <div className="insight-state" role="alert"><div className="insight-state-copy"><p>{error}</p><small>Grafik dan data keuangan tetap tersedia.</small></div>{canGenerate && <button className="secondary" type="button" onClick={onGenerate}>Coba lagi</button>}</div>}

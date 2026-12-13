@@ -15,10 +15,10 @@ import Audit from "./Audit";
 const tabs = [
   ["overview", "Ringkasan"],
   ["reviews", "Tinjauan"],
-  ["jobs", "Tugas"],
-  ["llm", "LLM"],
+  ["jobs", "Proses"],
+  ["llm", "Model AI"],
   ["logs", "Log"],
-  ["households", "Rumah tangga"],
+  ["households", "Keluarga"],
   ["users", "Pengguna"],
   ["audit", "Audit"],
 ];
@@ -47,6 +47,21 @@ function AdminConsole() {
   }, []);
   useEffect(() => { loadMe(); }, [loadMe]);
   useEffect(() => { setError(""); }, [tab]);
+  useEffect(() => {
+    const selected = document.getElementById(`admin-tab-${tab}`);
+    const strip = selected?.parentElement;
+    if (!strip) return;
+    const reveal = () => {
+      const bounds = strip.getBoundingClientRect();
+      const active = selected.getBoundingClientRect();
+      const delta = Math.min(0, active.left - bounds.left) || Math.max(0, active.right - bounds.right);
+      if (delta) strip.scrollBy({ left: delta, behavior: "instant" });
+    };
+    const observer = new ResizeObserver(reveal);
+    observer.observe(strip);
+    observer.observe(selected);
+    return () => observer.disconnect();
+  }, [me, tab]);
   const select = (key) => { setError(""); router.replace(`/admin?tab=${key}`); };
   const tabKeys = (event, index) => {
     const next = nextTabIndex(event.key, index, tabs.length);
@@ -60,15 +75,8 @@ function AdminConsole() {
     ? <main className="loading" role="alert">{meError} <button className="secondary" onClick={loadMe}>Coba lagi</button></main>
     : <main className="loading" role="status" aria-live="polite">Memuat…</main>;
   return (
-    <AppShell
-      user={me}
-      eyebrow="Administrasi platform"
-      title="Konsol platform"
-    >
-      <p className="page-intro">
-        Operasi platform. Data sensitif dan isi finansial tidak ditampilkan.
-      </p>
-      <nav aria-label="Navigasi admin">
+    <AppShell user={me} title="Operasional">
+      <nav className="family-admin-nav" aria-label="Navigasi admin">
         <div className="admin-tabs" data-slide data-slide-panel="#admin-panel" role="tablist" aria-label="Navigasi admin">
           {tabs.map(([key, label], index) => (
             <button
@@ -88,7 +96,7 @@ function AdminConsole() {
         </div>
       </nav>
       {error && <p className="notice error" role="alert">{error}</p>}
-      <div role="tabpanel" id="admin-panel" aria-labelledby={`admin-tab-${tab}`}>
+      <div role="tabpanel" id="admin-panel" className="family-plane" aria-labelledby={`admin-tab-${tab}`}>
         <AdminTab tab={tab} setError={setError} />
       </div>
     </AppShell>

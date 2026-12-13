@@ -81,22 +81,33 @@ propTest("mounting checks at once and a hidden document checks nothing", propert
   expect(hidden.updates).toEqual([]);
 }));
 
-propTest("a failed fetch is not an update and does not throw", property(gen.constant(0), async () => {
-  const watcher = harness({ answer: async () => { throw new Error("offline"); } });
+propTest("a failed fetch is not an update and does not throw", property(gen.constantFrom("offline", "network down", ""), async (message) => {
+  const watcher = harness({ answer: async () => { throw new Error(message); } });
   await settle();
   await watcher.poll();
   expect(watcher.fetches()).toBe(2);
   expect(watcher.updates).toEqual([]);
-}));
+})
+  .example(["offline"]));
 
-propTest("only a readable id body counts: non-200, empty body and HTML are not updates", property(gen.constant(0), async () => {
-  const response = (ok: boolean, body: string) => async () => ({ ok, text: async () => body });
-  expect(await fetchDeployedId(response(false, "bbbbbbbbbbbb"))).toBeNull();
-  expect(await fetchDeployedId(response(true, ""))).toBeNull();
-  expect(await fetchDeployedId(response(true, "  "))).toBeNull();
-  expect(await fetchDeployedId(response(true, "<html>login</html>"))).toBeNull();
-  expect(await fetchDeployedId(response(true, "bbbbbbbbbbbb\n"))).toBe("bbbbbbbbbbbb");
-  expect(deployedIdFrom("not a hash!")).toBeNull();
+const httpBodyGen = gen.record({
+  ok: gen.bool(),
+  body: gen.oneOf(
+    gen.constant(""),
+    gen.constant("   "),
+    gen.constant("<html>login</html>"),
+    gen.constant("not a hash!"),
+    gen.stringOf(gen.oneOf(gen.constant("0"), gen.constant("1"), gen.constant("9"), gen.constant("a"), gen.constant("f")), { minLength: 8, maxLength: 64 }),
+  ),
+});
+
+propTest("only a readable 200 hex id body counts as the deployed id", property(httpBodyGen, async ({ ok, body }) => {
+  const response = async () => ({ ok, text: async () => body });
+  const result = await fetchDeployedId(response);
+  const trimmed = body.trim();
+  const expected = ok && /^[0-9a-f]{8,64}$/.test(trimmed) ? trimmed : null;
+  expect(result).toBe(expected);
+  expect(result === null || /^[0-9a-f]{8,64}$/.test(result)).toBe(true);
 }));
 
 const bodyGen = gen.oneOf(
@@ -116,8 +127,8 @@ propTest("deployedIdFrom accepts only a trimmed 8-to-64 hex body", property(body
   expect(deployedIdFrom(body)).toBe(expected);
 }));
 
-propTest("a hidden tab does not poll and becoming visible checks exactly once", property(gen.constant(0), async () => {
-  const watcher = harness({ answer: async () => "bbbbbbbbbbbb" });
+propTest("a hidden tab does not poll and becoming visible checks exactly once", property(idGen, async (deployed) => {
+  const watcher = harness({ answer: async () => deployed });
   await settle();
   expect(watcher.scheduled()).toBe(1);
   const afterMount = watcher.fetches();
@@ -129,32 +140,34 @@ propTest("a hidden tab does not poll and becoming visible checks exactly once", 
   watcher.emit("visible");
   await settle();
   expect(watcher.fetches()).toBe(afterMount + 1);
-  expect(watcher.updates.length).toBe(updatesAfterMount + 1);
+  expect(watcher.updates.length).toBe(updatesAfterMount + (deployed === "aaaaaaaaaaaa" ? 0 : 1));
 }));
 
-propTest("dismissal suppresses the notice for the rest of this page load", property(gen.constant(0), async () => {
-  const watcher = harness({ answer: async () => "bbbbbbbbbbbb" });
+propTest("dismissal suppresses the notice for the rest of this page load", property(idGen, gen.int({ min: 1, max: 3 }), async (deployed, polls) => {
+  const watcher = harness({ answer: async () => deployed });
   await settle();
   watcher.watch.dismiss();
   const seen = watcher.updates.length;
   expect(watcher.scheduled()).toBe(0);
-  await watcher.poll();
+  for (let index = 0; index < polls; index++) await watcher.poll();
   watcher.emit("visible");
   await settle();
   expect(watcher.updates.length).toBe(seen);
 }));
 
-propTest("the hashed set covers everything that feeds the export", property(gen.constant(0), () => {
-  const files = hashedFiles();
-  expect(files).toContain("scripts/splash-devices.mjs");
-  expect(files).toContain("app/main.js");
-  expect(files).toContain("scripts/build.mjs");
-  expect(files).toContain("package.json");
-  expect(files.every(path => path !== SERVED_FILE && path !== GENERATED_MODULE)).toBe(true);
-  expect(files.every((path, index) => index === 0 || files[index - 1] < path)).toBe(true);
-}));
+const hashed = hashedFiles();
 
-propTest("editing a hashed input changes the id; the generated files do not", property(gen.constant(0), () => {
+propTest("the hashed set covers everything that feeds the export", property(gen.int({ min: 0, max: hashed.length - 1 }), (index) => {
+  const files = hashed;
+  for (const required of ["scripts/splash-devices.mjs", "app/main.js", "scripts/build.mjs", "package.json"]) expect(files).toContain(required);
+  expect(files.every(path => path !== SERVED_FILE && path !== GENERATED_MODULE)).toBe(true);
+  expect(files.every((path, position) => position === 0 || files[position - 1] < path)).toBe(true);
+  expect(files[index].length).toBeGreaterThan(0);
+})
+  .example([0])
+  .example([hashed.length - 1]));
+
+propTest("editing a hashed input changes the id; the generated files do not", property(gen.string({ minLength: 1, maxLength: 8, charset: "alphanumeric" }), (marker) => {
   const dir = mkdtempSync(join(tmpdir(), "richmod-build-id-"));
   try {
     mkdirSync(join(dir, "app/lib"), { recursive: true });
@@ -169,22 +182,22 @@ propTest("editing a hashed input changes the id; the generated files do not", pr
     writeFileSync(join(dir, GENERATED_MODULE), "export const BUILD_ID = 'x';\n");
     writeFileSync(join(dir, SERVED_FILE), "x\n");
     expect(computeBuildId(dir)).toBe(before);
-    writeFileSync(join(dir, "scripts/splash-devices.mjs"), "export const splashDevices = [{ file: 'a.png' }];\n");
+    writeFileSync(join(dir, "scripts/splash-devices.mjs"), `export const splashDevices = [{ file: '${marker}.png' }];\n`);
     expect(computeBuildId(dir)).not.toBe(before);
     const renamed = computeBuildId(dir);
-    writeFileSync(join(dir, "scripts/splash-devices.mjs"), "export const splashDevices = [{ file: 'a.png' }];\n");
-    writeFileSync(join(dir, "scripts/devices.mjs"), "export const splashDevices = [{ file: 'a.png' }];\n");
+    writeFileSync(join(dir, "scripts/devices.mjs"), `export const splashDevices = [{ file: '${marker}.png' }];\n`);
     expect(computeBuildId(dir)).not.toBe(renamed);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
-}));
+})
+  .example(["a"]));
 
-propTest("the id baked into the page and the id served for the deployed build come from one hash", { timeout: 30000, maxRuns: 1 }, property(gen.constant(0), () => {
+propTest("the id baked into the page and the id served for the deployed build come from one hash", property(gen.int({ min: 1, max: 4 }), (rereads) => {
   const before = computeBuildId();
   const written = writeBuildId();
   expect(written).toBe(before);
-  expect(computeBuildId()).toBe(before);
+  for (let index = 0; index < rereads; index++) expect(computeBuildId()).toBe(before);
   expect(read(GENERATED_MODULE)).toMatch(new RegExp(`export const BUILD_ID = "${written}";`));
   expect(read(SERVED_FILE)).toBe(`${written}\n`);
 }));

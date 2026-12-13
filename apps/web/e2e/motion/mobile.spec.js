@@ -94,22 +94,23 @@ test("the bottom bar is its own transition group, so the page never paints over 
   expect(during.equals(rest), "the add button is untouched while the page animates beneath it").toBe(true);
 });
 
-test("the active pill slides to the tapped tab and never lands on the add button", async ({ page }) => {
+test("the active underline slides to the tapped tab and never lands on the add button", async ({ page }) => {
   await page.goto("/", { waitUntil: "networkidle" });
   await page.locator(`${nav}[data-slide-ready]`).waitFor();
   const look = await page.locator(nav).evaluate(node => {
     const probe = document.createElement("i");
-    probe.style.cssText = "background: var(--accent-soft); border-radius: var(--radius-sm)";
+    probe.style.cssText = "background: var(--accent); color: var(--accent)";
     document.body.appendChild(probe);
-    const expected = { background: getComputedStyle(probe).backgroundColor, radius: getComputedStyle(probe).borderTopLeftRadius };
+    const expected = { background: getComputedStyle(probe).backgroundColor, color: getComputedStyle(probe).color };
     probe.remove();
-    const pill = getComputedStyle(node, "::before");
+    const line = getComputedStyle(node, "::before");
     const active = getComputedStyle(node.querySelector("a.active"));
-    return { position: getComputedStyle(node).position, expected, pill: { background: pill.backgroundColor, radius: pill.borderTopLeftRadius, border: pill.borderTopWidth, shadow: pill.boxShadow, opacity: pill.opacity }, activeBackground: active.backgroundColor };
+    return { position: getComputedStyle(node).position, expected, line: { background: line.backgroundColor, height: line.height, radius: line.borderTopLeftRadius, border: line.borderTopWidth, shadow: line.boxShadow, opacity: line.opacity }, activeBackground: active.backgroundColor, activeColor: active.color };
   });
   expect(look.position, "the bar stays fixed").toBe("fixed");
-  expect(look.pill, "the pill looks like the old active tab").toEqual({ background: look.expected.background, radius: look.expected.radius, border: "0px", shadow: "none", opacity: "1" });
-  expect(look.activeBackground, "the active link is transparent over the pill").toBe("rgba(0, 0, 0, 0)");
+  expect(look.line, "the indicator is a 2px accent line on the top edge, not a filled pill").toEqual({ background: look.expected.background, height: "2px", radius: "0px", border: "0px", shadow: "none", opacity: "1" });
+  expect(look.activeBackground, "the active link is transparent over the underline").toBe("rgba(0, 0, 0, 0)");
+  expect(look.activeColor, "the active link carries the accent").toBe(look.expected.color);
 
   const before = await slideX(page);
   await page.evaluate(() => {
@@ -117,7 +118,34 @@ test("the active pill slides to the tapped tab and never lands on the add button
     window.__pill = record;
     document.addEventListener("transitionrun", event => { if (event.target.matches(".mobile-nav")) record.push(`${event.pseudoElement}:${event.propertyName}`); }, true);
   });
-  await page.tap(`${nav} a[href='/analytics']`);
+  const slide = await page.evaluate(async before => {
+    const out = [];
+    const start = performance.now();
+    document.querySelector(".mobile-nav a[href='/analytics']").click();
+    await new Promise(resolve => {
+      const tick = () => {
+        const bar = document.querySelector(".mobile-nav");
+        const link = bar?.querySelector("a.active");
+        const transitions = bar ? document.getAnimations().filter(animation => animation.effect?.pseudoElement === "::before" && animation.effect?.target === bar && animation.transitionProperty === "transform") : [];
+        if (transitions.length) {
+          const transition = transitions.at(-1);
+          transition.pause();
+          for (const at of [0, 75, 150, 225, 300]) {
+            transition.currentTime = at;
+            const goal = link ? link.getBoundingClientRect().left - bar.getBoundingClientRect().left : before;
+            out.push({ t: at, x: new DOMMatrix(getComputedStyle(bar, "::before").transform).m41, goal, href: link?.getAttribute("href"), duration: transition.effect.getTiming().duration });
+          }
+          transition.play();
+          resolve();
+          return;
+        }
+        if (performance.now() - start < 3000) requestAnimationFrame(tick);
+        else resolve();
+      };
+      requestAnimationFrame(tick);
+    });
+    return out;
+  }, before);
   await page.waitForFunction(previous => Number.parseFloat(document.querySelector(".mobile-nav").style.getPropertyValue("--slide-x")) !== previous, before, { timeout: 3000 });
   const geometry = await page.evaluate(() => {
     const bar = document.querySelector(".mobile-nav");
@@ -125,15 +153,22 @@ test("the active pill slides to the tapped tab and never lands on the add button
     return { x: Number.parseFloat(bar.style.getPropertyValue("--slide-x")), w: Number.parseFloat(bar.style.getPropertyValue("--slide-w")), link: link.getAttribute("href"), left: link.getBoundingClientRect().left - bar.getBoundingClientRect().left, width: link.getBoundingClientRect().width };
   });
   expect(geometry.link).toBe("/analytics");
-  expect(Math.abs(geometry.x - geometry.left), "the pill sits on the tapped tab").toBeLessThan(1.5);
-  expect(Math.abs(geometry.w - geometry.width)).toBeLessThan(1.5);
-  expect(await page.evaluate(() => window.__pill), "the pill moves by a transition, not a jump").toContain("::before:transform");
+  expect(Math.abs(geometry.x - geometry.left), "the underline sits on the tapped tab").toBeLessThan(1.5);
+  expect(Math.abs(geometry.w - geometry.width), "the underline spans the tapped tab").toBeLessThan(1.5);
+  expect(slide.length, "the real ::before transform transition was captured and scrubbed").toBeGreaterThan(0);
+  const goal = slide.at(-1).goal;
+  expect(Math.abs(slide[0].x - before), `scrubbed start matches the pre-tap position: ${slide[0].x} vs ${before}`).toBeLessThanOrEqual(1);
+  expect(slide.some(row => row.x > before && row.x < goal - 2), `underline slides across the route change: start ${before}, goal ${goal}, samples ${slide.map(row => Math.round(row.x))}`).toBe(true);
+  expect(slide.every(row => row.duration === 300), `underline keeps the 300ms slide duration: ${slide.map(row => row.duration)}`).toBe(true);
+  expect(Math.abs(slide.at(-1).x - goal), `underline lands: ${slide.at(-1).x} vs ${goal}`).toBeLessThanOrEqual(1);
+  expect(slide.at(-1).href).toBe("/analytics");
+  await expect.poll(() => page.evaluate(() => window.__pill), { message: "the underline moves by a transition, not a jump" }).toContain("::before:transform");
   const add = await page.locator(`${nav} .mobile-add`).boundingBox();
   const navBox = await page.locator(nav).boundingBox();
-  expect(geometry.x + navBox.x + geometry.w <= add.x || geometry.x + navBox.x >= add.x + add.width, "the pill is not under the add button").toBe(true);
+  expect(geometry.x + navBox.x + geometry.w <= add.x || geometry.x + navBox.x >= add.x + add.width, "the underline is not under the add button").toBe(true);
 });
 
-test("a page with no active tab hides the pill", async ({ page }) => {
+test("a page with no active tab hides the underline", async ({ page }) => {
   await page.goto("/inbox", { waitUntil: "networkidle" });
   await page.locator(`${nav}[data-slide-ready]`).waitFor();
   expect(await page.locator(nav).evaluate(node => ({ none: node.hasAttribute("data-slide-none"), active: node.querySelectorAll("a.active").length, opacity: getComputedStyle(node, "::before").opacity }))).toEqual({ none: true, active: 0, opacity: "0" });
@@ -185,6 +220,7 @@ test("a phone drawer stays opaque while its dim fades in", async ({ page }) => {
   });
   await page.locator(".ledger-panel button").first().tap();
   await page.waitForSelector(".detail-drawer");
+  await page.waitForFunction(() => window.__drawer?.frozen, null, { timeout: 3000 });
   const record = await page.evaluate(() => window.__drawer);
   expect(record.names).toContain("backdrop-in");
   expect(record.frozen.backdropOpacity, "the backdrop element itself is never faded").toBe("1");

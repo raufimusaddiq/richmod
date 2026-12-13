@@ -32,7 +32,7 @@ export default function Users({ setError }) {
       setError(err.message || "Koneksi terputus. Perubahan belum tersimpan.");
     }
   });
-  if (!users) return <Pending state={state} retry={refresh}>Memuat users…</Pending>;
+  if (!users) return <Pending state={state} retry={refresh}>Memuat pengguna…</Pending>;
   return (
     <section className="admin-stack">
       {dialogs}
@@ -50,7 +50,7 @@ export default function Users({ setError }) {
           "Pengguna",
           "Email",
           "Status",
-          "Rumah tangga",
+          "Keluarga",
           "Kata sandi",
           "Peran",
           "Aksi",
@@ -65,7 +65,7 @@ export default function Users({ setError }) {
             </td>
             <td>{user.households}</td>
             <td>{user.passwordInitialized ? (user.googleLinked ? "Diatur · Google" : "Diatur") : (user.googleLinked ? "Google" : "Belum")}</td>
-            <td>{user.isSuperAdmin ? "Super Admin" : "User"}</td>
+            <td>{user.isSuperAdmin ? "Super admin" : "Pengguna"}</td>
             <td className="admin-actions">
               <button
                 className="secondary"

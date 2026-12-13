@@ -20,7 +20,7 @@ export default function NoHouseholdIntro({ user }) {
   }
 
   return <main className="public-shell login-shell no-household-shell">
-    <PublicNav hideLogin />
+    <PublicNav hideLogin waiting />
     <div className="no-household-layout">
       <section className="no-household-card" aria-labelledby="no-household-title">
         <span className="public-kicker">RUANG KELUARGA BELUM AKTIF</span>

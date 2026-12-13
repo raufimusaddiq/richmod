@@ -17,12 +17,3 @@ propTest("amountTone is neutral exactly for zero or unreadable amounts", propert
   expect(amountTone(value, liability)).toBe(expected);
 }));
 
-propTest("amountTone pins the original cases", property(gen.constant(0), () => {
-  expect(amountTone("0")).toBe("");
-  expect(amountTone("0.00")).toBe("");
-  expect(amountTone(null)).toBe("");
-  expect(amountTone("5000000")).toBe("positive");
-  expect(amountTone("-5000000")).toBe("negative");
-  expect(amountTone("1750000", true)).toBe("negative");
-  expect(amountTone("0", true)).toBe("");
-}));

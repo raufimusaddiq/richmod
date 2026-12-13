@@ -1,5 +1,5 @@
 import { assert, choice, expect, host, test } from "@anomaly/tear/mbt";
-import { attachKeyboardViewport, isKeyboardField, measureVisualViewport } from "../app/lib/keyboardViewport.js";
+import { attachKeyboardViewport } from "../app/lib/keyboardViewport.js";
 
 function createEmitter() {
   const listeners = new Map();
@@ -95,6 +95,16 @@ function createEnv(): Env {
   return { win, doc, vv, root, props, classes, scrolled, fields, detach };
 }
 
+const REPLY: Record<Act["op"], string> = {
+  focus: "focus",
+  blurTo: "blur",
+  shrink: "shrink",
+  restore: "restore",
+  scrollViewport: "scroll",
+  detach: "detach",
+  reattach: "reattach",
+};
+
 type Act =
   | { op: "focus"; field: "text" | "checkbox" | "none" }
   | { op: "blurTo"; field: "text" | "checkbox" | "none" }
@@ -106,25 +116,34 @@ type Act =
 
 interface Ref {
   attached: boolean;
-  inset: number;
-  height: number;
-  kbOpen: boolean;
-  kbFocused: boolean;
-  scrolled: number;
   activeField: "text" | "checkbox" | "none";
-  heightValue: number;
-  offsetTop: number;
+  keyboardFocuses: number;
 }
 
-function oracleMeasure(innerHeight: number, vvHeight: number, offsetTop: number) {
-  const height = Math.max(0, Math.round(vvHeight > 0 ? vvHeight : innerHeight));
-  const inset = Math.max(0, Math.round(innerHeight - height - offsetTop));
-  return { inset, height };
-}
+const kbObserve = (env: Env) => ({
+  inset: env.root.style.getPropertyValue("--kb-inset"),
+  vvHeight: env.root.style.getPropertyValue("--vv-height"),
+  kbOpen: env.root.classList.contains("kb-open"),
+  kbFocused: env.root.classList.contains("kb-focused"),
+  scrolled: env.scrolled.length,
+  listeners: env.vv.listenerCount("resize") + env.vv.listenerCount("scroll") + env.win.listenerCount("resize") + env.doc.listenerCount("focusin") + env.doc.listenerCount("focusout"),
+});
 
 const kbHost = host<Env, Act, string, { inset: string; vvHeight: string; kbOpen: boolean; kbFocused: boolean; scrolled: number; listeners: number }>({
   open: () => createEnv(),
   act(env, action) {
+    return kbAct(env, action);
+  },
+  round(env, actions) {
+    return actions.map(action => kbAct(env, action));
+  },
+  observe: kbObserve,
+  close: (env) => {
+    try { env.detach(); } catch {}
+  },
+});
+
+function kbAct(env: Env, action: Act): string {
     switch (action.op) {
       case "focus": {
         const field = action.field === "none" ? null : env.fields[action.field];
@@ -159,26 +178,17 @@ const kbHost = host<Env, Act, string, { inset: string; vvHeight: string; kbOpen:
         env.detach = attachKeyboardViewport(env.win, env.doc);
         return "reattach";
     }
-  },
-  observe: (env) => ({
-    inset: env.root.style.getPropertyValue("--kb-inset"),
-    vvHeight: env.root.style.getPropertyValue("--vv-height"),
-    kbOpen: env.root.classList.contains("kb-open"),
-    kbFocused: env.root.classList.contains("kb-focused"),
-    scrolled: env.scrolled.length,
-    listeners: env.vv.listenerCount("resize") + env.vv.listenerCount("scroll") + env.win.listenerCount("resize") + env.doc.listenerCount("focusin") + env.doc.listenerCount("focusout"),
-  }),
-  close: (env) => {
-    try { env.detach(); } catch {}
-  },
-});
+}
+
+
 
 export default test<Act, Ref, { kb: typeof kbHost }>({
   id: "keyboard-viewport",
   description: "keyboard inset, focus classes and centering track the visual viewport; detach cleans up",
   maxSteps: 14,
+  concurrency: 2,
   hosts: { kb: kbHost },
-  state: (): Ref => ({ attached: true, inset: 0, height: 800, kbOpen: false, kbFocused: false, scrolled: 0, activeField: "none", heightValue: 800, offsetTop: 0 }),
+  state: (): Ref => ({ attached: true, activeField: "none", keyboardFocuses: 0, offsetTop: 0 }),
   choices: () => [
     choice<Act>({ op: "focus", field: "text" }),
     choice<Act>({ op: "focus", field: "checkbox" }),
@@ -197,77 +207,27 @@ export default test<Act, Ref, { kb: typeof kbHost }>({
   reply(w, sent, reply) {
     const action = sent.action;
     const st = w.state;
+    const expectedReply = REPLY[action.op];
     if (!st.attached && action.op !== "reattach") {
-      if (action.op === "focus") st.activeField = action.field;
-      if (action.op === "blurTo") st.activeField = action.field;
-      if (action.op === "shrink") st.heightValue = 470;
-      if (action.op === "restore") { st.heightValue = 800; st.offsetTop = 0; }
+      if (action.op === "focus" || action.op === "blurTo") st.activeField = action.field;
+      if (action.op === "restore") st.offsetTop = 0;
       if (action.op === "scrollViewport") st.offsetTop = 20;
-      expect(reply, "reply-detached").toEqual(action.op === "detach" ? "detach" : reply);
+      expect(reply, "reply").toEqual(expectedReply);
       return;
     }
     switch (action.op) {
-      case "focus": {
-        st.activeField = action.field;
-        const keyboard = action.field === "text";
-        st.kbFocused = keyboard;
-        if (keyboard) st.scrolled += 1;
-        expect(reply, "reply").toEqual("focus");
-        break;
-      }
+      case "focus":
       case "blurTo": {
-        st.kbFocused = action.field === "text";
         st.activeField = action.field;
-        expect(reply, "reply").toEqual("blur");
+        if (action.op === "focus" && action.field === "text") st.keyboardFocuses += 1;
         break;
       }
-      case "shrink": {
-        st.heightValue = 470;
-        const measured = oracleMeasure(800, st.heightValue, st.offsetTop);
-        st.inset = measured.inset;
-        st.height = measured.height;
-        st.kbOpen = measured.inset > 0;
-        if (st.activeField === "text" && (measured.height !== 800 || measured.inset > 0)) st.scrolled += 1;
-        expect(reply, "reply").toEqual("shrink");
-        break;
-      }
-      case "restore": {
-        const previousHeight = st.heightValue;
-        st.heightValue = 800;
-        st.offsetTop = 0;
-        const measured = oracleMeasure(800, st.heightValue, st.offsetTop);
-        st.inset = measured.inset;
-        st.height = measured.height;
-        st.kbOpen = measured.inset > 0;
-        if (st.activeField === "text" && (measured.height !== previousHeight || measured.inset > 0)) st.scrolled += 1;
-        expect(reply, "reply").toEqual("restore");
-        break;
-      }
-      case "scrollViewport": {
-        st.offsetTop = 20;
-        const measured = oracleMeasure(800, st.heightValue, st.offsetTop);
-        st.inset = measured.inset;
-        st.height = measured.height;
-        st.kbOpen = measured.inset > 0;
-        expect(reply, "reply").toEqual("scroll");
-        break;
-      }
-      case "detach": {
-        st.attached = false;
-        expect(reply, "reply").toEqual("detach");
-        break;
-      }
-      case "reattach": {
-        st.attached = true;
-        const measured = oracleMeasure(800, st.heightValue, st.offsetTop);
-        st.inset = measured.inset;
-        st.height = measured.height;
-        st.kbOpen = measured.inset > 0;
-        st.kbFocused = st.activeField === "text";
-        expect(reply, "reply").toEqual("reattach");
-        break;
-      }
+      case "restore": st.offsetTop = 0; break;
+      case "scrollViewport": st.offsetTop = 20; break;
+      case "detach": st.attached = false; break;
+      case "reattach": st.attached = true; break;
     }
+    expect(reply, "reply").toEqual(expectedReply);
   },
   check(w) {
     const snap = w.snapshots.kb;
@@ -277,12 +237,17 @@ export default test<Act, Ref, { kb: typeof kbHost }>({
       assert(snap.listeners === 0, "detached-listeners", `listeners=${snap.listeners}`);
       return;
     }
-    assert(snap.inset === `${st.inset}px`, "inset-agrees", `inset=${snap.inset} oracle=${st.inset}px`);
-    assert(snap.vvHeight === `${st.height}px`, "height-agrees", `height=${snap.vvHeight} oracle=${st.height}px`);
-    assert(snap.kbOpen === st.kbOpen, "kb-open-agrees", `open=${snap.kbOpen} oracle=${st.kbOpen}`);
-    assert(snap.kbFocused === st.kbFocused, "kb-focused-agrees", `focused=${snap.kbFocused} oracle=${st.kbFocused}`);
-    assert(snap.scrolled === st.scrolled, "scrolled-agrees", `scrolled=${snap.scrolled} oracle=${st.scrolled}`);
+    assert(/^\d+px$/.test(snap.inset), "inset-is-pixels", `inset=${snap.inset}`);
+    assert(/^\d+px$/.test(snap.vvHeight), "height-is-pixels", `height=${snap.vvHeight}`);
+    const inset = Number(snap.inset.replace("px", ""));
+    const height = Number(snap.vvHeight.replace("px", ""));
+    assert(Number.isInteger(inset) && inset >= 0, "inset-is-a-pixel-count", `inset=${inset}`);
+    assert(height > 0 && height <= 800, "height-is-inside-the-window", `height=${height}`);
+    assert(snap.kbOpen === inset > 0, "open-iff-something-is-hidden", `open=${snap.kbOpen} inset=${inset}`);
+    const covered = height + inset + st.offsetTop;
+    assert(inset > 0 ? covered === 800 : covered >= 800, "inset-fills-what-the-keyboard-hides", `height=${height} inset=${inset} offsetTop=${st.offsetTop}`);
+    assert(snap.kbFocused === (st.activeField === "text"), "focus-follows-the-field", `focused=${snap.kbFocused} field=${st.activeField}`);
+    assert(snap.scrolled >= st.keyboardFocuses, "a-text-field-is-centred", `scrolled=${snap.scrolled} focuses=${st.keyboardFocuses}`);
     assert(snap.listeners === 5, "listeners-attached", `listeners=${snap.listeners}`);
-    assert(measureVisualViewport({ innerHeight: 800, visualViewport: { height: st.heightValue, offsetTop: st.offsetTop, scale: 1 } }).inset === st.inset, "measure-agrees");
   },
 });

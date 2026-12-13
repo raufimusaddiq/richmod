@@ -44,7 +44,14 @@ for (const width of [320, 390, 600, 1440]) {
         const box = await measureFit(input);
         if (width <= 680) expect(box.fontSize, "mobile date text prevents focus zoom").toBeGreaterThanOrEqual(16);
       }
-      await page.getByRole("button", { name: "Terapkan filter", exact: true }).click();
+      const apply = page.getByRole("button", { name: "Terapkan filter", exact: true });
+      if (width === 1440) {
+        const field = await page.getByLabel("Sampai tanggal", { exact: true }).boundingBox();
+        const action = await apply.boundingBox();
+        expect(Math.abs(action.y - field.y)).toBeLessThan(1);
+        expect(action.height).toBe(field.height);
+      }
+      await apply.click();
       expect(new URL(page.url()).searchParams.get("from")).toBe("2026-09-25");
       expect(new URL(page.url()).searchParams.get("to")).toBe("2026-10-01");
       expect(await overflowsPage(page), "ledger fits viewport").toBe(false);

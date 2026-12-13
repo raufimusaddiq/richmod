@@ -24,7 +24,7 @@ const saves = api => api.calls("/api/v1/wealth/snapshots", "POST").length;
 
 async function openForm(page) {
   await page.goto("/wealth", { waitUntil: "networkidle" });
-  await page.getByRole("button", { name: "Perbarui nilai", exact: true }).click();
+  await page.getByRole("button", { name: "Perbarui saldo", exact: true }).click();
   const input = page.locator('input[name="value-asset-1"]');
   await input.fill("1500000");
   return { input, save: page.getByRole("button", { name: "Simpan catatan lengkap", exact: true }) };
@@ -103,6 +103,7 @@ test.describe("settings forms at 390px", () => {
 
   test("the bottom nav stays hidden while focus moves from a field to the form's submit button", async ({ page }) => {
     await page.goto("/household?tab=akun", { waitUntil: "networkidle" });
+    await page.locator("#rekening-manual summary").first().click();
     const input = page.getByRole("textbox", { name: "Nama rekening" });
     const add = page.locator(".inline-form").filter({ has: input }).getByRole("button", { name: "Tambah", exact: true });
     await input.fill("Rekening baru");

@@ -9,18 +9,20 @@
     "build": "bun scripts/build-id.mjs && bun scripts/build.mjs",
     "build:embed": "bun run build && bun scripts/sync-embed.mjs",
     "start": "bun scripts/static-server.mjs",
-    "test": "bun test tests/",
-    "test:tear": "bunx tear test tests/router-navigate.tear.ts tests/use-load-state.tear.ts --runs 50",
+    "test": "bun scripts/build-id.mjs && bun test tests/",
+    "test:tear": "bun scripts/build-id.mjs && tear test tests/router-navigate.tear.ts tests/use-load-state.tear.ts tests/build-update.tear.ts tests/keyboard-viewport.tear.ts tests/site-build.tear.ts --runs 30",
     "test:e2e": "bun run build && playwright test",
     "test:visual": "sh scripts/visual-docker.sh",
     "test:visual:update": "sh scripts/visual-docker.sh --update",
-    "capture:readme": "node scripts/capture-readme.mjs"
+    "capture:readme": "node scripts/capture-readme.mjs",
+    "test:e2e:tear": "bun run build && tear test e2e/tear/login.system.ts e2e/tear/e2e1-app.system.ts --runs 5"
   },
   "dependencies": {
     "@phosphor-icons/react": "^2.1.10",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "recharts": "3.10.1"
+    "recharts": "3.10.1",
+    "three": "0.187.0"
   },
   "devDependencies": {
     "@anomaly/tear": "0.3.1",

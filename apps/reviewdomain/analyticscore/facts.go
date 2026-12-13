@@ -203,15 +203,16 @@ type reviewMember struct {
 }
 
 type Facts struct {
-	Version         string          `json:"version"`
-	GeneratedAt     time.Time       `json:"generatedAt"`
-	Period          reviewPeriod    `json:"period"`
-	Cycles          []reviewPeriod  `json:"cycles"`
-	History         []historyCycle  `json:"history"`
-	PreviousCycle   *previousCycle  `json:"previousCycle"`
-	CategoryHistory categoryHistory `json:"categoryHistory"`
-	Pace            paceBaselines   `json:"pace"`
-	Comparison      struct {
+	Version          string          `json:"version"`
+	GeneratedAt      time.Time       `json:"generatedAt"`
+	Period           reviewPeriod    `json:"period"`
+	Cycles           []reviewPeriod  `json:"cycles"`
+	History          []historyCycle  `json:"history"`
+	PreviousCycle    *previousCycle  `json:"previousCycle"`
+	CategoryHistory  categoryHistory `json:"categoryHistory"`
+	Pace             paceBaselines   `json:"pace"`
+	PreviousCashflow []string        `json:"-"`
+	Comparison       struct {
 		Mode              string        `json:"mode"`
 		Previous          *reviewPeriod `json:"previous"`
 		PreviousFullCycle *reviewPeriod `json:"previousFullCycle"`
@@ -284,6 +285,7 @@ type cycleMeasure struct {
 	categories, merchants map[string]reviewValue
 	categoryMerchants     map[string]map[string]reviewValue
 	dailyNet              map[string]string
+	dailyIncome           map[string]string
 }
 
 func newCycleMeasure(period reviewPeriod) cycleMeasure {
@@ -428,6 +430,9 @@ func load(ctx context.Context, pool *pgxpool.Pool, household, selected string, n
 	measures = measures[:historyCount]
 	facts.MerchantRanking = buildMerchantRanking(measures, facts.Comparison.Mode)
 	facts.Pace = buildPace(full, measures[1:], facts.Comparison.Median3Available)
+	if full != nil && facts.Period.State == "ACTIVE" {
+		facts.PreviousCashflow = full.cumulativeCashflow(facts.Pace.PreviousFullCycle)
+	}
 	facts.Cashflow = measures[0].cash
 	var rankBase *cycleMeasure
 	if facts.Comparison.Mode == "ELAPSED_DAYS" {
@@ -489,6 +494,22 @@ func cumulativeSeries(m cycleMeasure) []string {
 			total = financialmath.Add(total, v)
 		}
 		series = append(series, total)
+	}
+	return series
+}
+
+func (m cycleMeasure) cumulativeCashflow(expenses []string) []string {
+	start, err := time.ParseInLocation("2006-01-02", m.period.Start, clock.HouseholdLocation())
+	if err != nil || len(expenses) == 0 {
+		return nil
+	}
+	income := "0"
+	series := make([]string, len(expenses))
+	for i, expense := range expenses {
+		if amount, ok := m.dailyIncome[start.AddDate(0, 0, i).Format("2006-01-02")]; ok {
+			income = financialmath.Add(income, amount)
+		}
+		series[i] = financialmath.Subtract(income, expense)
 	}
 	return series
 }

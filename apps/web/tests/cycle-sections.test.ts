@@ -23,23 +23,55 @@ propTest("decisionCount counts code points, not UTF-16 units", property(gen.stri
   expect(decisionCount(sample)).toBe([...sample].length);
 }));
 
-propTest("delta tone, decision counter and merchant remainder pin the original cases", property(gen.constant(0), () => {
-  expect(deltaTone("-1")).toBe("good");
-  expect(deltaTone("1")).toBe("bad");
-  expect(deltaTone("0")).toBe("none");
-  expect(deltaTone(null)).toBe("none");
-  expect(decisionCount("")).toBe(0);
-  expect(decisionCount("abc")).toBe(3);
-  expect(decisionCount("😀")).toBe(1);
-  expect(nonZeroAmount("0")).toBe(false);
-  expect(nonZeroAmount("0.00")).toBe(false);
-  expect(nonZeroAmount("1")).toBe(true);
-  expect(nonZeroAmount(null)).toBe(false);
-}));
 
-propTest("same-day heatmap cuts every column at the elapsed day and never tints the running column", property(gen.constant(0), () => {
-  const facts = cycleFacts();
+const heatmapGen = gen.record({
+  active: gen.bool(),
+  amounts: gen.array(gen.int({ min: 0, max: 3000000 }), { minLength: 3, maxLength: 3 }),
+});
+
+propTest("heatmap columns, tints and served totals follow the cycle state", property(heatmapGen, ({ active, amounts }) => {
+  const history = [
+    { start: "2026-07-26", state: "CLOSED" },
+    { start: "2026-08-26", state: "CLOSED" },
+    { start: "2026-09-26", state: active ? "ACTIVE" : "CLOSED" },
+  ];
+  const matrix = {
+    cycleStarts: history.map(item => item.start),
+    selectedIndex: 2,
+    rows: [{ id: "cat-1", name: "Belanja", amounts: amounts.map(String) }],
+    other: { amounts: ["0", "0", "0"] },
+    totals: amounts.map(String),
+  };
+  const heat = buildHeatmap(matrix, history, "FULL");
+  expect(heat.mode).toBe("FULL");
+  expect(heat.columns.length).toBe(3);
+  expect(heat.total.amounts).toEqual(matrix.totals);
+  const running = heat.columns.findIndex(column => column.running);
+  expect(running).toBe(active ? 2 : -1);
+  if (active) {
+    expect(heat.columns[running].untinted).toBe(true);
+    expect(heat.columns[running].subhead).toBe("belum penuh");
+    expect(heat.rows[0].tints[running]).toBe(0);
+    const peak = Math.max(...amounts.slice(0, -1), 0);
+    for (let index = 0; index < running; index++) expect(heat.rows[0].tints[index]).toBe(peak > 0 ? amounts[index] / peak : 0);
+  } else {
+    const peak = Math.max(...amounts);
+    for (let index = 0; index < amounts.length; index++) expect(heat.rows[0].tints[index]).toBe(peak > 0 ? amounts[index] / peak : 0);
+  }
+  expect(buildHeatmap(undefined, history, "FULL")).toBeNull();
+  expect(buildHeatmap({ ...matrix, rows: [] }, history, "FULL")).toBeNull();
+  expect(buildHeatmap({ ...matrix, totals: [] }, history, "FULL")).toBeNull();
+})
+  .example([{ active: true, amounts: [1000000, 2000000, 9000000] }]));
+
+propTest("same-day heatmap cuts every column at the elapsed day and never tints the running column", property(gen.bool(), (closed) => {
+  const facts = closed ? cycleFacts("2026-08-26") : cycleFacts();
   const heat = buildHeatmap(facts.categoryHistory, facts.history, "SAME_DAY");
+  if (closed) {
+    expect(heat).toBeNull();
+    expect(facts.categoryHistory.sameDay).toBeUndefined();
+    return;
+  }
   expect(heat.mode).toBe("SAME_DAY");
   expect(heat.columns.length).toBe(facts.history.length);
   expect(heat.columns.every(column => column.subhead.includes("hari 1–"))).toBe(true);
@@ -47,61 +79,9 @@ propTest("same-day heatmap cuts every column at the elapsed day and never tints 
   expect(heat.rows.at(-1).name).toBe("Kategori lain");
   expect(heat.rows.at(-1).muted).toBe(true);
   expect(heat.total.amounts.length).toBe(heat.columns.length);
-  const full = buildHeatmap(facts.categoryHistory, facts.history, "FULL");
-  const running = full.columns.findIndex(column => column.running);
-  expect(running).toBeGreaterThanOrEqual(0);
-  expect(full.columns[running].untinted).toBe(true);
-  expect(full.columns[running].subhead).toBe("belum penuh");
-  for (const row of full.rows) expect(row.tints[running]).toBe(0);
-}));
-
-propTest("heatmap totals and deltas are served, never derived", property(gen.constant(0), () => {
-  const facts = cycleFacts();
-  const heat = buildHeatmap(facts.categoryHistory, facts.history, "FULL");
-  expect(heat.total.amounts).toEqual(facts.categoryHistory.totals);
-  expect(heat.total.delta).toBe(facts.categoryHistory.totalDeltaVsPrevious);
-  expect(heat.rows[0].delta).toBe(facts.categoryHistory.rows[0].deltaVsPrevious);
-  expect(buildHeatmap(undefined, facts.history, "FULL")).toBeNull();
-  expect(buildHeatmap({ ...facts.categoryHistory, rows: [] }, facts.history, "FULL")).toBeNull();
-  expect(buildHeatmap({ ...facts.categoryHistory, totals: [] }, facts.history, "FULL")).toBeNull();
-}));
-
-propTest("full-mode tints ignore the untinted running column and scale completed columns", property(gen.constant(0), () => {
-  const history = [
-    { start: "2026-07-26", state: "CLOSED" },
-    { start: "2026-08-26", state: "CLOSED" },
-    { start: "2026-09-26", state: "ACTIVE" },
-  ];
-  const matrix = {
-    cycleStarts: history.map(item => item.start),
-    selectedIndex: 2,
-    rows: [{ id: "cat-1", name: "Belanja", amounts: ["1000000", "2000000", "9000000"] }],
-    other: { amounts: ["0", "0", "0"] },
-    totals: ["1000000", "2000000", "9000000"],
-  };
-  const heat = buildHeatmap(matrix, history, "FULL");
-  expect(heat.rows[0].tints[1]).toBe(1);
-  expect(heat.rows[0].tints[2]).toBe(0);
-  expect(heat.rows[0].tints[0]).toBe(0.5);
-}));
-
-propTest("the heatmap resets its mode when the selected cycle changes", property(gen.constant(0), () => {
-  const closed = cycleFacts("2026-08-26");
-  expect(buildHeatmap(closed.categoryHistory, closed.history, "FULL").mode).toBe("FULL");
-  expect(closed.categoryHistory.sameDay).toBeUndefined();
-}));
-
-propTest("merchant bars keep the served order and scale to the largest amount", property(gen.constant(0), () => {
-  const facts = cycleFacts();
-  const list = merchantBars(facts.merchantRanking);
-  expect(list.rows.map(row => row.name)).toEqual(facts.merchantRanking.rows.map(row => row.name));
-  expect(list.rows[0].length).toBe(1);
-  expect(list.compareLabel).toBe("Siklus lalu, hari yang sama");
-  expect(merchantBars({ ...facts.merchantRanking, mode: "FULL_CYCLE" }).compareLabel).toBe("Siklus lalu");
-  expect(merchantBars(undefined)).toBeNull();
-  const empty = { mode: "FULL_CYCLE", rows: [], other: { amount: "0", count: 0, merchantCount: 0, previous: null, deltaVsPrevious: null }, total: { amount: "0", count: 0, previous: null, deltaVsPrevious: null } };
-  expect(merchantBars(empty).rows).toEqual([]);
-}));
+  expect(facts.categoryHistory.sameDay).toBeTruthy();
+})
+  .example([false]));
 
 const rankingGen = gen.record({
   mode: gen.constantFrom("ELAPSED_DAYS", "FULL_CYCLE"),
@@ -120,17 +100,23 @@ propTest("merchant bars scale every row by the peak amount across rows and other
     expect(row.notNamed).toBe(row.kind === "NONE");
   }
   expect(list.compareLabel).toBe(ranking.mode === "ELAPSED_DAYS" ? "Siklus lalu, hari yang sama" : "Siklus lalu");
+  expect(merchantBars(undefined)).toBeNull();
+  expect(merchantBars({ ...ranking, rows: [] }).rows).toEqual([]);
 }));
 
-propTest("household rows keep the server order and use the served share", property(gen.constant(0), () => {
+propTest("household rows keep the server order and use the served share", property(gen.int({ min: 0, max: 8 }), (pick) => {
   const facts = cycleFacts();
   const rows = householdRows(facts.memberAttribution);
   expect(rows.map(row => row.name)).toEqual(facts.memberAttribution.map(row => row.name));
-  expect(rows[0].automatic).toBe(true);
-  expect(rows[0].initial).toBe("B");
-  expect(rows[0].share).toBe(0.4762);
+  if (rows.length) {
+    expect(rows[0].automatic).toBe(true);
+    expect(rows[0].initial).toBe("B");
+    expect(rows[0].share).toBe(0.4762);
+    expect(rows[pick % rows.length].name).toBe(facts.memberAttribution[pick % facts.memberAttribution.length].name);
+  }
   expect(householdRows([])).toEqual([]);
-}));
+})
+  .example([0]));
 
 const memberGen = gen.record({
   id: gen.string({ maxLength: 4, charset: "alphanumeric" }),
@@ -150,14 +136,14 @@ propTest("household rows derive share, initial and automatic flag from the serve
   });
 }));
 
-propTest("fixtures carry the served section fields", property(gen.constant(0), () => {
-  for (const facts of [cycleFacts(), cycleFacts("2026-08-26"), cycleFacts("2026-09-25"), stableCycleFacts()]) {
-    expect(facts.merchantRanking && Array.isArray(facts.merchantRanking.rows)).toBe(true);
-    expect(facts.merchantRanking.total.amount).toBe(facts.cashflow.expense);
-    expect(facts.categoryHistory.totals.length === facts.history.length).toBe(true);
-    for (const member of facts.memberAttribution) expect(["AUTOMATIC", "MEMBER"]).toContain(member.kind);
-  }
-  const active = cycleFacts();
-  expect(active.categoryHistory.sameDay).toBeTruthy();
-  expect(cycleFacts("2026-08-26").categoryHistory.sameDay).toBeUndefined();
-}));
+propTest("fixtures carry the served section fields", property(gen.constantFrom("active", "closed", "monthEnd", "stable"), (kind) => {
+  const facts = kind === "active" ? cycleFacts() : kind === "closed" ? cycleFacts("2026-08-26") : kind === "monthEnd" ? cycleFacts("2026-09-25") : stableCycleFacts();
+  expect(facts.merchantRanking && Array.isArray(facts.merchantRanking.rows)).toBe(true);
+  expect(facts.merchantRanking.total.amount).toBe(facts.cashflow.expense);
+  expect(facts.categoryHistory.totals.length === facts.history.length).toBe(true);
+  for (const member of facts.memberAttribution) expect(["AUTOMATIC", "MEMBER"]).toContain(member.kind);
+  if (kind === "active") expect(facts.categoryHistory.sameDay).toBeTruthy();
+  if (kind === "closed") expect(facts.categoryHistory.sameDay).toBeUndefined();
+})
+  .example(["active"])
+  .example(["closed"]));

@@ -1,5 +1,5 @@
 import { OTHER_CATEGORY_COLOR } from "./categoryColors.js";
-import { inclusiveEnd, signedMoney } from "./cycleReview.js";
+import { inclusiveEnd } from "./cycleReview.js";
 
 const millions = new Intl.NumberFormat("id-ID", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 const shortDay = new Intl.DateTimeFormat("id-ID", { day: "numeric", month: "short", timeZone: "UTC" });
@@ -40,10 +40,6 @@ export function directionMark(value) {
   const text = String(value);
   if (text.startsWith("-")) return "▼";
   return /^0+(\.0+)?$/.test(text) ? "" : "▲";
-}
-
-export function directionText(value) {
-  return value == null ? "—" : `${directionMark(value)} ${signedMoney(value)}`.trim();
 }
 
 function columnSegments(index, categoryHistory, colorMap) {
@@ -104,26 +100,6 @@ export function buildLedger(history = [], selectedStart = "", categoryHistory = 
       };
     }),
   };
-}
-
-export function buildMatrix(categoryHistory, history = [], selectedCategory = "", selectable = []) {
-  const starts = history.map(item => item.start);
-  const served = categoryHistory?.cycleStarts ?? [];
-  const rows = categoryHistory?.rows ?? [];
-  const other = categoryHistory?.other?.amounts ?? [];
-  if (!rows.length || served.length !== starts.length || served.some((start, index) => start !== starts[index])) return [];
-  if (other.length !== starts.length || rows.some(row => row.amounts?.length !== starts.length)) return [];
-  const tints = amounts => {
-    const peak = Math.max(0, ...amounts.map(Number).filter(Number.isFinite));
-    return amounts.map(value => (peak > 0 && Number.isFinite(Number(value)) ? Math.max(0, Number(value)) / peak : 0));
-  };
-  const pickable = new Set(selectable);
-  const matrix = rows.map(row => {
-    const id = row.id || "uncategorized";
-    return { key: id, id, name: row.name, amounts: row.amounts, tints: tints(row.amounts), other: false, selected: id === selectedCategory, selectable: pickable.has(id) };
-  });
-  matrix.push({ key: "other", id: "", name: "Kategori lain", amounts: other, tints: tints(other), other: true, selected: false, selectable: false });
-  return matrix;
 }
 
 export function adjacentCycles(cycles = [], start = "") {

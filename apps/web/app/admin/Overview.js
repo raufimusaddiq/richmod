@@ -1,4 +1,5 @@
 import InteractionWeekly from "./InteractionWeekly";
+import { eventLabel, laneLabel, taskLabel } from "./labels";
 import { time, number, percent, duration, Badge, Metric, Empty, Pending, useLoad, Table } from "./shared";
 
 export default function Overview({ setError }) {
@@ -12,7 +13,7 @@ export default function Overview({ setError }) {
     <section className="admin-stack">
       <div className="admin-section-head">
         <div>
-          <span className="eyebrow">Status platform</span>
+          <span className="eyebrow">Status layanan</span>
           <h2>Ringkasan</h2>
         </div>
         <button className="secondary" onClick={refresh}>
@@ -21,18 +22,9 @@ export default function Overview({ setError }) {
       </div>
       <div className="admin-metrics" data-stagger=".admin-metric">
         <Metric
-          label="Platform"
+          label="Layanan"
           value={<Badge value={data.status} />}
           note={`Dicek ${time(data.checkedAt)}`}
-        />
-        <Metric
-          label="Pemroses latar"
-          value={<Badge value={data.worker.healthy ? "HEALTHY" : "WARN"} />}
-          note={
-            data.worker.lastHeartbeatAt
-              ? `Terlihat ${time(data.worker.lastHeartbeatAt)}`
-              : "Belum ada sinyal kesehatan"
-          }
         />
         <Metric
           label="Antrean"
@@ -42,40 +34,54 @@ export default function Overview({ setError }) {
         <Metric
           label="Gagal 24 jam"
           value={number(data.jobs.failed24h)}
-          note="Job terminal"
-        />
-        <Metric
-          label="LLM 24 jam"
-          value={number(data.llm.calls24h)}
-          note={`${number(data.llm.failed24h)} gagal`}
-        />
-        <Metric
-          label="Keberhasilan LLM"
-          value={
-            data.llm.successRate == null
-              ? "—"
-              : percent(data.llm.successRate)
-          }
-          note="24 jam"
+          note="Tugas selesai atau gagal"
         />
         <Metric label="Tinjauan terbuka" value={number(data.reviews.open)} />
-        <Metric label="Rumah tangga" value={number(data.households.total)} />
-        <Metric
-          label="Cakupan review Telegram"
-          value={percent(reviewHealth?.telegramActionableCoverageRate)}
-          note="24 jam"
-        />
-        <Metric
-          label="Dialihkan ke web"
-          value={percent(reviewHealth?.webEscapeRate)}
-          note="24 jam"
-        />
-        <Metric
-          label="Kirim review gagal"
-          value={number(reviewHealth?.deliveryFailed)}
-          note="24 jam"
-        />
       </div>
+      <details className="admin-summary-details">
+        <summary>Rincian kesehatan layanan</summary>
+        <div className="admin-metrics admin-metrics-secondary">
+          <Metric label="Keluarga" value={number(data.households.total)} />
+          <Metric
+            label="Pemroses latar"
+            value={<Badge value={data.worker.healthy ? "HEALTHY" : "WARN"} />}
+            note={
+              data.worker.lastHeartbeatAt
+                ? `Terlihat ${time(data.worker.lastHeartbeatAt)}`
+                : "Belum ada sinyal kesehatan"
+            }
+          />
+          <Metric
+            label="Model AI 24 jam"
+            value={number(data.llm.calls24h)}
+            note={`${number(data.llm.failed24h)} gagal`}
+          />
+          <Metric
+            label="Keberhasilan model AI"
+            value={
+              data.llm.successRate == null
+                ? "—"
+                : percent(data.llm.successRate)
+            }
+            note="24 jam"
+          />
+          <Metric
+            label="Cakupan review Telegram"
+            value={percent(reviewHealth?.telegramActionableCoverageRate)}
+            note="24 jam"
+          />
+          <Metric
+            label="Dialihkan ke web"
+            value={percent(reviewHealth?.webEscapeRate)}
+            note="24 jam"
+          />
+          <Metric
+            label="Kirim review gagal"
+            value={number(reviewHealth?.deliveryFailed)}
+            note="24 jam"
+          />
+        </div>
+      </details>
       <div className="admin-grid">
         <article className="surface admin-panel">
           <div className="section-title">
@@ -83,13 +89,13 @@ export default function Overview({ setError }) {
           </div>
           {data.jobs.lanes.map((l) => (
             <div className="admin-lane" key={l.lane}>
-              <b>{l.lane}</b>
+              <b>{laneLabel(l.lane)}</b>
               <span>
                 {l.pending} menunggu · {l.running} berjalan
               </span>
               <small>
                 {l.oldestDueAgeMs == null
-                  ? "Tidak ada job jatuh tempo"
+                  ? "Tidak ada tugas jatuh tempo"
                   : `Tertua ${duration(l.oldestDueAgeMs)}`}
               </small>
             </div>
@@ -97,7 +103,7 @@ export default function Overview({ setError }) {
         </article>
         <article className="surface admin-panel">
           <div className="section-title">
-            <h2>LLM 24 jam</h2>
+            <h2>Model AI 24 jam</h2>
           </div>
           <dl className="admin-definition">
             <dt>Tingkat keberhasilan</dt>
@@ -118,10 +124,10 @@ export default function Overview({ setError }) {
                 (data.llm.inputTokens || 0) + (data.llm.outputTokens || 0),
               )}
             </dd>
-            <dt>Gerbang LLM</dt>
+            <dt>Model AI</dt>
             <dd>
               {data.integrations.llmGatewayConfigured
-                ? data.integrations.llmProtocol
+                ? "Terkonfigurasi"
                 : "Tidak dikonfigurasi"}
             </dd>
           </dl>
@@ -129,8 +135,8 @@ export default function Overview({ setError }) {
       </div>
       <InteractionWeekly />
       <article className="surface admin-panel">
-        <div className="section-title"><h2>Kejadian operasional terbaru</h2></div>
-        {data.recentEvents?.length ? <Table headers={["Waktu", "Keparahan", "Kejadian", "Komponen", "Referensi"]}>{data.recentEvents.map((x, i) => <tr key={`${x.referenceId}-${i}`}><td>{time(x.createdAt)}</td><td><Badge value={x.severity} /></td><td>{x.type}</td><td>{x.component}</td><td className="admin-id">{x.referenceId}</td></tr>)}</Table> : <Empty>Belum ada kejadian operasional.</Empty>}
+        <div className="section-title"><h2>Kejadian terbaru</h2></div>
+        {data.recentEvents?.length ? <Table headers={["Waktu", "Keparahan", "Kejadian", "Bagian", "Rincian"]}>{data.recentEvents.map((x, i) => <tr key={`${x.referenceId}-${i}`}><td>{time(x.createdAt)}</td><td><Badge value={x.severity} /></td><td>{eventLabel(x.type)}</td><td>{taskLabel(x.component)}</td><td>{x.errorClass ? `Galat: ${x.errorClass}` : "Tercatat"}</td></tr>)}</Table> : <Empty>Belum ada kejadian.</Empty>}
       </article>
     </section>
   );

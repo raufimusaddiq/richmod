@@ -198,22 +198,25 @@ const cases: CaseDef[] = [
     },
   },
   {
-    name: "Perlu dicek has two tabs with the full tab keyboard and panel wiring",
+    name: "Periksa keyboard navigation keeps selection and focus together across all tabs",
     viewports: ["desktop"],
     steps: [
       { act: { kind: "goto", url: "/inbox" } },
       { act: { kind: "focus", sel: '[role="tab"]' } },
       { act: { kind: "press", key: "ArrowRight" } },
       { act: { kind: "eval", key: "afterArrow", expr: "[...document.querySelectorAll('[role=\\\"tab\\\"]')].map(node => ({ selected: node.getAttribute('aria-selected'), tabindex: node.getAttribute('tabindex'), focused: document.activeElement === node }))" } },
+      { act: { kind: "press", key: "End" } },
+      { act: { kind: "eval", key: "last", expr: "document.activeElement?.textContent?.trim()" } },
       { act: { kind: "press", key: "Home" } },
     ],
     assert: (snap, obs) => {
-      expect(snap.tabs.length, "two-tabs").toEqual(2);
+      expect(snap.tabs.length, "three-tabs").toEqual(3);
+      expect(obs.last, "end-focuses-sources").toEqual("Sumber data");
       expect(snap.tabs[0].controls, "first-controls").toEqual("inbox-panel");
       expect(snap.tabpanelId, "panel-id").toEqual("inbox-panel");
       expect(obs.afterArrow[1], "arrow-right").toEqual({ selected: "true", tabindex: "0", focused: true });
-      expect(snap.tabs[0], "after-home").toEqual({ text: "Menunggu (1)", selected: "true", tabindex: "0", controls: "inbox-panel", focused: true });
-      expect(snap.tabs[1], "second-tabindex").toEqual({ text: "Riwayat 30 hari", selected: "false", tabindex: "-1", controls: "inbox-panel", focused: false });
+      expect(snap.tabs[0], "after-home").toEqual({ text: "Menunggu · 1", selected: "true", tabindex: "0", controls: "inbox-panel", focused: true });
+      expect(snap.tabs[1], "second-tabindex").toEqual({ text: "Sudah kamu periksa", selected: "false", tabindex: "-1", controls: "inbox-panel", focused: false });
     },
   },
   {
@@ -265,6 +268,7 @@ const cases: CaseDef[] = [
     viewports: ["desktop"],
     steps: [
       { act: { kind: "goto", url: "/household" } },
+      { act: { kind: "click", sel: '#tambah-anggota summary' } },
       { act: { kind: "fill", sel: 'input[aria-label="Nama anggota"]', value: "Sari" } },
       { act: { kind: "fill", sel: 'input[aria-label="Email anggota"]', value: "sari@example.test" } },
       { act: { kind: "click", sel: 'button:has-text("Tambahkan")' } },
@@ -340,7 +344,7 @@ const cases: CaseDef[] = [
       expect(obs.afterArrow.focused, "arrow-focus").toEqual("Tinjauan");
       expect(obs.afterArrow.selected[1], "arrow-selected").toEqual("true");
       expect(obs.afterArrow.search, "arrow-url").toEqual("?tab=reviews");
-      expect(snap.tabs.map((tab: any) => tab.text), "tab-labels").toEqual(["Ringkasan", "Tinjauan", "Tugas", "LLM", "Log", "Rumah tangga", "Pengguna", "Audit"]);
+      expect(snap.tabs.map((tab: any) => tab.text), "tab-labels").toEqual(["Ringkasan", "Tinjauan", "Proses", "Model AI", "Log", "Keluarga", "Pengguna", "Audit"]);
       expect(snap.tabs[0].controls, "first-controls").toEqual("admin-panel");
       expect(snap.tabpanelId, "panel-id").toEqual("admin-panel");
       expect(snap.tabs[7].selected, "end-selected").toEqual("true");
@@ -372,7 +376,7 @@ const cases: CaseDef[] = [
     setup: () => { adminUsersFail = true; },
     steps: [
       { act: { kind: "goto", url: "/admin?tab=users" } },
-      { act: { kind: "eval", key: "failed", expr: "({ alert: document.querySelector('[role=\\\"alert\\\"]')?.textContent?.trim() ?? null, stillLoading: document.body.textContent.includes('Memuat users…') })" } },
+      { act: { kind: "eval", key: "failed", expr: "({ alert: document.querySelector('[role=\\\"alert\\\"]')?.textContent?.trim() ?? null, stillLoading: document.body.textContent.includes('Memuat pengguna…') })" } },
       { act: { kind: "count", key: "reviewCallsBefore", prefix: "/api/v1/reviews" } },
       { act: { kind: "flag", set: { healthy: true } } },
       { act: { kind: "click", sel: 'button:has-text("Coba lagi")' } },
@@ -390,7 +394,7 @@ const cases: CaseDef[] = [
     viewports: ["desktop", "mobile"],
     steps: [{ act: { kind: "goto", url: "/admin?tab=users" } }],
     assert: (snap) => {
-      expect(snap.adminTableLabels, "data-labels").toEqual(["Pengguna", "Email", "Status", "Rumah tangga", "Kata sandi", "Peran", "Aksi"]);
+      expect(snap.adminTableLabels, "data-labels").toEqual(["Pengguna", "Email", "Status", "Keluarga", "Kata sandi", "Peran", "Aksi"]);
       expect(snap.rafiRowText?.includes("Diatur · Google"), "google-linked-vs-inactive").toEqual(true);
       expect(snap.dinaRowText?.includes("Belum"), "inactive-password").toEqual(true);
     },

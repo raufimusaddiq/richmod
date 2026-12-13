@@ -8,10 +8,10 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/raufimusaddiq/richmod/apps/api/internal/auth"
+	"github.com/raufimusaddiq/richmod/apps/api/internal/financialperiod"
 	"github.com/raufimusaddiq/richmod/apps/reviewdomain/analyticscore"
 	"github.com/raufimusaddiq/richmod/apps/reviewdomain/clock"
 	"github.com/raufimusaddiq/richmod/apps/reviewdomain/financialmath"
-	"github.com/raufimusaddiq/richmod/apps/api/internal/financialperiod"
 )
 
 type Handler struct {
@@ -60,10 +60,18 @@ func (h *Handler) Overview(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 500, map[string]string{"error": "unable to calculate overview"})
 		return
 	}
-	writeJSON(w, 200, map[string]any{"period": period.Start.Format("2006-01-02"), "periodKind": period.Kind, "periodStart": period.Start.Format("2006-01-02"), "periodEnd": period.End.Format("2006-01-02"), "currency": "IDR", "income": income, "expense": expense, "netCashflow": net, "savingsRate": savings, "savingsAllocated": savingsAllocated, "savingsAllocationRate": savingsAllocationRate, "unallocatedSurplus": unallocatedSurplus, "reviewCount": review, "confirmedCount": confirmedCount, "previousExpense": comparison.previousExpense, "previousDays": comparison.previousDays, "elapsedDays": comparison.elapsedDays, "expenseDelta": comparison.expenseDelta})
+	writeJSON(w, 200, map[string]any{
+		"period": period.Start.Format("2006-01-02"), "periodKind": period.Kind, "periodStart": period.Start.Format("2006-01-02"), "periodEnd": period.End.Format("2006-01-02"),
+		"currency": "IDR", "income": income, "expense": expense, "netCashflow": net, "savingsRate": savings, "savingsAllocated": savingsAllocated, "savingsAllocationRate": savingsAllocationRate,
+		"unallocatedSurplus": unallocatedSurplus, "reviewCount": review, "confirmedCount": confirmedCount,
+		"previousExpense": comparison.previousExpense, "previousDays": comparison.previousDays, "elapsedDays": comparison.elapsedDays, "expenseDelta": comparison.expenseDelta,
+		"previousCycleCashflow": comparison.previousCycleCashflow,
+	})
 }
+
 type spendingComparison struct {
 	previousExpense, previousDays, elapsedDays, expenseDelta any
+	previousCycleCashflow                                    []string
 }
 
 func (h *Handler) spendingComparison(ctx context.Context, household string, period financialperiod.CurrentPeriod, now time.Time, expense string) (spendingComparison, error) {
@@ -72,7 +80,11 @@ func (h *Handler) spendingComparison(ctx context.Context, household string, peri
 		if err != nil || facts.Comparison.Previous == nil {
 			return spendingComparison{}, err
 		}
-		return spendingComparison{facts.Comparison.Expense.Previous, facts.PreviousDays(), facts.SpendingShape.Days, facts.Comparison.Expense.Delta}, nil
+		result := spendingComparison{previousExpense: facts.Comparison.Expense.Previous, previousDays: facts.PreviousDays(), elapsedDays: facts.SpendingShape.Days, expenseDelta: facts.Comparison.Expense.Delta}
+		if facts.Period.Start == period.Start.Format("2006-01-02") {
+			result.previousCycleCashflow = facts.PreviousCashflow
+		}
+		return result, nil
 	}
 	start := period.Start.AddDate(0, -1, 0)
 	elapsed := now.In(clock.HouseholdLocation()).Day()
@@ -83,7 +95,7 @@ func (h *Handler) spendingComparison(ctx context.Context, household string, peri
 		return spendingComparison{}, err
 	}
 	previous := subtract(gross, refund)
-	return spendingComparison{previous, daysBetween(start, end), elapsed, subtract(expense, previous)}, nil
+	return spendingComparison{previousExpense: previous, previousDays: daysBetween(start, end), elapsedDays: elapsed, expenseDelta: subtract(expense, previous)}, nil
 }
 
 func daysBetween(start, end time.Time) int {

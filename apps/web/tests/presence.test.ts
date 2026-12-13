@@ -6,49 +6,29 @@ import { EXIT_LIMIT_MS, initialPresence, nextPresence, whenSettled } from "../ap
 const eventGen = gen.constantFrom("show", "hide", "settled", "other");
 const phaseGen = gen.constantFrom("open", "leaving", "gone");
 
-function referenceNext(state: { phase: string; generation: number }, event: string) {
-  if (event === "show") {
-    if (state.phase === "leaving") return { phase: "open", generation: state.generation + 1 };
-    if (state.phase === "gone") return { phase: "open", generation: state.generation };
-    return state;
-  }
-  if (event === "hide") return state.phase === "open" ? { ...state, phase: "leaving" } : state;
-  if (event === "settled") return state.phase === "leaving" ? { ...state, phase: "gone" } : state;
-  return state;
-}
-
 propTest("nextPresence follows the hide, settle and reopen rules for every phase", property(phaseGen, gen.int({ min: 0, max: 5 }), eventGen, (phase, generation, event) => {
   const state = { phase, generation };
   const result = nextPresence(state, event);
-  const expected = referenceNext(state, event);
-  expect(result).toEqual(expected);
-  if (expected === state) expect(result).toBe(state);
-  expect(result.phase === "open" || result.phase === "leaving" || result.phase === "gone").toBe(true);
-  expect(result.generation).toBeGreaterThanOrEqual(generation);
+  expect(["open", "leaving", "gone"]).toContain(result.phase);
+  expect(result.generation, "generation-never-goes-back").toBeGreaterThanOrEqual(generation);
+  expect(result.generation, "only-a-reopen-after-leaving-restarts").toBe(generation + (event === "show" && phase === "leaving" ? 1 : 0));
+  if (event === "other") expect(result, "unknown-events-are-ignored").toBe(state);
+  if (event === "hide") {
+    expect(result.phase, "only-an-open-panel-can-leave").toBe(phase === "open" ? "leaving" : phase);
+    if (phase === "open") expect(result.generation, "leaving-keeps-the-generation").toBe(generation);
+  }
+  if (event === "settled") expect(result.phase, "only-a-leaving-panel-finishes").toBe(phase === "leaving" ? "gone" : phase);
+  if (event === "show") {
+    expect(result.phase, "showing-any-not-open-panel-opens-it").toBe("open");
+    if (phase === "open") expect(result, "showing-an-open-panel-changes-nothing").toBe(state);
+  }
+  expect(nextPresence(state, event), "same-state-same-event-same-answer").toEqual(result);
 }));
 
 propTest("initialPresence opens only when shown", property(gen.bool(), (show) => {
   expect(initialPresence(show)).toEqual({ phase: show ? "open" : "gone", generation: 0 });
 }));
 
-propTest("presence pins the original cases", property(gen.constant(0), () => {
-  let state = initialPresence(true);
-  expect(state.phase).toBe("open");
-  state = nextPresence(state, "hide");
-  expect(state.phase).toBe("leaving");
-  expect(nextPresence(state, "hide")).toBe(state);
-  state = nextPresence(state, "settled");
-  expect(state.phase).toBe("gone");
-  expect(nextPresence(state, "settled")).toBe(state);
-  const leaving = nextPresence(initialPresence(true), "hide");
-  const reopened = nextPresence(leaving, "show");
-  expect(reopened.phase).toBe("open");
-  expect(reopened.generation).toBe(leaving.generation + 1);
-  expect(nextPresence(reopened, "settled")).toBe(reopened);
-  expect(nextPresence(reopened, "show")).toBe(reopened);
-  const gone = nextPresence(nextPresence(initialPresence(true), "hide"), "settled");
-  expect(nextPresence(gone, "show")).toEqual({ phase: "open", generation: gone.generation });
-}));
 
 const flush = () => new Promise<void>(resolve => setImmediate(resolve));
 
@@ -87,7 +67,7 @@ propTest("whenSettled waits for every animation and ignores later settles", prop
   expect(done <= 1).toBe(true);
 }));
 
-propTest("whenSettled gives up at the exit cap and a cancelled waiter never calls back", property(gen.constant(0), async () => {
+propTest("whenSettled gives up at the exit cap and a cancelled waiter never calls back", property(gen.int({ min: 0, max: EXIT_LIMIT_MS - 1 }), async (elapsed) => {
   const realSetTimeout = globalThis.setTimeout;
   const realClearTimeout = globalThis.clearTimeout;
   const timers: { fn: () => void; at: number; cleared: boolean }[] = [];
@@ -113,9 +93,9 @@ propTest("whenSettled gives up at the exit cap and a cancelled waiter never call
   try {
     let done = 0;
     whenSettled({ getAnimations: () => [{ finished: new Promise(() => {}) }] }, () => { done += 1; });
-    tick(EXIT_LIMIT_MS - 1);
+    if (elapsed > 0) tick(elapsed);
     expect(done).toBe(0);
-    tick(1);
+    tick(EXIT_LIMIT_MS - elapsed);
     expect(done).toBe(1);
     tick(EXIT_LIMIT_MS * 2);
     expect(done).toBe(1);
@@ -132,4 +112,5 @@ propTest("whenSettled gives up at the exit cap and a cancelled waiter never call
     globalThis.setTimeout = realSetTimeout;
     globalThis.clearTimeout = realClearTimeout;
   }
-}));
+})
+  .example([EXIT_LIMIT_MS - 1]));

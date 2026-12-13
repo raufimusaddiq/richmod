@@ -44,6 +44,7 @@ const daily = () => Array.from({ length: 12 }, (_, index) => ({
   refund: index === 2 ? "15000" : "0",
   expense: String((index % 4) * 80000 + 120000),
   income: index === 0 ? "12500000" : "0",
+  netCashflow: String((index === 0 ? 12500000 : 0) - ((index % 4) * 80000 + 120000) + (index === 2 ? 15000 : 0)),
 }));
 
 const wealthAccounts = () => [

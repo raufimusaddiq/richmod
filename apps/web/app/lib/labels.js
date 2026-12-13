@@ -30,6 +30,15 @@ export function labels(map, values) {
 }
 
 export const auditActionLabel = {
+  ADMIN_USER_ACTIVATE: "Pengguna diaktifkan",
+  ADMIN_USER_DEACTIVATE: "Pengguna dinonaktifkan",
+  ADMIN_GRANT_SUPERADMIN: "Akses super admin diberikan",
+  ADMIN_REVOKE_SUPERADMIN: "Akses super admin dicabut",
+  ADMIN_CREATE_HOUSEHOLD: "Keluarga dibuat",
+  ADMIN_REISSUE_OWNER_INVITE: "Undangan pemilik diterbitkan ulang",
+  ADMIN_RESET_OWNER_PASSWORD: "Kata sandi pemilik diatur ulang",
+  MEMBER_DEACTIVATED: "Anggota dinonaktifkan",
+  ACCOUNT_DEACTIVATED: "Akun dinonaktifkan",
   CREATE: "Transaksi dibuat",
   CREATE_FROM_BANK_EMAIL: "Dibuat dari email bank",
   UPDATE: "Transaksi diperbarui",
@@ -60,7 +69,7 @@ export const auditActionLabel = {
   AUTO_CONFIRM_RECEIPT: "Struk dikonfirmasi otomatis",
   CREATE_RECEIPT_REVIEW: "Tinjauan struk dibuat",
   CREATE_FROM_PAYSLIP: "Dibuat dari slip gaji",
-  REMEMBER_MERCHANT: "Merchant diingat",
+  REMEMBER_MERCHANT: "Tempat transaksi diingat",
   EDIT_TRANSACTION: "Transaksi diubah",
   CONFIRM_PENDING_BATCH: "Kumpulan transaksi tertunda dikonfirmasi",
   REVIEW_DISTINCT_EVENT: "Ditinjau sebagai kejadian terpisah",
@@ -99,10 +108,12 @@ export const evidenceTypeLabel = {
   TRANSACTION_HISTORY_SCREENSHOT: "Riwayat transaksi",
 };
 
-export function humanizeCode(value, fallback = "—") {
-  const words = String(value ?? "").toLowerCase().replace(/[_\s]+/g, " ").trim();
-  return words ? words[0].toUpperCase() + words.slice(1) : fallback;
+export function humanizeCode(value, fallback = "Tindakan lain") {
+  const key = String(value ?? "").trim().toUpperCase().replace(/[\s-]+/g, "_");
+  return knownCodeLabel[key] || fallback;
 }
 
-export const actorText = value => actorLabel[value] || humanizeCode(value);
+const knownCodeLabel = { ...evidenceTypeLabel, ...auditActionLabel, ...actorLabel, BANK_EMAIL: "Email bank", TELEGRAM_TEXT: "Pesan Telegram", TELEGRAM_IMAGE: "Gambar Telegram", WEB_MANUAL: "Input web", WEB_IMAGE: "Dokumen web", MANUAL_ENTRY: "Input manual", FINANCIAL_EMAIL: "Email finansial", PAYSLIP_IMAGE: "Slip gaji", RECEIPT_IMAGE: "Struk", TRANSACTION_SCREENSHOT: "Bukti transaksi", BANK_TRANSACTION_SCREENSHOT: "Tangkapan layar transaksi bank", EWALLET_SCREENSHOT: "Tangkapan layar dompet digital", TRANSACTION_HISTORY_SCREENSHOT: "Riwayat transaksi", TELEGRAM_REVIEW_REPLY: "Balasan tinjauan Telegram", TELEGRAM_CALLBACK: "Tombol Telegram" };
+
+export const actorText = value => actorLabel[value] || (value ? humanizeCode(value, "Pelaku lain") : "—");
 export const evidenceTypeText = value => evidenceTypeLabel[value] || humanizeCode(value, "Sumber pencatatan");

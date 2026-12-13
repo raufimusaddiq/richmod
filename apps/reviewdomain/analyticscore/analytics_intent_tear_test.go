@@ -40,7 +40,7 @@ func acAmt(name string) tearhost.GenField {
 
 func acDefIntent(id, desc string, gen tearhost.Raw, act func(acIntentOp) (map[string]any, acIntentOp), checkFn func(acIntentOp, map[string]any) error) tearhost.TestDef {
 	return tearhost.TestDef{
-		Info:    tearhost.TestInfo{ID: id, Description: desc, MaxSteps: 8, Hosts: []string{"app"}},
+		Info: tearhost.TestInfo{ID: id, Description: desc, MaxSteps: 8, Hosts: []string{"app"}},
 		Choices: func(*tearhost.World) ([]tearhost.Choice, error) {
 			return []tearhost.Choice{tearhost.Generated(id, gen, 5)}, nil
 		},
@@ -79,6 +79,22 @@ func sp(s string) *string { return &s }
 
 func init() {
 	tearTests = append(tearTests,
+		acDefIntent("ac-cashflow", "daily cashflow carries balances across idle days and counts later income and refunds exactly",
+			tearhost.GObject(acAmt("a"), acAmt("b"), acAmt("c"), acAmt("d")),
+			func(o acIntentOp) (map[string]any, acIntentOp) {
+				m := newCycleMeasure(reviewPeriod{Start: "2026-08-30", MeasuredUntil: "2026-09-03"})
+				m.dailyNet = map[string]string{"2026-08-30": fmt.Sprint(o.A), "2026-09-02": fmt.Sprint(-o.B)}
+				m.dailyIncome = map[string]string{"2026-08-31": fmt.Sprint(o.C), "2026-09-02": fmt.Sprint(o.D)}
+				return map[string]any{"curve": m.cumulativeCashflow(cumulativeSeries(m))}, o
+			},
+			func(o acIntentOp, got map[string]any) error {
+				mid := bi64(o.C - o.A)
+				end := new(big.Int).Add(mid, new(big.Int).Add(bi64(o.B), bi64(o.D)))
+				if fmt.Sprint(got["curve"]) != fmt.Sprint([]string{fmt.Sprint(-o.A), mid.String(), mid.String(), end.String()}) {
+					return tearhost.Assert("cashflow-exact-daily-balance", fmt.Sprint(got["curve"]))
+				}
+				return nil
+			}),
 		acDefIntent("ac-intent-arith", "completeness, per-day rounding and provisional cycle days match independent arithmetic",
 			tearhost.GOneOf(
 				tearhost.GObject(
@@ -365,7 +381,7 @@ func init() {
 						Income            reviewChange  `json:"income"`
 						NetCashflow       reviewChange  `json:"netCashflow"`
 					}{Previous: &prev, Expense: reviewChange{reviewValue: reviewValue{Amount: fmt.Sprint(expense)}, Previous: sp(fmt.Sprint(expense - delta)), Delta: sp(fmt.Sprint(delta))}},
-					Daily:         []map[string]string{{"cumulativeExpense": fmt.Sprint(expense)}},
+					Daily: []map[string]string{{"cumulativeExpense": fmt.Sprint(expense)}},
 					SpendingShape: struct {
 						Days           int     `json:"days"`
 						Average        string  `json:"averageDailyExpense"`
