@@ -78,6 +78,9 @@ func (h *Handler) Reopen(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if _, ok := reviewID(w, r); !ok {
+		return
+	}
 	tx, err := h.pool.Begin(r.Context())
 	if err != nil {
 		writeJSON(w, 500, map[string]string{"error": "unable to reopen review"})

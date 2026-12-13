@@ -110,6 +110,9 @@ func (h *Handler) Resolve(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if _, ok := reviewID(w, r); !ok {
+		return
+	}
 	var in resolveInput
 	if decodeJSON(r, &in) != nil {
 		writeJSON(w, 400, map[string]string{"error": "invalid review resolution"})

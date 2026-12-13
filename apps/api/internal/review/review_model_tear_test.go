@@ -65,6 +65,7 @@ type rxAction struct {
 	Op             string `json:"op"`
 	Subj           int    `json:"subj"`
 	Actor          int    `json:"actor"`
+	Path           string `json:"path"`
 	Category       string `json:"category"`
 	Date           string `json:"date"`
 	Classification string `json:"classification"`
@@ -227,6 +228,7 @@ func rxChoices(w *tearhost.World) ([]tearhost.Choice, error) {
 			{Name: "op", Gen: tearhost.GConst(op)},
 			{Name: "subj", Gen: subj},
 			{Name: "actor", Gen: actor},
+			{Name: "path", Gen: tearhost.GElement("real", "empty", "not-a-uuid", "foreign")},
 		}
 		return tearhost.GObject(append(fs, fields...)...)
 	}
@@ -294,6 +296,18 @@ func rxServe(a *rxApp, actor int, method, path, id, body string, fn func(http.Re
 	return rec
 }
 
+func rxPathID(a *rxApp, real, path string) string {
+	switch path {
+	case "empty":
+		return ""
+	case "not-a-uuid":
+		return "not-a-uuid"
+	case "foreign":
+		return a.households["foreign"]
+	}
+	return real
+}
+
 func rxDo(a *rxApp, act rxAction) rxReply {
 	s := a.subject(act.Subj)
 	rep := rxReply{Op: act.Op, Subj: act.Subj, Kind: s.Kind}
@@ -319,7 +333,8 @@ func rxDo(a *rxApp, act rxAction) rxReply {
 			body["rememberMerchant"] = true
 		}
 		raw, _ := json.Marshal(body)
-		rec := rxServe(a, act.Actor, http.MethodPost, "/api/v1/reviews/"+s.TxID+"/confirm", s.TxID, string(raw), a.h.Confirm)
+		id := rxPathID(a, s.TxID, act.Path)
+		rec := rxServe(a, act.Actor, http.MethodPost, "/api/v1/reviews/"+id+"/confirm", id, string(raw), a.h.Confirm)
 		rep.Status = rec.Code
 		rep.Body = rec.Body.String()
 		var m map[string]any
@@ -358,7 +373,8 @@ func rxDo(a *rxApp, act rxAction) rxReply {
 			body["displayName"] = "Model"
 		}
 		raw, _ := json.Marshal(body)
-		rec := rxServe(a, act.Actor, http.MethodPost, "/api/v1/reviews/"+s.TxID+"/classify-transfer", s.TxID, string(raw), a.h.ClassifyTransfer)
+		id := rxPathID(a, s.TxID, act.Path)
+		rec := rxServe(a, act.Actor, http.MethodPost, "/api/v1/reviews/"+id+"/classify-transfer", id, string(raw), a.h.ClassifyTransfer)
 		rep.Status = rec.Code
 		rep.Body = rec.Body.String()
 		var m map[string]any
@@ -374,7 +390,8 @@ func rxDo(a *rxApp, act rxAction) rxReply {
 			rep.Code = c
 		}
 	case "reject":
-		rec := rxServe(a, act.Actor, http.MethodPost, "/api/v1/reviews/"+s.TxID+"/reject", s.TxID, "", a.h.Reject)
+		id := rxPathID(a, s.TxID, act.Path)
+		rec := rxServe(a, act.Actor, http.MethodPost, "/api/v1/reviews/"+id+"/reject", id, "", a.h.Reject)
 		rep.Status = rec.Code
 		rep.Body = rec.Body.String()
 		var m map[string]any
@@ -388,7 +405,8 @@ func rxDo(a *rxApp, act rxAction) rxReply {
 			target = s.TxID
 		}
 		raw, _ := json.Marshal(map[string]any{"targetTransactionId": target})
-		rec := rxServe(a, act.Actor, http.MethodPost, "/api/v1/reviews/"+s.TxID+"/merge", s.TxID, string(raw), a.h.Merge)
+		id := rxPathID(a, s.TxID, act.Path)
+		rec := rxServe(a, act.Actor, http.MethodPost, "/api/v1/reviews/"+id+"/merge", id, string(raw), a.h.Merge)
 		rep.Status = rec.Code
 		rep.Body = rec.Body.String()
 		var m map[string]any
@@ -407,21 +425,21 @@ func rxDo(a *rxApp, act rxAction) rxReply {
 		mid := a.mergeIDs[fmt.Sprint(act.Subj)]
 		a.mu.Unlock()
 		if mid == "" {
-			rec := rxServe(a, act.Actor, http.MethodPost, "/api/v1/reconciliation-merges/00000000-0000-0000-0000-000000000000/reverse", "00000000-0000-0000-0000-000000000000", "", a.h.Unmerge)
-			rep.Status = rec.Code
-			rep.Body = rec.Body.String()
-			return rep
+			mid = "00000000-0000-0000-0000-000000000000"
 		}
-		rec := rxServe(a, act.Actor, http.MethodPost, "/api/v1/reconciliation-merges/"+mid+"/reverse", mid, "", a.h.Unmerge)
+		id := rxPathID(a, mid, act.Path)
+		rec := rxServe(a, act.Actor, http.MethodPost, "/api/v1/reconciliation-merges/"+id+"/reverse", id, "", a.h.Unmerge)
 		rep.Status = rec.Code
 		rep.Body = rec.Body.String()
 	case "reopen":
-		rec := rxServe(a, act.Actor, http.MethodPost, "/api/v1/reviews/"+s.ReviewID+"/reopen", s.ReviewID, "", a.h.Reopen)
+		id := rxPathID(a, s.ReviewID, act.Path)
+		rec := rxServe(a, act.Actor, http.MethodPost, "/api/v1/reviews/"+id+"/reopen", id, "", a.h.Reopen)
 		rep.Status = rec.Code
 		rep.Body = rec.Body.String()
 	case "resolve-ignore":
 		raw, _ := json.Marshal(map[string]any{"action": "IGNORE"})
-		rec := rxServe(a, act.Actor, http.MethodPost, "/api/v1/reviews/"+s.ReviewID+"/resolve", s.ReviewID, string(raw), a.h.Resolve)
+		id := rxPathID(a, s.ReviewID, act.Path)
+		rec := rxServe(a, act.Actor, http.MethodPost, "/api/v1/reviews/"+id+"/resolve", id, string(raw), a.h.Resolve)
 		rep.Status = rec.Code
 		rep.Body = rec.Body.String()
 		var m map[string]any
@@ -483,9 +501,42 @@ func rxJudgeRound(a *rxApp, st *rxState, acts []rxAction, replies []rxReply) err
 			}
 		}
 	}
+	roundTerminal := map[string]bool{}
+	for i, r := range replies {
+		if rxTerminalKind(r.Op, r.Status) != "" {
+			roundTerminal[fmt.Sprint(acts[i].Subj)] = true
+		}
+	}
 	for _, i := range order {
 		r := replies[i]
 		act := acts[i]
+		if act.Path != "" && act.Path != "real" {
+			if act.Actor != 3 {
+				want := http.StatusNotFound
+				if act.Path == "foreign" {
+					switch r.Op {
+					case "merge", "reopen":
+						want = http.StatusConflict
+					case "confirm":
+						if act.Date == "2026-99-99" {
+							want = http.StatusBadRequest
+						}
+					case "classify":
+						if act.Date == "2026-99-99" || act.Classification == "BOGUS" {
+							want = http.StatusBadRequest
+						} else if act.Classification == "" {
+							want = http.StatusConflict
+						} else if act.Remember && (act.Classification == "OWN_ACCOUNT" || act.Classification == "HOUSEHOLD_ACCOUNT" || act.Classification == "INVESTMENT_ACCOUNT") && (act.Institution == "" || !maskedHintPattern.MatchString(act.Hint)) {
+							want = http.StatusBadRequest
+						}
+					}
+				}
+				if r.Status != want {
+					return tearhost.Assert("review-malformed-id-404", fmt.Sprintf("%s subj=%d path=%q got %d want %d", r.Op, r.Subj, act.Path, r.Status, want))
+				}
+			}
+			continue
+		}
 		if r.Status >= 500 {
 			return tearhost.Assert("no-5xx", fmt.Sprintf("%s subj=%d kind=%s got %d body=%s", r.Op, r.Subj, r.Kind, r.Status, r.Body))
 		}
@@ -566,7 +617,7 @@ func rxJudgeRound(a *rxApp, st *rxState, acts []rxAction, replies []rxReply) err
 				return tearhost.Assert("missing-facts-known", fmt.Sprintf("%s subj=%d named unknown missing fact %q", r.Op, r.Subj, mf))
 			}
 		}
-		if terminalNow {
+		if terminalNow || (r.Status == http.StatusNotFound && roundTerminal[key]) {
 			continue
 		}
 		validDate := act.Date == "2026-10-03" || act.Date == " 2026-10-03 "
@@ -580,8 +631,14 @@ func rxJudgeRound(a *rxApp, st *rxState, acts []rxAction, replies []rxReply) err
 				if !(r.Status == http.StatusBadRequest || r.Status == http.StatusConflict) {
 					return tearhost.Assert("category-required-refused", fmt.Sprintf("%s subj=%d no-category got %d want 400/409", r.Op, r.Subj, r.Status))
 				}
-				if !rxContainsFact(r.Missing, "category") && r.Status == http.StatusConflict {
-					return tearhost.Assert("category-named-missing", fmt.Sprintf("%s subj=%d 409 missing=%v want category", r.Op, r.Subj, r.Missing))
+				if r.Status == http.StatusConflict {
+					want := "category"
+					if act.Merchant == "Recall Merchant" {
+						want = "transaction_at"
+					}
+					if !rxContainsFact(r.Missing, want) {
+						return tearhost.Assert("category-named-missing", fmt.Sprintf("%s subj=%d 409 missing=%v want %s", r.Op, r.Subj, r.Missing, want))
+					}
 				}
 			}
 			if r.Kind == "expense" && act.Category == "own" && !validDate && act.Date != "2026-99-99" {
@@ -787,7 +844,11 @@ func rxCheck(w *tearhost.World) error {
 			if s.Kind == "merchant" {
 				var aliases int
 				suppliedName := strings.TrimSpace(facts.MerchantName)
-				if err := a.pool.QueryRow(ctx, `SELECT count(*) FROM merchant_alias WHERE household_id=$1 AND normalized_merchant_id=$2 AND auto_apply AND created_from_user_confirmation AND (lower(btrim(raw_name)) = lower($3) OR ($3='' AND lower(btrim(raw_name)) <> 'recall merchant'))`, a.households["main"], s.MerchantID, suppliedName).Scan(&aliases); err != nil {
+				merchantScope := s.MerchantID
+				if facts.Remember && txMerchant != nil {
+					merchantScope = *txMerchant
+				}
+				if err := a.pool.QueryRow(ctx, `SELECT count(*) FROM merchant_alias WHERE household_id=$1 AND normalized_merchant_id=$2 AND auto_apply AND created_from_user_confirmation AND (lower(btrim(raw_name)) = lower($3) OR ($3='' AND lower(btrim(raw_name)) <> 'recall merchant'))`, a.households["main"], merchantScope, suppliedName).Scan(&aliases); err != nil {
 					return err
 				}
 				baseline := 0
