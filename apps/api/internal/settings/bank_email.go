@@ -2,11 +2,13 @@ package settings
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/mail"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/raufimusaddiq/richmod/apps/api/internal/auth"
 )
 
@@ -66,9 +68,22 @@ func (h *Handler) BankEmailListeners(w http.ResponseWriter, r *http.Request) {
 		var aid, lid string
 		e = tx.QueryRow(r.Context(), `SELECT id FROM account WHERE household_id=$1 AND account_type='BANK' AND tracking_policy='SPENDING_ONLY' AND active AND system_managed AND lower(name)=lower('Bank · '||$2) ORDER BY created_at,id LIMIT 1 FOR UPDATE`, hid, in.BankName).Scan(&aid)
 		if e == pgx.ErrNoRows {
-			e = tx.QueryRow(r.Context(), `INSERT INTO account(household_id,name,account_type,tracking_policy,system_managed) VALUES($1,$2,'BANK','SPENDING_ONLY',true) RETURNING id`, hid, "Bank · "+in.BankName).Scan(&aid)
-			if e == nil {
-				_, e = tx.Exec(r.Context(), `UPDATE account SET system_key='bank-email-account:'||id::text,updated_at=now() WHERE id=$1`, aid)
+			if _, se := tx.Exec(r.Context(), `SAVEPOINT bank_account_create`); se == nil {
+				e = tx.QueryRow(r.Context(), `INSERT INTO account(household_id,name,account_type,tracking_policy,system_managed) VALUES($1,$2,'BANK','SPENDING_ONLY',true) RETURNING id`, hid, "Bank · "+in.BankName).Scan(&aid)
+				if e == nil {
+					_, e = tx.Exec(r.Context(), `UPDATE account SET system_key='bank-email-account:'||id::text,updated_at=now() WHERE id=$1`, aid)
+				}
+				if e != nil {
+					var pgErr *pgconn.PgError
+					if errors.As(e, &pgErr) && pgErr.Code == "23505" {
+						if _, rb := tx.Exec(r.Context(), `ROLLBACK TO SAVEPOINT bank_account_create`); rb == nil {
+							e = tx.QueryRow(r.Context(), `SELECT id FROM account WHERE household_id=$1 AND account_type='BANK' AND tracking_policy='SPENDING_ONLY' AND active AND system_managed AND lower(name)=lower('Bank · '||$2) ORDER BY created_at,id LIMIT 1 FOR UPDATE`, hid, in.BankName).Scan(&aid)
+						}
+					}
+				}
+				if e == nil {
+					_, _ = tx.Exec(r.Context(), `RELEASE SAVEPOINT bank_account_create`)
+				}
 			}
 		}
 		if e == nil {
@@ -177,7 +192,7 @@ func (h *Handler) BankEmailListeners(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if auditCreate(r.Context(), tx, hid, p.UserID, "bank_email_listener", id, map[string]any{"bankName": bankName, "senderAddress": senderAddress, "active": active, "trackingPolicy": "SPENDING_ONLY"}) != nil || tx.Commit(r.Context()) != nil {
+	if auditUpdate(r.Context(), tx, hid, p.UserID, "bank_email_listener", id, map[string]any{"bankName": currentBankName, "senderAddress": currentSender, "active": currentActive, "trackingPolicy": "SPENDING_ONLY"}, map[string]any{"bankName": bankName, "senderAddress": senderAddress, "active": active, "trackingPolicy": "SPENDING_ONLY"}) != nil || tx.Commit(r.Context()) != nil {
 		jsonError(w, 500, "unable to audit listener")
 		return
 	}

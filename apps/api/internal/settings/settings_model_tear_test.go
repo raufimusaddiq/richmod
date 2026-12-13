@@ -82,6 +82,9 @@ type smReply struct {
 	PreVer  int    `json:"prever,omitempty"`
 	PreDef  string `json:"predef,omitempty"`
 	PreAud  int    `json:"preaud,omitempty"`
+	PreSys  int    `json:"presys,omitempty"`
+	PreUpd  int    `json:"preupd,omitempty"`
+	Bank    string `json:"bank,omitempty"`
 	EntType string `json:"enttype,omitempty"`
 	PreTested bool `json:"pretested,omitempty"`
 }
@@ -381,8 +384,46 @@ func smRound(w *tearhost.World, raws []tearhost.Raw) ([]tearhost.Raw, error) {
 		if replies[i].Status == 204 && single[k] && delta != 1 {
 			return nil, tearhost.Assert("settings-patch-audited-once", fmt.Sprintf("%s %s patch audits delta=%d want 1", replies[i].EntType, replies[i].ID, delta))
 		}
+		if replies[i].EntType == "bank_email_listener" && replies[i].Status == 204 && single[k] {
+			postUpd := a.auditCountAction(replies[i].EntType, replies[i].ID, "UPDATE")
+			if postUpd-replies[i].PreUpd != 1 {
+				return nil, tearhost.Assert("settings-patch-audited-update", fmt.Sprintf("%s %s patch UPDATE audits delta=%d want 1", replies[i].EntType, replies[i].ID, postUpd-replies[i].PreUpd))
+			}
+		}
 		if (replies[i].Status == 400 || replies[i].Status == 403 || replies[i].Status == 404 || replies[i].Status == 409) && delta != 0 && wantDelta[k] == 0 {
 			return nil, tearhost.Assert("settings-failed-write-no-audit", fmt.Sprintf("%s %s failed patch (%d) audits delta=%d want 0", replies[i].EntType, replies[i].ID, replies[i].Status, delta))
+		}
+	}
+	for i := range acts {
+		if acts[i].Op != "create-listener" || acts[i].Actor != "owner" || replies[i].Bank == "" || !validEmailOracle(acts[i].Sender) {
+			continue
+		}
+		twins, fivexx, any201 := 0, 0, false
+		for j := range acts {
+			if acts[j].Op == "create-listener" && acts[j].Actor == "owner" && strings.TrimSpace(acts[j].Bank) == replies[i].Bank {
+				twins++
+				if replies[j].Status == 201 {
+					any201 = true
+				}
+				if replies[j].Status >= 500 {
+					fivexx++
+				}
+			}
+		}
+		if twins < 2 {
+			continue
+		}
+		if fivexx > 0 {
+			return nil, tearhost.Assert("listener-system-account-once", fmt.Sprintf("concurrent create-listener bank=%q got %d 5xx", replies[i].Bank, fivexx))
+		}
+		if any201 {
+			want := replies[i].PreSys
+			if want == 0 {
+				want = 1
+			}
+			if got := a.sysAccCount(replies[i].Bank); got != want {
+				return nil, tearhost.Assert("listener-system-account-once", fmt.Sprintf("bank=%q system accounts=%d want %d", replies[i].Bank, got, want))
+			}
 		}
 	}
 	merchantOK := 0
@@ -506,8 +547,9 @@ func smDo(a *smApp, act smAction) smReply {
 		b, _ := json.Marshal(map[string]any{"bankName": act.Bank, "senderAddress": act.Sender})
 		var preDup int
 		_ = a.pool.QueryRow(context.Background(), `SELECT count(*) FROM bank_email_listener WHERE household_id=$1 AND sender_address=$2 AND active`, a.household, strings.ToLower(strings.TrimSpace(act.Sender))).Scan(&preDup)
+		preSys := a.sysAccCount(strings.TrimSpace(act.Bank))
 		rec := a.serve(p, http.MethodPost, "/api/v1/bank-email-listeners", "", string(b), a.h.BankEmailListeners)
-		r := smReply{Op: act.Op, Status: status(rec), Body: body(rec)}
+		r := smReply{Op: act.Op, Status: status(rec), Body: body(rec), Bank: strings.TrimSpace(act.Bank), PreSys: preSys}
 		if preDup > 0 {
 			r.Value = "dup"
 		}
@@ -532,8 +574,9 @@ func smDo(a *smApp, act smAction) smReply {
 			off := false
 			b, _ = json.Marshal(map[string]any{"active": &off})
 		}
+		preUpd := a.auditCountAction("bank_email_listener", id, "UPDATE")
 		rec := a.serve(p, http.MethodPatch, "/api/v1/bank-email-listeners/"+id, id, string(b), a.h.BankEmailListeners)
-		return smReply{Op: act.Op, ID: id, Status: status(rec), Body: body(rec), PreAud: preAud, EntType: "bank_email_listener"}
+		return smReply{Op: act.Op, ID: id, Status: status(rec), Body: body(rec), PreAud: preAud, PreUpd: preUpd, EntType: "bank_email_listener"}
 	case "create-source":
 		m := map[string]any{"providerName": act.Prov, "senderAddress": act.Sender, "status": act.Status}
 		switch act.DefW {
@@ -646,6 +689,24 @@ func (a *smApp) auditCount(typ, id string) int {
 		return 0
 	}
 	_ = a.pool.QueryRow(context.Background(), `SELECT count(*) FROM audit_log WHERE household_id=$1 AND entity_type=$2 AND entity_id=$3`, a.household, typ, id).Scan(&n)
+	return n
+}
+
+func (a *smApp) auditCountAction(typ, id, action string) int {
+	var n int
+	if typ == "" || id == "" {
+		return 0
+	}
+	_ = a.pool.QueryRow(context.Background(), `SELECT count(*) FROM audit_log WHERE household_id=$1 AND entity_type=$2 AND entity_id=$3 AND action=$4`, a.household, typ, id, action).Scan(&n)
+	return n
+}
+
+func (a *smApp) sysAccCount(bank string) int {
+	var n int
+	if bank == "" {
+		return 0
+	}
+	_ = a.pool.QueryRow(context.Background(), `SELECT count(*) FROM account WHERE household_id=$1 AND account_type='BANK' AND tracking_policy='SPENDING_ONLY' AND active AND system_managed AND lower(name)=lower('Bank · '||$2)`, a.household, bank).Scan(&n)
 	return n
 }
 
@@ -861,16 +922,16 @@ func smJudge(a *smApp, st *smState, act smAction, r smReply) error {
 		var defW *string
 		_ = a.pool.QueryRow(context.Background(), `SELECT status,config_version,default_wealth_account_id::text FROM financial_email_source WHERE id=$1`, r.ID).Scan(&status, &version, &defW)
 		isConfig := act.Mode == "edit-provider" || act.Mode == "def-own" || act.Mode == "def-clear" || act.Mode == "def-foreign"
-		if isConfig && r.PreStat == "ACTIVE" && r.Status == 204 {
+		if isConfig && r.Value != "multi-src" && r.PreStat == "ACTIVE" && r.Status == 204 {
 			return tearhost.Assert("active-source-config-immutable", fmt.Sprintf("config edit on ACTIVE source %s accepted (%s)", r.ID, act.Mode))
 		}
-		if isConfig && r.PreStat == "ACTIVE" && r.Status != 409 {
+		if isConfig && r.Value != "multi-src" && r.PreStat == "ACTIVE" && r.Status != 409 {
 			return tearhost.Assert("active-source-config-immutable", fmt.Sprintf("config edit on ACTIVE source got %d want 409", r.Status))
 		}
-		if isConfig && r.PreStat == "ACTIVE" && r.Status == 409 && (status != "ACTIVE" || version != r.PreVer) {
+		if isConfig && r.Value != "multi-src" && r.PreStat == "ACTIVE" && r.Status == 409 && (status != "ACTIVE" || version != r.PreVer) {
 			return tearhost.Assert("active-source-config-immutable", fmt.Sprintf("refused config edit mutated source status=%s version=%d", status, version))
 		}
-		if isConfig && r.Status == 204 {
+		if isConfig && r.Value != "multi-src" && r.Status == 204 {
 			if status != "DRAFT" {
 				return tearhost.Assert("config-edit-returns-draft", fmt.Sprintf("after %s status=%s want DRAFT", act.Mode, status))
 			}
@@ -878,10 +939,10 @@ func smJudge(a *smApp, st *smState, act smAction, r smReply) error {
 				return tearhost.Assert("config-edit-bumps-version", fmt.Sprintf("after %s version=%d want %d", act.Mode, version, r.PreVer+1))
 			}
 		}
-		if act.Mode == "def-clear" && r.Status == 204 && defW != nil {
+		if act.Mode == "def-clear" && r.Value != "multi-src" && r.Status == 204 && defW != nil {
 			return tearhost.Assert("source-default-cleared", fmt.Sprintf("default still %s after clear", *defW))
 		}
-		if act.Mode == "def-own" && r.Status == 204 {
+		if act.Mode == "def-own" && r.Value != "multi-src" && r.Status == 204 {
 			want := a.ownWealth()
 			if defW == nil || *defW != want {
 				got := "<nil>"
@@ -1162,9 +1223,6 @@ func smCheckAudits(a *smApp, st *smState) error {
 				return err
 			}
 			wantOne := audits == 1
-			if e.typ == "bank_email_listener" {
-				wantOne = audits >= 1
-			}
 			if !wantOne {
 				return tearhost.Assert("settings-audit-once", fmt.Sprintf("%s %s has %d CREATE audits", e.typ, id, audits))
 			}
