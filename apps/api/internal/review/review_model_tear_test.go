@@ -844,7 +844,11 @@ func rxCheck(w *tearhost.World) error {
 			if s.Kind == "merchant" {
 				var aliases int
 				suppliedName := strings.TrimSpace(facts.MerchantName)
-				if err := a.pool.QueryRow(ctx, `SELECT count(*) FROM merchant_alias WHERE household_id=$1 AND normalized_merchant_id=$2 AND auto_apply AND created_from_user_confirmation AND (lower(btrim(raw_name)) = lower($3) OR ($3='' AND lower(btrim(raw_name)) <> 'recall merchant'))`, a.households["main"], s.MerchantID, suppliedName).Scan(&aliases); err != nil {
+				merchantScope := s.MerchantID
+				if facts.Remember && txMerchant != nil {
+					merchantScope = *txMerchant
+				}
+				if err := a.pool.QueryRow(ctx, `SELECT count(*) FROM merchant_alias WHERE household_id=$1 AND normalized_merchant_id=$2 AND auto_apply AND created_from_user_confirmation AND (lower(btrim(raw_name)) = lower($3) OR ($3='' AND lower(btrim(raw_name)) <> 'recall merchant'))`, a.households["main"], merchantScope, suppliedName).Scan(&aliases); err != nil {
 					return err
 				}
 				baseline := 0
