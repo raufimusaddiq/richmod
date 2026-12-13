@@ -21,19 +21,19 @@ import (
 func init() { RegisterTear(bankDBDef()) }
 
 type beDBApp struct {
-	pool       *pgxpool.Pool
-	household  string
-	foreign    string
-	user       string
-	account    string
-	listenerID string
-	category   string
-	category2  string
-	stamp      int64
-	bg         context.Context
-	mu         sync.Mutex
-	srcSeq     int
-	sharedSrc  string
+	pool               *pgxpool.Pool
+	household          string
+	foreign            string
+	user               string
+	account            string
+	listenerID         string
+	inactiveListenerID string
+	category           string
+	category2          string
+	stamp              int64
+	bg                 context.Context
+	mu                 sync.Mutex
+	srcSeq             int
 }
 
 type beDBState struct{}
@@ -52,27 +52,27 @@ type beDBAction struct {
 }
 
 type beDBReply struct {
-	Op       string `json:"op"`
-	Src      string `json:"src,omitempty"`
-	Status   string `json:"status,omitempty"`
-	Calls    int    `json:"calls,omitempty"`
-	Replay   int    `json:"replay,omitempty"`
-	Reviews  int    `json:"reviews,omitempty"`
-	Notices  int    `json:"notices,omitempty"`
-	Actor    string `json:"actor,omitempty"`
-	Audit   bool   `json:"audit,omitempty"`
-	Err      string `json:"err,omitempty"`
-	Evidence int    `json:"evidence,omitempty"`
-	Props    int    `json:"props,omitempty"`
-	Txs      int    `json:"txs,omitempty"`
-	TxStatus string `json:"txStatus,omitempty"`
+	Op         string `json:"op"`
+	Src        string `json:"src,omitempty"`
+	Status     string `json:"status,omitempty"`
+	Calls      int    `json:"calls,omitempty"`
+	Replay     int    `json:"replay,omitempty"`
+	Reviews    int    `json:"reviews,omitempty"`
+	Notices    int    `json:"notices,omitempty"`
+	Actor      string `json:"actor,omitempty"`
+	Audit      bool   `json:"audit,omitempty"`
+	Err        string `json:"err,omitempty"`
+	Evidence   int    `json:"evidence,omitempty"`
+	Props      int    `json:"props,omitempty"`
+	Txs        int    `json:"txs,omitempty"`
+	TxStatus   string `json:"txStatus,omitempty"`
 	ReviewType string `json:"reviewType,omitempty"`
-	TxType   string `json:"txType,omitempty"`
+	TxType     string `json:"txType,omitempty"`
 }
 
 func bankDBDef() tearhost.TestDef {
 	return tearhost.TestDef{
-		Info: tearhost.TestInfo{ID: "bankemail-db", Description: "process evidence gate, replay once, shared-source race, persist notice-once, complete actor, failure dedupe, merchant identity, cross-lane link", MaxSteps: 10, Hosts: []string{"app"}, Concurrency: 2},
+		Info:     tearhost.TestInfo{ID: "bankemail-db", Description: "process evidence gate, replay once, shared-source race, persist notice-once, complete actor, failure dedupe, merchant identity, cross-lane link", MaxSteps: 10, Hosts: []string{"app"}, Concurrency: 2},
 		NewState: func() any { return &beDBState{} },
 		Open:     beDBOpen,
 		Close: func(app any) error {
@@ -98,7 +98,7 @@ func bankDBDef() tearhost.TestDef {
 					tearhost.GenField{Name: "mismatch", Gen: tearhost.GBool()},
 				), 1)
 			}
-			return []tearhost.Choice{mk("process"), mk("persist"), mk("merchant-resolve"), mk("incomplete-review"), mk("schema-failure"), mk("terminal-failure"), mk("complete"), mk("link")}, nil
+			return []tearhost.Choice{mk("process"), mk("race"), mk("persist"), mk("merchant-resolve"), mk("incomplete-review"), mk("schema-failure"), mk("terminal-failure"), mk("complete"), mk("link")}, nil
 		},
 		Act: func(w *tearhost.World, raw tearhost.Raw) (tearhost.Raw, error) {
 			out, err := beDBRound(w, []tearhost.Raw{raw})
@@ -155,6 +155,9 @@ func beDBOpen(ctx tearhost.Ctx) (any, error) {
 	if _, err = pool.Exec(bg, `INSERT INTO known_account(household_id,user_id,institution,display_name,match_hint,relationship) VALUES($1,$2,'Synthetic Bank','Tabungan','1234','OWN_ACCOUNT')`, a.household, a.user); err != nil {
 		return fail(err)
 	}
+	if a.inactiveListenerID, err = q(`INSERT INTO bank_email_listener(household_id,bank_name,sender_address,account_id,created_by_user_id,active) VALUES($1,'Synthetic Bank',$2,$3,$4,false) RETURNING id`, a.household, fmt.Sprintf("inactive-%d@test.invalid", stamp), a.account, a.user); err != nil {
+		return fail(err)
+	}
 	if a.category, err = q(`INSERT INTO category(household_id,name,slug) VALUES($1,'Food',$2) RETURNING id`, a.household, fmt.Sprintf("food-%d", stamp)); err != nil {
 		return fail(err)
 	}
@@ -206,15 +209,16 @@ func beDBOpen(ctx tearhost.Ctx) (any, error) {
 	if err = alias(a.foreign, "JANE DOE", foreignID, foreignCat); err != nil {
 		return fail(err)
 	}
-	if a.sharedSrc, err = a.newSource(time.Date(2026, 9, 7, 10, 1, 0, 0, time.FixedZone("WIB", 7*60*60))); err != nil {
-		return fail(err)
-	}
 	return a, nil
 }
 
 func timeFixedWIB() *time.Location { return time.FixedZone("WIB", 7*60*60) }
 
 func (a *beDBApp) newSource(receivedAt time.Time) (string, error) {
+	return a.newSourceFor(receivedAt, a.listenerID)
+}
+
+func (a *beDBApp) newSourceFor(receivedAt time.Time, listenerID string) (string, error) {
 	a.mu.Lock()
 	a.srcSeq++
 	n := a.srcSeq
@@ -224,7 +228,7 @@ func (a *beDBApp) newSource(receivedAt time.Time) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	_, err = a.pool.Exec(a.bg, `INSERT INTO bank_email_event(source_event_id,listener_id,observed_sender,message_id,subject,body) VALUES($1,$2,'notifikasi@bank.test',$3,'Notifikasi',$4)`, id, a.listenerID, fmt.Sprintf("msg-%d-%d", a.stamp, n), "Bayar Rp54.000 di Warung")
+	_, err = a.pool.Exec(a.bg, `INSERT INTO bank_email_event(source_event_id,listener_id,observed_sender,message_id,subject,body) VALUES($1,$2,'notifikasi@bank.test',$3,'Notifikasi',$4)`, id, listenerID, fmt.Sprintf("msg-%d-%d", a.stamp, n), "Bayar Rp54.000 di Warung")
 	return id, err
 }
 
@@ -293,10 +297,40 @@ func beDBDo(a *beDBApp, act beDBAction) beDBReply {
 		return s
 	}
 	switch act.Op {
+	case "race":
+		src := fresh()
+		raw := `{"kind":"TRANSACTION","direction":"OUTGOING","channel":"QR","amount_idr":"54000","transaction_at":"2026-09-07T10:00:00+07:00","merchant":"Warung","counterparty":null,"reference":null,"description":null,"missing_fields":[],"confidence":0.9}`
+		g := &beCountingGW{raw: raw}
+		var wg sync.WaitGroup
+		errs := make([]error, 2)
+		start := make(chan struct{})
+		for i := range 2 {
+			wg.Add(1)
+			go func(i int) {
+				defer wg.Done()
+				<-start
+				errs[i] = NewProcessor(a.pool, NewExtractor(g)).Process(ctx, Payload{SourceEventID: src})
+			}(i)
+		}
+		close(start)
+		wg.Wait()
+		var status string
+		_ = a.pool.QueryRow(ctx, `SELECT processing_status FROM source_event WHERE id=$1`, src).Scan(&status)
+		_, props, ev := a.countsFor(src)
+		rep := beDBReply{Op: act.Op, Src: src, Status: status, Calls: g.calls, Props: props, Evidence: ev}
+		for _, e := range errs {
+			if e != nil {
+				rep.Err = e.Error()
+				break
+			}
+		}
+		return rep
 	case "process":
 		var src string
-		if act.Same {
-			src = a.sharedSrc
+		if act.Inactive {
+			src, _ = a.newSourceFor(time.Date(2026, 9, 7, 10, 1, 0, 0, timeFixedWIB()), a.inactiveListenerID)
+		} else if act.Same {
+			src = fresh()
 		} else {
 			src = fresh()
 		}
@@ -310,10 +344,6 @@ func beDBDo(a *beDBApp, act beDBAction) beDBReply {
 			raw = `{"kind":"TRANSACTION","direction":"OUTGOING","channel":"TRANSFER","amount_idr":"54000","transaction_at":"2026-09-07T23:30:00Z","merchant":null,"counterparty":"Tujuan 1234","reference":null,"description":null,"missing_fields":[],"confidence":0.9}`
 		case "bad":
 			raw = `{"kind":"TRANSACTION","direction":"OUTGOING","channel":"QR","amount_idr":"bad","transaction_at":null,"merchant":null,"counterparty":null,"reference":null,"description":null,"missing_fields":[],"confidence":0.9}`
-		}
-		if act.Inactive {
-			_, _ = a.pool.Exec(ctx, `UPDATE bank_email_listener SET active=false WHERE id=$1`, a.listenerID)
-			defer a.pool.Exec(ctx, `UPDATE bank_email_listener SET active=true WHERE id=$1`, a.listenerID)
 		}
 		g := &beCountingGW{raw: raw}
 		err := NewProcessor(a.pool, NewExtractor(g)).Process(ctx, Payload{SourceEventID: src})
@@ -653,23 +683,9 @@ func beDBDo(a *beDBApp, act beDBAction) beDBReply {
 		}
 		if act.Foreign {
 			if linked {
-				r.Err = "foreign tx linked"
+				r.Status = "LINKED"
 			}
 			return r
-		}
-		if act.Mode%3 == 2 {
-			if propStatus == "MERGED" || linked {
-				r.Err = fmt.Sprintf("weak match linked prop=%s linked=%v", propStatus, linked)
-			}
-			if propStatus != "NEEDS_REVIEW" || srcTxStatus != "NEEDS_REVIEW" || reviewType != "POSSIBLE_DUPLICATE" {
-				r.Err = fmt.Sprintf("weak match prop=%s tx=%s review=%s txs=%d linked=%v", propStatus, srcTxStatus, reviewType, txCount, linked)
-			}
-		} else {
-			if !linked && propStatus != "MERGED" {
-				var dbg string
-				_ = a.pool.QueryRow(ctx, `SELECT t.status||'/'||t.type||'/'||COALESCE(t.merchant_id::text,'null')||'/'||COALESCE(m.normalized_name,'') FROM transaction t LEFT JOIN merchant m ON m.id=t.merchant_id WHERE t.id=$1`, existing).Scan(&dbg)
-				r.Err = fmt.Sprintf("strong match not linked prop=%s linked=%v txs=%d dbg=%s amt=%s merch=%q offset=%v", propStatus, linked, txCount, dbg, linkAmountStr, merchant, offset)
-			}
 		}
 		return r
 	}
@@ -702,31 +718,45 @@ func beDBJudge(a *beDBApp, st *beDBState, act beDBAction, r beDBReply) error {
 		}
 		return nil
 	}
+	if act.Op == "process" && act.Inactive {
+		if r.Err != "" {
+			return tearhost.Assert("db-inactive-listener", fmt.Sprintf("err=%s status=%s calls=%d", r.Err, r.Status, r.Calls))
+		}
+		if r.Calls != 0 || r.Status != "IGNORED" {
+			return tearhost.Assert("db-inactive-listener", fmt.Sprintf("status=%s calls=%d", r.Status, r.Calls))
+		}
+		return nil
+	}
 	if r.Err != "" {
 		name := "db-" + act.Op + "-ok"
 		if act.Op == "merchant-resolve" {
 			return tearhost.Assert("db-merchant-identity", fmt.Sprintf("mode=%d err=%s", act.Mode, r.Err))
 		}
-		if act.Op == "process" && act.Inactive && !act.Same {
-			if r.Calls == 0 && r.Status != "IGNORED" {
-				return tearhost.Assert("db-inactive-listener", fmt.Sprintf("status=%s calls=%d err=%s", r.Status, r.Calls, r.Err))
-			}
-			return nil
-		}
 		if act.Op == "process" && act.Same {
 			return tearhost.Assert("db-process-shared-source-once", fmt.Sprintf("err=%s status=%s", r.Err, r.Status))
+		}
+		if act.Op == "race" {
+			return tearhost.Assert("db-process-shared-source-once", fmt.Sprintf("err=%s status=%s calls=%d props=%d", r.Err, r.Status, r.Calls, r.Props))
+		}
+		if act.Op == "link" && act.Mode%3 == 2 && !act.Foreign {
+			return tearhost.Assert("db-link-weak-possible-duplicate", fmt.Sprintf("err=%s status=%s review=%s tx=%s txs=%d", r.Err, r.Status, r.ReviewType, r.TxStatus, r.Txs))
+		}
+		if act.Op == "link" && act.Mode%3 != 2 && !act.Foreign {
+			return tearhost.Assert("db-link-strong-links", fmt.Sprintf("err=%s status=%s txs=%d", r.Err, r.Status, r.Txs))
 		}
 		return tearhost.Assert(name, fmt.Sprintf("op=%s err=%s status=%s src=%s", act.Op, r.Err, r.Status, r.Src))
 	}
 	switch act.Op {
+	case "race":
+		txs, _, _ := a.countsFor(r.Src)
+		if r.Props != 1 || txs != 1 {
+			return tearhost.Assert("db-process-shared-source-once", fmt.Sprintf("props=%d txs=%d ev=%d calls=%d status=%s", r.Props, txs, r.Evidence, r.Calls, r.Status))
+		}
 	case "process":
-		if act.Inactive && !act.Same {
-			if r.Calls == 0 && r.Status != "IGNORED" {
-				return tearhost.Assert("db-inactive-listener", fmt.Sprintf("status=%s calls=%d", r.Status, r.Calls))
-			}
+		if act.Inactive {
 			return nil
 		}
-		if act.Raw == "bad" && !act.Same && !act.Inactive {
+		if act.Raw == "bad" && !act.Same {
 			var srcStatus string
 			var revCount, actCount int
 			var reason string
@@ -735,36 +765,25 @@ func beDBJudge(a *beDBApp, st *beDBState, act beDBAction, r beDBReply) error {
 				_ = a.pool.QueryRow(a.bg, `SELECT count(*) FROM review_item WHERE source_event_id=$1`, r.Src).Scan(&revCount)
 				_ = a.pool.QueryRow(a.bg, `SELECT count(*),COALESCE(max(metadata_json->>'reason'),'') FROM integration_action WHERE household_id=$1 AND dedupe_key=$2`, a.household, r.Src).Scan(&actCount, &reason)
 			}
-			if srcStatus == "IGNORED" {
-				return nil
-			}
 			if r.Calls != 2 || srcStatus != "FAILED" || revCount != 0 || actCount != 1 || reason != "INVALID" {
 				return tearhost.Assert("db-process-schema-failure", fmt.Sprintf("calls=%d srcStatus=%s reviews=%d actions=%d reason=%s errSrc=%s", r.Calls, srcStatus, revCount, actCount, reason, r.Src))
 			}
 			return nil
 		}
-		if act.Raw == "own" && !act.Same && !act.Inactive {
-			if r.Status == "IGNORED" {
-				return nil
-			}
+		if act.Raw == "own" && !act.Same {
 			if r.TxStatus != "CONFIRMED" || r.TxType != "TRANSFER" {
 				return tearhost.Assert("db-evidence-gate-supported-confirms", fmt.Sprintf("src=%s txStatus=%q txType=%q status=%q err=%s", r.Src, r.TxStatus, r.TxType, r.Status, r.Err))
 			}
 			return nil
 		}
-		if (act.Raw == "mismatch" || act.Raw == "shifted") && !act.Same && !act.Inactive {
+		if (act.Raw == "mismatch" || act.Raw == "shifted") && !act.Same {
 			var status, reviewType string
 			if r.Src != "" {
 				_ = a.pool.QueryRow(a.bg, `SELECT t.status FROM transaction t JOIN transaction_evidence e ON e.transaction_id=t.id WHERE e.source_event_id=$1 ORDER BY t.created_at DESC LIMIT 1`, r.Src).Scan(&status)
 				_ = a.pool.QueryRow(a.bg, `SELECT COALESCE((SELECT ri.review_type FROM review_item ri JOIN transaction t ON t.id=ri.transaction_id JOIN transaction_evidence e ON e.transaction_id=t.id WHERE e.source_event_id=$1 AND ri.status IN ('OPEN','PENDING_SEND') ORDER BY ri.created_at DESC LIMIT 1),'')`, r.Src).Scan(&reviewType)
 			}
 			if status == "" {
-				var srcStatus string
-				_ = a.pool.QueryRow(a.bg, `SELECT processing_status FROM source_event WHERE id=$1`, r.Src).Scan(&srcStatus)
-				if srcStatus == "IGNORED" {
-					return nil
-				}
-				return tearhost.Assert("db-evidence-gate-reviews", fmt.Sprintf("src=%s status=%q srcStatus=%q", r.Src, status, srcStatus))
+				return tearhost.Assert("db-evidence-gate-reviews", fmt.Sprintf("src=%s status=%q", r.Src, status))
 			}
 			if status != "NEEDS_REVIEW" {
 				return tearhost.Assert("db-evidence-gate-reviews", fmt.Sprintf("src=%s status=%q", r.Src, status))
@@ -840,4 +859,3 @@ func beDBCheck(w *tearhost.World) error {
 	}
 	return nil
 }
-

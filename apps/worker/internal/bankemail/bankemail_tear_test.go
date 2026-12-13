@@ -71,8 +71,8 @@ func bankPureDef() tearhost.TestDef {
 		}
 	}
 	return tearhost.TestDef{
-		Info: tearhost.TestInfo{ID: "bankemail-pure", Description: "validator fail-closed, policy never guesses, knowledge never re-asked", MaxSteps: 12, Hosts: []string{"app"}},
-		Open: func(tearhost.Ctx) (any, error) { return &struct{}{}, nil },
+		Info:  tearhost.TestInfo{ID: "bankemail-pure", Description: "validator fail-closed, policy never guesses, knowledge never re-asked", MaxSteps: 12, Hosts: []string{"app"}},
+		Open:  func(tearhost.Ctx) (any, error) { return &struct{}{}, nil },
 		Close: func(any) error { return nil },
 		Choices: func(w *tearhost.World) ([]tearhost.Choice, error) {
 			miss := tearhost.GArray(tearhost.GElement("amount_idr", "transaction_at", "merchant", "counterparty", "reference", "description", "direction", "channel", "bogus"), ptrInt2(0), ptrInt2(9))
