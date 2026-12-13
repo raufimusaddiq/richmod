@@ -86,9 +86,6 @@ type woRow struct {
 	Attempts  int
 	Created   time.Time
 	LastErr   string
-	HasDel    bool
-	DelStatus string
-	DelAtt    int
 }
 
 type woDel struct {
@@ -275,27 +272,6 @@ func (a *woApp) pendingOutboxIDs() []int64 {
 		ids = append(ids, id)
 	}
 	return ids
-}
-
-func (a *woApp) row(id int64) (*woRow, error) {
-	r := &woRow{ID: id}
-	var lastErr *string
-	err := a.pool.QueryRow(context.Background(), `SELECT user_id::text,sent_at IS NOT NULL,abandoned_at IS NOT NULL,attempts,created_at,last_error FROM push_outbox WHERE id=$1`, id).Scan(&r.UserID, &r.Sent, &r.Abandoned, &r.Attempts, &r.Created, &lastErr)
-	if err != nil {
-		return nil, err
-	}
-	if lastErr != nil {
-		r.LastErr = *lastErr
-	}
-	var st *string
-	var att int
-	err = a.pool.QueryRow(context.Background(), `SELECT status,attempts FROM push_outbox_delivery WHERE outbox_id=$1 ORDER BY id LIMIT 1`, id).Scan(&st, &att)
-	if err == nil && st != nil {
-		r.HasDel = true
-		r.DelStatus = *st
-		r.DelAtt = att
-	}
-	return r, nil
 }
 
 func (a *woApp) snapshot() *woSnap {
@@ -487,10 +463,6 @@ func woRound(w *tearhost.World, raws []tearhost.Raw) ([]tearhost.Raw, error) {
 	return out, nil
 }
 
-func terminal(r *woRow) bool {
-	return r.HasDel && (r.DelStatus == "SENT" || r.DelStatus == "DEAD" || r.DelStatus == "FAILED")
-}
-
 func (a *woApp) judgeRound(acts []woAction, reps []woReply, pre, post *woSnap, preIDs []int64) error {
 	has := func(op string) bool {
 		for _, act := range acts {
@@ -500,12 +472,10 @@ func (a *woApp) judgeRound(acts []woAction, reps []woReply, pre, post *woSnap, p
 		}
 		return false
 	}
-	runStatuses := map[int64]bool{}
 	roundStatus := int64(0)
 	for _, act := range acts {
 		if act.Op == "run" {
 			roundStatus = act.Status
-			runStatuses[act.Status] = true
 			break
 		}
 	}
@@ -860,27 +830,45 @@ func (a *woApp) judgeRound(acts []woAction, reps []woReply, pre, post *woSnap, p
 				}
 			}
 		}
-		for _, st := range []int64{roundStatus} {
-			if roundStatus == 0 {
-				continue
-			}
-			if has("disable-sub") {
-				continue
+		if roundStatus != 0 && !has("disable-sub") && requests > 0 {
+			contactedS := map[string]bool{}
+			{
+				lo := -1
+				hi := -1
+				for _, rep := range reps {
+					if rep.Op != "run" || rep.Before < 0 {
+						continue
+					}
+					if lo < 0 || rep.Before < lo {
+						lo = rep.Before
+					}
+					if rep.After > hi {
+						hi = rep.After
+					}
+				}
+				if lo >= 0 && hi >= lo {
+					all := a.fake.pathsCopy()
+					if lo < len(all) {
+						end := hi
+						if end > len(all) {
+							end = len(all)
+						}
+						for _, p := range all[lo:end] {
+							contactedS[p] = true
+						}
+					}
+				}
 			}
 			for ep, sub := range post.Subs {
 				before, had := pre.Subs[ep]
-				if !had {
+				if !had || before.Disabled {
 					continue
 				}
-				if st == 201 && before.Disabled == sub.Disabled && before.Failures >= 0 && requests > 0 {
-					if sub.Disabled && !before.Disabled {
-						return tearhost.Assert("success-never-disables", ep)
-					}
+				if roundStatus == 201 && contactedS[suffixPath(ep)] && sub.Disabled {
+					return tearhost.Assert("success-never-disables", ep)
 				}
-				if st == 500 || st == 502 {
-					if sub.Disabled && !before.Disabled {
-						return tearhost.Assert("transient-never-disables", fmt.Sprintf("sub=%s status=%d", ep, st))
-					}
+				if (roundStatus == 500 || roundStatus == 502) && sub.Disabled {
+					return tearhost.Assert("transient-never-disables", fmt.Sprintf("sub=%s status=%d", ep, roundStatus))
 				}
 			}
 		}
@@ -983,11 +971,7 @@ func (a *woApp) judgeRound(acts []woAction, reps []woReply, pre, post *woSnap, p
 				}
 			}
 		}
-		for _, rep := range reps {
-			if rep.Op != "run" {
-				continue
-			}
-			_ = rep
+		{
 			for oid, ds := range post.Dels {
 				pr, pok := pre.Rows[oid]
 				if !pok {
