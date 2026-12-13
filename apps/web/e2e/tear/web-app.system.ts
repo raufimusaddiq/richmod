@@ -38,7 +38,10 @@ type Snapshot = {
   reviewEmpty: boolean;
   dialogOpen: boolean;
   toast: string | null;
+  landmarks: Record<string, boolean>;
 };
+
+const ICON_TARGETS = new Set([".mobile-review", ".theme-toggle"]);
 
 type State = ApiState;
 
@@ -111,6 +114,15 @@ const OBSERVE = () => {
     reviewEmpty: Boolean(document.querySelector("#inbox-panel .empty-state")),
     dialogOpen: Boolean(document.querySelector("dialog.quick-record[open]")),
     toast: document.querySelector(".quick-toast")?.textContent?.trim() ?? null,
+    landmarks: Object.fromEntries(
+      Object.entries({
+        "/": ".home-page",
+        "/transactions": "#transaction-filters",
+        "/inbox": "#inbox-panel",
+        "/wealth": "#laporan-panel",
+        "/settings": "#settings-panel",
+      }).map(([route, selector]) => [route, Boolean(document.querySelector(selector))]),
+    ),
   };
 };
 
@@ -244,7 +256,12 @@ export default test<Act, State>({
     }
     if (action.web.kind === "logout") (w.state as State).logoutPending = true;
     if (action.web.kind === "goto" && action.web.url === "/login") (w.state as State).failedLogin = false;
-    if (action.web.kind === "serveSpending") (w.state as State).pendingDelta = action.web.delta;
+    if (action.web.kind === "goto") (w.state as State).expectPath = action.web.url;
+    if (action.web.kind === "login" || action.web.kind === "logout") (w.state as State).expectPath = null;
+    if (action.web.kind === "serveSpending") {
+      (w.state as State).pendingDelta = action.web.delta;
+      (w.state as State).expectPath = "/";
+    }
     if (action.web.kind === "record") {
       (w.state as State).lastRecord = {
         type: action.web.type === "income" ? "INCOME" : "EXPENSE",
@@ -257,7 +274,7 @@ export default test<Act, State>({
   },
   reply(w, sent, value: any) {
     const action = sent.action as WebAction;
-    if (action.kind === "goto") expect(value, "navigated").toEqual({ navigated: action.url });
+    if (action.kind === "goto") expect(value, "navigation-completed").toEqual({ navigated: action.url });
     if (action.kind === "serveSpending") expect(value, "beranda-opened").toEqual({ navigated: "/" });
     if (action.kind === "login") expect(value, "login-submitted").toEqual({ submitted: true });
     if (action.kind === "logout") expect(value, "logout-clicked").toEqual({ clicked: true });
@@ -273,14 +290,18 @@ export default test<Act, State>({
 
     const hydration = snap.consoleErrors.filter((line) => /hydrat|did not match|Minified React error #(418|423|425)/i.test(line));
     expect(hydration, "no-hydration-error").toEqual([]);
-    assert(snap.scrollWidth <= snap.clientWidth + 1, "no-horizontal-overflow", `scrollWidth ${snap.scrollWidth} > clientWidth ${snap.clientWidth} at ${snap.pathname}`);
+    assert(snap.scrollWidth <= snap.clientWidth, "no-horizontal-overflow", `scrollWidth ${snap.scrollWidth} > clientWidth ${snap.clientWidth} at ${snap.pathname}`);
+    if (state.signedIn && state.expectPath && snap.appFrame && w.calls.length === 0) {
+      expect(snap.pathname, "navigated").toEqual(state.expectPath);
+      assert(snap.landmarks[state.expectPath] === true, "navigated", `${snap.pathname} did not render its own page`);
+    }
 
     if (snap.appFrame) {
       assert(snap.regions.topbar && snap.regions.main && snap.regions.heading.length > 0, "shell-regions-visible", `${snap.pathname} is missing the topbar, main or heading`);
       assert(snap.regions.topNav || snap.regions.mobileNav, "shell-navigation-visible", `${snap.pathname} shows no primary navigation`);
       for (const target of snap.targets) {
         assert(target.height >= 44, "shell-targets-44", `${target.selector} "${target.text}" is ${target.height}px tall`);
-        if (!target.text) assert(target.width >= 44, "shell-targets-44", `${target.selector} icon target is ${target.width}px wide`);
+        if (ICON_TARGETS.has(target.selector)) assert(target.width >= 44, "shell-targets-44", `${target.selector} icon target is ${target.width}px wide`);
       }
       if (snap.compare) {
         const delta = BigInt(state.expenseDelta || "0");

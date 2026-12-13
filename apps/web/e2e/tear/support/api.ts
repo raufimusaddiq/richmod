@@ -43,6 +43,7 @@ export type ApiState = {
   confirmations: number;
   confirmRequested: boolean;
   lastRecord: { type: "EXPENSE" | "INCOME"; amount: string; description: string } | null;
+  expectPath: string | null;
 };
 
 export type Spec = { status: number; json: unknown; headers?: Record<string, string> };
@@ -166,6 +167,7 @@ export function createInitialState(): ApiState {
     confirmations: 0,
     confirmRequested: false,
     lastRecord: null,
+    expectPath: null,
   };
 }
 
