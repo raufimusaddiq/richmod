@@ -28,6 +28,7 @@ type tgAgentMemoryApp struct {
 	sourceB        string
 	aSaved         []string
 	bSaved         []string
+	cSaved         []string
 	repeat         []string
 	reads          []tgAgentMemoryRead
 	step           int
@@ -91,10 +92,14 @@ func (a *tgAgentMemoryApp) close() { a.f.pool.Close() }
 
 func (a *tgAgentMemoryApp) update(target string) telegramUpdate {
 	var update telegramUpdate
-	if target == "B" {
+	switch target {
+	case "B":
 		update.Message.Chat.ID = a.chatA
 		update.Message.From.ID = a.userB
-	} else {
+	case "C":
+		update.Message.Chat.ID = a.chatA + 1
+		update.Message.From.ID = a.chatA
+	default:
 		update.Message.Chat.ID = a.chatA
 		update.Message.From.ID = a.chatA
 	}
@@ -114,11 +119,17 @@ func (a *tgAgentMemoryApp) freshSource(household string) string {
 func (a *tgAgentMemoryApp) save(target, role, text string) {
 	household := a.f.householdID
 	known := &a.aSaved
-	if target == "B" {
+	switch target {
+	case "B":
 		household = a.otherHousehold
 		known = &a.bSaved
+	case "C":
+		known = &a.cSaved
 	}
 	update := a.update(target)
+	a.mu.Lock()
+	text = fmt.Sprintf("%s-%d", text, a.step)
+	a.mu.Unlock()
 	source := a.freshSource(household)
 	a.mu.Lock()
 	*known = append(*known, text)
@@ -157,7 +168,7 @@ func tgAgentMemoryChoices(*tearhost.World) ([]tearhost.Choice, error) {
 	return []tearhost.Choice{
 		tearhost.Generated("save", tearhost.GObject(
 			tearhost.GenField{Name: "op", Gen: tearhost.GConst("save")},
-			tearhost.GenField{Name: "target", Gen: tearhost.GElement("A", "B")},
+			tearhost.GenField{Name: "target", Gen: tearhost.GElement("A", "B", "C")},
 			tearhost.GenField{Name: "role", Gen: tearhost.GElement("USER", "ASSISTANT", "TOOL")},
 			tearhost.GenField{Name: "text", Gen: tearhost.GElement("alpha", "beta", "gamma", "delta", strings.Repeat("panjang-", 80))},
 		), 6),
@@ -218,6 +229,7 @@ func tgAgentMemoryCheck(w *tearhost.World) error {
 	aSaved := append([]string(nil), app.aSaved...)
 	bSaved := append([]string(nil), app.bSaved...)
 	repeat := append([]string(nil), app.repeat...)
+	cSaved := append([]string(nil), app.cSaved...)
 	app.mu.Unlock()
 
 	knownA := map[string]bool{}
@@ -279,6 +291,11 @@ func tgAgentMemoryCheck(w *tearhost.World) error {
 				for _, text := range bSaved {
 					if plain == text {
 						return tearhost.Assert("memory-household-isolated", "another household's turn leaked into the read: "+plain)
+					}
+				}
+				for _, text := range cSaved {
+					if plain == text {
+						return tearhost.Assert("memory-chat-isolated", "another chat's turn leaked into the read: "+plain)
 					}
 				}
 			}

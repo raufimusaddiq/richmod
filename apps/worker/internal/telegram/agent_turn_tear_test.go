@@ -124,10 +124,12 @@ func tgAgentKindFor(text string) string {
 }
 
 type tgAgentTurnRow struct {
-	Source  string
-	Message int64
-	Err     string
-	Kind    string
+	Source   string
+	Message  int64
+	Err      string
+	Kind     string
+	Text     string
+	Requests int
 }
 
 type tgAgentTurnApp struct {
@@ -143,6 +145,7 @@ type tgAgentTurnApp struct {
 	lastSource     string
 	lastMessage    int64
 	requests       []string
+	bySource       map[string]int
 }
 
 func (a *tgAgentTurnApp) serveHTTP(w http.ResponseWriter, r *http.Request) {
@@ -238,6 +241,12 @@ func (a *tgAgentTurnApp) snapshot() []tgAgentTurnRow {
 	return append([]tgAgentTurnRow(nil), a.rows...)
 }
 
+func (a *tgAgentTurnApp) requestCount(source string) int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.bySource[source]
+}
+
 func (a *tgAgentTurnApp) prompts() []string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -258,8 +267,9 @@ func (a *tgAgentTurnApp) runTurn(text string) {
 	tg5Shim(func(t *testing.T) {
 		source = seedText(t, a.ctx, a.f, text, messageID, 0)
 	})
+	before := a.requestCount(source)
 	err := a.p.Process(a.ctx, source)
-	row := tgAgentTurnRow{Source: source, Message: messageID, Kind: tgAgentKindFor(text)}
+	row := tgAgentTurnRow{Source: source, Message: messageID, Kind: tgAgentKindFor(text), Text: text, Requests: a.requestCount(source) - before}
 	if err != nil && !IsGatewayDeferral(err) {
 		row.Err = err.Error()
 	}
@@ -276,8 +286,9 @@ func (a *tgAgentTurnApp) retryLast() {
 	if source == "" {
 		return
 	}
+	before := a.requestCount(source)
 	err := a.p.Process(a.ctx, source)
-	row := tgAgentTurnRow{Source: source, Message: messageID, Kind: "retry"}
+	row := tgAgentTurnRow{Source: source, Message: messageID, Kind: "retry", Requests: a.requestCount(source) - before}
 	if err != nil && !IsGatewayDeferral(err) {
 		row.Err = err.Error()
 	}
@@ -381,6 +392,26 @@ func tgAgentTurnCheck(w *tearhost.World) error {
 		}
 		if failure != "" && evidence != 0 {
 			return tearhost.Assert("agent-turn-failure-writes-nothing", fmt.Sprintf("%s failed %s but wrote evidence", row.Source, failure))
+		}
+		if evidence > 1 {
+			return tearhost.Assert("agent-turn-one-write", fmt.Sprintf("%s wrote %d transactions", row.Source, evidence))
+		}
+		if deferred > 1 {
+			return tearhost.Assert("agent-turn-deferral-once", fmt.Sprintf("%s recorded %d deferrals", row.Source, deferred))
+		}
+		if row.Requests > 2 {
+			return tearhost.Assert("agent-turn-model-calls-bounded", fmt.Sprintf("%s made %d model calls", row.Source, row.Requests))
+		}
+		if row.Text == "/help" {
+			if row.Requests != 0 {
+				return tearhost.Assert("agent-help-no-model", fmt.Sprintf("help made %d model calls", row.Requests))
+			}
+			if statusText != "PROCESSED" || replies != 1 {
+				return tearhost.Assert("agent-help-answered", fmt.Sprintf("help ended %s with %d replies", statusText, replies))
+			}
+		}
+		if (row.Kind == "cut" || row.Kind == "500") && row.Requests == 0 && deferred == 0 {
+			return tearhost.Assert("agent-outage-reaches-model", "an outage scenario never called the model")
 		}
 	}
 	for _, prompt := range app.prompts() {
