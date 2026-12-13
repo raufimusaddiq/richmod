@@ -3,7 +3,6 @@ package telegram
 import (
 	"context"
 	"testing"
-	"time"
 )
 
 func ubahBoundaryTap(t *testing.T, p *Processor, f *cardFixture, messageID int64, data, text string) bool {
@@ -23,15 +22,4 @@ func ubahBoundaryTap(t *testing.T, p *Processor, f *cardFixture, messageID int64
 		t.Fatalf("tap %s: %v", data, err)
 	}
 	return handled
-}
-
-func ubahUntil(t *testing.T, f *cardFixture, request string) time.Time {
-	t.Helper()
-	var raw string
-	f.row(`SELECT context_json->'ubah'->>'until' FROM review_conversation WHERE review_request_id=$1`, []any{&raw}, request)
-	at, err := time.Parse(time.RFC3339Nano, raw)
-	if err != nil {
-		t.Fatalf("ubah until %q: %v", raw, err)
-	}
-	return at
 }

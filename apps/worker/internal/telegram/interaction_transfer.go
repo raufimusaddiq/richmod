@@ -645,6 +645,10 @@ func (p *Processor) applyIncome(ctx context.Context, tx pgx.Tx, householdID, sou
 		_ = sp.Rollback(ctx)
 		return stepOutcome{}, err
 	}
+	if _, err := sp.Exec(ctx, `INSERT INTO audit_log(household_id,actor_type,actor_id,action,entity_type,entity_id,after_json) VALUES($1,'TELEGRAM',$2,'REVIEW_INCOME_CHOICE','transaction',$3,jsonb_build_object('review_request_id',$4::uuid,'classification','INCOME'))`, householdID, review.UserID, review.TransactionID, review.RequestID); err != nil {
+		_ = sp.Rollback(ctx)
+		return stepOutcome{}, err
+	}
 	if err := sp.Commit(ctx); err != nil {
 		return stepOutcome{}, err
 	}
