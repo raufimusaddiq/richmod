@@ -82,6 +82,8 @@ type smReply struct {
 	PreVer  int    `json:"prever,omitempty"`
 	PreDef  string `json:"predef,omitempty"`
 	PreAud  int    `json:"preaud,omitempty"`
+	PreSys  int    `json:"presys,omitempty"`
+	Bank    string `json:"bank,omitempty"`
 	EntType string `json:"enttype,omitempty"`
 	PreTested bool `json:"pretested,omitempty"`
 }
@@ -385,6 +387,38 @@ func smRound(w *tearhost.World, raws []tearhost.Raw) ([]tearhost.Raw, error) {
 			return nil, tearhost.Assert("settings-failed-write-no-audit", fmt.Sprintf("%s %s failed patch (%d) audits delta=%d want 0", replies[i].EntType, replies[i].ID, replies[i].Status, delta))
 		}
 	}
+	for i := range acts {
+		if acts[i].Op != "create-listener" || acts[i].Actor != "owner" || replies[i].Bank == "" || !validEmailOracle(acts[i].Sender) {
+			continue
+		}
+		twins, fivexx, any201 := 0, 0, false
+		for j := range acts {
+			if acts[j].Op == "create-listener" && acts[j].Actor == "owner" && strings.TrimSpace(acts[j].Bank) == replies[i].Bank {
+				twins++
+				if replies[j].Status == 201 {
+					any201 = true
+				}
+				if replies[j].Status >= 500 {
+					fivexx++
+				}
+			}
+		}
+		if twins < 2 {
+			continue
+		}
+		if fivexx > 0 {
+			return nil, tearhost.Assert("listener-system-account-once", fmt.Sprintf("concurrent create-listener bank=%q got %d 5xx", replies[i].Bank, fivexx))
+		}
+		if any201 {
+			want := replies[i].PreSys
+			if want == 0 {
+				want = 1
+			}
+			if got := a.sysAccCount(replies[i].Bank); got != want {
+				return nil, tearhost.Assert("listener-system-account-once", fmt.Sprintf("bank=%q system accounts=%d want %d", replies[i].Bank, got, want))
+			}
+		}
+	}
 	merchantOK := 0
 	for i := range acts {
 		if acts[i].Op == "patch-merchant" && replies[i].Status == 204 {
@@ -506,8 +540,9 @@ func smDo(a *smApp, act smAction) smReply {
 		b, _ := json.Marshal(map[string]any{"bankName": act.Bank, "senderAddress": act.Sender})
 		var preDup int
 		_ = a.pool.QueryRow(context.Background(), `SELECT count(*) FROM bank_email_listener WHERE household_id=$1 AND sender_address=$2 AND active`, a.household, strings.ToLower(strings.TrimSpace(act.Sender))).Scan(&preDup)
+		preSys := a.sysAccCount(strings.TrimSpace(act.Bank))
 		rec := a.serve(p, http.MethodPost, "/api/v1/bank-email-listeners", "", string(b), a.h.BankEmailListeners)
-		r := smReply{Op: act.Op, Status: status(rec), Body: body(rec)}
+		r := smReply{Op: act.Op, Status: status(rec), Body: body(rec), Bank: strings.TrimSpace(act.Bank), PreSys: preSys}
 		if preDup > 0 {
 			r.Value = "dup"
 		}
@@ -646,6 +681,15 @@ func (a *smApp) auditCount(typ, id string) int {
 		return 0
 	}
 	_ = a.pool.QueryRow(context.Background(), `SELECT count(*) FROM audit_log WHERE household_id=$1 AND entity_type=$2 AND entity_id=$3`, a.household, typ, id).Scan(&n)
+	return n
+}
+
+func (a *smApp) sysAccCount(bank string) int {
+	var n int
+	if bank == "" {
+		return 0
+	}
+	_ = a.pool.QueryRow(context.Background(), `SELECT count(*) FROM account WHERE household_id=$1 AND account_type='BANK' AND tracking_policy='SPENDING_ONLY' AND active AND system_managed AND lower(name)=lower('Bank · '||$2)`, a.household, bank).Scan(&n)
 	return n
 }
 
