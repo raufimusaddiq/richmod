@@ -24,6 +24,12 @@ func init() {
 	RegisterTear(dbCrosslaneDef())
 }
 
+type dbXLCand struct {
+	ID     string  `json:"id"`
+	Score  float64 `json:"score"`
+	Status string  `json:"status"`
+}
+
 type dbXLApp struct {
 	ctx     context.Context
 	pool    *pgxpool.Pool
@@ -37,48 +43,48 @@ type dbXLState struct {
 }
 
 type dbXLAction struct {
-	Op           string `json:"op"`
-	PriorStatus  string `json:"priorStatus"`
-	PriorEvidence string `json:"priorEvidence"`
-	MerchantMode int    `json:"merchantMode"`
-	OffsetMin    int    `json:"offsetMin"`
-	HasDate      bool   `json:"hasDate"`
-	Amount       string `json:"amount"`
-	RowMerchant  string `json:"rowMerchant"`
-	RowHours     float64 `json:"rowHours"`
-	WithPrior    bool   `json:"withPrior"`
-	ShotMode     int    `json:"shotMode"`
-	WithCycle    bool   `json:"withCycle"`
-	CycleBasis   string `json:"cycleBasis"`
+	Op            string  `json:"op"`
+	PriorStatus   string  `json:"priorStatus"`
+	PriorEvidence string  `json:"priorEvidence"`
+	MerchantMode  int     `json:"merchantMode"`
+	OffsetMin     int     `json:"offsetMin"`
+	HasDate       bool    `json:"hasDate"`
+	Amount        string  `json:"amount"`
+	RowMerchant   string  `json:"rowMerchant"`
+	RowHours      float64 `json:"rowHours"`
+	WithPrior     bool    `json:"withPrior"`
+	ShotMode      int     `json:"shotMode"`
+	RunnerMode    int     `json:"runnerMode"`
+	CycleBasis    string  `json:"cycleBasis"`
 }
 
 type dbXLReply struct {
-	Op             string   `json:"op"`
-	Err            string   `json:"err,omitempty"`
-	Blocked        bool     `json:"blocked"`
-	Transactions   int      `json:"transactions"`
-	Evidence       int      `json:"evidence"`
-	ExistingEv     int      `json:"existingEv"`
-	SourceStatus   string   `json:"sourceStatus,omitempty"`
-	DocStatus      string   `json:"docStatus,omitempty"`
-	ReviewType     string   `json:"reviewType,omitempty"`
-	NamedPrior     bool     `json:"namedPrior"`
-	CandSeen       bool     `json:"candSeen"`
-	PendingNamed   bool     `json:"pendingNamed"`
-	ExistingStatus string   `json:"existingStatus,omitempty"`
-	FollowType     string   `json:"followType,omitempty"`
-	Missing        []string `json:"missing,omitempty"`
-	Score          float64  `json:"score"`
-	ClassErr       bool     `json:"classErr"`
-	ClassRows      int      `json:"classRows"`
-	DocClass       string   `json:"docClass,omitempty"`
-	TravErr        bool     `json:"travErr"`
-	Strong         bool     `json:"strong"`
-	CandCount      int      `json:"candCount"`
-	ObsScores      []float64 `json:"obsScores"`
-	ObsStrong      bool     `json:"obsStrong"`
-	Residual       string   `json:"residual,omitempty"`
-	CandStatus     string   `json:"candStatus,omitempty"`
+	Op             string     `json:"op"`
+	Err            string     `json:"err,omitempty"`
+	Blocked        bool       `json:"blocked"`
+	Transactions   int        `json:"transactions"`
+	Evidence       int        `json:"evidence"`
+	ExistingEv     int        `json:"existingEv"`
+	SourceStatus   string     `json:"sourceStatus,omitempty"`
+	DocStatus      string     `json:"docStatus,omitempty"`
+	ReviewType     string     `json:"reviewType,omitempty"`
+	NamedPrior     bool       `json:"namedPrior"`
+	PriorID        string     `json:"priorId,omitempty"`
+	PendingNamed   bool       `json:"pendingNamed"`
+	ExistingStatus string     `json:"existingStatus,omitempty"`
+	FollowType     string     `json:"followType,omitempty"`
+	Missing        []string   `json:"missing,omitempty"`
+	Score          float64    `json:"score"`
+	ClassErr       bool       `json:"classErr"`
+	ClassRows      int        `json:"classRows"`
+	DocClass       string     `json:"docClass,omitempty"`
+	TravErr        bool       `json:"travErr"`
+	Strong         bool       `json:"strong"`
+	CandCount      int        `json:"candCount"`
+	ObsCands       []dbXLCand `json:"obsCands"`
+	Linked         string     `json:"linked,omitempty"`
+	Residual       string     `json:"residual,omitempty"`
+	CandStatus     string     `json:"candStatus,omitempty"`
 }
 
 func (a *dbXLApp) unique(prefix string) string {
@@ -105,10 +111,6 @@ func dbXLPools(ctx tearhost.Ctx) (*pgxpool.Pool, testsupport.Trial, int64, error
 	}
 	trial := testsupport.NewTrial(ctx, "documentb-crosslane")
 	return pool, trial, trial.Stamp, nil
-}
-
-func dbXLDef() tearhost.TestDef {
-	return dbCrosslaneDef()
 }
 
 func dbCrosslaneDef() tearhost.TestDef {
@@ -151,16 +153,19 @@ func dbCrosslaneDef() tearhost.TestDef {
 					f("merchantMode", tearhost.GInt(0, 2)),
 					f("offsetMin", tearhost.GElement(-5, -10, -20, -30, -90, -1500, -4325)),
 					f("hasDate", tearhost.GBool()),
-					f("withCycle", tearhost.GBool()),
-					f("cycleBasis", tearhost.GElement("1000000", "2000000")),
+					f("runnerMode", tearhost.GElement(0, 0, 1, 2)),
 					f("amount", amountG)),
 				mk("shotmatch", 3,
 					f("rowMerchant", tearhost.GElement("Alfamart", "Alfamart", "Other Merchant", "")),
 					f("rowHours", tearhost.GElement(0.25, 1.0, 5.4, 12.0, 80.0)),
 					f("withPrior", tearhost.GBool()),
 					f("priorStatus", tearhost.GElement("CONFIRMED", "NEEDS_REVIEW")),
-					f("shotMode", tearhost.GInt(0, 1)),
+					f("shotMode", tearhost.GElement(0, 1, 2)),
 					f("amount", amountG)),
+				mk("resid", 2,
+					f("amount", amountG),
+					f("cycleBasis", tearhost.GElement("1000000", "2000000")),
+					f("priorStatus", tearhost.GElement("", "CONFIRMED", "NEEDS_REVIEW"))),
 				mk("race", 1,
 					f("amount", tearhost.GElement("57500", "85000")),
 					f("offsetMin", tearhost.GConst(-5))),
@@ -200,42 +205,65 @@ func dbCrosslaneDef() tearhost.TestDef {
 	}
 }
 
+func dbXLStrongRule(cands []dbXLCand) (dbXLCand, bool) {
+	if len(cands) > 10 {
+		return dbXLCand{}, false
+	}
+	var strong dbXLCand
+	found := false
+	for _, c := range cands {
+		if c.Score >= 0.90 {
+			if found {
+				return dbXLCand{}, false
+			}
+			strong = c
+			found = true
+		}
+	}
+	if !found {
+		return dbXLCand{}, false
+	}
+	for _, c := range cands {
+		if c.ID != strong.ID && c.Score > 0.80 {
+			return dbXLCand{}, false
+		}
+	}
+	return strong, true
+}
+
 func dbXLJudge(a dbXLAction, r dbXLReply) error {
 	eq := func(name string, got, want any) error { return tearhost.ExpectEqual(name, got, want) }
 	switch a.Op {
 	case "lane":
-		for _, sc := range r.ObsScores {
-			if sc <= 0 || sc > 1 {
-				return tearhost.Assert("crosslane-observed-score-range", fmt.Sprint(sc))
+		for _, c := range r.ObsCands {
+			if c.Score <= 0 || c.Score > 1 {
+				return tearhost.Assert("crosslane-observed-score-range", fmt.Sprint(c.Score))
 			}
 		}
-		{
-			n90 := 0
-			for _, sc := range r.ObsScores {
-				if sc >= 0.90 {
-					n90++
-				}
-			}
-			if err := eq("crosslane-observed-strong-count", r.ObsStrong, n90 == 1); err != nil {
+		seedCount := 1
+		if a.RunnerMode != 0 {
+			seedCount = 2
+		}
+		strongCand, ruleStrong := dbXLStrongRule(r.ObsCands)
+		wantStrong := ruleStrong && a.HasDate
+		surfaced := len(r.ObsCands) > 0
+		if wantStrong {
+			if err := eq("crosslane-strong-rule-link", r.Transactions, seedCount); err != nil {
 				return err
 			}
-		}
-		strong := a.HasDate && r.ObsStrong
-		surfaced := len(r.ObsScores) > 0
-		if strong {
-			if err := eq("crosslane-prior-linked-tx", r.Transactions, 1); err != nil {
+			if err := eq("crosslane-strong-rule-target", r.Linked, strongCand.ID); err != nil {
 				return err
 			}
 			if err := eq("crosslane-prior-linked-evidence", r.Evidence, 2); err != nil {
 				return err
 			}
 			wantSrc := "NEEDS_REVIEW"
-			if a.PriorStatus == "CONFIRMED" {
+			if strongCand.Status == "CONFIRMED" {
 				wantSrc = "PROCESSED"
 			}
 			return eq("crosslane-prior-linked-source", r.SourceStatus, wantSrc)
 		}
-		if err := eq("crosslane-observed-weak-tx", r.Transactions, 2); err != nil {
+		if err := eq("crosslane-observed-weak-tx", r.Transactions, seedCount+1); err != nil {
 			return err
 		}
 		if err := eq("crosslane-weak-prior-evidence-kept", r.ExistingEv, 1); err != nil {
@@ -245,7 +273,13 @@ func dbXLJudge(a dbXLAction, r dbXLReply) error {
 			if err := eq("crosslane-weak-review-type", r.ReviewType, "POSSIBLE_DUPLICATE"); err != nil {
 				return err
 			}
-			if a.PriorStatus == "NEEDS_REVIEW" {
+			priorSurfaced := false
+			for _, c := range r.ObsCands {
+				if c.ID == r.PriorID {
+					priorSurfaced = true
+				}
+			}
+			if a.PriorStatus == "NEEDS_REVIEW" && priorSurfaced {
 				if err := eq("crosslane-named-prior", r.NamedPrior, true); err != nil {
 					return err
 				}
@@ -261,26 +295,28 @@ func dbXLJudge(a dbXLAction, r dbXLReply) error {
 				return err
 			}
 		}
-		if a.WithCycle && a.HasDate && !surfaced {
-			basis := int64(1000000)
-			if a.CycleBasis == "2000000" {
-				basis = 2000000
-			}
-			amt := int64(0)
-			fmt.Sscan(a.Amount, &amt)
-			priorInCycle := int64(0)
-			if a.PriorStatus == "CONFIRMED" {
-				priorInCycle = amt
-			}
-			wantResidual := fmt.Sprint(basis - amt - priorInCycle)
-			if err := eq("crosslane-residual-reopened", r.Residual, wantResidual); err != nil {
-				return err
-			}
-		}
 		return nil
+	case "resid":
+		basis := int64(1000000)
+		if a.CycleBasis == "2000000" {
+			basis = 2000000
+		}
+		amt := int64(0)
+		fmt.Sscan(a.Amount, &amt)
+		priorInCycle := int64(0)
+		if a.PriorStatus == "CONFIRMED" {
+			priorInCycle = amt
+		}
+		return eq("crosslane-residual-reopened", r.Residual, fmt.Sprint(basis-amt-priorInCycle))
 	case "shotmatch":
 		if !a.WithPrior {
 			return eq("crosslane-shotmatch-noprior-candidates", r.CandCount, 0)
+		}
+		if a.ShotMode == 2 {
+			if err := eq("crosslane-shotmatch-identity-score", r.Score, float64(1)); err != nil {
+				return err
+			}
+			return eq("crosslane-shotmatch-identity-link", r.Strong, true)
 		}
 		if err := eq("crosslane-shotmatch-no-strong-link", r.Strong, false); err != nil {
 			return err
@@ -332,7 +368,7 @@ func dbXLJudge(a dbXLAction, r dbXLReply) error {
 
 type dbXLFixture struct {
 	HH, Source, Document, CatID, User string
-	CatSlug                             string
+	CatSlug                           string
 }
 
 func (a *dbXLApp) householdXL(label string) (string, error) {
@@ -473,48 +509,33 @@ func dbXLDo(a *dbXLApp, act dbXLAction) dbXLReply {
 			r.Err = err.Error()
 			return r
 		}
+		if act.RunnerMode != 0 {
+			runnerMerchant := "Kedai Runner"
+			if act.RunnerMode == 2 {
+				runnerMerchant = "QRIS ALFAMART"
+			}
+			if _, err := a.seedLaneXL(f, "CONFIRMED", "BANK_EMAIL", runnerMerchant, dbXLReceiptTime().Add(-10*time.Minute), act.Amount); err != nil {
+				r.Err = err.Error()
+				return r
+			}
+		}
 		cands, ferr := proc.findMatches(ctx, f.HH, f.Source, "EXPENSE", act.Amount, dbXLReceiptTime(), "Alfamart")
 		if ferr != nil {
 			r.Err = ferr.Error()
 			return r
 		}
 		for _, c := range cands {
-			r.ObsScores = append(r.ObsScores, c.Score)
-		}
-		{
-			strongN := 0
-			var hi float64
-			for _, c := range cands {
-				if c.Score >= 0.90 {
-					strongN++
-					hi = c.Score
-				}
-			}
-			runnerOK := true
-			for _, c := range cands {
-				if c.Score >= 0.90 && c.Score != hi {
-					runnerOK = false
-				}
-			}
-			r.ObsStrong = strongN == 1 && runnerOK
-		}
-		var cycleCase string
-		if act.WithCycle {
-			cid, cerr := a.seedWaitingCycleXL(f, act.CycleBasis)
-			if cerr != nil {
-				r.Err = cerr.Error()
-				return r
-			}
-			cycleCase = cid
+			r.ObsCands = append(r.ObsCands, dbXLCand{ID: c.ID, Score: c.Score, Status: c.Status})
 		}
 		if err := persist(f, "Alfamart", act.Amount, receiptValidation{TransactionAt: dbXLReceiptTime(), DateKnown: act.HasDate}); err != nil {
 			r.Err = err.Error()
 			return r
 		}
-		if cycleCase != "" {
-			_ = a.pool.QueryRow(ctx, `SELECT COALESCE(decision->'knownFacts'->>'residual_idr','') FROM review_item WHERE cycle_residual_case_id=$1 AND status IN ('OPEN','PENDING_SEND') ORDER BY created_at DESC LIMIT 1`, cycleCase).Scan(&r.Residual)
+		_ = a.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM transaction WHERE household_id=$1 AND type='EXPENSE'),COALESCE((SELECT transaction_id::text FROM transaction_evidence WHERE source_event_id=$2 LIMIT 1),''),(SELECT processing_status FROM source_event WHERE id=$2),(SELECT count(*) FROM transaction_evidence WHERE transaction_id=$3)`, f.HH, f.Source, existing).Scan(&r.Transactions, &r.Linked, &r.SourceStatus, &r.ExistingEv)
+		r.PriorID = existing
+		if r.Linked != "" {
+			_ = a.pool.QueryRow(ctx, `SELECT count(*) FROM transaction_evidence WHERE transaction_id=$1`, r.Linked).Scan(&r.Evidence)
 		}
-		_ = a.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM transaction WHERE household_id=$1 AND type='EXPENSE'),(SELECT count(*) FROM transaction_evidence WHERE transaction_id=$2),(SELECT processing_status FROM source_event WHERE id=$3),(SELECT count(*) FROM transaction_evidence WHERE transaction_id=$2)`, f.HH, existing, f.Source).Scan(&r.Transactions, &r.Evidence, &r.SourceStatus, &r.ExistingEv)
 		_ = a.pool.QueryRow(ctx, `SELECT COALESCE((SELECT review_type FROM review_item ri JOIN transaction t ON t.id=ri.transaction_id WHERE ri.household_id=$1 AND t.id<>$2::uuid AND ri.status IN ('OPEN','PENDING_SEND') ORDER BY ri.created_at DESC LIMIT 1),'')`, f.HH, existing).Scan(&r.ReviewType)
 		_ = a.pool.QueryRow(ctx, `SELECT COALESCE((SELECT (ri.decision->'knownFacts'->'prior_match_transaction_ids' ? $2::text) FROM review_item ri JOIN transaction t ON t.id=ri.transaction_id WHERE ri.household_id=$1 AND t.id<>$2::uuid AND ri.status IN ('OPEN','PENDING_SEND') ORDER BY ri.created_at DESC LIMIT 1),false)`, f.HH, existing).Scan(&r.NamedPrior)
 		if !act.HasDate {
@@ -544,6 +565,29 @@ func dbXLDo(a *dbXLApp, act dbXLAction) dbXLReply {
 				_ = a.pool.QueryRow(ctx, `SELECT ri.review_type,ARRAY(SELECT jsonb_array_elements_text(ri.decision->'missingFacts')) FROM review_item ri WHERE ri.id=$1`, reviewID).Scan(&r.FollowType, &r.Missing)
 			}
 		}
+		return r
+	case "resid":
+		f, err := a.seedReceiptXL("Cross-lane residual")
+		if err != nil {
+			r.Err = err.Error()
+			return r
+		}
+		if act.PriorStatus != "" {
+			if _, err := a.seedLaneXL(f, act.PriorStatus, "BANK_EMAIL", "Warung Lainnya", dbXLReceiptTime().Add(-1500*time.Minute), act.Amount); err != nil {
+				r.Err = err.Error()
+				return r
+			}
+		}
+		caseID, err := a.seedWaitingCycleXL(f, act.CycleBasis)
+		if err != nil {
+			r.Err = err.Error()
+			return r
+		}
+		if err := persist(f, "Alfamart", act.Amount, receiptValidation{TransactionAt: dbXLReceiptTime(), DateKnown: true}); err != nil {
+			r.Err = err.Error()
+			return r
+		}
+		_ = a.pool.QueryRow(ctx, `SELECT COALESCE(decision->'knownFacts'->>'residual_idr','') FROM review_item WHERE cycle_residual_case_id=$1 AND status IN ('OPEN','PENDING_SEND') ORDER BY created_at DESC LIMIT 1`, caseID).Scan(&r.Residual)
 		return r
 	case "shotmatch":
 		if !act.WithPrior {
@@ -575,7 +619,21 @@ func dbXLDo(a *dbXLApp, act dbXLAction) dbXLReply {
 			r.Err = err.Error()
 			return r
 		}
-		row := validatedScreenshotRow{Value: screenshotRow{Amount: ptr(act.Amount), Merchant: "Calorie Snacks & Desserts"}, Type: "EXPENSE", TransactionAt: time.Now(), DateKnown: true}
+		var identifiers []screenshotIdentifier
+		if act.ShotMode == 2 {
+			identifiers = []screenshotIdentifier{{Kind: "TRANSACTION_ID", Value: "TRX-1"}}
+			meta := `{"transaction_identifiers":[{"kind":"TRANSACTION_ID","value":"TRX-1"}],"date_known":true}`
+			var proposalID string
+			if err := a.pool.QueryRow(ctx, `INSERT INTO transaction_proposal(household_id,source_event_id,proposal_key,proposed_type,amount,currency,transaction_at,merchant_raw,confidence,proposal_status,metadata_json) VALUES($1,$2,'shotmatch','EXPENSE',$3::numeric,'IDR',$4,'Calorie Snacks & Desserts',.95,'ACCEPTED',$5::jsonb) RETURNING id::text`, f.HH, f.Source, act.Amount, earlier, meta).Scan(&proposalID); err != nil {
+				r.Err = err.Error()
+				return r
+			}
+			if _, err := a.pool.Exec(ctx, `INSERT INTO transaction_evidence(transaction_id,source_event_id,evidence_type,confidence,metadata_json) VALUES($1,$2,'TRANSACTION_SCREENSHOT',.95,jsonb_build_object('proposal_id',$3::uuid))`, id, f.Source, proposalID); err != nil {
+				r.Err = err.Error()
+				return r
+			}
+		}
+		row := validatedScreenshotRow{Value: screenshotRow{Amount: ptr(act.Amount), Merchant: "Calorie Snacks & Desserts", TransactionIdentifiers: identifiers}, Type: "EXPENSE", TransactionAt: time.Now(), DateKnown: true}
 		matches, err := proc.findScreenshotMatches(ctx, f.HH, row)
 		if err != nil {
 			r.Err = err.Error()

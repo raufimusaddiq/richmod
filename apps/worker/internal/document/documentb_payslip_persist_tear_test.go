@@ -50,31 +50,31 @@ type dbPPAction struct {
 }
 
 type dbPPReply struct {
-	Op        string   `json:"op"`
-	Err       string   `json:"err,omitempty"`
-	Reviews   int      `json:"reviews"`
-	Incomes   int      `json:"incomes"`
-	Events    int      `json:"events"`
-	Jobs      int      `json:"jobs"`
-	DocStatus string   `json:"docStatus,omitempty"`
-	SrcStatus string   `json:"srcStatus,omitempty"`
-	KnownAmt  string   `json:"knownAmt,omitempty"`
-	KnownMerch string  `json:"knownMerch,omitempty"`
-	KnownPer  string   `json:"knownPer,omitempty"`
-	KnownDate bool     `json:"knownDate"`
-	KnownDateStr string `json:"knownDateStr,omitempty"`
-	Why       string   `json:"why,omitempty"`
-	Actions   []string `json:"actions,omitempty"`
-	ReviewType string  `json:"reviewType,omitempty"`
-	Invalid   int      `json:"invalid"`
-	GWCalls   int      `json:"gwCalls"`
-	Resolved  bool     `json:"resolved"`
-	NetPay    string   `json:"netPay,omitempty"`
-	Employer  string   `json:"employer,omitempty"`
-	Period    string   `json:"period,omitempty"`
-	SecondDoc string   `json:"secondDoc,omitempty"`
-	Conflict  bool     `json:"conflict"`
-	DupLink   bool     `json:"dupLink"`
+	Op           string   `json:"op"`
+	Err          string   `json:"err,omitempty"`
+	Reviews      int      `json:"reviews"`
+	Incomes      int      `json:"incomes"`
+	Events       int      `json:"events"`
+	Jobs         int      `json:"jobs"`
+	DocStatus    string   `json:"docStatus,omitempty"`
+	SrcStatus    string   `json:"srcStatus,omitempty"`
+	KnownAmt     string   `json:"knownAmt,omitempty"`
+	KnownMerch   string   `json:"knownMerch,omitempty"`
+	KnownPer     string   `json:"knownPer,omitempty"`
+	KnownDate    bool     `json:"knownDate"`
+	KnownDateStr string   `json:"knownDateStr,omitempty"`
+	Why          string   `json:"why,omitempty"`
+	Actions      []string `json:"actions,omitempty"`
+	ReviewType   string   `json:"reviewType,omitempty"`
+	Invalid      int      `json:"invalid"`
+	GWCalls      int      `json:"gwCalls"`
+	Resolved     bool     `json:"resolved"`
+	NetPay       string   `json:"netPay,omitempty"`
+	Employer     string   `json:"employer,omitempty"`
+	Period       string   `json:"period,omitempty"`
+	SecondDoc    string   `json:"secondDoc,omitempty"`
+	Conflict     bool     `json:"conflict"`
+	DupLink      bool     `json:"dupLink"`
 }
 
 func (a *dbPPApp) unique(prefix string) string {
@@ -558,8 +558,7 @@ func dbPPDo(app *dbPPApp, a dbPPAction) dbPPReply {
 	}
 	var itemID, proposalID string
 	_ = app.pool.QueryRow(ctx, `SELECT id::text,proposal_id::text,COALESCE(decision->'knownFacts'->>'amount_idr',''),COALESCE(decision->'knownFacts'->>'merchant',''),COALESCE(decision->'knownFacts'->>'payroll_period',''),(COALESCE(decision->'knownFacts'->>'transaction_at','')<>''),COALESCE(decision->'knownFacts'->>'transaction_at',''),review_type,COALESCE(decision->>'whyNotAutoConfirm',''),ARRAY(SELECT jsonb_array_elements_text(decision->'allowedActions')) FROM review_item WHERE document_id=$1 AND status IN ('OPEN','PENDING_SEND') ORDER BY created_at DESC LIMIT 1`, f.Document).Scan(&itemID, &proposalID, &r.KnownAmt, &r.KnownMerch, &r.KnownPer, &r.KnownDate, &r.KnownDateStr, &r.ReviewType, &r.Why, &r.Actions)
-	resolvable := a.HasDate
-	if itemID != "" && a.ResolveKind == 1 && resolvable {
+	if itemID != "" && a.ResolveKind == 1 && a.HasDate {
 		actions := map[string]bool{}
 		for _, x := range r.Actions {
 			actions[x] = true
