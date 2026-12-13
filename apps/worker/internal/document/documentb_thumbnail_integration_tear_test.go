@@ -34,7 +34,6 @@ type dbThumbAction struct {
 	Repeats   int    `json:"repeats"`
 	ChatID    int64  `json:"chatId"`
 	MsgID     int64  `json:"msgId"`
-	WithAttach bool  `json:"withAttach"`
 }
 
 type dbThumbReply struct {
@@ -158,11 +157,6 @@ func dbThumbDef() tearhost.TestDef {
 					f("garbage", tearhost.GBool()),
 					f("preThumb", tearhost.GBool()),
 					f("mode", tearhost.GInt(0, 1))),
-				mk("integ", 2,
-					f("repeats", tearhost.GElement(1, 2, 3)),
-					f("chatId", tearhost.GElement(int64(719809965), int64(12345))),
-					f("msgId", tearhost.GElement(int64(117), int64(42))),
-					f("withAttach", tearhost.GBool())),
 			}, nil
 		},
 		Act: func(w *tearhost.World, raw tearhost.Raw) (tearhost.Raw, error) {
@@ -377,8 +371,7 @@ func dbIntegrationDef() tearhost.TestDef {
 				mk(3,
 					f("repeats", tearhost.GElement(1, 2, 2, 3)),
 					f("chatId", tearhost.GElement(int64(719809965), int64(12345))),
-					f("msgId", tearhost.GElement(int64(117), int64(42))),
-					f("withAttach", tearhost.GBool())),
+					f("msgId", tearhost.GElement(int64(117), int64(42)))),
 			}, nil
 		},
 		Act: func(w *tearhost.World, raw tearhost.Raw) (tearhost.Raw, error) {

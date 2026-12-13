@@ -46,6 +46,7 @@ type dbPPAction struct {
 	PrevNetEq   bool    `json:"prevNetEq"`
 	ResolveKind int     `json:"resolveKind"`
 	InvalidOut  bool    `json:"invalidOut"`
+	SecondKind  int     `json:"secondKind"`
 }
 
 type dbPPReply struct {
@@ -71,6 +72,9 @@ type dbPPReply struct {
 	NetPay    string   `json:"netPay,omitempty"`
 	Employer  string   `json:"employer,omitempty"`
 	Period    string   `json:"period,omitempty"`
+	SecondDoc string   `json:"secondDoc,omitempty"`
+	Conflict  bool     `json:"conflict"`
+	DupLink   bool     `json:"dupLink"`
 }
 
 func (a *dbPPApp) unique(prefix string) string {
@@ -96,7 +100,7 @@ func (a *dbPPApp) user(hh string) (string, error) {
 }
 
 type dbPPDoc struct {
-	HH, User, Source, Document, PrimaryID string
+	HH, User, Source, Document, PrimaryID, SecondDocument, SecondSource string
 }
 
 func (a *dbPPApp) seedDoc(withPrimary bool, employer string) (*dbPPDoc, error) {
@@ -210,7 +214,8 @@ func dbPayslipPersistDef() tearhost.TestDef {
 					f("netDelta", tearhost.GElement(int64(0), int64(0), int64(500000), int64(-500000))),
 					f("prevNetEq", tearhost.GBool()),
 					f("resolveKind", tearhost.GInt(0, 1)),
-					f("invalidOut", tearhost.GElement(false, false, false, true))),
+					f("invalidOut", tearhost.GElement(false, false, false, true)),
+					f("secondKind", tearhost.GElement(0, 0, 0, 1, 2, 3))),
 			}, nil
 		},
 		Act: func(w *tearhost.World, raw tearhost.Raw) (tearhost.Raw, error) {
@@ -282,7 +287,11 @@ func dbPPJudge(a dbPPAction, r dbPPReply) error {
 	auto, checkable := dbPPExpect(a, r.NetPay)
 	wantReview := !a.HasPrimary || !a.HasDate || !auto
 	if a.ResolveKind == 0 {
-		if err := eq("payslip-persist-review-gate", r.Reviews, boolToInt(wantReview)); err != nil {
+		wantReviews := boolToInt(wantReview)
+		if a.SecondKind != 0 && a.HasPrimary && a.HasDate && !wantReview && r.Conflict {
+			wantReviews = 1
+		}
+		if err := eq("payslip-persist-review-gate", r.Reviews, wantReviews); err != nil {
 			return err
 		}
 		wantIncome := 0
@@ -296,6 +305,35 @@ func dbPPJudge(a dbPPAction, r dbPPReply) error {
 		}
 		if err := eq("payslip-persist-event-count", r.Events, wantEvents); err != nil {
 			return err
+		}
+		if a.SecondKind != 0 && a.ResolveKind == 0 && a.HasPrimary && a.HasDate && !wantReview {
+			wantConflict := a.SecondKind == 2 || a.SecondKind == 3
+			if err := eq("payslip-conflict-routes-to-review", r.Conflict, wantConflict); err != nil {
+				return err
+			}
+			if err := eq("payslip-conflict-single-income", r.Incomes, 1); err != nil {
+				return err
+			}
+			if wantConflict {
+				if err := eq("payslip-conflict-second-review", r.Reviews, 1); err != nil {
+					return err
+				}
+				if err := eq("payslip-conflict-doc-needs-review", r.DocStatus, "NEEDS_REVIEW"); err != nil {
+					return err
+				}
+			} else {
+				if err := eq("payslip-dedup-linked-evidence", r.DupLink, true); err != nil {
+					return err
+				}
+				if err := eq("payslip-dedup-doc-extracted", r.DocStatus, "EXTRACTED"); err != nil {
+					return err
+				}
+			}
+		}
+		if !wantReview && a.HasPrimary && a.SecondKind == 0 {
+			if err := eq("payslip-autoconfirm-cycle-job", r.Jobs, 1); err != nil {
+				return err
+			}
 		}
 		if wantReview {
 			if err := eq("payslip-persist-known-amount", r.KnownAmt, r.NetPay); err != nil {
@@ -370,12 +408,6 @@ func dbPPJudge(a dbPPAction, r dbPPReply) error {
 		}
 		return eq("payslip-resolve-auto-income", r.Incomes, 1)
 	}
-	if false {
-		if err := eq("payslip-resolve-nothing-to-resolve", r.Resolved, false); err != nil {
-			return err
-		}
-		return eq("payslip-resolve-auto-income", r.Incomes, 1)
-	}
 	if err := eq("payslip-resolve-clears-review", r.Reviews, 0); err != nil {
 		return err
 	}
@@ -393,6 +425,42 @@ func boolToInt(b bool) int {
 		return 1
 	}
 	return 0
+}
+
+func (a *dbPPApp) persistSecondSlip(ctx context.Context, proc *Processor, f *dbPPDoc, first payslipExtraction, firstAt time.Time, act dbPPAction) (conflict bool, dup bool, err error) {
+	second := first
+	switch act.SecondKind {
+	case 2:
+		second.NetPay = dbPPNet(8500000, act.NetDelta+1000000)
+	case 3:
+		d := "2026-09-26"
+		second.PayDate = &d
+	}
+	ext := a.unique("payslip-second")
+	var src2, att2, doc2 string
+	if err := a.pool.QueryRow(ctx, `INSERT INTO source_event(household_id,source_type,external_id,received_at,payload_hash,processing_status) VALUES($1,'TELEGRAM_IMAGE',$2,now(),$3,'PROCESSING') RETURNING id`, f.HH, ext, []byte(ext)).Scan(&src2); err != nil {
+		return false, false, err
+	}
+	if err := a.pool.QueryRow(ctx, `INSERT INTO attachment(household_id,content_hash,media_type,byte_size,width,height,storage_ref) VALUES($1,$2,'image/jpeg',3,1,1,$3) RETURNING id`, f.HH, []byte(a.unique("hash")), a.unique("test/payslip-second")+".jpg").Scan(&att2); err != nil {
+		return false, false, err
+	}
+	if err := a.pool.QueryRow(ctx, `INSERT INTO document(household_id,source_event_id,attachment_id,status,document_type) VALUES($1,$2,$3,'RECEIVED','PAYSLIP') RETURNING id`, f.HH, src2, att2).Scan(&doc2); err != nil {
+		return false, false, err
+	}
+	f.SecondDocument, f.SecondSource = doc2, src2
+	at2, per2, arith2, verr := validatePayslip(second, dbReceived)
+	if verr != nil {
+		return false, false, verr
+	}
+	auto2 := payslipAutoConfirmable(second, arith2)
+	if err := proc.persistPayslip(ctx, doc2, f.HH, src2, second, "test-model", at2, per2.Format("2006-01"), auto2, arith2); err != nil {
+		return false, false, err
+	}
+	var rev2 int
+	_ = a.pool.QueryRow(ctx, `SELECT count(*) FROM review_item WHERE document_id=$1 AND status IN ('OPEN','PENDING_SEND')`, doc2).Scan(&rev2)
+	var dupEv int
+	_ = a.pool.QueryRow(ctx, `SELECT count(*) FROM transaction_evidence WHERE source_event_id=$1`, src2).Scan(&dupEv)
+	return rev2 > 0, dupEv > 0 && rev2 == 0, nil
 }
 
 func dbPPDo(app *dbPPApp, a dbPPAction) dbPPReply {
@@ -490,7 +558,7 @@ func dbPPDo(app *dbPPApp, a dbPPAction) dbPPReply {
 	}
 	var itemID, proposalID string
 	_ = app.pool.QueryRow(ctx, `SELECT id::text,proposal_id::text,COALESCE(decision->'knownFacts'->>'amount_idr',''),COALESCE(decision->'knownFacts'->>'merchant',''),COALESCE(decision->'knownFacts'->>'payroll_period',''),(COALESCE(decision->'knownFacts'->>'transaction_at','')<>''),COALESCE(decision->'knownFacts'->>'transaction_at',''),review_type,COALESCE(decision->>'whyNotAutoConfirm',''),ARRAY(SELECT jsonb_array_elements_text(decision->'allowedActions')) FROM review_item WHERE document_id=$1 AND status IN ('OPEN','PENDING_SEND') ORDER BY created_at DESC LIMIT 1`, f.Document).Scan(&itemID, &proposalID, &r.KnownAmt, &r.KnownMerch, &r.KnownPer, &r.KnownDate, &r.KnownDateStr, &r.ReviewType, &r.Why, &r.Actions)
-	resolvable := (a.HasPrimary && a.HasDate) || (!a.HasPrimary && a.HasDate)
+	resolvable := a.HasDate
 	if itemID != "" && a.ResolveKind == 1 && resolvable {
 		actions := map[string]bool{}
 		for _, x := range r.Actions {
@@ -502,8 +570,6 @@ func dbPPDo(app *dbPPApp, a dbPPAction) dbPPReply {
 			action = "PRIMARY_SALARY"
 		case a.HasPrimary && actions["HOUSEHOLD_POLICY"]:
 			action = "HOUSEHOLD_POLICY"
-		case !a.HasPrimary && !a.HasDate && actions["PRIMARY_SALARY"]:
-			action = "PRIMARY_SALARY"
 		default:
 			action = ""
 		}
@@ -532,6 +598,23 @@ func dbPPDo(app *dbPPApp, a dbPPAction) dbPPReply {
 				r.Incomes--
 			}
 		}
+	}
+	if a.SecondKind != 0 && a.ResolveKind == 0 && a.HasPrimary && a.HasDate && !a.InvalidOut && r.Incomes >= 1 {
+		conflict, dup, serr := app.persistSecondSlip(ctx, proc, f, slip, at, a)
+		if serr != nil {
+			r.Err = serr.Error()
+			return r
+		}
+		r.Conflict = conflict
+		r.DupLink = dup
+		r.SecondDoc = f.SecondDocument
+		r.Incomes = 1
+		var rev2 int
+		_ = app.pool.QueryRow(ctx, `SELECT count(*) FROM review_item WHERE document_id=$1 AND status IN ('OPEN','PENDING_SEND')`, f.SecondDocument).Scan(&rev2)
+		if conflict {
+			r.Reviews = rev2
+		}
+		_ = app.pool.QueryRow(ctx, `SELECT status FROM document WHERE id=$1`, f.SecondDocument).Scan(&r.DocStatus)
 	}
 	return r
 }

@@ -157,7 +157,7 @@ func dbProcessorDef() tearhost.TestDef {
 					f("priceMode", tearhost.GInt(0, 6)),
 					f("dateMode", tearhost.GInt(0, 3)),
 					f("unitMode", tearhost.GInt(0, 2)),
-					f("instLen", tearhost.GElement(5, 160, 161)),
+					f("instLen", tearhost.GElement(5, 160, 161, 161, 161, 200)),
 					f("conf", tearhost.GElement(0.98, 0.5, 1.5)),
 				),
 				mk("payloadprompt", 2,

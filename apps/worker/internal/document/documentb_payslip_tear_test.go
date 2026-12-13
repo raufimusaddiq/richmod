@@ -249,6 +249,9 @@ func dbPayslipDef() tearhost.TestDef {
 					f("dedKind", tearhost.GInt(0, 3)),
 					f("otherKind", tearhost.GInt(0, 4)),
 				),
+				mk("employer", 4,
+					f("empLen", tearhost.GElement(160, 161, 161, 200, 1)),
+					f("employer", tearhost.GElement("Example", "Example", "   ", ""))),
 				mk("autoparts", 3,
 					f("payKind", tearhost.GElement(0, 1, 5, 5)),
 					f("conf", tearhost.GElement(0.99, 0.9, 0.85, 0.84, 0.5)),
@@ -295,6 +298,21 @@ func dbPSDo(a dbPSAction) dbPSReply {
 			r.TxMonth = int(tx.Month())
 			r.Loc = tx.Location().String()
 		}
+		r.Issues = len(payslipValidationIssues(v, dbReceived))
+		return r
+	case "employer":
+		v := payslipExtraction{Period: "2026-09", Employer: "Example", NetPay: "16000000", Currency: "IDR", Confidence: 0.9}
+		if a.EmpLen > 0 {
+			v.Employer = strings.Repeat("x", a.EmpLen)
+		}
+		if a.Employer != "" && a.EmpLen == 0 {
+			v.Employer = a.Employer
+		}
+		if a.Employer == "   " {
+			v.Employer = a.Employer
+		}
+		_, _, _, err := validatePayslip(v, dbReceived)
+		r.Err = err != nil
 		r.Issues = len(payslipValidationIssues(v, dbReceived))
 		return r
 	case "autoparts":
@@ -409,6 +427,25 @@ func dbPSReplyFn(w *tearhost.World, sent tearhost.Sent, raw tearhost.Raw) error 
 			if err := tearhost.ExpectEqual("payslip-monthend-default", r.TxDay, last); err != nil {
 				return err
 			}
+		}
+		return nil
+	case "employer":
+		employer := "Example"
+		if a.EmpLen > 0 {
+			employer = strings.Repeat("x", a.EmpLen)
+		}
+		if a.Employer != "" && a.EmpLen == 0 {
+			employer = a.Employer
+		}
+		if a.Employer == "   " {
+			employer = a.Employer
+		}
+		wantValid := strings.TrimSpace(employer) != "" && utf8.RuneCountInString(strings.TrimSpace(employer)) <= 160
+		if err := tearhost.ExpectEqual("payslip-employer-bound", r.Err, !wantValid); err != nil {
+			return err
+		}
+		if !wantValid {
+			return tearhost.ExpectEqual("payslip-employer-issues-mapped", r.Issues > 0, true)
 		}
 		return nil
 	case "autoparts":
