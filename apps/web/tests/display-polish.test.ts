@@ -1,4 +1,4 @@
-import { expect } from "bun:test";
+import { expect, test } from "bun:test";
 import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
 import { dateTime, displayDate, minusSign, money } from "../app/lib/format.js";
@@ -8,17 +8,14 @@ import { metaFor, notFoundMeta, routeMeta, siteMeta } from "../app/lib/siteMeta.
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
 const APP_ROUTES = ["transactions", "analytics", "wealth", "documents", "household", "settings", "inbox", "admin", "login", "invite"];
 
-function groupThousands(absValue) {
-  return String(absValue).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
-}
-
-function oracleMoney(value) {
+function moneyFacts(value) {
   if (value == null) return "Rp 0";
   const raw = String(value).trim().split(".")[0] || "0";
   if (!/^[+-]?\d+$/.test(raw)) return "Rp0";
   const amount = BigInt(raw);
-  const sign = amount < 0n ? "−Rp " : "Rp ";
-  return `${sign}${groupThousands(amount < 0n ? -amount : amount)}`;
+  const digits = String(amount < 0n ? -amount : amount);
+  const grouped = digits.replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+  return amount < 0n ? `−Rp ${grouped}` : `Rp ${grouped}`;
 }
 
 const dateParts = gen.tuple(gen.int({ min: 2024, max: 2028 }), gen.int({ min: 1, max: 12 }), gen.int({ min: 1, max: 28 }));
@@ -42,10 +39,10 @@ propTest("displayDate degrades empty and invalid input to a dash", property(gen.
   expect(displayDate(value)).toBe("—");
 }));
 
-propTest("dateTime degrades empty input to a dash", property(gen.constant(0), () => {
+test("dateTime degrades empty input to a dash", () => {
   expect(dateTime("")).toBe("—");
   expect(dateTime(null)).toBe("—");
-}));
+});
 
 propTest("dateTime keeps the dotted Jakarta clock format", property(dateParts, gen.int({ min: 0, max: 16 }), gen.int({ min: 0, max: 59 }), ([year, month, day], hourUtc, minute) => {
   const jakarta = new Date(Date.parse(`${isoDay([year, month, day])}T00:00:00Z`) + (hourUtc + 7) * 3600000 + minute * 60000);
@@ -60,11 +57,21 @@ propTest("money formats integer and decimal strings with the real formatter", pr
   gen.int({ min: -999999, max: 999999 }).map(value => `${value}.99`),
   gen.int({ min: -999999, max: 999999 }).map(value => `${value}.00`),
 ), (value) => {
-  expect(money(value).replace(/\s/g, " ")).toBe(oracleMoney(value));
+  const rendered = money(value).replace(/\s/g, " ");
+  expect(rendered).toBe(moneyFacts(value));
+  const digits = rendered.replace(/[−Rp ]/g, "").replace(/\./g, "");
+  const expectedDigits = String(BigInt(String(value).trim().split(".")[0] || "0") < 0n ? -BigInt(String(value).trim().split(".")[0] || "0") : BigInt(String(value).trim().split(".")[0] || "0"));
+  expect(digits).toBe(expectedDigits);
+  if (Number(value) < 0) expect(rendered.startsWith("−Rp")).toBe(true);
+  else expect(rendered.startsWith("Rp")).toBe(true);
+  expect(rendered).toMatch(/^−?Rp ?\d{1,3}(\.\d{3})*$/);
 }));
 
-propTest("money matches the oracle on edge inputs", property(gen.constantFrom(null, "abc", "", "0", "-0", "45000.99", "-1500.50", "1e3"), (value) => {
-  expect(money(value).replace(/\s/g, " ")).toBe(oracleMoney(value));
+propTest("money degrades edge inputs without leaking NaN or undefined", property(gen.constantFrom(null, "abc", "", "0", "-0", "45000.99", "-1500.50", "1e3"), (value) => {
+  const rendered = money(value).replace(/\s/g, " ");
+  expect(rendered).toBe(moneyFacts(value));
+  expect(rendered).not.toMatch(/NaN|undefined/);
+  expect(rendered.length > 0).toBe(true);
 }));
 
 propTest("minusSign only rewrites a leading hyphen", property(gen.string({ maxLength: 12, charset: "ascii_printable" }), (text) => {
@@ -73,11 +80,11 @@ propTest("minusSign only rewrites a leading hyphen", property(gen.string({ maxLe
 }));
 
 
-propTest("not-found metadata is its own Indonesian copy", property(gen.constant(0), () => {
+test("not-found metadata is its own Indonesian copy", () => {
   expect(notFoundMeta.title).toBe("Halaman tidak ditemukan · Richmod");
   expect(notFoundMeta.description.length > 0).toBe(true);
   expect(metaFor("/definitely-missing")).toBeNull();
-}));
+});
 
 propTest("every app route sets its own title and description", property(gen.constantFrom(...APP_ROUTES), (route) => {
   const entry = routeMeta[`/${route}`];
@@ -86,7 +93,7 @@ propTest("every app route sets its own title and description", property(gen.cons
   expect(entry.title).not.toBe(siteMeta.title);
 }));
 
-propTest("route titles are unique and transactions keeps its exact title", property(gen.constant(0), () => {
+test("route titles are unique and transactions keeps its exact title", () => {
   const titles = new Map();
   for (const route of APP_ROUTES) {
     const { title } = routeMeta[`/${route}`];
@@ -96,9 +103,9 @@ propTest("route titles are unique and transactions keeps its exact title", prope
   expect(routeMeta["/transactions"].title).toBe("Transaksi · Richmod");
   expect(metaFor("/")).toEqual({ title: siteMeta.title, description: siteMeta.description });
   expect(metaFor("/transactions").title).toBe("Transaksi · Richmod");
-}));
+});
 
-propTest("snapshot source labels cover exactly the schema values", property(gen.constant(0), () => {
+test("snapshot source labels cover exactly the schema values", () => {
   expect(Object.keys(snapshotSourceLabel).sort()).toEqual(["DOCUMENT", "MANUAL", "SYSTEM"]);
   expect(Object.values(snapshotSourceLabel).every(value => value.length > 0)).toBe(true);
-}));
+});

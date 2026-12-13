@@ -1,4 +1,4 @@
-import { expect } from "bun:test";
+import { expect, test } from "bun:test";
 import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
 import { nextTabIndex, trapTarget } from "../app/lib/focusTrap.js";
@@ -38,7 +38,7 @@ propTest("nextTabIndex implements the tablist arrow, Home and End keys", propert
 }));
 
 
-propTest("settings jump links point at the documented section ids", property(gen.constant(0), () => {
+test("settings jump links point at the documented section ids", () => {
   const links = SETTINGS_SECTIONS.map(([id]) => id);
   expect(links).toContain("akun-kekayaan");
   expect(links).toContain("status-pemrosesan");
@@ -50,4 +50,4 @@ propTest("settings jump links point at the documented section ids", property(gen
     expect(id.length).toBeGreaterThan(0);
     expect(tab.length).toBeGreaterThan(0);
   }
-}));
+});

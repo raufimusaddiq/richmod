@@ -63,41 +63,7 @@ const watchHost = host<WatchApp, Act, string, { fetches: number; updates: number
     return app;
   },
   async act(app, action) {
-    const emit = (state: string) => {
-      app.doc.visibilityState = state;
-      for (const listener of app.listeners) listener();
-    };
-    switch (action.op) {
-      case "tick": {
-        for (const timer of app.timers.splice(0)) timer();
-        await settle();
-        await settle();
-        return "ticked";
-      }
-      case "hide":
-        emit("hidden");
-        await settle();
-        return "hidden";
-      case "show":
-        emit("visible");
-        await settle();
-        await settle();
-        return "visible";
-      case "dismiss":
-        app.watch.dismiss();
-        await settle();
-        return "dismissed";
-      case "stop":
-        app.watch.stop();
-        await settle();
-        return "stopped";
-      case "setDeployed":
-        app.setDeployed(action.id);
-        return `deployed:${action.id}`;
-      case "setFailing":
-        app.setFailing();
-        return "failing";
-    }
+    return appAct(app, action);
   },
   observe: app => ({
     fetches: app.fetches,
@@ -108,7 +74,50 @@ const watchHost = host<WatchApp, Act, string, { fetches: number; updates: number
   close: app => {
     app.watch.stop();
   },
+  async round(app, actions) {
+    const replies: string[] = [];
+    for (const action of actions) replies.push(await appAct(app, action));
+    return replies;
+  },
 });
+
+async function appAct(app: WatchApp, action: Act): Promise<string> {
+  const emit = (state: string) => {
+    app.doc.visibilityState = state;
+    for (const listener of app.listeners) listener();
+  };
+  switch (action.op) {
+    case "tick": {
+      for (const timer of app.timers.splice(0)) timer();
+      await settle();
+      await settle();
+      return "ticked";
+    }
+    case "hide":
+      emit("hidden");
+      await settle();
+      return "hidden";
+    case "show":
+      emit("visible");
+      await settle();
+      await settle();
+      return "visible";
+    case "dismiss":
+      app.watch.dismiss();
+      await settle();
+      return "dismissed";
+    case "stop":
+      app.watch.stop();
+      await settle();
+      return "stopped";
+    case "setDeployed":
+      app.setDeployed(action.id);
+      return `deployed:${action.id}`;
+    case "setFailing":
+      app.setFailing();
+      return "failing";
+  }
+}
 
 interface Ref {
   hidden: boolean;
@@ -139,6 +148,7 @@ export default test<Act, Ref, { watch: typeof watchHost }>({
   id: "build-update-watch",
   description: "build watch polls only while visible and undismissed, and dismissal or stop silences it",
   maxSteps: 12,
+  concurrency: 2,
   hosts: { watch: watchHost },
   state: (): Ref => ({ hidden: false, dismissed: false, stopped: false, deployed: NEW_ID, failing: false, fetches: 0, updates: 0, booted: false }),
   choices: () => [

@@ -44,9 +44,30 @@ function openBuilt(): Built {
   return buildWeb3SiteCached("tear") as Built;
 }
 
+const siteObserve = (app: Built) => ({
+  scriptOk: /^\/assets\/main-[a-z0-9]+\.js$/.test(app.site.script),
+  stylesheetOk: /^\/assets\/main-[a-z0-9]+\.css$/.test(app.site.stylesheet),
+  assetCount: app.assets.length,
+  frameworkFree: !app.topLevel.some(name => name.startsWith("_next") || name.startsWith("__next")),
+});
+
 const siteHost = host<Built, Act, string, { scriptOk: boolean; stylesheetOk: boolean; assetCount: number; frameworkFree: boolean }>({
   open: () => openBuilt(),
   async act(app, action) {
+    return siteAct(app, action);
+  },
+  async round(app, actions) {
+    const replies: string[] = [];
+    for (const action of actions) replies.push(await siteAct(app, action));
+    return replies;
+  },
+  observe: siteObserve,
+  close: (app) => {
+    app.cleanup();
+  },
+});
+
+async function siteAct(app: Built, action: Act): Promise<string> {
     switch (action.op) {
       case "visit": {
         const html = app.pageFor(action.path);
@@ -106,22 +127,15 @@ const siteHost = host<Built, Act, string, { scriptOk: boolean; stylesheetOk: boo
         return dirty ? "bad" : "ok";
       }
     }
-  },
-  observe: (app) => ({
-    scriptOk: /^\/assets\/main-[a-z0-9]+\.js$/.test(app.site.script),
-    stylesheetOk: /^\/assets\/main-[a-z0-9]+\.css$/.test(app.site.stylesheet),
-    assetCount: app.assets.length,
-    frameworkFree: !app.topLevel.some(name => name.startsWith("_next") || name.startsWith("__next")),
-  }),
-  close: (app) => {
-    app.cleanup();
-  },
-});
+}
+
+
 
 export default test<Act, Ref, { site: typeof siteHost }>({
   id: "site-build",
   description: "production build emits hashed assets, per-route heads, prerenders and copied statics",
   maxSteps: 12,
+  concurrency: 2,
   hosts: { site: siteHost },
   state: (): Ref => ({ visits: 0 }),
   choices: () => [

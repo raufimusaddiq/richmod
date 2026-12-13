@@ -1,4 +1,4 @@
-import { expect } from "bun:test";
+import { expect, test } from "bun:test";
 import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
 import { cycleRangeLabel, inclusiveEnd, windowLabel } from "../app/lib/cycleDates.js";
@@ -59,11 +59,11 @@ propTest("analytics and wealth share one formatter", property(dateGen, gen.bool(
   expect(cycleLabel(period)).toBe(cycleRangeLabel({ start: period.start, end: period.end, active: period.state === "ACTIVE" }));
 }));
 
-propTest("invalid input degrades to a dash", property(gen.constant(0), () => {
+test("invalid input degrades to a dash", () => {
   expect(cycleRangeLabel({ start: "", end: "2026-10-23" })).toBe("—");
   expect(cycleRangeLabel({ start: "bukan", end: "2026-10-23" })).toBe("—");
   expect(cycleRangeLabel({ start: "", end: null })).toBe("—");
-}));
+});
 
 propTest("windowLabel spells out what the server resolved", property(gen.int({ min: 1, max: 12 }), (cycles) => {
   const salary = windowLabel({ kind: "SALARY_CYCLES", cycles, start: "2026-08-24", end: "2026-11-15" });

@@ -1,4 +1,4 @@
-import { expect } from "bun:test";
+import { expect, test } from "bun:test";
 import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
 import { cycleLabel, inclusiveEnd, isBlockingQuality, measuredLabel, ratioLabel, readReviewSelection, selectionHref, signedMoney, splitDataQuality, transactionHref } from "../app/lib/cycleReview.js";
@@ -26,21 +26,21 @@ propTest("inclusiveEnd steps back one day and stays empty for empty input", prop
 })
   .example([{ year: 2026, month: 9, day: 25 }]));
 
-propTest("cycle labels use inclusive Jakarta dates and explicit state", property(gen.constant(0), () => {
+test("cycle labels use inclusive Jakarta dates and explicit state", () => {
   const period = { start: "2026-08-26", end: "2026-09-25", measuredUntil: "2026-09-25", state: "CLOSED" };
   expect(inclusiveEnd("2026-09-25")).toBe("2026-09-24");
   expect(cycleLabel(period)).toMatch(/26 Agu 2026/);
   expect(cycleLabel(period)).toMatch(/24 Sep 2026/);
   expect(cycleLabel({ ...period, end: null, state: "ACTIVE" })).toMatch(/berjalan/);
-}));
+});
 
-propTest("comparison labels expose the measured prefix, not the whole closed cycle", property(gen.constant(0), () => {
+test("comparison labels expose the measured prefix, not the whole closed cycle", () => {
   const label = measuredLabel({ start: "2026-08-24", end: "2026-09-25", measuredUntil: "2026-08-31", state: "CLOSED" });
   expect(label).toMatch(/24 Agu 2026/);
   expect(label).toMatch(/30 Agu 2026/);
   expect(label).not.toMatch(/Sep/);
   expect(measuredLabel(null)).toBe("—");
-}));
+});
 
 const moneyGen = gen.oneOf(
   gen.constant(null),
@@ -82,7 +82,7 @@ propTest("data quality notices split into blocking banner items and advisory wea
   .example([[{ kind: "OPEN_REVIEWS" }, { kind: "WEALTH_SNAPSHOT_BEFORE_CYCLE" }, { kind: "MISSING_WEALTH_SNAPSHOT" }]]));
 
 
-propTest("period drill-down keeps its existing inclusive query end", property(gen.constant(0), () => {
+test("period drill-down keeps its existing inclusive query end", () => {
   expect(transactionHref({ start: "2026-08-26", measuredUntil: "2026-09-25" })).toBe("/transactions?from=2026-08-26&to=2026-09-24&status=CONFIRMED&type=SPENDING&cycle=2026-08-26");
   const href = transactionHref({ start: "2026-08-26", measuredUntil: "2026-09-25" }, { categoryId: "cat-1" });
   const query = new URLSearchParams(href.split("?")[1]);
@@ -91,7 +91,7 @@ propTest("period drill-down keeps its existing inclusive query end", property(ge
   expect(query.get("categoryId")).toBe("cat-1");
   expect(query.get("status")).toBe("CONFIRMED");
   expect(href).toBe("/transactions?from=2026-08-26&to=2026-09-24&status=CONFIRMED&type=SPENDING&categoryId=cat-1&cycle=2026-08-26");
-}));
+});
 
 propTest("single-day drill uses the same inclusive from/to and preserves cycle and review", property(gen.constantFrom("2026-08-31", "2026-09-01", "2026-09-24"), (day) => {
   const period = { start: "2026-08-26", measuredUntil: "2026-09-25", reviewStep: "spending-shape" };
@@ -108,17 +108,17 @@ propTest("month drill uses the first and last inclusive dates, retaining the rev
   expect(href).toBe(`/transactions?from=${month}-01&to=${end}&status=CONFIRMED&type=SPENDING&cycle=2026-08-26`);
 }));
 
-propTest("month drill with an empty cycle start keeps the empty cycle param", property(gen.constant(0), () => {
+test("month drill with an empty cycle start keeps the empty cycle param", () => {
   expect(transactionHref({ start: "", measuredUntil: "2026-10-01" }, { from: "2026-09-01" })).toBe("/transactions?from=2026-09-01&to=2026-09-30&status=CONFIRMED&type=SPENDING&cycle=");
-}));
+});
 
-propTest("URL state is explicit and round-trips view, cycle, and range", property(gen.constant(0), () => {
+test("URL state is explicit and round-trips view, cycle, and range", () => {
   expect(readReviewSelection("")).toEqual({ view: "cycle", cycle: "", range: "6", from: "", to: "", category: "", step: "" });
   expect(readReviewSelection("view=calendar&range=12").range).toBe("12");
   expect(readReviewSelection("view=calendar&range=5").range).toBe("6");
   expect(selectionHref({ view: "cycle", cycle: "2026-08-26", category: "cat-2", range: "6" })).toBe("/analytics?view=cycle&cycle=2026-08-26&category=cat-2");
   expect(selectionHref({ view: "calendar", range: "3", from: "2026-05", to: "2026-07" })).toBe("/analytics?view=calendar&range=3&from=2026-05&to=2026-07");
-}));
+});
 
 const selectionGen = gen.record({
   view: gen.oneOf(gen.constant("cycle"), gen.constant("calendar")),
@@ -147,11 +147,11 @@ propTest("selection round-trips through the URL for cycle and calendar views", p
   }
 }));
 
-propTest("meeting step round-trips; ledger preserves step and cycle on return", property(gen.constant(0), () => {
+test("meeting step round-trips; ledger preserves step and cycle on return", () => {
   const selection = readReviewSelection("cycle=2026-08-26&review=drivers&category=cat-2");
   expect(selection.step).toBe("drivers");
   expect(selectionHref(selection)).toBe("/analytics?view=cycle&cycle=2026-08-26&category=cat-2&review=drivers");
   expect(readReviewSelection("review=unknown").step).toBe("");
   const query = new URLSearchParams(transactionHref({ start: "2026-08-26", measuredUntil: "2026-09-01", reviewStep: "drivers" }).split("?")[1]);
   expect(query.get("review")).toBe("drivers");
-}));
+});

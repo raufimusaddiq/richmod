@@ -1,4 +1,4 @@
-import { expect } from "bun:test";
+import { expect, test } from "bun:test";
 import { readFileSync, readdirSync } from "node:fs";
 import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
@@ -40,7 +40,7 @@ propTest("every text colour clears WCAG AA 4.5:1 on every surface", property(gen
 }).example([0, 0]));
 
 
-propTest("type scale is tokenised and no text renders below 12px", property(gen.constant(0), () => {
+test("type scale is tokenised and no text renders below 12px", () => {
   const source = css();
   for (const tokenName of ["text-xs", "text-sm", "text-md", "text-base", "text-lg", "text-xl", "weight-semibold"]) {
     expect(source).toMatch(new RegExp(`--${tokenName}: `));
@@ -48,7 +48,7 @@ propTest("type scale is tokenised and no text renders below 12px", property(gen.
   const sizes = [...source.matchAll(/font-size: ([0-9.]+)px/g)].map(match => Number(match[1]));
   expect(sizes.length).toBeGreaterThan(0);
   expect(Math.min(...sizes)).toBe(12);
-}));
+});
 
 propTest("brand tokens exist and brand fonts are bundled", property(gen.constantFrom("canvas", "ink", "accent", "accent-hover", "income", "expense", "warning", "danger", "info", "chart-daily"), (name) => {
   expect(css()).toMatch(new RegExp(`--${name}: #[0-9a-f]{6};`));
@@ -68,7 +68,7 @@ propTest("bundled fonts carry their licence and no external font host is used", 
   expect(css()).not.toMatch(/fonts\.googleapis\.com|fonts\.gstatic\.com/);
 }));
 
-propTest("the stylesheet is an ordered list of balanced pieces", property(gen.constant(0), () => {
+test("the stylesheet is an ordered list of balanced pieces", () => {
   const read = path => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
   const entry = read("app/globals.css");
   const imports = [...entry.matchAll(/^@import "\.\/styles\/([^"]+\.css)";$/gm)].map(match => match[1]);
@@ -87,16 +87,16 @@ propTest("the stylesheet is an ordered list of balanced pieces", property(gen.co
     expect(piece).not.toMatch(/@import/);
   }
   expect(read("app/styles/01-tokens-and-base.css")).toMatch(/:root \{/);
-}));
+});
 
-propTest("every document type the worker can assign has an Indonesian label", property(gen.constant(0), () => {
+test("every document type the worker can assign has an Indonesian label", () => {
   const processor = readFileSync(new URL("../../worker/internal/document/processor.go", import.meta.url), "utf8");
   const types = [...new Set(processor.match(/\b(?:RECEIPT|PAYSLIP|BANK_TRANSACTION_SCREENSHOT|TRANSFER_PROOF|EWALLET_SCREENSHOT|BILL_OR_INVOICE|TRANSACTION_HISTORY_SCREENSHOT|WEALTH_OBSERVATION|OTHER_FINANCIAL_DOCUMENT|NON_FINANCIAL_OR_UNSUPPORTED)\b/g))];
   expect(types.length).toBe(10);
   for (const type of types) expect(documentTypeLabels[type]).toBeTruthy();
-}));
+});
 
-propTest("motion uses one scale and one reduced-motion guard", property(gen.constant(0), () => {
+test("motion uses one scale and one reduced-motion guard", () => {
   const source = css();
   expect((source.match(/prefers-reduced-motion: reduce/g) || []).length).toBe(1);
   const motion = text("app/styles/15-motion.css");
@@ -108,7 +108,7 @@ propTest("motion uses one scale and one reduced-motion guard", property(gen.cons
     expect(source).toMatch(new RegExp(`--${tokenName}: `));
   }
   expect(motion.slice(0, guard)).not.toMatch(/\b\d*\.?\d+m?s\b/);
-}));
+});
 
 propTest("stylesheet structure follows the entry import order for generated probes", property(gen.int({ min: 0, max: 14 }), (index) => {
   const entry = text("app/globals.css");

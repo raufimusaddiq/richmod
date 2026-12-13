@@ -1,4 +1,4 @@
-import { expect } from "bun:test";
+import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { createElement } from "react";
 import { renderToString } from "react-dom/server";
@@ -33,7 +33,7 @@ propTest("reduced-motion preference follows prefers-reduced-motion and defaults 
 }).example([true]));
 
 
-propTest("subscribing to the reduced-motion preference registers and removes one change listener", property(gen.constant(0), () => {
+test("subscribing to the reduced-motion preference registers and removes one change listener", () => {
   const env = withMatchMedia(false);
   const callback = () => {};
   const unsubscribe = subscribeReducedMotion(callback);
@@ -43,12 +43,12 @@ propTest("subscribing to the reduced-motion preference registers and removes one
   expect(() => subscribeReducedMotion(callback)()).not.toThrow();
   env.restore();
   expect(() => subscribeReducedMotion(callback)()).not.toThrow();
-}));
+});
 
-propTest("the reduced-motion hook renders reduced on the server so nothing animates before hydration", property(gen.constant(0), () => {
+test("the reduced-motion hook renders reduced on the server so nothing animates before hydration", () => {
   function Probe() { return createElement("i", null, String(usePrefersReducedMotion())); }
   expect(renderToString(createElement(Probe))).toMatch(/true/);
-}));
+});
 
 propTest("chart motion props animate over the chart duration only when active", property(gen.bool(), (active) => {
   const props = chartMotionProps(active);
@@ -99,7 +99,7 @@ propTest("every formatted amount round-trips through the count-up text exactly",
 }).example([0]));
 
 
-propTest("intermediate count-up frames keep the currency shape", property(gen.constant(0), () => {
+test("intermediate count-up frames keep the currency shape", () => {
   const parsed = parseCountUpText(money("-6796525"));
   expect(parsed.value).toBe(-6796525);
   expect(countUpText(parsed, -1234.4)).toBe(money("-1234"));
@@ -110,7 +110,7 @@ propTest("intermediate count-up frames keep the currency shape", property(gen.co
   expect(countUpText(plus, 800.2)).toBe("+Rp 800");
   expect(countUpText(plus, 0.2)).toBe("Rp 0");
   expect(countUpText(plus, -300)).toBe("−Rp 300");
-}));
+});
 
 function fakeClock() {
   let time = 0;
@@ -148,7 +148,7 @@ propTest("the count-up always finishes on the exact target, even if frames are s
   expect(clock.pending()).toBe(0);
 }).example([0, 6796525]));
 
-propTest("the count-up finishes exactly on the original upward run", property(gen.constant(0), () => {
+test("the count-up finishes exactly on the original upward run", () => {
   const clock = fakeClock();
   const frames = [];
   let done = 0;
@@ -162,7 +162,7 @@ propTest("the count-up finishes exactly on the original upward run", property(ge
   expect(frames.at(-1)).toBe(6796525);
   expect(done).toBe(1);
   expect(clock.pending()).toBe(0);
-}));
+});
 
 propTest("a cancelled count-up emits nothing and never reports done", property(gen.int({ min: 1, max: 100000 }), (toRaw) => {
   const clock = fakeClock();

@@ -1,4 +1,4 @@
-import { expect } from "bun:test";
+import { expect, test } from "bun:test";
 import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
 import { buildCategoryParents, categoryColorFor, categoryColorMap, categoryIconColorFor, OTHER_CATEGORY_COLOR } from "../app/lib/categoryColors.js";
@@ -33,7 +33,7 @@ propTest("category names map to a Phosphor icon, never a letter box", property(g
 }));
 
 
-propTest("category tone uses the six ranked chart tones for top-6 categories and other for the rest", property(gen.constant(0), () => {
+test("category tone uses the six ranked chart tones for top-6 categories and other for the rest", () => {
   const ranked = [
     { id: "c1", name: "Dana darurat", amount: "900000" },
     { id: "c2", name: "Kopi", amount: "400000" },
@@ -50,7 +50,7 @@ propTest("category tone uses the six ranked chart tones for top-6 categories and
   const noPalette = categoryVisual("Dana darurat");
   expect(noPalette.tone).toBe("other");
   expect(noPalette.color).toBe("var(--chart-category-other)");
-}));
+});
 
 const familyPalette = new Map([
   ["makan-luar", "var(--chart-category-6)"],
@@ -146,14 +146,14 @@ propTest("the daily chart caps near the 90th-percentile day so at most a few bar
 }));
 
 
-propTest("no cap when most days are zero (median 0) and the average is exact integer math", property(gen.constant(0), () => {
+test("no cap when most days are zero (median 0) and the average is exact integer math", () => {
   const sparse = dailyChartModel([day("2026-11-01", 0), day("2026-11-02", 0), day("2026-11-03", 9000)]);
   expect(sparse.cap).toBeNull();
   expect(sparse.average).toBe("3000");
   expect(sparse.spendDays).toBe(1);
   expect(dailyChartModel([]).average).toBe("0");
   expect(dailyChartModel([]).biggest).toBeNull();
-}));
+});
 
 propTest("daily axis produces distinct round ticks", property(gen.int({ min: 0, max: 5000000 }), (ceiling) => {
   const axis = dailyAxis(ceiling);
@@ -180,7 +180,7 @@ const clippedRows = Array.from({ length: 15 }, (_, index) => ({
   capped: index === 0 || index === 9 || index === 10,
 }));
 
-propTest("clipped bar labels stagger nearby spikes and label only the largest on narrow widths", property(gen.constant(0), () => {
+test("clipped bar labels stagger nearby spikes and label only the largest on narrow widths", () => {
   const wide = clippedBarLabels(clippedRows, { narrow: false });
   expect(wide.get(0)?.tier).toBe(0);
   expect(wide.get(9)?.tier).toBe(0);
@@ -189,7 +189,7 @@ propTest("clipped bar labels stagger nearby spikes and label only the largest on
   const narrow = clippedBarLabels(clippedRows, { narrow: true });
   expect(narrow.size).toBe(1);
   expect(narrow.get(0)?.text).toBe("2,5 jt");
-}));
+});
 
 propTest("clipped bar labels only ever label capped rows and respect the narrow cap", property(gen.array(gen.record({ period: gen.constant("2026-11-01"), expenseValue: gen.int({ min: 0, max: 3000000 }), capped: gen.bool() }), { maxLength: 12 }), gen.bool(), (rows, narrow) => {
   const labels = clippedBarLabels(rows, { narrow });
@@ -229,7 +229,7 @@ propTest("Beranda state: empty, expenses-only, or normal", property(gen.int({ mi
 }));
 
 
-propTest("the comparison line follows the server delta and names the compared day or the shorter previous period", property(gen.constant(0), () => {
+test("the comparison line follows the server delta and names the compared day or the shorter previous period", () => {
   expect(comparisonLine({ expenseDelta: null, previousExpense: null })).toBeNull();
   const lower = comparisonLine({ periodKind: "CURRENT_CYCLE", previousExpense: "900000", previousDays: 15, elapsedDays: 15, expenseDelta: "-700000" });
   expect([lower.direction, lower.amount]).toEqual(["down", "700000"]);
@@ -239,7 +239,7 @@ propTest("the comparison line follows the server delta and names the compared da
   expect([higher.direction, higher.amount]).toEqual(["up", "50"]);
   expect(higher.text).toMatch(/lebih tinggi dari bulan lalu/);
   expect(comparisonLine({ previousExpense: "5", expenseDelta: "0" }).direction).toBe("same");
-}));
+});
 
 propTest("comparison line direction follows the delta sign for generated deltas", property(gen.int({ min: -1000000, max: 1000000 }), (delta) => {
   const line = comparisonLine({ periodKind: "CALENDAR_MONTH", previousExpense: "100", previousDays: 30, elapsedDays: 10, expenseDelta: String(delta) });
@@ -280,15 +280,15 @@ propTest("ranked categories keep the top six and fold the rest into Kategori lai
 }));
 
 
-propTest("drilldown links keep the active window and uncategorized spend", property(gen.constant(0), () => {
+test("drilldown links keep the active window and uncategorized spend", () => {
   expect(dayLedgerHref("2026-11-20")).toBe("/transactions?from=2026-11-20&to=2026-11-20");
   expect(categoryLedgerHref("abc", { start: "2026-10-25", end: "2026-11-21" })).toBe("/transactions?categoryId=abc&from=2026-10-25&to=2026-11-21");
   expect(categoryLedgerHref(null, null)).toBe("/transactions?categoryId=uncategorized");
-}));
+});
 
 const tx = (id: string, at: string, type: string, status: string, amount: string) => ({ id, transactionAt: at, type, status, amount });
 
-propTest("the ledger groups by Jakarta day and subtotals confirmed net spending", property(gen.constant(0), () => {
+test("the ledger groups by Jakarta day and subtotals confirmed net spending", () => {
   const days = groupByDay([
     tx("a", "2026-11-20T23:30:00+07:00", "EXPENSE", "CONFIRMED", "30000"),
     tx("b", "2026-11-20T09:00:00+07:00", "REFUND", "CONFIRMED", "5000.00"),
@@ -302,20 +302,20 @@ propTest("the ledger groups by Jakarta day and subtotals confirmed net spending"
   expect(days[0].spend).toBe("25000");
   expect(days[1].spend).toBe("0");
   expect(days[1].reviewCount).toBe(1);
-}));
+});
 
-propTest("a UTC late-evening timestamp lands on the next Jakarta day", property(gen.constant(0), () => {
+test("a UTC late-evening timestamp lands on the next Jakarta day", () => {
   expect(jakartaDay("2026-11-20T18:00:00Z")).toBe("2026-11-21");
-}));
+});
 
-propTest("voided rows are hidden unless a status is chosen or showVoided is on", property(gen.constant(0), () => {
+test("voided rows are hidden unless a status is chosen or showVoided is on", () => {
   expect(withVoidedPolicy("?limit=50")).toBe("?limit=50&exclude_voided=true");
   expect(withVoidedPolicy("?status=VOIDED&limit=50")).toBe("?status=VOIDED&limit=50");
   expect(withVoidedPolicy("?showVoided=1&limit=50")).toBe("?limit=50");
   expect(hidesVoided("?q=x")).toBe(true);
   expect(hidesVoided("?showVoided=1")).toBe(false);
   expect(hidesVoided("?status=CONFIRMED")).toBe(false);
-}));
+});
 
 propTest("voided policy never leaks showVoided and hides only without status", property(gen.constantFrom("?limit=50", "?status=VOIDED&limit=50", "?showVoided=1&limit=50", "?q=x&showVoided=1"), (search) => {
   const policy = withVoidedPolicy(search);
@@ -332,7 +332,7 @@ function shiftDay(dayValue: string, offset: number) {
   return date.toISOString().slice(0, 10);
 }
 
-propTest("Periode presets resolve from dates alone and round-trip through the URL", property(gen.constant(0), () => {
+test("Periode presets resolve from dates alone and round-trip through the URL", () => {
   const ctx = periodCtx;
   expect(periodRange("cycle", ctx)).toEqual({ from: "2026-10-25", to: "2026-11-21" });
   expect(periodRange("7d", ctx)).toEqual({ from: "2026-11-15", to: "2026-11-21" });
@@ -342,7 +342,7 @@ propTest("Periode presets resolve from dates alone and round-trip through the UR
   expect(periodValue("?from=2026-10-25&to=2026-11-21", ctx)).toBe("cycle");
   expect(periodValue("?limit=50", ctx)).toBe("all");
   expect(periodValue("?from=2026-01-01&to=2026-01-31", ctx)).toBe("custom");
-}));
+});
 
 propTest("period presets shift by whole days and round-trip", property(gen.int({ min: 1, max: 12 }), gen.int({ min: 1, max: 28 }), (month, dayOfMonth) => {
   const today = `2026-${String(month).padStart(2, "0")}-${String(dayOfMonth).padStart(2, "0")}`;
@@ -355,7 +355,7 @@ propTest("period presets shift by whole days and round-trip", property(gen.int({
   expect(periodValue(`?from=${range.from}&to=${range.to}`, ctx)).toBe("7d");
 }));
 
-propTest("Asal-usul & bukti reads evidence and creation events oldest first; the rest is change history", property(gen.constant(0), () => {
+test("Asal-usul & bukti reads evidence and creation events oldest first; the rest is change history", () => {
   const evidence = [{ id: "e1", evidenceType: "BANK_EMAIL", receivedAt: "2026-11-20T10:00:00+07:00" }];
   const audit = [
     { id: "a2", action: "EDIT_TRANSACTION", actorType: "USER", createdAt: "2026-11-21T08:00:00+07:00" },
@@ -366,4 +366,4 @@ propTest("Asal-usul & bukti reads evidence and creation events oldest first; the
   expect(origin[0].title).toBe("Email bank");
   expect(changes.map(item => item.key)).toEqual(["a-a2"]);
   for (const item of [...origin, ...changes]) expect(`${item.title} ${item.detail}`).not.toMatch(/[A-Z]{3,}_[A-Z]{3,}/);
-}));
+});

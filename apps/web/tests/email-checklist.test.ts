@@ -1,4 +1,4 @@
-import { expect } from "bun:test";
+import { expect, test } from "bun:test";
 import { component } from "./support/component.mjs";
 import { renderToStaticMarkup } from "react-dom/server";
 import React from "react";
@@ -18,12 +18,12 @@ const stepsGen = gen.record({
   activated: stepStateGen,
 });
 
-propTest("renders nothing until the server reports step states", property(gen.constant(0), () => {
+test("renders nothing until the server reports step states", () => {
   expect(render({ ingress: null, owner: true })).toBe("");
   expect(render({ ingress: { address: null }, owner: true })).toBe("");
   expect(render({ ingress: undefined, owner: false })).toBe("");
   expect(render({ ingress: {}, owner: true })).toBe("");
-}));
+});
 
 propTest("checklist states mirror the server steps for owners and members", property(stepsGen, gen.bool(), (steps, owner) => {
   const html = render({ ingress: ingress(steps), owner });
@@ -44,7 +44,7 @@ propTest("checklist states mirror the server steps for owners and members", prop
 }).example([{ address: "current", sender: "blocked", forwarding: "blocked", activated: "blocked" }, true]));
 
 
-propTest("the Gmail confirmation code and link appear inline for owners only", property(gen.constant(0), () => {
+test("the Gmail confirmation code and link appear inline for owners only", () => {
   const forwardingAction = { id: "action-1", title: "Konfirmasi penerusan Gmail", actionUrl: "https://mail-settings.google.com/mail/vf-abc", actionCode: "123456789" };
   const props = { ingress: ingress({ address: "done", sender: "done", forwarding: "current", activated: "current" }, { forwardingAction }) };
   const owner = render({ ...props, owner: true });
@@ -53,7 +53,7 @@ propTest("the Gmail confirmation code and link appear inline for owners only", p
   expect(owner).toMatch(/Tandai selesai/);
   const member = render({ ...props, owner: false });
   expect(member).not.toMatch(/123456789|mail-settings|Tandai selesai/);
-}));
+});
 
 propTest("forwarding confirmation stays owner-only across generated actions", property(gen.record({
   code: gen.string({ minLength: 4, maxLength: 9, charset: "alphanumeric" }),

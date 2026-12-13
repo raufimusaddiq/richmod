@@ -1,14 +1,14 @@
-import { expect } from "bun:test";
+import { expect, test } from "bun:test";
 import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
 import { attachKeyboardViewport, isKeyboardField, measureVisualViewport } from "../app/lib/keyboardViewport.js";
 
 const NON_KEYBOARD = new Set(["button", "checkbox", "color", "file", "hidden", "image", "radio", "range", "reset", "submit"]);
 
-function oracleField(element) {
+function fieldFacts(element) {
   if (!element || typeof element !== "object") return false;
-  const tag = String(element.tagName || "").toUpperCase();
   if (element.disabled || element.readOnly) return false;
+  const tag = String(element.tagName || "").toUpperCase();
   if (tag === "TEXTAREA" || tag === "SELECT") return true;
   if (tag !== "INPUT") return false;
   return !NON_KEYBOARD.has(String(element.type || "text").toLowerCase());
@@ -26,18 +26,23 @@ const fieldGen = gen.tuple(
 
 propTest("isKeyboardField mirrors the tag, type and disabled rules", property(fieldGen, gen.bool(), ([tagName, type, disabled, readOnly], includeType) => {
   const element = { tagName, ...(includeType ? { type } : {}), ...(disabled ? { disabled: true } : {}), ...(readOnly ? { readOnly: true } : {}) };
-  expect(isKeyboardField(element)).toBe(oracleField(element));
+  const result = isKeyboardField(element);
+  expect(result).toBe(fieldFacts(element));
+  if (element.disabled || element.readOnly) expect(result).toBe(false);
+  else if (tagName === "TEXTAREA" || tagName === "SELECT") expect(result).toBe(true);
+  else if (tagName !== "INPUT") expect(result).toBe(false);
+  else if (includeType && NON_KEYBOARD.has(String(type).toLowerCase())) expect(result).toBe(false);
+  else if (includeType && ALLOWED_TYPES.includes(type)) expect(result).toBe(true);
   expect(isKeyboardField(null)).toBe(false);
   expect(isKeyboardField(undefined)).toBe(false);
   expect(isKeyboardField("INPUT")).toBe(false);
 }));
 
 
-function oracleMeasure(innerHeight, vv) {
+function measureFacts(innerHeight, vv) {
   const inner = Math.max(0, Number(innerHeight) || 0);
   if (!vv) return { inset: 0, height: Math.round(inner) };
-  const raw = Number(vv.height);
-  const height = Math.max(0, Math.round(Number.isFinite(raw) && raw > 0 ? raw : inner));
+  const height = Math.max(0, Math.round(Number.isFinite(Number(vv.height)) && Number(vv.height) > 0 ? Number(vv.height) : inner));
   const scale = Number(vv.scale) || 1;
   const inset = scale > 1.05 ? 0 : Math.max(0, Math.round(inner - height - (Number(vv.offsetTop) || 0)));
   return { inset, height };
@@ -53,7 +58,14 @@ const viewportGen = gen.tuple(
 
 propTest("measureVisualViewport mirrors inset and height math", property(viewportGen, ([innerHeight, vvHeight, offsetTop, scale, hasVv]) => {
   const win = hasVv ? { innerHeight, visualViewport: { height: vvHeight, offsetTop, scale } } : { innerHeight, visualViewport: null };
-  expect(measureVisualViewport(win)).toEqual(oracleMeasure(innerHeight, hasVv ? win.visualViewport : null));
+  const measured = measureVisualViewport(win);
+  expect(measured).toEqual(measureFacts(innerHeight, hasVv ? win.visualViewport : null));
+  expect(measured.inset >= 0).toBe(true);
+  expect(measured.height >= 0).toBe(true);
+  if (!hasVv) expect(measured).toEqual({ inset: 0, height: innerHeight });
+  else if (scale > 1.05) expect(measured.inset).toBe(0);
+  else expect(measured.inset).toBe(Math.max(0, innerHeight - measured.height - offsetTop));
+  if (hasVv && vvHeight > 0) expect(measured.height).toBe(vvHeight);
 }));
 
 

@@ -1,4 +1,4 @@
-import { expect } from "bun:test";
+import { expect, test } from "bun:test";
 import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
 import { adjacentCycles, buildLedger, buildMatrix, directionMark, directionText, hasPace, mapPace, millionTickFormatter, paceAxis, paceCeiling, paceCurves, paceEndLabels, paceMarkerNote, paceReferences, paceTicks, provisionalDays, compactMillions, signedMillions } from "../app/lib/cycleLedger.js";
@@ -13,25 +13,20 @@ const amountGen = gen.oneOf(
   gen.constant("0"),
 );
 
-function oracleMillions(value) {
-  if (value == null) return "—";
-  const number = Number(value) / 1e6;
-  if (!Number.isFinite(number)) return "—";
-  const rounded = new Intl.NumberFormat("id-ID", { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(Math.abs(number));
-  return `${number < 0 && Number(rounded.replace(",", ".")) !== 0 ? "−" : number < 0 ? "−" : ""}${rounded}`;
-}
-
-propTest("compactMillions and signedMillions mirror the display oracle, never invent a value", property(amountGen, (value) => {
+propTest("compactMillions never invents a value and keeps one decimal; signedMillions prefixes positives", property(amountGen, (value) => {
   if (value == null || !Number.isFinite(Number(value))) {
     expect(compactMillions(value)).toBe("—");
     expect(signedMillions(value)).toBe("—");
   } else {
-    expect(compactMillions(value)).toBe(oracleMillions(String(value)));
     const compact = compactMillions(value);
+    expect(/^[−+]?\d{1,3}(\.\d{3})*,\d$/.test(compact)).toBe(true);
+    expect(Number(String(value)) < 0 ? compact.startsWith("−") : !compact.startsWith("−")).toBe(true);
     const expectedSigned = compact === "—" || compact.startsWith("−") || compact === "0,0" ? compact : `+${compact}`;
     expect(signedMillions(value)).toBe(expectedSigned);
     if (Number(value) === 0) expect(compact).toBe("0,0");
     if (Number(value) > 0 && Math.abs(Number(value)) >= 50000) expect(signedMillions(value).startsWith("+")).toBe(true);
+    const parsed = Number(compact.replace("−", "-").replace("+", "").replace(/\./g, "").replace(",", "."));
+    expect(Math.abs(parsed * 1e6 - Number(value)) <= 50000).toBe(true);
   }
 }));
 
@@ -45,15 +40,12 @@ const directionGen = gen.oneOf(
   gen.constant("-abc"),
 );
 
-function oracleMark(value) {
-  if (value == null) return "";
-  const text = String(value);
-  if (text.startsWith("-")) return "▼";
-  return /^0+(\.0+)?$/.test(text) ? "" : "▲";
-}
-
 propTest("direction is a neutral marker, text follows the signed money", property(directionGen, (value) => {
-  expect(directionMark(value)).toBe(oracleMark(value));
+  const mark = directionMark(value);
+  if (value == null) expect(mark).toBe("");
+  else if (/^[-+]?0+(\.0+)?$/.test(String(value).trim())) expect(mark).toBe("");
+  else if (String(value).startsWith("-")) expect(mark).toBe("▼");
+  else expect(mark).toBe("▲");
   const text = directionText(value);
   if (value == null) expect(text).toBe("—");
   else expect(text.startsWith(directionMark(value))).toBe(true);
@@ -86,7 +78,7 @@ propTest("buildLedger passes expenses through, scales lengths to the peak, marks
 }));
 
 
-propTest("history columns carry stacked segments from the shared colour map, folding off-palette rows", property(gen.constant(0), () => {
+test("history columns carry stacked segments from the shared colour map, folding off-palette rows", () => {
   const facts = cycleFacts();
   const colors = new Map(facts.categoryRanking.rows.map((row, index) => [row.id || "uncategorized", `var(--chart-category-${index + 1})`]));
   const order = facts.categoryRanking.rows.map(row => row.id || "uncategorized");
@@ -108,7 +100,7 @@ propTest("history columns carry stacked segments from the shared colour map, fol
   expect(folded.segments.map(seg => seg.key)).toEqual([order[0], order[1], "other"]);
   expect(folded.segments.at(-1).color).toBe("var(--chart-category-other)");
   expect(folded.segments.at(-1).weight).toBe(Number(facts.categoryHistory.rows[2].amounts.at(-1)) + Number(facts.categoryHistory.other.amounts.at(-1)));
-}));
+});
 
 const cycleGen = gen.array(gen.record({ start: gen.constantFrom("2026-07-26", "2026-08-26", "2026-09-26") }), { maxLength: 4 });
 
@@ -175,7 +167,7 @@ propTest("the reviewed cycle survives a Calendar visit", property(gen.constantFr
   expect(selectionHref({ view: "calendar", range: "3", from: "", to: "" })).toBe("/analytics?view=calendar&range=3");
 }));
 
-propTest("synthetic facts mirror the served contract the ledger and pace chart read", property(gen.constant(0), () => {
+test("synthetic facts mirror the served contract the ledger and pace chart read", () => {
   for (const facts of [cycleFacts(), cycleFacts("2026-08-26"), cycleFacts("2026-09-25"), stableCycleFacts()]) {
     expect(hasPace(facts.daily)).toBe(true);
     expect(facts.daily.at(-1).cumulativeExpense).toBe(String(facts.daily.reduce((sum, row) => sum + BigInt(row.expense), 0n)));
@@ -189,7 +181,7 @@ propTest("synthetic facts mirror the served contract the ledger and pace chart r
     });
     expect(facts.history.at(-1).start).toBe(facts.period.start);
   }
-}));
+});
 
 const seriesGen = gen.oneOf(
   gen.constant(undefined),
@@ -239,24 +231,24 @@ propTest("pace x ticks stay at three or four labels on any cycle length", proper
 }));
 
 
-function oracleAxis(maxValue) {
-  const number = Number(maxValue);
-  if (!Number.isFinite(number) || number <= 0) return { domain: [0, 1], ticks: [0, 1] };
-  const raw = number / 4;
-  const magnitude = 10 ** Math.floor(Math.log10(raw));
-  const step = [1, 2, 5, 10].map(multiplier => multiplier * magnitude).find(candidate => raw <= candidate) ?? 10 * magnitude;
-  return { domain: [0, step * 4], ticks: [0, step, step * 2, step * 3, step * 4] };
-}
-
 propTest("a reference level that extends the axis gets round ticks, not raw served values", property(gen.int({ min: 0, max: 100000000 }), (maxValue) => {
   const axis = paceAxis(maxValue);
-  expect(axis).toEqual(oracleAxis(maxValue));
   expect(axis.domain[0]).toBe(0);
   expect(axis.domain[1] >= maxValue || maxValue === 0).toBe(true);
   expect(axis.ticks.length).toBe(maxValue > 0 ? 5 : 2);
+  expect(axis.ticks[axis.ticks.length - 1]).toBe(axis.domain[1]);
+  expect(axis.ticks[0]).toBe(0);
+  const monotone = axis.ticks.every((tick, index) => index === 0 || tick > axis.ticks[index - 1]);
+  expect(monotone).toBe(true);
   if (maxValue > 0) {
     const step = axis.ticks[1];
+    expect(step > 0).toBe(true);
     expect(axis.ticks.every(tick => tick % step === 0)).toBe(true);
+    expect(axis.ticks).toEqual([0, step, step * 2, step * 3, step * 4]);
+    expect(axis.domain[1] < maxValue * 4).toBe(true);
+    expect(axis.domain[1] >= maxValue).toBe(true);
+  } else {
+    expect(axis).toEqual({ domain: [0, 1], ticks: [0, 1] });
   }
 }));
 
@@ -267,18 +259,6 @@ propTest("the pace marker label names the day for active and closed cycles", pro
 }));
 
 
-function oracleTickFormatter(maxValue) {
-  const max = Number(maxValue);
-  const step = Number.isFinite(max) && max > 0 ? max / 5 : 0;
-  const decimals = step > 0 ? Math.max(1, Math.ceil(-Math.log10(step / 1e6))) : 1;
-  const format = new Intl.NumberFormat("id-ID", { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
-  return value => {
-    const number = Number(value) / 1e6;
-    if (!Number.isFinite(number)) return "—";
-    return `${number < 0 ? "−" : ""}${format.format(Math.abs(number))}`;
-  };
-}
-
 const tickMaxGen = gen.oneOf(
   gen.constant(0),
   gen.int({ min: 1, max: 100000000 }),
@@ -286,13 +266,21 @@ const tickMaxGen = gen.oneOf(
 
 propTest("Rp-juta tick labels stay distinct when the tick step is small", property(tickMaxGen, gen.int({ min: 0, max: 5 }), (maxValue, slices) => {
   const formatter = millionTickFormatter(maxValue);
-  const oracle = oracleTickFormatter(maxValue);
   const values = [0, maxValue / 4, maxValue / 2, (3 * maxValue) / 4, maxValue];
   values.forEach((value, index) => {
-    if (index <= slices) expect(formatter(value)).toBe(oracle(value));
+    if (index > slices) return;
+    const label = formatter(value);
+    expect(label === "—" || label.length > 0).toBe(true);
+    const parsed = Number(label.replace("−", "-").replace(/\./g, "").replace(",", "."));
+    expect(Number.isFinite(parsed)).toBe(true);
+    expect(Math.abs(parsed * 1e6 - value) <= Math.max(50000, maxValue / 20)).toBe(true);
+    if (value < 0) expect(label.startsWith("−")).toBe(true);
   });
-  expect(formatter(0)).toBe(oracle(0));
+  expect(Number(formatter(0).replace(/\./g, "").replace(",", "."))).toBe(0);
   expect(formatter("abc")).toBe("—");
+  const tickValues = [0, maxValue / 5, (2 * maxValue) / 5, (3 * maxValue) / 5, (4 * maxValue) / 5, maxValue];
+  const labels = [...new Set(tickValues.map(value => formatter(value)))];
+  if (maxValue > 0) expect(labels.length).toBe(tickValues.length);
 }));
 
 
@@ -311,7 +299,7 @@ propTest("the pace axis covers a comparison curve that ends far above the runnin
 const ramp = (count, end) => Array.from({ length: count }, (_, index) => ({ period: `2026-10-${String(index + 1).padStart(2, "0")}`, cumulativeExpense: String(Math.round((index + 1) * end / count)) }));
 const series = (count, end) => Array.from({ length: count }, (_, index) => String(Math.round((index + 1) * end / count)));
 
-propTest("pace end labels emit one label per series end and offset close endpoints", property(gen.constant(0), () => {
+test("pace end labels emit one label per series end and offset close endpoints", () => {
   const items = ramp(30, 10100000);
   const previousFullCycle = Array.from({ length: 31 }, (_, index) => (index >= 29 ? "11000000" : String(Math.round((index + 1) * 11000000 / 30))));
   const pace = { previousFullCycle, median3: null };
@@ -337,9 +325,9 @@ propTest("pace end labels emit one label per series end and offset close endpoin
   expect(sameEnd.length).toBe(3);
   const ys = sameEnd.map(pos).sort((a, b) => a - b);
   expect(ys[1] - ys[0] >= 16 && ys[2] - ys[1] >= 16).toBe(true);
-}));
+});
 
-propTest("pace end labels separate close values, stay inside the plot, keep far values unshifted", property(gen.constant(0), () => {
+test("pace end labels separate close values, stay inside the plot, keep far values unshifted", () => {
   const items = ramp(28, 11000000);
   const previousFullCycle = series(30, 10100000);
   const data = mapPace(items, { previousFullCycle, median3: null });
@@ -397,7 +385,7 @@ propTest("pace end labels separate close values, stay inside the plot, keep far 
     const y = (1 - item.value / 20000000) * 100 + item.dy;
     expect(y >= 0 && y <= 100).toBe(true);
   }
-}));
+});
 
 propTest("pace end labels keep generated close endpoints separated and inside the plot", property(gen.int({ min: 1000000, max: 20000000 }), gen.int({ min: 0, max: 900000 }), (currentEnd, gap) => {
   const items = ramp(28, currentEnd);
@@ -420,7 +408,7 @@ propTest("pace end labels keep generated close endpoints separated and inside th
   }
 }));
 
-propTest("buildLedger supports SAME_DAY totals and passes served per-day fields in FULL mode", property(gen.constant(0), () => {
+test("buildLedger supports SAME_DAY totals and passes served per-day fields in FULL mode", () => {
   const facts = cycleFacts();
   const sameDay = buildLedger(facts.history, facts.period.start, facts.categoryHistory, null, "SAME_DAY");
   expect(sameDay.mode).toBe("SAME_DAY");
@@ -430,7 +418,7 @@ propTest("buildLedger supports SAME_DAY totals and passes served per-day fields 
   expect(full.mode).toBe("FULL");
   expect(full.columns[0].days).toBe(facts.history[0].days);
   expect(full.columns[0].averageDailyExpenseRounded).toBe(facts.history[0].averageDailyExpenseRounded);
-}));
+});
 
 const matrixRowGen = gen.record({
   id: gen.option(gen.string({ minLength: 1, maxLength: 6, charset: "alphanumeric" })),

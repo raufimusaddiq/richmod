@@ -1,4 +1,4 @@
-import { expect } from "bun:test";
+import { expect, test } from "bun:test";
 import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
 import { auditActionLabel, auditActionText, actorText, evidenceTypeText } from "../app/lib/labels.js";
@@ -161,7 +161,7 @@ propTest("edit: validation rejects blank, overlong and stale facts", property(ed
 }));
 
 
-propTest("edit: payload only carries touched changed fields", property(gen.constant(0), () => {
+test("edit: payload only carries touched changed fields", () => {
   expect(editPayload({ type: "INCOME", description: null, categoryId: null }, { categoryId: "c1", accountId: "", description: "", note: "" })).toEqual({ categoryId: "c1" });
   expect(editPayload({ type: "EXPENSE", categoryId: "c0", description: "Lama", note: "n" }, { categoryId: "", accountId: "a1", description: " Kopi ", note: " " }, new Set(["categoryId", "accountId", "description", "note"]))).toEqual({ categoryId: null, accountId: "a1", description: "Kopi", note: null });
   expect(editPayload({ type: "EXPENSE", categoryId: "c0", accountId: "a0", description: "Lama", note: null }, { categoryId: "c0", accountId: "a0", description: "Baru", note: "" })).toEqual({ description: "Baru" });
@@ -171,9 +171,9 @@ propTest("edit: payload only carries touched changed fields", property(gen.const
   expect(editPayload(own, { description: "Lama", amount: "5000", transactionDate: "2026-09-06" })).toEqual({});
   expect(editPayload({ ...own, factsEditable: false }, { description: "Lama", amount: "12000", transactionDate: "2026-09-05" })).toEqual({});
   expect(Object.keys(editPayload({ type: "TRANSFER" }, { categoryId: "c", accountId: "a", description: "x", note: "n" })).sort()).toEqual(["description", "note"]);
-}));
+});
 
-propTest("edit: untouched fields and unselected selects never wipe category or account", property(gen.constant(0), () => {
+test("edit: untouched fields and unselected selects never wipe category or account", () => {
   const tx = { type: "EXPENSE", categoryId: "c0", accountId: "a0", merchantName: "Kopi Kenangan", description: "Kopi", note: "pagi" };
   expect(editPayload(tx, { categoryId: "", accountId: "", merchantName: "Kopi Kenangan", description: "Kopi susu", note: "pagi" }, new Set(["description"]))).toEqual({ description: "Kopi susu" });
   expect(editPayload(tx, { categoryId: "", accountId: "", merchantName: "Lain", description: "Baru", note: "" }, new Set())).toEqual({});
@@ -182,9 +182,9 @@ propTest("edit: untouched fields and unselected selects never wipe category or a
   expect(editPayload(tx, { categoryId: "c0", accountId: "", merchantName: "Kopi Kenangan", description: "Kopi", note: "pagi" }, { accountId: true })).toEqual({ accountId: null });
   expect(editPayload(tx, { categoryId: "c0", accountId: "a0", merchantName: "Kopi Kenangan", description: "Kopi", note: "pagi" }, ["categoryId", "accountId"])).toEqual({});
   expect(editPayload(tx, { categoryId: "c1", accountId: "a1", merchantName: "Baru", description: "Kopi", note: "sore" }, ["note"])).toEqual({ note: "sore" });
-}));
+});
 
-propTest("edit: form waits for category and account option lists and preserves assigned selections", property(gen.constant(0), () => {
+test("edit: form waits for category and account option lists and preserves assigned selections", () => {
   const expense = { id: "t1", type: "EXPENSE", status: "CONFIRMED", categoryId: "c1", categoryName: "Makan", accountId: "a1", accountName: "BCA" };
   const transfer = { id: "t2", type: "TRANSFER", status: "CONFIRMED", description: "Pindah" };
   expect(editOptionsReady(expense, { categoriesLoaded: false, accountsLoaded: false })).toBe(false);
@@ -198,21 +198,21 @@ propTest("edit: form waits for category and account option lists and preserves a
   const own = { type: "EXPENSE", description: "Lama", amount: "5000", transactionAt: "2026-09-06T08:35:00Z", factsEditable: true };
   expect(editInitialValues(own).transactionDate).toBe("2026-09-06");
   expect(editDateBounds(new Date("2026-09-07T03:00:00Z"))).toEqual({ min: "2025-08-03", max: "2026-09-07" });
-}));
+});
 
-propTest("edit options ready follows the editable-fields oracle", property(gen.constantFrom("EXPENSE", "TRANSFER"), gen.bool(), gen.bool(), (type, categoriesLoaded, accountsLoaded) => {
+propTest("edit options ready follows the editable-fields facts", property(gen.constantFrom("EXPENSE", "TRANSFER"), gen.bool(), gen.bool(), (type, categoriesLoaded, accountsLoaded) => {
   const fields = editableFields({ type });
   expect(editOptionsReady({ type }, { categoriesLoaded, accountsLoaded })).toBe((!fields.category || categoriesLoaded) && (!fields.account || accountsLoaded));
 }));
 
-propTest("edit: errors map to Indonesian and the audit action has a label", property(gen.constant(0), () => {
+test("edit: errors map to Indonesian and the audit action has a label", () => {
   expect(editErrorMessage(409, { code: "REVIEW_OPEN" })).toMatch(/tinjauan dulu/);
   expect(editErrorMessage(409, { code: "STALE_EDIT" })).toMatch(/sudah berubah/);
   expect(editErrorMessage(409, { code: "TRANSACTION_VOIDED" })).toMatch(/dibatalkan/);
   expect(editErrorMessage(400, { code: "INVALID_CATEGORY", error: "categoryId must identify" })).not.toMatch(/categoryId/);
   expect(editErrorMessage(500)).toMatch(/Coba lagi/);
   expect(auditActionText("UPDATE_DETAILS")).toBe("Detail transaksi diubah");
-}));
+});
 
 propTest("edit error messages never leak the raw server text", property(gen.int({ min: 400, max: 599 }), gen.string({ maxLength: 16, charset: "ascii_printable" }), (status, raw) => {
   const message = editErrorMessage(status, { error: raw });
@@ -225,12 +225,12 @@ propTest("void: the button is offered for CONFIRMED only", property(gen.constant
   expect(canVoidTransaction(null)).toBe(false);
 }));
 
-propTest("void: the confirm dialog is danger-styled and says the row leaves the totals but stays in history", property(gen.constant(0), () => {
+test("void: the confirm dialog is danger-styled and says the row leaves the totals but stays in history", () => {
   expect(VOID_CONFIRM_MESSAGE).toMatch(/keluar dari semua total/);
   expect(VOID_CONFIRM_MESSAGE).toMatch(/tetap tersimpan di riwayat/);
-}));
+});
 
-propTest("void: a refused or failed request is never reported as success", property(gen.constant(0), () => {
+test("void: a refused or failed request is never reported as success", () => {
   const review = voidFailure(409, { code: "REVIEW_OPEN", error: "resolve this transaction through the review endpoint" });
   expect(review.kind).toBe("review");
   expect(review.message).toMatch(/Tinjauan/);
@@ -251,9 +251,9 @@ propTest("void: a refused or failed request is never reported as success", prope
     expect(outcome.message).not.toMatch(/boom|^Transaksi dibatalkan/);
   }
   expect(voidFailure(500).message).toMatch(/Coba lagi/);
-}));
+});
 
-propTest("voidFailure follows the status and code oracle", property(gen.int({ min: 400, max: 599 }), gen.bool(), gen.bool(), (status, reviewOpen, mergeTarget) => {
+propTest("voidFailure follows the status and code facts", property(gen.int({ min: 400, max: 599 }), gen.bool(), gen.bool(), (status, reviewOpen, mergeTarget) => {
   const outcome = voidFailure(status, { code: reviewOpen ? "REVIEW_OPEN" : mergeTarget ? "MERGE_TARGET" : "OTHER" });
   if (status === 409 && reviewOpen) {
     expect(outcome.kind).toBe("review");
@@ -271,7 +271,7 @@ propTest("voidFailure follows the status and code oracle", property(gen.int({ mi
   }
 }));
 
-propTest("merge: the drawer lists active merges and offers Pisahkan penggabungan behind the confirm dialog", property(gen.constant(0), () => {
+test("merge: the drawer lists active merges and offers Pisahkan penggabungan behind the confirm dialog", () => {
   const target = { id: "m1", role: "TARGET", otherLabel: "Kopi dobel", otherAmount: "25000" };
   const source = { id: "m2", role: "SOURCE", otherLabel: "Kopi", otherAmount: "25000" };
   expect(mergeSummary(target, value => `Rp ${value}`)).toMatch(/^Menyerap transaksi duplikat: Kopi dobel · Rp 25000\.$/);
@@ -280,7 +280,7 @@ propTest("merge: the drawer lists active merges and offers Pisahkan penggabungan
   const message = reverseMergeConfirmMessage(target);
   expect(message).toMatch(/kembali ke Tinjauan/);
   expect(message).toMatch(/Tidak ada transaksi yang dihapus/);
-}));
+});
 
 propTest("merge summary names the counterpart and role for generated merges", property(gen.constantFrom("TARGET", "SOURCE", "OTHER"), gen.string({ minLength: 1, maxLength: 8, charset: "alphanumeric" }), gen.stringOf(gen.char({ charset: "alphanumeric" }), { minLength: 1, maxLength: 6 }), (role, labelText, amount) => {
   const summary = mergeSummary({ id: "m", role, otherLabel: labelText, otherAmount: amount });
@@ -301,12 +301,12 @@ propTest("merge: a refused or failed reversal is never reported as success and r
   if (status >= 500) expect(outcome.message).toMatch(/Coba lagi/);
 }));
 
-propTest("every transaction audit action written by Go has an Indonesian label", property(gen.constant(0), () => {
+test("every transaction audit action written by Go has an Indonesian label", () => {
   const codes = ["CREATE", "UPDATE_DETAILS", "LINK_BANK_EMAIL_EVIDENCE", "LINK_RECEIPT_EVIDENCE", "LINK_SCREENSHOT_EVIDENCE", "AUTO_CONFIRM_RECEIPT", "AUTO_CONFIRM_SCREENSHOT_ROW", "CREATE_RECEIPT_REVIEW", "CREATE_SCREENSHOT_REVIEW", "CREATE_FROM_PAYSLIP", "CREATE_FROM_TELEGRAM", "REMEMBER_MERCHANT", "EDIT_TRANSACTION", "CONFIRM_PENDING_BATCH", "REVIEW_DISTINCT_EVENT", "REVIEW_INCOME_CHOICE", "STAGE_EVIDENCE_DISPUTE", "SET_SCREENSHOT_AMOUNT", "REOPEN_LEGACY_UNCATEGORIZED", "ROLLBACK_REOPEN_LEGACY_UNCATEGORIZED"];
   for (const code of codes) expect(auditActionLabel[code]).toBeTruthy();
   expect(auditActionLabel.CORRECT_TRANSACTION_CLASSIFICATION).toBeUndefined();
   expect(auditActionText("Link receipt evidence")).toBe(auditActionLabel.LINK_RECEIPT_EVIDENCE);
-}));
+});
 
 propTest("T-30: the results heading shows the real total, not the page size", property(gen.int({ min: 0, max: 500 }), gen.int({ min: 0, max: 100 }), gen.int({ min: 0, max: 500 }), (total, shown, offset) => {
   const label = resultCountLabel(total, shown, offset);

@@ -1,4 +1,4 @@
-import { expect } from "bun:test";
+import { expect, test } from "bun:test";
 import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
 import { MAX_PHOTOS, QUICK_EVENTS, buildQuickPayload, categoryChips, caretAfterFormat, formatRupiahInput, normalizeDescription, photoSelectionError, photoStatus, quickFormErrors, repeatLabel, rupiahDigits, sanitizeSuggestions, shortRepeatDescription, suggestCategory } from "../app/lib/quickRecord.js";
@@ -73,7 +73,14 @@ propTest("categoryChips returns recent active ids in order, deduped and capped",
   expect(chips.every(item => item.active !== false)).toBe(true);
   const activeIds = new Set(categories.filter(item => item.active !== false).map(item => item.id));
   expect(chips.every(item => activeIds.has(item.id))).toBe(true);
-}));
+  const expected = [];
+  for (const id of recent) {
+    if (expected.length >= limit) break;
+    if (activeIds.has(id) && !expected.includes(id)) expected.push(id);
+  }
+  expect(chips.map(item => item.id)).toEqual(expected);
+})
+  .example([["c0"], [{ id: "c0", active: true }], 0]));
 
 
 const suggestionItem = gen.record({
@@ -166,14 +173,14 @@ propTest("photoStatus only retries FAILED", property(gen.record({ status: gen.on
   else expect(status.tone).toBe("done");
 }));
 
-propTest("QUICK_EVENTS and repeat labels stay stable", property(gen.constant(0), () => {
+test("QUICK_EVENTS and repeat labels stay stable", () => {
   expect(QUICK_EVENTS.created).toBe("richmod:transaction-created");
   expect(QUICK_EVENTS.open).toBe("richmod:open-quick-record");
   expect(shortRepeatDescription("  Beli   kopi  ")).toBe("Beli kopi");
   expect(repeatLabel({ description: "Beli kopi", amount: "12000" }, value => `Rp ${value}`)).toBe("Beli kopi · Rp 12000");
   const long = shortRepeatDescription("Beli bahan makanan bulanan di pasar minggu bersama ibu");
   expect(long.length <= 29 && long.endsWith("…")).toBe(true);
-}));
+});
 
 propTest("shortRepeatDescription never exceeds the cap plus ellipsis", property(gen.string({ minLength: 0, maxLength: 120, charset: "ascii_printable" }), (text) => {
   const label = shortRepeatDescription(text);

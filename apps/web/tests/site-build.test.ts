@@ -1,4 +1,4 @@
-import { expect } from "bun:test";
+import { expect, test } from "bun:test";
 import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
 import { afterAll } from "bun:test";
@@ -12,7 +12,7 @@ function requireBuilt() {
   return built;
 }
 
-propTest("hashed assets are the only files under /assets and every page references them", property(gen.constant(0), () => {
+test("hashed assets are the only files under /assets and every page references them", () => {
   const { site, page, pageFor, assets } = requireBuilt();
   expect(site.script).toMatch(/^\/assets\/main-[a-z0-9]+\.js$/);
   expect(site.stylesheet).toMatch(/^\/assets\/main-[a-z0-9]+\.css$/);
@@ -22,9 +22,9 @@ propTest("hashed assets are the only files under /assets and every page referenc
     expect(html.includes(`href="${site.stylesheet}"`)).toBe(true);
     expect(html.includes(`<script type="module" src="${site.script}"></script>`)).toBe(true);
   }
-}));
+});
 
-propTest("every route bakes its title, description and the shared social head", property(gen.constant(0), () => {
+test("every route bakes its title, description and the shared social head", () => {
   const { pageFor, head, tag } = requireBuilt();
   for (const path of ROUTES) {
     const meta = routeMeta[path];
@@ -41,15 +41,15 @@ propTest("every route bakes its title, description and the shared social head", 
     expect(head(html).includes('<meta name="apple-mobile-web-app-capable" content="yes"/>')).toBe(true);
     expect(head(html).split('rel="apple-touch-startup-image"').length - 1).toBe(splashDevices.length);
   }
-}));
+});
 
-propTest("the 404 page is noindex, titled, and rendered without a route", property(gen.constant(0), () => {
+test("the 404 page is noindex, titled, and rendered without a route", () => {
   const { page, head, tag } = requireBuilt();
   const html = page("404.html");
   expect(head(html).includes('<meta name="robots" content="noindex"/>')).toBe(true);
   expect(tag(html, /<title>([^<]*)<\/title>/)).toBe("Halaman tidak ditemukan · Richmod");
   expect(html).toMatch(/<h1>Halaman tidak ditemukan<\/h1>/);
-}));
+});
 
 const PRERENDERED = [
   ["/privacy", /<h1>Kebijakan Privasi<\/h1>/],
@@ -65,7 +65,7 @@ const PRERENDER_CHOICES = [
   ...SHELL_LOADING.map(path => ["loading", path]),
 ];
 
-propTest("public pages prerender content, app shells prerender a loading state", property(gen.constant(0), () => {
+test("public pages prerender content, app shells prerender a loading state", () => {
   const { pageFor } = requireBuilt();
   for (const [kind, path] of PRERENDER_CHOICES) {
     if (kind === "content") {
@@ -77,7 +77,7 @@ propTest("public pages prerender content, app shells prerender a loading state",
       expect(pageFor(path)).toMatch(/Memuat…/);
     }
   }
-}));
+});
 
 propTest("the legacy redirect pages are exactly the pinned paths and prerender an empty root", property(gen.constantFrom(...PINNED_REDIRECT_ROUTES), (path) => {
   const { pageFor } = requireBuilt();
@@ -87,7 +87,7 @@ propTest("the legacy redirect pages are exactly the pinned paths and prerender a
 
 const STATIC_FILES = ["manifest.webmanifest", "sw.js", "build-id.txt", "icon.svg", "icons/icon-192.png", "fonts/inter-latin.woff2"];
 
-propTest("static files are copied and the opengraph image keeps its public URL as a PNG", property(gen.constant(0), () => {
+test("static files are copied and the opengraph image keeps its public URL as a PNG", () => {
   const { existsAsFile, readBytes, site } = requireBuilt();
   for (const file of STATIC_FILES) expect(existsAsFile(file)).toBe(true);
   const og = readBytes("opengraph-image");
@@ -95,13 +95,13 @@ propTest("static files are copied and the opengraph image keeps its public URL a
   expect(og.readUInt32BE(16)).toBe(1200);
   expect(og.readUInt32BE(20)).toBe(630);
   expect(readBytes("build-id.txt").toString()).toBe(`${site.buildId}\n`);
-}));
+});
 
-propTest("nothing from the old framework ships in the bundle", property(gen.constant(0), () => {
+test("nothing from the old framework ships in the bundle", () => {
   const { topLevel, readScript } = requireBuilt();
   for (const name of topLevel) {
     expect(name.startsWith("_next")).toBe(false);
     expect(name.startsWith("__next")).toBe(false);
   }
   expect(readScript()).not.toMatch(/__next_f|NEXT_REDIRECT/);
-}));
+});

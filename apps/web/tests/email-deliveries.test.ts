@@ -1,4 +1,4 @@
-import { expect } from "bun:test";
+import { expect, test } from "bun:test";
 import { component } from "./support/component.mjs";
 import { renderToStaticMarkup } from "react-dom/server";
 import React from "react";
@@ -55,14 +55,14 @@ propTest("empty, loading and error states are short Indonesian messages", proper
   } else expect(html).toMatch(/Memuat/);
 }).example(["ready"]));
 
-propTest("delivery labels fall back to the raw code for unknown values", property(gen.constant(0), () => {
+test("delivery labels fall back to the raw code for unknown values", () => {
   expect(label(emailDeliveryStatusLabel, "INGESTED")).toBe("Diproses");
   expect(label(emailDeliveryStatusLabel, "IGNORED_AUTH")).toBe("Diabaikan");
   expect(label(emailDeliveryStatusLabel, "DUPLICATE")).toBe("Duplikat");
   expect(label(emailDeliveryReasonLabel, "DUPLICATE_PAYLOAD", "DUPLICATE_PAYLOAD")).toBe("Email yang sama sudah pernah diterima.");
   expect(label(emailDeliveryReasonLabel, "SOMETHING_NEW", "SOMETHING_NEW")).toBe("SOMETHING_NEW");
   expect(label(emailDeliveryStatusLabel, "SOMETHING_NEW")).toBe("SOMETHING_NEW");
-}));
+});
 
 propTest("delivery pagination footer appears only with a next page", property(gen.bool(), gen.bool(), (hasNext, more) => {
   const html = render({ status: "ready", items: [{ status: "INGESTED", reason: "", sender: "a@b.example", receivedAt: "2026-11-10T03:00:00Z" }], next: hasNext ? "cursor" : null, more });

@@ -1,4 +1,4 @@
-import { expect } from "bun:test";
+import { expect, test } from "bun:test";
 import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
 import { averageDailyText, baselineFor, deltaTone, deltaView, isComparisonTooEarly, isZero, kpiCells, shouldShowLastCycleCard } from "../app/lib/cycleKpi.js";
@@ -81,7 +81,7 @@ propTest("the daily average is the served rounded figure, never rounded in the b
 }));
 
 
-propTest("four KPI cells: active lead tile carries verdict and same-day plus median chips in neutral words", property(gen.constant(0), () => {
+test("four KPI cells: active lead tile carries verdict and same-day plus median chips in neutral words", () => {
   const facts = cycleFacts();
   const cells = Object.fromEntries(kpiCells(facts).map(cell => [cell.key, cell]));
   expect(Object.keys(cells)).toEqual(["expense", "income", "net", "saved"]);
@@ -98,9 +98,9 @@ propTest("four KPI cells: active lead tile carries verdict and same-day plus med
   expect(cells.net.footnote).toBe("belum final");
   expect(cells.saved.sub).toMatch(/^Belum dialokasikan Rp/);
   expect(JSON.stringify(kpiCells(facts))).not.toMatch(/hemat|boros/);
-}));
+});
 
-propTest("closed KPI lead tile shows one full-cycle chip and a day-count footnote", property(gen.constant(0), () => {
+test("closed KPI lead tile shows one full-cycle chip and a day-count footnote", () => {
   const facts = cycleFacts("2026-08-26");
   const cells = kpiCells(facts);
   const expense = cells[0];
@@ -114,19 +114,19 @@ propTest("closed KPI lead tile shows one full-cycle chip and a day-count footnot
   const missing = kpiCells(facts)[0];
   expect(missing.chips).toEqual([]);
   expect(missing.emptyComparison).toBe("Belum ada pembanding");
-}));
+});
 
 
-propTest("first cycle: the lead comparison is named as missing, never invented", property(gen.constant(0), () => {
+test("first cycle: the lead comparison is named as missing, never invented", () => {
   const cells = Object.fromEntries(kpiCells(firstCycleFacts()).map(cell => [cell.key, cell]));
   expect(cells.expense.chips).toEqual([]);
   expect(cells.expense.emptyComparison).toBe("Belum ada pembanding");
-}));
+});
 
-propTest("a cycle with no spending shows zero everywhere and the served delta decides the tone", property(gen.constant(0), () => {
+test("a cycle with no spending shows zero everywhere and the served delta decides the tone", () => {
   const cells = Object.fromEntries(kpiCells(noSpendingFacts()).map(cell => [cell.key, cell]));
   expect(text(cells.expense.value)).toMatch(/^Rp\s?0$/);
   expect(cells.expense.chips[0].tone).toBe("good");
   expect(text(cells.net.value)).toMatch(/^Rp\s?0$/);
   expect(text(cells.saved.sub)).toMatch(/^Belum dialokasikan Rp\s?0$/);
-}));
+});

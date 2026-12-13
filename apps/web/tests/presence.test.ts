@@ -1,4 +1,4 @@
-import { expect } from "bun:test";
+import { expect, test } from "bun:test";
 import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
 import { EXIT_LIMIT_MS, initialPresence, nextPresence, whenSettled } from "../app/components/presenceState.js";
@@ -69,7 +69,7 @@ propTest("whenSettled waits for every animation and ignores later settles", prop
   expect(done <= 1).toBe(true);
 }));
 
-propTest("whenSettled gives up at the exit cap and a cancelled waiter never calls back", property(gen.constant(0), async () => {
+test("whenSettled gives up at the exit cap and a cancelled waiter never calls back", async () => {
   const realSetTimeout = globalThis.setTimeout;
   const realClearTimeout = globalThis.clearTimeout;
   const timers: { fn: () => void; at: number; cleared: boolean }[] = [];
@@ -114,4 +114,4 @@ propTest("whenSettled gives up at the exit cap and a cancelled waiter never call
     globalThis.setTimeout = realSetTimeout;
     globalThis.clearTimeout = realClearTimeout;
   }
-}));
+});
