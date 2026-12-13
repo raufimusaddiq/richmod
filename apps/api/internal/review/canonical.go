@@ -9,7 +9,6 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/raufimusaddiq/richmod/apps/api/internal/platform/httpx"
 	"github.com/raufimusaddiq/richmod/apps/reviewdomain"
@@ -111,8 +110,7 @@ func (h *Handler) Resolve(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if uuid.Validate(r.PathValue("id")) != nil {
-		writeJSON(w, 404, map[string]string{"error": "review not found"})
+	if _, ok := reviewID(w, r); !ok {
 		return
 	}
 	var in resolveInput
