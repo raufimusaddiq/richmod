@@ -204,14 +204,11 @@ func tg9ChainStep(a *tg9App, st *tg9ChainState, act tg9ChainAct) (tearhost.Raw, 
 		req, tx := st.Reqs[act.Req], st.Txs[act.Req]
 		var txStatus string
 		tg9Must(a.pool.QueryRow(ctx, `SELECT status FROM transaction WHERE id=$1`, tx).Scan(&txStatus))
-		if txStatus != "CONFIRMED" {
-			var convState string
-			tg9Must(a.pool.QueryRow(ctx, `SELECT state FROM review_conversation WHERE review_request_id=$1`, req).Scan(&convState))
-			if convState == "AWAITING_MERCHANT_DECISION" {
-				return nil, tearhost.Assert("merchant-question-needs-confirmed-tx", fmt.Sprintf("tx=%s conv=MERCHANT", txStatus))
-			}
-			return out, nil
-		}
+		var evBefore int
+		tg9Must(a.pool.QueryRow(ctx, `SELECT count(*) FROM transaction_evidence WHERE transaction_id=$1 AND evidence_type='TELEGRAM_REVIEW_REPLY' AND metadata_json->>'review_request_id'=$2 AND metadata_json->>'classification'='CONFIRM'`, tx, req).Scan(&evBefore))
+		convBefore := ""
+		tg9Must(a.pool.QueryRow(ctx, `SELECT state FROM review_conversation WHERE review_request_id=$1`, req).Scan(&convBefore))
+		tg9Exec(a, `UPDATE transaction SET category_id=$2,merchant_id=NULLIF($3,'')::uuid WHERE id=$1`, tx, catID, merchID)
 		var srcEv string
 		tg9Must(a.pool.QueryRow(ctx, `INSERT INTO source_event(household_id,source_type,external_id,received_at,payload_hash,processing_status) VALUES($1,'TELEGRAM_TEXT',$2,now(),$3,'RECEIVED') RETURNING id`, a.household, fmt.Sprintf("tg9-confirm-%s-%d", req, time.Now().UnixNano()), []byte(req)).Scan(&srcEv))
 		tx2, err := a.pool.Begin(ctx)
@@ -228,6 +225,17 @@ func tg9ChainStep(a *tg9App, st *tg9ChainState, act tg9ChainAct) (tearhost.Raw, 
 		tg9Must(tx2.Commit(ctx))
 		_, reqSt, conv, _ := tg9ChainRead(a, req)
 		_ = reqSt
+		if txStatus != "CONFIRMED" {
+			var ev int
+			tg9Must(a.pool.QueryRow(ctx, `SELECT count(*) FROM transaction_evidence WHERE transaction_id=$1 AND evidence_type='TELEGRAM_REVIEW_REPLY' AND metadata_json->>'review_request_id'=$2 AND metadata_json->>'classification'='CONFIRM'`, tx, req).Scan(&ev))
+			if ev != evBefore {
+				return nil, tearhost.Assert("confirm-on-unconfirmed-no-evidence", fmt.Sprintf("evidence=%d->%d tx=%s ask=%v conv=%s", evBefore, ev, txStatus, ask, conv))
+			}
+			if ask || (conv == "AWAITING_MERCHANT_DECISION" && convBefore != "AWAITING_MERCHANT_DECISION") {
+				return nil, tearhost.Assert("confirm-on-unconfirmed-no-question", fmt.Sprintf("ask=%v conv=%s tx=%s", ask, conv, txStatus))
+			}
+			return out, nil
+		}
 		evidence := 0
 		tg9Must(a.pool.QueryRow(ctx, `SELECT count(*) FROM transaction_evidence WHERE transaction_id=$1 AND evidence_type='TELEGRAM_REVIEW_REPLY' AND metadata_json->>'review_request_id'=$2 AND metadata_json->>'classification'='CONFIRM'`, tx, req).Scan(&evidence))
 		if evidence < 1 {
@@ -288,14 +296,26 @@ func tg9ChainStep(a *tg9App, st *tg9ChainState, act tg9ChainAct) (tearhost.Raw, 
 		if act.Req >= len(st.Reqs) {
 			return tearhost.Raw("null"), nil
 		}
+		req := st.Reqs[act.Req]
 		tx := st.Txs[act.Req]
+		_, _, convBefore, txBefore := tg9ChainRead(a, req)
 		tg9Exec(a, `UPDATE transaction SET status='VOIDED',confirmed_at=NULL,voided_at=now() WHERE id=$1 AND status='CONFIRMED'`, tx)
+		_, _, convAfter, _ := tg9ChainRead(a, req)
+		if txBefore == "CONFIRMED" && convBefore == "AWAITING_MERCHANT_DECISION" && convAfter == "AWAITING_MERCHANT_DECISION" {
+			return nil, tearhost.Assert("merchant-question-never-outlives-tx", "void left conversation in merchant decision")
+		}
 	case "unconfirm":
 		if act.Req >= len(st.Reqs) {
 			return tearhost.Raw("null"), nil
 		}
+		req := st.Reqs[act.Req]
 		tx := st.Txs[act.Req]
+		_, _, convBefore, txBefore := tg9ChainRead(a, req)
 		tg9Exec(a, `UPDATE transaction SET status='NEEDS_REVIEW',confirmed_at=NULL WHERE id=$1 AND status='CONFIRMED'`, tx)
+		_, _, convAfter, _ := tg9ChainRead(a, req)
+		if txBefore == "CONFIRMED" && convBefore == "AWAITING_MERCHANT_DECISION" && convAfter == "AWAITING_MERCHANT_DECISION" {
+			return nil, tearhost.Assert("merchant-question-never-outlives-tx", "unconfirm left conversation in merchant decision")
+		}
 	case "answer":
 		if act.Req >= len(st.Reqs) {
 			return tearhost.Raw("null"), nil
@@ -307,7 +327,7 @@ func tg9ChainStep(a *tg9App, st *tg9ChainState, act tg9ChainAct) (tearhost.Raw, 
 			var eligible bool
 			tg9Must(a.pool.QueryRow(ctx, `SELECT merchant_id IS NOT NULL AND category_id IS NOT NULL AND status='CONFIRMED' FROM transaction WHERE id=$1`, st.Txs[act.Req]).Scan(&eligible))
 			if act.Answer == "remember" && !eligible {
-				return out, nil
+				return nil, tearhost.Assert("answer-remember-needs-eligible-tx", fmt.Sprintf("tx=%s eligible=%v", st.Txs[act.Req], eligible))
 			}
 			var srcEv string
 			tg9Must(a.pool.QueryRow(ctx, `INSERT INTO source_event(household_id,source_type,external_id,received_at,payload_hash,processing_status) VALUES($1,'TELEGRAM_TEXT',$2,now(),$3,'RECEIVED') RETURNING id`, a.household, fmt.Sprintf("tg9-answer-%s-%s-%d", req, act.Answer, time.Now().UnixNano()), []byte(req+act.Answer)).Scan(&srcEv))

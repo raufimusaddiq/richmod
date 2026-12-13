@@ -309,6 +309,15 @@ type tg9CardState struct {
 	N      int  `json:"n"`
 }
 
+func tg9RecipState(a *tg9App, recip string) (string, int64, int) {
+	var d string
+	var m int64
+	tg9Must(a.pool.QueryRow(a.ctx, `SELECT delivery_status,COALESCE(telegram_message_id,0) FROM review_request_recipient WHERE id=$1`, recip).Scan(&d, &m))
+	var retire int
+	tg9Must(a.pool.QueryRow(a.ctx, `SELECT count(*) FROM job WHERE type='RETIRE_TELEGRAM_REVIEW_CARD' AND payload_json->>'recipient_id'=$1`, recip).Scan(&retire))
+	return d, m, retire
+}
+
 func tg9Event(a *tg9App, ev tg9CardAct, st *tg9CardState) error {
 	reqs, recips, items := tg9Tracked(a)
 	if ev.Op == "admit" {
@@ -322,11 +331,63 @@ func tg9Event(a *tg9App, ev tg9CardAct, st *tg9CardState) error {
 		tg9Sweep(a)
 		return nil
 	}
+	if ev.Op == "close-deliver" {
+		tg9Admit(a)
+		r2, rc2, it2 := tg9Tracked(a)
+		if len(r2) == 0 {
+			return nil
+		}
+		req, recip, item := r2[len(r2)-1], rc2[len(rc2)-1], it2[len(it2)-1]
+		if d, _, _ := tg9Row(a, recip); d != "PENDING" {
+			return nil
+		}
+		tg9Close(a, req, item)
+		tg9Deliver(a, req, recip)
+		d3, _, _ := tg9RecipState(a, recip)
+		if d3 != "SKIPPED" {
+			return tearhost.Assert("closed-send-skipped", fmt.Sprintf("fresh closed deliver d=%s want SKIPPED", d3))
+		}
+		return nil
+	}
+	if ev.Op == "fail-fresh" {
+		tg9Admit(a)
+		tg9Admit(a)
+		r2, rc2, _ := tg9Tracked(a)
+		if len(r2) == 0 {
+			return nil
+		}
+		var req, recip string
+		hasWaiting := false
+		for j := range rc2 {
+			dj, _, _ := tg9Row(a, rc2[j])
+			if dj == "QUEUED" {
+				hasWaiting = true
+			}
+			if dj == "PENDING" && req == "" {
+				req, recip = r2[j], rc2[j]
+			}
+		}
+		if req == "" || !hasWaiting {
+			return nil
+		}
+		tg9FailSendJob(a, req, recip)
+		d3, _, _ := tg9RecipState(a, recip)
+		if d3 != "FAILED" && d3 != "SKIPPED" {
+			return tearhost.Assert("failed-send-frees-slot", fmt.Sprintf("fresh fail d=%s want FAILED/SKIPPED", d3))
+		}
+		if tg9Waiting(a) > 0 && tg9Live(a, a.chat) == 0 {
+			return tearhost.Assert("failed-send-frees-slot", "slot not freed: waiting cards with no live card after fail")
+		}
+		return nil
+	}
 	i := ev.I
 	if i < 0 || i >= len(recips) {
 		return nil
 	}
 	req, recip, item := reqs[i], recips[i], items[i]
+	dBefore, msgBefore, _ := tg9RecipState(a, recip)
+	_, rBefore, _ := tg9Row(a, recip)
+	_, hadSend := tg9PendingSend(a, req)
 	switch ev.Op {
 	case "deliver":
 		tg9Deliver(a, req, recip)
@@ -352,16 +413,55 @@ func tg9Event(a *tg9App, ev tg9CardAct, st *tg9CardState) error {
 	case "claim-deliver":
 		if d, _, _ := tg9Row(a, recip); d == "PENDING" {
 			send := tg9ClaimSend(a, req)
-			if ev.Other >= 0 && ev.Other < len(recips) {
+			renewedOther := ev.Other >= 0 && ev.Other < len(recips)
+			if renewedOther {
 				tg9Renew(a, recips[ev.Other])
 			}
 			tg9CompleteSend(a, send)
+			if renewedOther {
+				d2, msg2, retire2 := tg9RecipState(a, recip)
+				if d2 == "QUEUED" && msg2 == 0 {
+					if retire2 < 1 {
+						return tearhost.Assert("late-send-retires-demoted", fmt.Sprintf("late card QUEUED msg=0 retire=%d", retire2))
+					}
+					if live := tg9Live(a, a.chat); live != 1 {
+						return tearhost.Assert("late-send-yields-to-live", fmt.Sprintf("live=%d want 1", live))
+					}
+				}
+			}
 		}
 	case "sweep-deliver":
 		tg9Sweep(a)
 		tg9Deliver(a, req, recip)
 	default:
 		return fmt.Errorf("unknown op %q", ev.Op)
+	}
+	dAfter, msgAfter, _ := tg9RecipState(a, recip)
+	_, rAfter, _ := tg9Row(a, recip)
+	closedBefore := rBefore == "RESOLVED" || rBefore == "CANCELLED"
+	switch ev.Op {
+	case "deliver", "claim-deliver", "sweep-deliver":
+		if closedBefore && dBefore == "PENDING" && hadSend && dAfter != "SKIPPED" && rAfter == rBefore {
+			return tearhost.Assert("closed-send-skipped", fmt.Sprintf("op=%s d=%s->%s msg=%d r=%s", ev.Op, dBefore, dAfter, msgAfter, rAfter))
+		}
+	case "fail":
+		if dBefore == "PENDING" {
+			if dAfter != "FAILED" && dAfter != "SKIPPED" {
+				return tearhost.Assert("failed-send-frees-slot", fmt.Sprintf("d=%s->%s want FAILED/SKIPPED", dBefore, dAfter))
+			}
+		}
+	case "continue":
+		if dBefore == "SENT" && rBefore == "OPEN" {
+			if live := tg9Live(a, a.chat); live != 1 {
+				return tearhost.Assert("continue-keeps-one-live", fmt.Sprintf("live=%d want 1", live))
+			}
+			var newMsg int64
+			var n int
+			tg9Must(a.pool.QueryRow(a.ctx, `SELECT count(*),COALESCE(min(rr.telegram_message_id),0) FROM review_request_recipient rr JOIN review_request r ON r.id=rr.review_request_id WHERE rr.telegram_chat_id=$1 AND rr.delivery_status='SENT' AND r.status='OPEN' AND rr.telegram_message_id IS NOT NULL`, a.chat).Scan(&n, &newMsg))
+			if n == 1 && newMsg != 0 && msgBefore != 0 && newMsg != msgBefore {
+				return tearhost.Assert("continue-keeps-old-message", fmt.Sprintf("live msg %d != old %d", newMsg, msgBefore))
+			}
+		}
 	}
 	return nil
 }
@@ -414,6 +514,16 @@ func tg9CardDef() tearhost.TestDef {
 					tearhost.GenField{Name: "i", Gen: tearhost.GConst(0)},
 					tearhost.GenField{Name: "other", Gen: tearhost.GConst(-1)},
 				), 1),
+				tearhost.Generated("close-deliver", tearhost.GObject(
+					tearhost.GenField{Name: "op", Gen: tearhost.GConst("close-deliver")},
+					tearhost.GenField{Name: "i", Gen: tearhost.GConst(0)},
+					tearhost.GenField{Name: "other", Gen: tearhost.GConst(-1)},
+				), 2),
+				tearhost.Generated("fail-fresh", tearhost.GObject(
+					tearhost.GenField{Name: "op", Gen: tearhost.GConst("fail-fresh")},
+					tearhost.GenField{Name: "i", Gen: tearhost.GConst(0)},
+					tearhost.GenField{Name: "other", Gen: tearhost.GConst(-1)},
+				), 2),
 			}
 			if n > 0 {
 				idx := tearhost.GInt(0, int64(n-1))
@@ -430,7 +540,7 @@ func tg9CardDef() tearhost.TestDef {
 					), weight)
 				}
 				ops = append(ops,
-					grp("deliver", 3, false), grp("fail", 1, false), grp("close", 2, false),
+					grp("deliver", 3, false), grp("fail", 3, false), grp("close", 2, false),
 					grp("expire-request", 1, false), grp("expire-copy", 2, false), grp("renew", 2, false),
 					grp("continue", 1, false), grp("claim", 1, false), grp("claim-deliver", 2, true),
 					grp("sweep-deliver", 1, false),

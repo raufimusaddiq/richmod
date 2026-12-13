@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -33,6 +34,12 @@ func tg9StepBinding(kind, review, phase string, hasMerchant bool) agentReviewBin
 		"ASSET_WEALTH": "AWAITING_ASSET_WEALTH", "INVESTMENT": "AWAITING_INVESTMENT_ACCOUNT",
 		"MERCHANT_DECISION": "AWAITING_MERCHANT_DECISION",
 	}[phase]
+	if review == "" {
+		review = map[string]string{
+			"payslip": "PAYSLIP_CONFIRMATION", "bank": bankReviewType, "cycle": cycleReviewType,
+			"facts": "AMBIGUOUS_CATEGORY", "evidence": "FINANCIAL_EMAIL_FACTS", "screenshot": missingAmountReviewType,
+		}[kind]
+	}
 	card := agentReviewBinding{ReviewType: review, ConversationState: state, TargetID: "x", ReviewRequestID: "r"}
 	switch kind {
 	case "payslip", "screenshot":
@@ -85,22 +92,96 @@ func tg9StepDef() tearhost.TestDef {
 				return nil, err
 			}
 			card := tg9StepBinding(in.Kind, in.Review, in.Phase, in.Merchant)
+			rev := card.ReviewType
 			step, has := stepForBinding(card)
 			kindName, fact := tg9StepKindName(step.Kind), string(step.Fact)
-			if in.Phase == "MERCHANT_DECISION" && in.Kind == "facts" && has && kindName != "confirm" {
-				return nil, tearhost.Assert("merchant-decision-is-confirm", fmt.Sprintf("step=%s fact=%s", kindName, fact))
+			fail := func(name, msg string) (tearhost.Raw, error) { return nil, tearhost.Assert(name, msg) }
+			if in.Phase == "MERCHANT_DECISION" && in.Kind == "facts" && engineOwnedType(rev) {
+				if !has {
+					return fail("reachable-step-defined", "MERCHANT_DECISION facts has=false")
+				}
+				if kindName != "confirm" {
+					return fail("merchant-decision-is-confirm", fmt.Sprintf("step=%s fact=%s", kindName, fact))
+				}
 			}
-			if in.Phase == "CATEGORY" && in.Kind == "facts" && has && kindName != "choice" {
-				return nil, tearhost.Assert("category-is-choice", fmt.Sprintf("step=%s fact=%s", kindName, fact))
+			if in.Phase == "CATEGORY" && in.Kind == "facts" && engineOwnedType(rev) {
+				if !has {
+					return fail("reachable-step-defined", "CATEGORY facts has=false")
+				}
+				if kindName != "choice" {
+					return fail("category-is-choice", fmt.Sprintf("step=%s fact=%s", kindName, fact))
+				}
 			}
-			if in.Kind == "cycle" && in.Phase == "CYCLE_ACCOUNT" && has && kindName != "choice" {
-				return nil, tearhost.Assert("cycle-account-is-choice", kindName)
+			if in.Kind == "cycle" && rev == cycleReviewType && in.Phase == "CYCLE_ACCOUNT" {
+				if !has {
+					return fail("reachable-step-defined", "CYCLE_ACCOUNT cycle has=false")
+				}
+				if kindName != "choice" {
+					return fail("cycle-account-is-choice", kindName)
+				}
 			}
-			if in.Kind == "cycle" && in.Phase == "CYCLE_AMOUNT" && has && fact != "splitamount" {
-				return nil, tearhost.Assert("cycle-amount-is-split-fact", fact)
+			if in.Kind == "cycle" && rev == cycleReviewType && in.Phase == "CYCLE_AMOUNT" {
+				if !has {
+					return fail("reachable-step-defined", "CYCLE_AMOUNT cycle has=false")
+				}
+				if fact != "splitamount" {
+					return fail("cycle-amount-is-split-fact", fact)
+				}
 			}
-			if in.Kind == "bank" && in.Phase == "DATE" && has && kindName != "fact" {
-				return nil, tearhost.Assert("bank-date-is-fact", kindName)
+			switch {
+			case in.Kind == "bank" && rev == bankReviewType && in.Phase == "DATE":
+				if !has {
+					return fail("reachable-step-defined", "bank DATE has=false")
+				}
+				if kindName != "fact" {
+					return fail("bank-date-is-fact", kindName)
+				}
+			case in.Kind == "bank" && rev == bankReviewType && in.Phase == "BANK_ACCOUNT":
+				if !has || kindName != "choice" || fact != "bankaccount" {
+					return fail("bank-account-is-choice", fmt.Sprintf("has=%v step=%s fact=%s", has, kindName, fact))
+				}
+			case in.Kind == "bank" && rev == bankReviewType && in.Phase == "CONFIRMATION":
+				if !has || kindName != "choice" || fact != "bankconfirm" {
+					return fail("bank-confirmation-is-choice", fmt.Sprintf("has=%v step=%s fact=%s", has, kindName, fact))
+				}
+			case in.Kind == "screenshot" && rev == missingAmountReviewType && in.Phase == "CONFIRMATION":
+				if !has || kindName != "choice" || fact != "proposalincome" {
+					return fail("screenshot-confirmation-is-choice", fmt.Sprintf("has=%v step=%s fact=%s", has, kindName, fact))
+				}
+			case in.Kind == "screenshot" && rev == missingAmountReviewType && in.Phase != "CONFIRMATION":
+				if !has || kindName != "fact" || fact != "amount" {
+					return fail("screenshot-amount-is-fact", fmt.Sprintf("has=%v step=%s fact=%s phase=%s", has, kindName, fact, in.Phase))
+				}
+			case in.Kind == "payslip" && payslipReviewType(rev) && in.Phase == "DATE":
+				if !has || kindName != "fact" || fact != "date" {
+					return fail("payslip-date-is-fact", fmt.Sprintf("has=%v step=%s fact=%s", has, kindName, fact))
+				}
+			case in.Kind == "payslip" && payslipReviewType(rev) && in.Phase != "DATE":
+				if !has || kindName != "choice" || fact != "salary" {
+					return fail("payslip-otherwise-is-salary-choice", fmt.Sprintf("has=%v step=%s fact=%s phase=%s", has, kindName, fact, in.Phase))
+				}
+			case in.Kind == "facts" && in.Phase == "MERCHANT" && in.Review == "UNKNOWN_MERCHANT" && !in.Merchant:
+				if !has || kindName != "fact" || fact != "merchant" {
+					return fail("merchant-gate-without-merchant-is-fact", fmt.Sprintf("has=%v step=%s fact=%s", has, kindName, fact))
+				}
+			case in.Kind == "facts" && engineOwnedType(rev) && in.Phase == "ASSET_WEALTH":
+				if !has {
+					return fail("reachable-step-defined", "ASSET_WEALTH facts has=false")
+				}
+				if kindName != "choice" || fact != "asset" {
+					return fail("asset-wealth-is-choice", fmt.Sprintf("step=%s fact=%s", kindName, fact))
+				}
+			case in.Kind == "facts" && engineOwnedType(rev) && in.Phase == "INVESTMENT":
+				if !has {
+					return fail("reachable-step-defined", "INVESTMENT facts has=false")
+				}
+				if kindName != "choice" || fact != "invest" {
+					return fail("investment-is-choice", fmt.Sprintf("step=%s fact=%s", kindName, fact))
+				}
+			case in.Kind == "evidence":
+				if !has || kindName != "choice" {
+					return fail("evidence-is-choice", fmt.Sprintf("has=%v step=%s fact=%s", has, kindName, fact))
+				}
 			}
 			out, _ := json.Marshal(map[string]any{"kind": in.Kind, "phase": in.Phase, "review": in.Review, "has": has, "step": kindName, "fact": fact})
 			w.Send("app", raw)
@@ -210,6 +291,9 @@ func tg9CycleDef() tearhost.TestDef {
 				}
 			})
 			st2, total := tg9CycleObserved(a)
+			if in.Op == "cancel" && (state == "AWAITING_CYCLE_ACCOUNT" || state == "AWAITING_CYCLE_AMOUNT") && total != 0 {
+				return nil, tearhost.Assert("cancel-writes-no-allocations", fmt.Sprintf("total=%d state=%s", total, st2))
+			}
 			if st2 == "RESOLVED" && total != 1200000 {
 				return nil, tearhost.Assert("settled-splits-are-exact", fmt.Sprintf("total=%d want 1200000", total))
 			}
@@ -253,16 +337,35 @@ func tg9ActionStatus(a *tg9App, id string) (string, string) {
 	return status, amount
 }
 
-func tg9PendingTap(a *tg9App, actionID string, confirm bool) {
+func tg9RetireCountSuffix(a *tg9App, chat, msg int64, suffix string) int {
+	var n int
+	tg9Must(a.pool.QueryRow(a.ctx, `SELECT count(*) FROM job WHERE type='EDIT_TELEGRAM_MESSAGE' AND (payload_json->>'chat_id')::bigint=$1 AND (payload_json->>'message_id')::bigint=$2 AND payload_json->>'text' LIKE '%'||$3||'%'`, chat, msg, suffix).Scan(&n))
+	return n
+}
+
+var tg9PendingMsgSeq int64
+
+func tg9PendingTap(a *tg9App, actionID string, confirm bool) int64 {
 	ctx := a.ctx
 	var token string
 	tg9Must(a.pool.QueryRow(ctx, `SELECT confirmation_token::text FROM telegram_pending_action WHERE id=$1`, actionID).Scan(&token))
+	msgID := int64(900000 + atomic.AddInt64(&tg9PendingMsgSeq, 1))
 	upd := telegramUpdate{}
 	upd.Message.From.ID, upd.Message.Chat.ID = a.chat, a.chat
 	upd.CallbackQuery = &telegramCallbackQuery{ID: "cb"}
+	upd.CallbackQuery.From.ID = a.chat
+	upd.CallbackQuery.Message.Chat.ID = a.chat
+	upd.CallbackQuery.Message.MessageID = msgID
+	upd.CallbackQuery.Message.Text = "Ubah transaksi?"
+	data := callbackPendingActionNo + ":" + token
+	if confirm {
+		data = callbackPendingActionYes + ":" + token
+	}
 	var srcID string
 	tg9Must(a.pool.QueryRow(ctx, `INSERT INTO source_event(household_id,source_type,external_id,received_at,payload_hash,processing_status) VALUES($1,'TELEGRAM_CALLBACK',$2,now(),$3,'RECEIVED') RETURNING id`, a.household, fmt.Sprintf("tg9-pend-%d", time.Now().UnixNano()), []byte(fmt.Sprint(time.Now().UnixNano()))).Scan(&srcID))
-	_, _ = NewProcessor(a.pool, nil).processPendingEdit(ctx, a.household, upd, srcID, confirm, token)
+	_, err := NewProcessor(a.pool, nil).processPendingConfirmCallback(ctx, srcID, a.household, upd, data)
+	tg9Must(err)
+	return msgID
 }
 
 type tg9PendingIn struct {
@@ -279,8 +382,23 @@ func tg9PendingOne(a *tg9App, in tg9PendingIn, check bool) (tearhost.Raw, error)
 	defer func() { _, _ = a.pool.Exec(a.ctx, `DELETE FROM telegram_pending_action WHERE id=$1`, actionID) }()
 	eligible := in.ActionStatus == "PENDING" && !in.Expired
 	if in.Op == "confirm" {
-		tg9PendingTap(a, actionID, true)
+		msgID := tg9PendingTap(a, actionID, true)
 		gotStatus, gotAmount := tg9ActionStatus(a, actionID)
+		if check && eligible {
+			if n := tg9RetireCountSuffix(a, a.chat, msgID, "Dikonfirmasi."); n != 1 {
+				return nil, tearhost.Assert("confirm-retires-buttons", fmt.Sprintf("retire jobs=%d want 1", n))
+			}
+			var markup string
+			tg9Must(a.pool.QueryRow(a.ctx, `SELECT COALESCE(payload_json->'reply_markup','null'::jsonb)::text FROM job WHERE type='EDIT_TELEGRAM_MESSAGE' AND (payload_json->>'chat_id')::bigint=$1 AND (payload_json->>'message_id')::bigint=$2 AND payload_json->>'text' LIKE '%Dikonfirmasi.%' ORDER BY created_at DESC LIMIT 1`, a.chat, msgID).Scan(&markup))
+			if strings.ReplaceAll(markup, " ", "") != `{"inline_keyboard":[]}` {
+				return nil, tearhost.Assert("confirm-retires-buttons", fmt.Sprintf("markup=%s want empty keyboard", markup))
+			}
+		}
+		if check && !eligible {
+			if n := tg9RetireCountSuffix(a, a.chat, msgID, "Tidak lagi berlaku."); n != 1 {
+				return nil, tearhost.Assert("inert-tap-retires-buttons", fmt.Sprintf("stale-retire jobs=%d want 1", n))
+			}
+		}
 		if check {
 			if eligible && in.TxStatus == "CONFIRMED" {
 				if gotStatus != "CONFIRMED" || gotAmount != in.Want {
@@ -302,12 +420,15 @@ func tg9PendingOne(a *tg9App, in tg9PendingIn, check bool) (tearhost.Raw, error)
 			return nil, tearhost.Assert("double-confirm-idempotent", fmt.Sprintf("%s/%s -> %s/%s", gotStatus, gotAmount, s2, a2))
 		}
 	} else {
-		tg9PendingTap(a, actionID, false)
+		msgID := tg9PendingTap(a, actionID, false)
 		gotStatus, gotAmount := tg9ActionStatus(a, actionID)
 		if check {
 			if eligible {
 				if gotStatus != "CANCELLED" || gotAmount != in.Cur {
 					return nil, tearhost.Assert("cancel-cancels-no-change", fmt.Sprintf("status=%s amount=%s", gotStatus, gotAmount))
+				}
+				if n := tg9RetireCountSuffix(a, a.chat, msgID, "Dibatalkan."); n != 1 {
+					return nil, tearhost.Assert("cancel-retires-buttons", fmt.Sprintf("retire jobs=%d want 1", n))
 				}
 			} else if gotStatus != in.ActionStatus || gotAmount != in.Cur {
 				return nil, tearhost.Assert("settled-or-expired-inert", fmt.Sprintf("cancel status=%s amount=%s want %s/%s", gotStatus, gotAmount, in.ActionStatus, in.Cur))
@@ -386,6 +507,49 @@ func tg9PendingDef() tearhost.TestDef {
 	}
 }
 
+var tg9CardChoiceMsgSeq int64
+
+func tg9CardChoiceSeed(a *tg9App, status string, expired bool) (choice, token, txID string, msgID int64) {
+	ctx := a.ctx
+	_, errCat := a.pool.Exec(ctx, `INSERT INTO category(household_id,name,slug) VALUES($1,'Makan','makan') ON CONFLICT DO NOTHING`, a.household)
+	tg9Must(errCat)
+	tg9Must(a.pool.QueryRow(ctx, `INSERT INTO transaction(household_id,type,status,amount,currency,transaction_at,description,created_by_user_id) VALUES($1,'EXPENSE','NEEDS_REVIEW',36500,'IDR',now(),'binding test',$2) RETURNING id`, a.household, a.user).Scan(&txID))
+	var itemID, reqID string
+	tg9Must(a.pool.QueryRow(ctx, `INSERT INTO review_item(household_id,transaction_id,review_type,status,decision) VALUES($1,$2,'AMBIGUOUS_CATEGORY','OPEN','{"version":1,"reasonCode":"AMBIGUOUS_CATEGORY","missingFacts":["category"],"allowedActions":["CONFIRM_REVIEW","IGNORE"]}'::jsonb) RETURNING id`, a.household, txID).Scan(&itemID))
+	tg9Must(a.pool.QueryRow(ctx, `INSERT INTO review_request(household_id,review_item_id,transaction_id,review_type,status,telegram_chat_id) VALUES($1,$2,$3,'AMBIGUOUS_CATEGORY','OPEN',$4) RETURNING id`, a.household, itemID, txID, a.chat).Scan(&reqID))
+	_, err := a.pool.Exec(ctx, `INSERT INTO review_conversation(review_request_id,state) VALUES($1,'AWAITING_CATEGORY')`, reqID)
+	tg9Must(err)
+	realTx := txID
+	msgID = int64(960000 + atomic.AddInt64(&tg9CardChoiceMsgSeq, 1))
+	_, errRec := a.pool.Exec(ctx, `INSERT INTO review_request_recipient(review_request_id,telegram_chat_id,telegram_message_id,delivery_status) VALUES($1,$2,$3,'SENT')`, reqID, a.chat, msgID)
+	tg9Must(errRec)
+	var src string
+	stamp := time.Now().UnixNano()
+	tg9Must(a.pool.QueryRow(ctx, `INSERT INTO source_event(household_id,source_type,external_id,received_at,payload_hash,processing_status) VALUES($1,'TELEGRAM_TEXT',$2,now(),$3,'PROCESSED') RETURNING id`, a.household, fmt.Sprintf("tg9-cc-src-%d", stamp), []byte(fmt.Sprintf("src%d", stamp))).Scan(&src))
+	expiry := "now()+interval '1 hour'"
+	if expired {
+		expiry = "now()-interval '1 minute'"
+	}
+	tg9Must(a.pool.QueryRow(ctx, `INSERT INTO telegram_pending_card_choice(household_id,telegram_user_id,telegram_chat_id,source_event_id,answer_field,answer_value,status,expires_at) VALUES($1,$2,$3,$4,'category_slug','makan',$5::text,`+expiry+`) RETURNING id`, a.household, a.chat, a.chat, src, status).Scan(&choice))
+	tg9Must(a.pool.QueryRow(ctx, `INSERT INTO telegram_pending_card_choice_option(choice_id,position,review_request_id) VALUES($1,1,$2) RETURNING token::text`, choice, reqID).Scan(&token))
+	return choice, token, realTx, msgID
+}
+
+func tg9CardChoiceTap(a *tg9App, token string, cardMsgID, tapMsgID int64) error {
+	ctx := a.ctx
+	var srcID string
+	tg9Must(a.pool.QueryRow(ctx, `INSERT INTO source_event(household_id,source_type,external_id,received_at,payload_hash,processing_status) VALUES($1,'TELEGRAM_CALLBACK',$2,now(),$3,'RECEIVED') RETURNING id`, a.household, fmt.Sprintf("tg9-cc-tap-%d-%d", time.Now().UnixNano(), tapMsgID), []byte(fmt.Sprintf("tap%d", tapMsgID))).Scan(&srcID))
+	upd := telegramUpdate{}
+	upd.Message.From.ID, upd.Message.Chat.ID, upd.Message.MessageID = a.chat, a.chat, tapMsgID
+	upd.CallbackQuery = &telegramCallbackQuery{ID: "cb"}
+	upd.CallbackQuery.From.ID = a.chat
+	upd.CallbackQuery.Message.Chat.ID = a.chat
+	upd.CallbackQuery.Message.MessageID = cardMsgID
+	upd.CallbackQuery.Message.Text = "Pilih kategori"
+	_, err := NewProcessor(a.pool, nil).processCardChoiceCallback(ctx, srcID, a.household, upd, callbackPendingCardPrefix+token)
+	return err
+}
+
 func tg9CardChoiceRound(w *tearhost.World, raws []tearhost.Raw) ([]tearhost.Raw, error) {
 	a := w.App.(*tg9App)
 	var in struct {
@@ -396,65 +560,71 @@ func tg9CardChoiceRound(w *tearhost.World, raws []tearhost.Raw) ([]tearhost.Raw,
 		return nil, err
 	}
 	ctx := a.ctx
-	var src string
-	stamp := time.Now().UnixNano()
-	tg9Must(a.pool.QueryRow(ctx, `INSERT INTO source_event(household_id,source_type,external_id,received_at,payload_hash,processing_status) VALUES($1,'TELEGRAM_TEXT',$2,now(),$3,'PROCESSED') RETURNING id`, a.household, fmt.Sprintf("tg9-cc-%d", stamp), []byte(fmt.Sprintf("tg9-cc-%d", stamp))).Scan(&src))
-	expiry := "now()+interval '1 hour'"
-	if in.Expired {
-		expiry = "now()-interval '1 minute'"
-	}
-	var choice string
-	tg9Must(a.pool.QueryRow(ctx, `INSERT INTO telegram_pending_card_choice(household_id,telegram_user_id,telegram_chat_id,source_event_id,answer_field,answer_value,status,expires_at) VALUES($1,$2,$3,$4,'category_slug','makan',$5::text,`+expiry+`) RETURNING id`, a.household, a.chat, a.chat, src, in.Status).Scan(&choice))
-	defer func() { _, _ = a.pool.Exec(ctx, `DELETE FROM telegram_pending_card_choice WHERE id=$1`, choice) }()
+	choice, token, txID, cardMsgID := tg9CardChoiceSeed(a, in.Status, in.Expired)
+	defer func() {
+		_, _ = a.pool.Exec(ctx, `DELETE FROM telegram_pending_card_choice WHERE id=$1`, choice)
+		_, _ = a.pool.Exec(ctx, `DELETE FROM review_request WHERE household_id=$1 AND transaction_id=$2`, a.household, txID)
+		_, _ = a.pool.Exec(ctx, `DELETE FROM review_item WHERE household_id=$1 AND transaction_id=$2`, a.household, txID)
+		_, _ = a.pool.Exec(ctx, `DELETE FROM transaction WHERE id=$1`, txID)
+	}()
 	var wg sync.WaitGroup
-	applied := make([]int64, len(raws))
 	errs := make([]error, len(raws))
+	start := make(chan struct{})
 	for i := range raws {
 		wg.Add(1)
 		go func(j int) {
 			defer wg.Done()
-			tx, err := a.pool.Begin(ctx)
-			if err != nil {
-				errs[j] = err
-				return
-			}
-			defer tx.Rollback(ctx)
-			tag, err := tx.Exec(ctx, `UPDATE telegram_pending_card_choice SET status='RESOLVED',resolved_at=now() WHERE id=$1 AND status='PENDING' AND expires_at>now()`, choice)
-			if err != nil {
-				errs[j] = err
-				return
-			}
-			applied[j] = tag.RowsAffected()
-			if err := tx.Commit(ctx); err != nil {
-				errs[j] = err
-			}
+			<-start
+			errs[j] = tg9CardChoiceTap(a, token, cardMsgID, int64(950000+j))
 		}(i)
 	}
+	close(start)
 	wg.Wait()
 	for _, e := range errs {
 		if e != nil {
 			return nil, e
 		}
 	}
-	var totalApplied int64
-	for _, v := range applied {
-		totalApplied += v
-	}
 	wantApplied := int64(0)
 	if in.Status == "PENDING" && !in.Expired {
 		wantApplied = 1
 	}
-	if totalApplied != wantApplied {
-		return nil, tearhost.Assert("cardchoice-claims-once", fmt.Sprintf("applied=%d want %d status=%s expired=%v", totalApplied, wantApplied, in.Status, in.Expired))
+	var gotStatus, txStatus, slug string
+	tg9Must(a.pool.QueryRow(ctx, `SELECT status FROM telegram_pending_card_choice WHERE id=$1`, choice).Scan(&gotStatus))
+	tg9Must(a.pool.QueryRow(ctx, `SELECT t.status,COALESCE(c.slug,'') FROM transaction t LEFT JOIN category c ON c.id=t.category_id WHERE t.id=$1`, txID).Scan(&txStatus, &slug))
+	applied := int64(0)
+	if txStatus == "CONFIRMED" && slug == "makan" {
+		applied = 1
 	}
-	var got string
-	tg9Must(a.pool.QueryRow(ctx, `SELECT status FROM telegram_pending_card_choice WHERE id=$1`, choice).Scan(&got))
+	if applied != wantApplied {
+		return nil, tearhost.Assert("cardchoice-applies-once", fmt.Sprintf("applied=%d want %d tx=%s slug=%s choice=%s gen=%s expired=%v", applied, wantApplied, txStatus, slug, gotStatus, in.Status, in.Expired))
+	}
 	wantStatus := in.Status
 	if wantApplied == 1 {
 		wantStatus = "RESOLVED"
 	}
-	if got != wantStatus {
-		return nil, tearhost.Assert("cardchoice-final-status", fmt.Sprintf("status=%s want %s", got, wantStatus))
+	if gotStatus != wantStatus {
+		return nil, tearhost.Assert("cardchoice-final-status", fmt.Sprintf("status=%s want %s", gotStatus, wantStatus))
+	}
+	if wantApplied == 1 {
+		if n := tg9RetireCountSuffix(a, a.chat, cardMsgID, "Sudah dipilih."); n != 1 {
+			return nil, tearhost.Assert("cardchoice-retires-buttons", fmt.Sprintf("retire jobs=%d want 1", n))
+		}
+		var ev, au int
+		tg9Must(a.pool.QueryRow(ctx, `SELECT count(*) FROM transaction_evidence WHERE transaction_id=$1 AND evidence_type='TELEGRAM_REVIEW_REPLY'`, txID).Scan(&ev))
+		tg9Must(a.pool.QueryRow(ctx, `SELECT count(*) FROM audit_log WHERE entity_id=$1 AND action='RESOLVE_REVIEW'`, txID).Scan(&au))
+		if ev != 1 || au != 1 {
+			return nil, tearhost.Assert("cardchoice-applies-once-writes", fmt.Sprintf("evidence=%d audit=%d want 1/1", ev, au))
+		}
+		if err := tg9CardChoiceTap(a, token, cardMsgID, 955555); err != nil {
+			return nil, err
+		}
+		var ev2, au2 int
+		tg9Must(a.pool.QueryRow(ctx, `SELECT count(*) FROM transaction_evidence WHERE transaction_id=$1 AND evidence_type='TELEGRAM_REVIEW_REPLY'`, txID).Scan(&ev2))
+		tg9Must(a.pool.QueryRow(ctx, `SELECT count(*) FROM audit_log WHERE entity_id=$1 AND action='RESOLVE_REVIEW'`, txID).Scan(&au2))
+		if ev2 != 1 || au2 != 1 {
+			return nil, tearhost.Assert("cardchoice-second-tap-stale", fmt.Sprintf("after stale tap evidence=%d audit=%d want 1/1", ev2, au2))
+		}
 	}
 	outs := make([]tearhost.Raw, len(raws))
 	for i := range raws {
