@@ -89,6 +89,9 @@ type cuReply struct {
 	Open    int    `json:"open"`
 	End     string `json:"end,omitempty"`
 	Legacy  bool   `json:"legacy"`
+	Cases   int    `json:"cases"`
+	Run     bool   `json:"run"`
+	ErrMsg  string `json:"err_msg,omitempty"`
 }
 
 func init() { RegisterTear(cuDef()) }
@@ -384,44 +387,7 @@ func cuDo(a *cuApp, act cuAction) cuReply {
 		t, p, revs := a.jobs()
 		return cuReply{Op: act.Op, Jobs: t, Pending: p, Revs: revs, OK: catchErr == nil, Err: catchErr != nil, Legacy: true}
 	case "remark":
-		a.mu.Lock()
-		seen := a.remarkSeen
-		a.mu.Unlock()
-		if seen {
-			_, open := a.cuCounts()
-			t, p, revs := a.jobs()
-			return cuReply{Op: act.Op, Jobs: t, Pending: p, Revs: revs, OK: true, Open: open, End: a.caseEnd()}
-		}
-		a.runPendingResidualSeed()
-		switch act.Kind {
-		case "open-pending":
-			var n int
-			_ = a.pool.QueryRow(bg, `SELECT count(*) FROM job WHERE type='GENERATE_CYCLE_RESIDUAL_REVIEW' AND payload_json->>'end_salary_event_id'=$1 AND status='PENDING'`, a.endEv).Scan(&n)
-			if n == 0 {
-				_, _ = a.pool.Exec(bg, `INSERT INTO job(type,household_id,payload_json,max_attempts) VALUES('GENERATE_CYCLE_RESIDUAL_REVIEW',$1,jsonb_build_object('household_id',$1::uuid,'end_salary_event_id',$2::uuid),5) ON CONFLICT DO NOTHING`, a.hh, a.endEv)
-			}
-			_, _ = a.pool.Exec(bg, `UPDATE job SET status='PENDING',finished_at=NULL WHERE type='GENERATE_CYCLE_RESIDUAL_REVIEW' AND payload_json->>'end_salary_event_id'=$1`, a.endEv)
-		case "resolved-none":
-			_, _ = a.pool.Exec(bg, `DELETE FROM job WHERE type='GENERATE_CYCLE_RESIDUAL_REVIEW' AND payload_json->>'end_salary_event_id'=$1`, a.endEv)
-			_, _ = a.pool.Exec(bg, `UPDATE review_item SET status='RESOLVED',resolved_at=now(),resolution_action='NO_LONGER_APPLICABLE' WHERE cycle_residual_case_id IN (SELECT id FROM cycle_residual_case WHERE household_id=$1 AND end_salary_event_id=$2) AND status IN ('OPEN','PENDING_SEND')`, a.hh, a.endEv)
-			a.revOne(bg)
-		case "resolved-current":
-			_, _ = a.pool.Exec(bg, `UPDATE job SET status='SUCCEEDED',finished_at=now() WHERE type='GENERATE_CYCLE_RESIDUAL_REVIEW' AND payload_json->>'end_salary_event_id'=$1`, a.endEv)
-			_, _ = a.pool.Exec(bg, `UPDATE review_item SET status='RESOLVED',resolved_at=now(),resolution_action='NO_LONGER_APPLICABLE' WHERE cycle_residual_case_id IN (SELECT id FROM cycle_residual_case WHERE household_id=$1 AND end_salary_event_id=$2) AND status IN ('OPEN','PENDING_SEND')`, a.hh, a.endEv)
-		case "resolved-superseded":
-			_, _ = a.pool.Exec(bg, `UPDATE job SET status='SUCCEEDED',finished_at=now() WHERE type='GENERATE_CYCLE_RESIDUAL_REVIEW' AND payload_json->>'end_salary_event_id'=$1`, a.endEv)
-			_, _ = a.pool.Exec(bg, `UPDATE review_item SET status='RESOLVED',resolved_at=now(),resolution_action='NO_LONGER_APPLICABLE' WHERE cycle_residual_case_id IN (SELECT id FROM cycle_residual_case WHERE household_id=$1 AND end_salary_event_id=$2) AND status IN ('OPEN','PENDING_SEND')`, a.hh, a.endEv)
-			a.revOne(bg)
-		}
-		if act.Kind != "open-pending" {
-			a.runPendingResidualSeed()
-		}
-		a.mu.Lock()
-		a.remarkSeen = true
-		a.mu.Unlock()
-		_, open := a.cuCounts()
-		t, p, revs := a.jobs()
-		return cuReply{Op: act.Op, Jobs: t, Pending: p, Revs: revs, OK: true, Open: open, End: a.caseEnd()}
+		return a.doRemark(bg, act)
 	case "prune":
 		var termID, residBefore string
 		_, _ = a.pool.Exec(bg, `INSERT INTO job(type,household_id,status,payload_json,finished_at) VALUES('PROCESS_DOCUMENT',$1,'SUCCEEDED','{}',now()-interval '40 days') RETURNING id`, a.hh)
@@ -489,9 +455,9 @@ func cuJudge(a *cuApp, act cuAction, r cuReply, acts []cuAction) error {
 			}
 		}
 		if (a.revisedPre || a.revised) && cases >= 1 {
-			skip := false
+			skip := a.remarkSeen
 			for _, o := range acts {
-				if o.Op == "remark" {
+				if o.Op == "remark" || o.Op == "legacyjob" {
 					skip = true
 				}
 			}
@@ -540,25 +506,22 @@ func cuJudge(a *cuApp, act cuAction, r cuReply, acts []cuAction) error {
 	if act.Op == "legacyjob" && r.Err {
 		return tearhost.Assert("legacy-revision-zero", fmt.Sprintf("msg=%s", r.Msg))
 	}
-	if act.Op == "remark" && !r.Err {
-		if a.remarkPre {
-			return nil
-		}
-		for _, o := range acts {
-			if o.Op == "catchup" || o.Op == "revise" || o.Op == "legacyjob" || o.Op == "generate" {
-				return nil
-			}
-		}
-		if cases < 1 {
-			return nil
+	if act.Op == "remark" {
+		if r.Err || !r.Run {
+			return tearhost.Assert("remark-reopens-one-review", fmt.Sprintf("kind=%s err=%v run=%v msg=%s", act.Kind, r.Err, r.Run, r.ErrMsg))
 		}
 		want := 0
 		switch act.Kind {
 		case "open-pending", "resolved-none", "resolved-superseded":
 			want = 1
 		}
-		if openReviews != want {
-			return tearhost.Assert("remark-reopens-one-review", fmt.Sprintf("kind=%s open=%d want %d", act.Kind, openReviews, want))
+		if r.Open != want {
+			return tearhost.Assert("remark-reopens-one-review", fmt.Sprintf("kind=%s open=%d want %d", act.Kind, r.Open, want))
+		}
+		if act.Kind == "resolved-superseded" || act.Kind == "resolved-none" {
+			if r.End != "2026-02-07" {
+				return tearhost.Assert("remark-window-end", fmt.Sprintf("kind=%s cycle_end=%s want 2026-02-07", act.Kind, r.End))
+			}
 		}
 	}
 	if act.Op == "generate" && cases >= 1 && a.revisedEnd != "" {
@@ -598,6 +561,163 @@ func (a *cuApp) caseEnd() string {
 	var e string
 	_ = a.pool.QueryRow(context.Background(), `SELECT cycle_end::text FROM cycle_residual_case WHERE household_id=$1 AND end_salary_event_id=$2 ORDER BY created_at DESC LIMIT 1`, a.hh, a.endEv).Scan(&e)
 	return e
+}
+
+type cuSeed struct {
+	hh, user, src, ss, startEv, endEv, endTx string
+}
+
+func (a *cuApp) seedRemarkCycle(bg context.Context) (cuSeed, error) {
+	var s cuSeed
+	stamp := time.Now().UnixNano()
+	q := func(sql string, args ...any) (string, error) {
+		var id string
+		err := a.pool.QueryRow(bg, sql, args...).Scan(&id)
+		return id, err
+	}
+	var err error
+	if s.hh, err = q(`INSERT INTO household(name) VALUES($1) RETURNING id`, fmt.Sprintf("Remark %d", stamp)); err != nil {
+		return s, err
+	}
+	a.mu.Lock()
+	a.others = append(a.others, s.hh)
+	a.mu.Unlock()
+	if s.user, err = q(`INSERT INTO "user"(email,display_name,password_hash) VALUES($1,'Owner','unused') RETURNING id`, fmt.Sprintf("remark-%d@example.test", stamp)); err != nil {
+		return s, err
+	}
+	if _, err = a.pool.Exec(bg, `INSERT INTO household_member(household_id,user_id,role) VALUES($1,$2,'OWNER')`, s.hh, s.user); err != nil {
+		return s, err
+	}
+	if s.ss, err = q(`INSERT INTO salary_source(household_id,employer,normalized_employer,is_primary) VALUES($1,'PT Contoh','pt contoh',true) RETURNING id`, s.hh); err != nil {
+		return s, err
+	}
+	mk := func(period, payDate string) (string, string, error) {
+		if s.src == "" {
+			if s.src, err = q(`INSERT INTO source_event(household_id,source_type,external_id,received_at,payload_hash,processing_status) VALUES($1,'TELEGRAM_IMAGE',$2,now(),'\x01','PROCESSED') RETURNING id`, s.hh, fmt.Sprintf("remark-%d-%s", stamp, period)); err != nil {
+				return "", "", err
+			}
+		}
+		var tx string
+		if tx, err = q(`INSERT INTO transaction(household_id,type,status,amount,currency,transaction_at,confirmed_at) VALUES($1,'INCOME','CONFIRMED',1000000,'IDR',$2::date,now()) RETURNING id`, s.hh, payDate); err != nil {
+			return "", "", err
+		}
+		ev, e := q(`INSERT INTO salary_event(salary_source_id,household_id,payroll_period,pay_date,net_pay,transaction_id,status,source_event_id) VALUES($1,$2,date_trunc('month',$3::date),$3::date,1000000,$4,'CONFIRMED',$5) RETURNING id`, s.ss, s.hh, payDate, tx, s.src)
+		return ev, tx, e
+	}
+	if s.startEv, _, err = mk("2026-01", "2026-01-05"); err != nil {
+		return s, err
+	}
+	if s.endEv, s.endTx, err = mk("2026-02", "2026-02-05"); err != nil {
+		return s, err
+	}
+	if _, err = a.pool.Exec(bg, `INSERT INTO transaction(household_id,type,status,amount,currency,transaction_at,confirmed_at) VALUES($1,'EXPENSE','CONFIRMED',300000,'IDR','2026-01-15',now())`, s.hh); err != nil {
+		return s, err
+	}
+	return s, nil
+}
+
+func (a *cuApp) catchUpAndRun(bg context.Context, s cuSeed) error {
+	if err := a.catchUp(s.hh); err != nil {
+		return err
+	}
+	var pending int
+	if err := a.pool.QueryRow(bg, `SELECT count(*) FROM job WHERE type='GENERATE_CYCLE_RESIDUAL_REVIEW' AND status='PENDING' AND payload_json->>'end_salary_event_id'=$1`, s.endEv).Scan(&pending); err != nil {
+		return err
+	}
+	if pending == 0 {
+		return nil
+	}
+	if _, err := a.pool.Exec(bg, `UPDATE job SET status='RUNNING' WHERE type='GENERATE_CYCLE_RESIDUAL_REVIEW' AND status='PENDING' AND payload_json->>'end_salary_event_id'=$1`, s.endEv); err != nil {
+		return err
+	}
+	if err := residual.New(a.pool).Generate(bg, residual.Payload{HouseholdID: s.hh, EndSalaryEventID: s.endEv}); err != nil {
+		return err
+	}
+	_, err := a.pool.Exec(bg, `UPDATE job SET status='SUCCEEDED',finished_at=now() WHERE type='GENERATE_CYCLE_RESIDUAL_REVIEW' AND status='RUNNING' AND payload_json->>'end_salary_event_id'=$1`, s.endEv)
+	return err
+}
+
+func (a *cuApp) reviseSeed(bg context.Context, s cuSeed, payDate string) error {
+	if _, err := a.pool.Exec(bg, `UPDATE transaction SET status='VOIDED',voided_at=now(),confirmed_at=NULL,updated_at=now() WHERE id=$1`, s.endTx); err != nil {
+		return err
+	}
+	var replacement string
+	if err := a.pool.QueryRow(bg, `INSERT INTO transaction(household_id,type,status,amount,currency,transaction_at,confirmed_at) VALUES($1,'INCOME','CONFIRMED',1000000,'IDR',$2::date,now()) RETURNING id`, s.hh, payDate).Scan(&replacement); err != nil {
+		return err
+	}
+	tx, err := a.pool.Begin(bg)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(bg)
+	sal, err := reviewdomain.RecordSalaryEvent(bg, tx, reviewdomain.SalaryCommand{HouseholdID: s.hh, UserID: s.user, Employer: "PT Contoh", Period: "2026-02", PayDate: payDate, NetPay: "1000000", Transaction: replacement, SourceEvent: s.src})
+	if err != nil {
+		return err
+	}
+	if sal.SalaryEventID != s.endEv || sal.SalaryEventRevision != 1 {
+		return fmt.Errorf("repointed revision %d want 1", sal.SalaryEventRevision)
+	}
+	return tx.Commit(bg)
+}
+
+func (s *cuSeed) openReviews(a *cuApp) int {
+	var n int
+	_ = a.pool.QueryRow(context.Background(), `SELECT count(*) FROM review_item ri JOIN cycle_residual_case c ON c.id=ri.cycle_residual_case_id WHERE c.household_id=$1 AND c.end_salary_event_id=$2 AND ri.status IN ('OPEN','PENDING_SEND')`, s.hh, s.endEv).Scan(&n)
+	return n
+}
+
+func (s *cuSeed) caseWindow(a *cuApp) (string, string, int) {
+	var start, end string
+	var cases int
+	_ = a.pool.QueryRow(context.Background(), `SELECT count(*) FROM cycle_residual_case WHERE household_id=$1 AND end_salary_event_id=$2`, s.hh, s.endEv).Scan(&cases)
+	if cases == 0 {
+		return "", "", 0
+	}
+	_ = a.pool.QueryRow(context.Background(), `SELECT cycle_start::text,cycle_end::text FROM cycle_residual_case WHERE household_id=$1 AND end_salary_event_id=$2 ORDER BY created_at DESC LIMIT 1`, s.hh, s.endEv).Scan(&start, &end)
+	return start, end, cases
+}
+
+func (a *cuApp) doRemark(bg context.Context, act cuAction) cuReply {
+	s, err := a.seedRemarkCycle(bg)
+	if err != nil {
+		return cuReply{Op: act.Op, Err: true, ErrMsg: err.Error(), Msg: err.Error()}
+	}
+	if err := a.catchUpAndRun(bg, s); err != nil {
+		return cuReply{Op: act.Op, Err: true, ErrMsg: err.Error(), Msg: err.Error()}
+	}
+	superseded := act.Kind == "resolved-superseded" || act.Kind == "resolved-none"
+	switch act.Kind {
+	case "resolved-none":
+		if _, e := a.pool.Exec(bg, `DELETE FROM job WHERE type='GENERATE_CYCLE_RESIDUAL_REVIEW' AND payload_json->>'end_salary_event_id'=$1`, s.endEv); e != nil {
+			return cuReply{Op: act.Op, Err: true, ErrMsg: e.Error(), Msg: e.Error()}
+		}
+	case "open-pending":
+		if _, e := a.pool.Exec(bg, `UPDATE job SET status='PENDING',finished_at=NULL WHERE type='GENERATE_CYCLE_RESIDUAL_REVIEW' AND payload_json->>'end_salary_event_id'=$1`, s.endEv); e != nil {
+			return cuReply{Op: act.Op, Err: true, ErrMsg: e.Error(), Msg: e.Error()}
+		}
+	default:
+		if _, e := a.pool.Exec(bg, `UPDATE job SET status='SUCCEEDED',finished_at=now() WHERE type='GENERATE_CYCLE_RESIDUAL_REVIEW' AND payload_json->>'end_salary_event_id'=$1`, s.endEv); e != nil {
+			return cuReply{Op: act.Op, Err: true, ErrMsg: e.Error(), Msg: e.Error()}
+		}
+	}
+	if act.Kind == "resolved-none" || act.Kind == "resolved-current" || act.Kind == "resolved-superseded" {
+		if _, e := a.pool.Exec(bg, `UPDATE review_item SET status='RESOLVED',resolved_at=now(),resolution_action='NO_LONGER_APPLICABLE' WHERE cycle_residual_case_id IN (SELECT id FROM cycle_residual_case WHERE household_id=$1 AND end_salary_event_id=$2) AND status IN ('OPEN','PENDING_SEND')`, s.hh, s.endEv); e != nil {
+			return cuReply{Op: act.Op, Err: true, ErrMsg: e.Error(), Msg: e.Error()}
+		}
+	}
+	if superseded {
+		if e := a.reviseSeed(bg, s, "2026-02-07"); e != nil {
+			return cuReply{Op: act.Op, Err: true, ErrMsg: e.Error(), Msg: e.Error()}
+		}
+	}
+	if err := a.catchUpAndRun(bg, s); err != nil {
+		return cuReply{Op: act.Op, Err: true, ErrMsg: err.Error(), Msg: err.Error()}
+	}
+	a.mu.Lock()
+	a.remarkSeen = true
+	a.mu.Unlock()
+	_, end, cases := s.caseWindow(a)
+	return cuReply{Op: act.Op, OK: true, Open: s.openReviews(a), End: end, Cases: cases, Run: true}
 }
 
 func (a *cuApp) revOne(bg context.Context) {
