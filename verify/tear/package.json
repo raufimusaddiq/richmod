@@ -1,0 +1,14 @@
+{
+  "name": "richmod-tear",
+  "private": true,
+  "type": "module",
+  "packageManager": "bun@1.4.4",
+  "devDependencies": {
+    "@anomaly/tear": "0.3.1"
+  },
+  "scripts": {
+    "test:repo": "bun test repository.test.ts",
+    "test:infra": "tear test infra/backup.tear.ts infra/compose.tear.ts infra/post-deploy.tear.ts --runs 10",
+    "tear": "bunx tear"
+  }
+}

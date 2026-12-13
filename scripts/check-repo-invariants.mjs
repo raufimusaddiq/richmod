@@ -82,6 +82,7 @@ export function checkBunVersionParity(root) {
   const errors = [];
   const bunVersionPath = join(root, "apps/web/.bun-version");
   const pkgPath = join(root, "apps/web/package.json");
+  const tearPkgPath = join(root, "verify/tear/package.json");
   const dockerfilePath = join(root, "infra/docker/api.Dockerfile");
 
   const pins = [];
@@ -98,6 +99,15 @@ export function checkBunVersionParity(root) {
     const match = typeof pkg.packageManager === "string" ? pkg.packageManager.match(/^bun@(\S+)$/) : null;
     if (!match) errors.push("apps/web/package.json missing bun@<version> packageManager");
     else pins.push({ source: "apps/web/package.json", version: match[1] });
+  }
+
+  if (!existsSync(tearPkgPath)) {
+    errors.push("missing verify/tear/package.json");
+  } else {
+    const pkg = JSON.parse(readFileSync(tearPkgPath, "utf8"));
+    const match = typeof pkg.packageManager === "string" ? pkg.packageManager.match(/^bun@(\S+)$/) : null;
+    if (!match) errors.push("verify/tear/package.json missing bun@<version> packageManager");
+    else pins.push({ source: "verify/tear/package.json", version: match[1] });
   }
 
   if (!existsSync(dockerfilePath)) {
