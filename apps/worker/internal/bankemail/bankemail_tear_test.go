@@ -11,7 +11,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/raufimusaddiq/richmod/apps/reviewdomain"
 	"github.com/raufimusaddiq/richmod/apps/reviewdomain/tearhost"
 	"github.com/raufimusaddiq/richmod/apps/worker/internal/gateway"
 )
@@ -143,10 +142,10 @@ func bankPureDef() tearhost.TestDef {
 					tearhost.GenField{Name: "kind", Gen: tearhost.GElement("TRANSACTION", "TRANSACTION", "NON_TRANSACTION", "UNKNOWN")},
 					tearhost.GenField{Name: "direction", Gen: tearhost.GElement("OUTGOING", "OUTGOING", "INCOMING", "UNKNOWN", "")},
 					tearhost.GenField{Name: "channel", Gen: tearhost.GElement("DEBIT_CARD", "MERCHANT_PAYMENT", "RDN", "UNKNOWN", "")},
-					tearhost.GenField{Name: "amount", Gen: tearhost.GElement("54000", "1500000", "3000000", "250000")},
+					tearhost.GenField{Name: "amount", Gen: tearhost.GElement("54000", "1500000", "3000000", "250000", "18500")},
 					tearhost.GenField{Name: "body", Gen: tearhost.GElement(
 						"Transaksi Berhasil Merchant: Toko Nominal: Rp 54.000",
-						"Pembayaran Berhasil Merchant: Kantin Total: Rp 18.500 Hubungi 1500 330",
+						"Pembayaran Berhasil Merchant: Kantin Total: Rp 18.500 Hubungi 1500 330 atau 0811-1000-330",
 						"Pembayaran Berhasil Merchant: Apotek Total: Rp 96.000 Lihat https://jago.com/history?ref=x",
 						"Promo spesial cashback 50% hingga Rp 50.000 Pakai kode: HEMAT50",
 						"Ringkasan Bulanan Total pengeluaran: Rp 4.120.000 Ini bukan bukti transaksi tunggal",
@@ -632,22 +631,22 @@ func beDo(a beAction) (any, error) {
 		e.Merchant = bePtr("Toko Contoh")
 		switch a.MerchantMode {
 		case 1:
-			e.Merchant = bePtr("1500 330")
+			e.Merchant = bePtr("Kantin")
 		case 2:
-			e.Merchant = bePtr("0811-1000-330")
+			e.Merchant = bePtr("Apotek")
 		case 3:
 			e.Merchant = bePtr("Jago Care")
 		}
 		mem := MerchantMemory{MerchantID: "m1", CategoryID: "cat-food", AutoApply: true}
 		res := EvaluateBankEmail(Listener{TrackingPolicy: "SPENDING_ONLY"}, e, nil, mem)
 		evid := applyExtractionEvidence(res, e, "Notifikasi Transaksi", a.Body, received)
-		if res.AutoConfirm && evid.AutoConfirm && !reviewdomain.EmailAmountSupports(*e.AmountIDR, a.Body) {
+		if res.AutoConfirm && evid.AutoConfirm && !beCorpusAmountPlaced(a.Body, *e.AmountIDR) {
 			return nil, tearhost.Assert("corpus-autoconfirm-amount-evidenced", fmt.Sprintf("body=%q amount=%s", a.Body, *e.AmountIDR))
 		}
 		if evid.AutoConfirm && evid.Status == "NEEDS_REVIEW" {
 			return nil, tearhost.Assert("corpus-autoconfirm-is-confirmed", fmt.Sprintf("%+v", evid))
 		}
-		if res.AutoConfirm && !reviewdomain.EmailAmountSupports(*e.AmountIDR, a.Body) {
+		if res.AutoConfirm && !beCorpusAmountPlaced(a.Body, *e.AmountIDR) {
 			if evid.AutoConfirm || evid.ReviewType != "DOCUMENT_EXTRACTION_LOW_CONFIDENCE" {
 				return nil, tearhost.Assert("corpus-unevidenced-amount-held-for-review", fmt.Sprintf("body=%q -> %+v", a.Body, evid))
 			}
@@ -680,6 +679,17 @@ func beBodyInRequest(req string) string {
 		return req
 	}
 	return req[i+len("<untrusted_email_body>") : j]
+}
+
+var beRpAmountRe = regexp.MustCompile(`Rp ([0-9][0-9.]*)`)
+
+func beCorpusAmountPlaced(body, amount string) bool {
+	for _, m := range beRpAmountRe.FindAllStringSubmatch(body, -1) {
+		if strings.ReplaceAll(m[1], ".", "") == amount {
+			return true
+		}
+	}
+	return false
 }
 
 func beGenArgs(a beAction) (string, bool) {
