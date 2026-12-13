@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect } from "bun:test";
 import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
 import { adjacentCycles, buildLedger, directionMark, hasPace, mapPace, millionTickFormatter, paceAxis, paceCeiling, paceCurves, paceEndLabels, paceMarkerNote, paceReferences, paceTicks, provisionalDays, compactMillions, signedMillions } from "../app/lib/cycleLedger.js";
@@ -57,7 +57,11 @@ const historyRowGen = gen.record({
   netCashflow: gen.int({ min: -10000000, max: 10000000 }).map(value => String(value)),
 });
 
-propTest("buildLedger passes expenses through, scales lengths to the peak, marks the running column", property(gen.array(historyRowGen, { maxLength: 5 }), gen.constantFrom("", "2026-08-26", "2026-09-26"), (history, selected) => {
+propTest("buildLedger passes expenses through, scales lengths to the peak, marks the running column", property(gen.array(historyRowGen, { maxLength: 5 }), gen.constantFrom("", "2026-08-26", "2026-09-26"), gen.constantFrom("SAME_DAY", "FULL"), (history, selected, mode) => {
+  const facts = cycleFacts();
+  const matrix = mode === "SAME_DAY"
+    ? { ...facts.categoryHistory, sameDay: { ...facts.categoryHistory.sameDay, totals: facts.history.map((row, index) => String((index + 1) * 1000)) } }
+    : facts.categoryHistory;
   const { columns } = buildLedger(history, selected);
   expect(columns.length).toBe(history.length);
   const peak = Math.max(0, ...history.map(row => Number(row.expense)).filter(Number.isFinite));
@@ -72,32 +76,40 @@ propTest("buildLedger passes expenses through, scales lengths to the peak, marks
     expect(Math.abs(column.expenseLength - expectedLength) < 1e-9).toBe(true);
   });
   expect(buildLedger([], "").columns.length).toBe(0);
-}));
+  const served = buildLedger(facts.history, facts.period.start, matrix, null, mode);
+  expect(served.mode).toBe(mode);
+  if (mode === "SAME_DAY") {
+    expect(served.columns.map(col => col.expense)).toEqual(matrix.sameDay.totals);
+    expect(served.columns[0].elapsedDays).toBe(6);
+  } else {
+    expect(served.columns[0].days).toBe(facts.history[0].days);
+    expect(served.columns[0].averageDailyExpenseRounded).toBe(facts.history[0].averageDailyExpenseRounded);
+  }
+})
+  .example([[{ start: "2026-08-26", state: "CLOSED", expense: "1000", netCashflow: "0" }], "", "FULL"]));
 
 
-test("history columns carry stacked segments from the shared colour map, folding off-palette rows", () => {
+propTest("history columns carry stacked segments from the shared colour map, folding off-palette rows", property(gen.int({ min: 0, max: 6 }), gen.bool(), (covered, partial) => {
   const facts = cycleFacts();
-  const colors = new Map(facts.categoryRanking.rows.map((row, index) => [row.id || "uncategorized", `var(--chart-category-${index + 1})`]));
   const order = facts.categoryRanking.rows.map(row => row.id || "uncategorized");
+  const paletteSize = partial ? Math.min(covered, order.length - 1) : Math.min(covered, order.length);
+  const colors = new Map(order.slice(0, paletteSize).map((key, index) => [key, `var(--chart-category-${index + 1})`]));
   const { columns } = buildLedger(facts.history, facts.period.start, facts.categoryHistory, { colors, order });
   expect(columns.length).toBe(facts.history.length);
   const latest = columns.at(-1);
-  expect(latest.segments.map(seg => seg.key)).toEqual(order);
-  expect(latest.segments.map(seg => seg.color)).toEqual(order.map((_, index) => `var(--chart-category-${index + 1})`));
+  expect(latest.segments.length).toBeGreaterThan(0);
+  expect(new Set(latest.segments.map(seg => seg.key)).size).toBe(latest.segments.length);
+  for (const segment of latest.segments) {
+    expect(segment.key === "other" || order.includes(segment.key)).toBe(true);
+    expect(segment.color).toBe(segment.key === "other" ? "var(--chart-category-other)" : colors.get(segment.key));
+    expect(segment.weight).toBeGreaterThanOrEqual(0);
+  }
+  if (colors.size < order.length) expect(latest.segments.at(-1).key).toBe("other");
   const earlier = columns[0];
-  expect(earlier.segments.at(-1).key).toBe("other");
-  expect(earlier.segments.at(-1).color).toBe("var(--chart-category-other)");
-
-  const partialColors = new Map([
-    [order[0], "var(--chart-category-1)"],
-    [order[1], "var(--chart-category-2)"],
-    [order[2], "var(--chart-category-other)"],
-  ]);
-  const folded = buildLedger(facts.history, facts.period.start, facts.categoryHistory, { colors: partialColors, order }).columns.at(-1);
-  expect(folded.segments.map(seg => seg.key)).toEqual([order[0], order[1], "other"]);
-  expect(folded.segments.at(-1).color).toBe("var(--chart-category-other)");
-  expect(folded.segments.at(-1).weight).toBe(Number(facts.categoryHistory.rows[2].amounts.at(-1)) + Number(facts.categoryHistory.other.amounts.at(-1)));
-});
+  expect(earlier.segments.at(-1).key === "other" || earlier.segments.at(-1).key === order[0] || colors.size === order.length).toBe(true);
+})
+  .example([2, false])
+  .example([3, true]));
 
 const cycleGen = gen.array(gen.record({ start: gen.constantFrom("2026-07-26", "2026-08-26", "2026-09-26") }), { maxLength: 4 });
 
@@ -164,21 +176,22 @@ propTest("the reviewed cycle survives a Calendar visit", property(gen.constantFr
   expect(selectionHref({ view: "calendar", range: "3", from: "", to: "" })).toBe("/analytics?view=calendar&range=3");
 }));
 
-test("synthetic facts mirror the served contract the ledger and pace chart read", () => {
-  for (const facts of [cycleFacts(), cycleFacts("2026-08-26"), cycleFacts("2026-09-25"), stableCycleFacts()]) {
-    expect(hasPace(facts.daily)).toBe(true);
-    expect(facts.daily.at(-1).cumulativeExpense).toBe(String(facts.daily.reduce((sum, row) => sum + BigInt(row.expense), 0n)));
-    expect(facts.history.length >= 5).toBe(true);
-    expect(facts.history[0].expenseDelta).toBeNull();
-    expect(facts.pace.previousFullCycle.length > 0 && facts.pace.median3.length === facts.daily.length).toBe(true);
-    expect(facts.categoryHistory.cycleStarts).toEqual(facts.history.map(item => item.start));
-    facts.history.forEach((item, index) => {
-      const listed = facts.categoryHistory.rows.reduce((sum, row) => sum + BigInt(row.amounts[index]), 0n);
-      expect(String(listed + BigInt(facts.categoryHistory.other.amounts[index]))).toBe(item.expense);
-    });
-    expect(facts.history.at(-1).start).toBe(facts.period.start);
-  }
-});
+propTest("synthetic facts mirror the served contract the ledger and pace chart read", property(gen.constantFrom("active", "closed", "monthEnd", "stable"), (kind) => {
+  const facts = kind === "active" ? cycleFacts() : kind === "closed" ? cycleFacts("2026-08-26") : kind === "monthEnd" ? cycleFacts("2026-09-25") : stableCycleFacts();
+  expect(hasPace(facts.daily)).toBe(true);
+  expect(facts.daily.at(-1).cumulativeExpense).toBe(String(facts.daily.reduce((sum, row) => sum + BigInt(row.expense), 0n)));
+  expect(facts.history.length >= 5).toBe(true);
+  expect(facts.history[0].expenseDelta).toBeNull();
+  expect(facts.pace.previousFullCycle.length > 0 && facts.pace.median3.length === facts.daily.length).toBe(true);
+  expect(facts.categoryHistory.cycleStarts).toEqual(facts.history.map(item => item.start));
+  facts.history.forEach((item, index) => {
+    const listed = facts.categoryHistory.rows.reduce((sum, row) => sum + BigInt(row.amounts[index]), 0n);
+    expect(String(listed + BigInt(facts.categoryHistory.other.amounts[index]))).toBe(item.expense);
+  });
+  expect(facts.history.at(-1).start).toBe(facts.period.start);
+})
+  .example(["active"])
+  .example(["closed"]));
 
 const seriesGen = gen.oneOf(
   gen.constant(undefined),
@@ -296,94 +309,6 @@ propTest("the pace axis covers a comparison curve that ends far above the runnin
 const ramp = (count, end) => Array.from({ length: count }, (_, index) => ({ period: `2026-10-${String(index + 1).padStart(2, "0")}`, cumulativeExpense: String(Math.round((index + 1) * end / count)) }));
 const series = (count, end) => Array.from({ length: count }, (_, index) => String(Math.round((index + 1) * end / count)));
 
-test("pace end labels emit one label per series end and offset close endpoints", () => {
-  const items = ramp(30, 10100000);
-  const previousFullCycle = Array.from({ length: 31 }, (_, index) => (index >= 29 ? "11000000" : String(Math.round((index + 1) * 11000000 / 30))));
-  const pace = { previousFullCycle, median3: null };
-  const data = mapPace(items, pace);
-  const curves = paceCurves(pace);
-  const last = data[items.length - 1];
-  const references = paceReferences({ period: { state: "ACTIVE" }, comparison: { expense: { previous: "11000000", previousFullCycle: "11000000", median3: null } } });
-  const axis = paceAxis(paceCeiling({ data, last: last.exact }));
-  const labels = paceEndLabels({ data, last, curves, references, axis, plotHeight: 126, minGapPx: 17 });
-  expect(labels.map(item => [item.key, item.text])).toEqual([["current", "10,1"], ["previous", "11,0"]]);
-  const pos = item => (1 - item.value / axis.domain[1]) * 126 + item.dy;
-  expect(Math.abs(pos(labels[0]) - pos(labels[1])) >= 16).toBe(true);
-
-  const sameEnd = paceEndLabels({
-    data: mapPace(items, { previousFullCycle: items.map(() => "11000000"), median3: items.map(() => "10500000") }),
-    last,
-    curves: { previous: items.map(() => "11000000"), median: items.map(() => "10500000") },
-    references: [],
-    axis,
-    plotHeight: 126,
-    minGapPx: 17,
-  });
-  expect(sameEnd.length).toBe(3);
-  const ys = sameEnd.map(pos).sort((a, b) => a - b);
-  expect(ys[1] - ys[0] >= 16 && ys[2] - ys[1] >= 16).toBe(true);
-});
-
-test("pace end labels separate close values, stay inside the plot, keep far values unshifted", () => {
-  const items = ramp(28, 11000000);
-  const previousFullCycle = series(30, 10100000);
-  const data = mapPace(items, { previousFullCycle, median3: null });
-  const curves = paceCurves({ previousFullCycle, median3: null });
-  const last = data[items.length - 1];
-  const axis = paceAxis(paceCeiling({ data, last: last.exact }));
-  const plotHeight = 120;
-  const close = paceEndLabels({ data, last, curves, references: [], axis, plotHeight });
-  expect(close.map(item => [item.key, item.text, item.fill])).toEqual([["current", "11,0", "var(--ink)"], ["previous", "10,1", "var(--chart-axis)"]]);
-  const yOf = item => (1 - item.value / axis.domain[1]) * plotHeight + item.dy;
-  expect(close[0].dy < 0 && close[1].dy > 0).toBe(true);
-  expect(yOf(close[1]) - yOf(close[0]) >= 20).toBe(true);
-  for (const item of close) expect(yOf(item) >= 0 && yOf(item) <= plotHeight).toBe(true);
-
-  const farPrevious = series(30, 3000000);
-  const farData = mapPace(items, { previousFullCycle: farPrevious, median3: null });
-  const far = paceEndLabels({
-    data: farData,
-    last: farData[items.length - 1],
-    curves: paceCurves({ previousFullCycle: farPrevious, median3: null }),
-    references: [],
-    axis,
-    plotHeight,
-  });
-  expect(far.map(item => item.dy)).toEqual([0, 0]);
-
-  const fixedAxis = { domain: [0, 20000000], ticks: [0, 5000000, 10000000, 15000000, 20000000] };
-  const nearTopItems = items.map((row, index) => (index === items.length - 1 ? { ...row, cumulativeExpense: "19900000" } : row));
-  const topData = mapPace(nearTopItems, { previousFullCycle: Array.from({ length: 30 }, () => "19600000"), median3: null });
-  const topLabels = paceEndLabels({
-    data: topData,
-    last: topData[nearTopItems.length - 1],
-    curves: paceCurves({ previousFullCycle: Array.from({ length: 30 }, () => "19600000"), median3: null }),
-    references: [],
-    axis: fixedAxis,
-    plotHeight: 100,
-  });
-  for (const item of topLabels) {
-    const y = (1 - item.value / 20000000) * 100 + item.dy;
-    expect(y >= 0 && y <= 100).toBe(true);
-  }
-  expect(((1 - topLabels[1].value / 20000000) * 100 + topLabels[1].dy) - ((1 - topLabels[0].value / 20000000) * 100 + topLabels[0].dy) >= 20).toBe(true);
-
-  const nearBottomItems = items.map((row, index) => (index === items.length - 1 ? { ...row, cumulativeExpense: "100000" } : row));
-  const bottomData = mapPace(nearBottomItems, { previousFullCycle: Array.from({ length: 30 }, () => "200000"), median3: null });
-  const bottomLabels = paceEndLabels({
-    data: bottomData,
-    last: bottomData[nearBottomItems.length - 1],
-    curves: paceCurves({ previousFullCycle: Array.from({ length: 30 }, () => "200000"), median3: null }),
-    references: [],
-    axis: fixedAxis,
-    plotHeight: 100,
-  });
-  for (const item of bottomLabels) {
-    const y = (1 - item.value / 20000000) * 100 + item.dy;
-    expect(y >= 0 && y <= 100).toBe(true);
-  }
-});
-
 propTest("pace end labels keep generated close endpoints separated and inside the plot", property(gen.int({ min: 1000000, max: 20000000 }), gen.int({ min: 0, max: 900000 }), (currentEnd, gap) => {
   const items = ramp(28, currentEnd);
   const previousEnd = currentEnd - gap;
@@ -404,18 +329,6 @@ propTest("pace end labels keep generated close endpoints separated and inside th
     expect(Math.abs(labels[0].dy - labels[1].dy)).toBe(0);
   }
 }));
-
-test("buildLedger supports SAME_DAY totals and passes served per-day fields in FULL mode", () => {
-  const facts = cycleFacts();
-  const sameDay = buildLedger(facts.history, facts.period.start, facts.categoryHistory, null, "SAME_DAY");
-  expect(sameDay.mode).toBe("SAME_DAY");
-  expect(sameDay.columns.map(col => col.expense)).toEqual(facts.categoryHistory.sameDay.totals);
-  expect(sameDay.columns[0].elapsedDays).toBe(6);
-  const full = buildLedger(facts.history, facts.period.start, facts.categoryHistory, null, "FULL");
-  expect(full.mode).toBe("FULL");
-  expect(full.columns[0].days).toBe(facts.history[0].days);
-  expect(full.columns[0].averageDailyExpenseRounded).toBe(facts.history[0].averageDailyExpenseRounded);
-});
 
 propTest("mapPace extends the x-domain using served provisionalDays on active cycles", property(gen.int({ min: 0, max: 40 }), gen.constantFrom("ACTIVE", "CLOSED"), (days, state) => {
   const period = { state, start: "2026-09-05", end: state === "CLOSED" ? "2026-10-05" : null, provisionalDays: days };

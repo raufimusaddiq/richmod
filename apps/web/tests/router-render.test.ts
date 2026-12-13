@@ -93,7 +93,7 @@ propTest("a same-path or hash navigation leaves the scroll position alone", prop
 }).example(["/transactions?a=2"]));
 
 
-test("subscribeToLocation registers popstate and the navigate event, and unsubscribes", () => {
+propTest("subscribeToLocation registers popstate and the navigate event, and unsubscribes", property(gen.int({ min: 0, max: 3 }), gen.int({ min: 0, max: 3 }), (popFires, navFires) => {
   const listeners = {};
   const removed = [];
   globalThis.window = {
@@ -109,16 +109,17 @@ test("subscribeToLocation registers popstate and the navigate event, and unsubsc
     const off = subscribeToLocation(() => { heard += 1; });
     expect(typeof listeners.popstate).toBe("function");
     expect(typeof listeners["richmod:navigate"]).toBe("function");
-    listeners.popstate();
-    expect(heard).toBe(1);
-    listeners["richmod:navigate"]();
-    expect(heard).toBe(2);
+    for (let index = 0; index < popFires; index++) listeners.popstate();
+    expect(heard).toBe(popFires);
+    for (let index = 0; index < navFires; index++) listeners["richmod:navigate"]();
+    expect(heard).toBe(popFires + navFires);
     off();
     expect(removed).toEqual(["popstate", "richmod:navigate"]);
   } finally {
     delete globalThis.window;
   }
-});
+})
+  .example([1, 1]));
 
 propTest("navigate assigns cross-origin targets instead of pushing", property(gen.constantFrom("https://elsewhere.test/x", "https://example.com/inbox?a=1", "http://other.test/"), (href) => {
   withBrowser("https://richmod.test/", calls => {
@@ -127,38 +128,22 @@ propTest("navigate assigns cross-origin targets instead of pushing", property(ge
   });
 }).example(["https://elsewhere.test/x"]));
 
-test("Link leaves modified clicks, new-tab targets and other origins to the browser", () => {
-  withBrowser("https://richmod.test/", calls => {
-    const element = createElement(Link, { href: "/inbox", target: "_blank" }, "x");
-    const click = (props, event) => {
-      const anchor = Link(props);
-      const synthetic = { button: 0, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, ...event };
-      anchor.props.onClick(synthetic);
-      return synthetic.defaultPrevented;
-    };
-    expect(click({ href: "/inbox" }, {})).toBe(true);
-    expect(click({ href: "/inbox" }, { metaKey: true })).toBe(false);
-    expect(click(element.props, {})).toBe(false);
-    expect(click({ href: "https://elsewhere.test/" }, {})).toBe(false);
-    expect(click({ href: "/inbox", onClick: event => event.preventDefault() }, {})).toBe(true);
-    expect(calls).toEqual([["push", "/inbox"]]);
-  });
-});
-
 propTest("Link plain-click handling follows the modifier facts", property(gen.record({
   metaKey: gen.bool(),
   ctrlKey: gen.bool(),
   shiftKey: gen.bool(),
   altKey: gen.bool(),
   button: gen.int({ min: 0, max: 2 }),
+  customOnClick: gen.bool(),
 }), (event) => {
   withBrowser("https://richmod.test/", calls => {
-    const anchor = Link({ href: "/inbox" });
+    const anchor = Link({ href: "/inbox", onClick: event.customOnClick ? synthetic => synthetic.preventDefault() : undefined });
     const synthetic = { defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, ...event };
     anchor.props.onClick(synthetic);
     const modified = event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0;
-    expect(synthetic.defaultPrevented).toBe(!modified);
-    if (!modified) expect(calls).toEqual([["push", "/inbox"]]);
+    const prevented = event.customOnClick || !modified;
+    expect(synthetic.defaultPrevented).toBe(prevented);
+    if (!modified && !event.customOnClick) expect(calls).toEqual([["push", "/inbox"]]);
     else expect(calls.some(call => call[0] === "push")).toBe(false);
   });
 }));

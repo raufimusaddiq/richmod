@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect } from "bun:test";
 import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
 import { EXIT_LIMIT_MS, initialPresence, nextPresence, whenSettled } from "../app/components/presenceState.js";
@@ -69,7 +69,7 @@ propTest("whenSettled waits for every animation and ignores later settles", prop
   expect(done <= 1).toBe(true);
 }));
 
-test("whenSettled gives up at the exit cap and a cancelled waiter never calls back", async () => {
+propTest("whenSettled gives up at the exit cap and a cancelled waiter never calls back", property(gen.int({ min: 0, max: EXIT_LIMIT_MS - 1 }), async (elapsed) => {
   const realSetTimeout = globalThis.setTimeout;
   const realClearTimeout = globalThis.clearTimeout;
   const timers: { fn: () => void; at: number; cleared: boolean }[] = [];
@@ -95,9 +95,9 @@ test("whenSettled gives up at the exit cap and a cancelled waiter never calls ba
   try {
     let done = 0;
     whenSettled({ getAnimations: () => [{ finished: new Promise(() => {}) }] }, () => { done += 1; });
-    tick(EXIT_LIMIT_MS - 1);
+    if (elapsed > 0) tick(elapsed);
     expect(done).toBe(0);
-    tick(1);
+    tick(EXIT_LIMIT_MS - elapsed);
     expect(done).toBe(1);
     tick(EXIT_LIMIT_MS * 2);
     expect(done).toBe(1);
@@ -114,4 +114,5 @@ test("whenSettled gives up at the exit cap and a cancelled waiter never calls ba
     globalThis.setTimeout = realSetTimeout;
     globalThis.clearTimeout = realClearTimeout;
   }
-});
+})
+  .example([EXIT_LIMIT_MS - 1]));

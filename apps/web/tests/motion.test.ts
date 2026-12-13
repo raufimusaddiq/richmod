@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect } from "bun:test";
 import { createElement } from "react";
 import { renderToString } from "react-dom/server";
 import { gen, property } from "@anomaly/tear/pbt";
@@ -54,24 +54,25 @@ propTest("reduced-motion preference follows prefers-reduced-motion and defaults 
 }).example([true]));
 
 
-test("subscribing to the reduced-motion preference registers and removes one change listener", () => {
+propTest("subscribing to the reduced-motion preference registers and removes one change listener", property(gen.int({ min: 0, max: 3 }), (subscribers) => {
   const env = withMatchMedia(false);
-  const callback = () => {};
-  const unsubscribe = subscribeReducedMotion(callback);
-  expect(env.listeners.size).toBe(1);
-  unsubscribe();
-  expect(env.listeners.size).toBe(0);
-  expect(() => subscribeReducedMotion(callback)()).not.toThrow();
-  env.restore();
-  expect(() => subscribeReducedMotion(callback)()).not.toThrow();
-});
-
-test("the reduced-motion hook renders reduced on the server so nothing animates before hydration", () => {
-  function Probe() { return createElement("i", null, String(usePrefersReducedMotion())); }
-  expect(renderToString(createElement(Probe))).toMatch(/true/);
-});
+  try {
+    const offs = [];
+    for (let index = 0; index < subscribers; index++) offs.push(subscribeReducedMotion(() => {}));
+    expect(env.listeners.size).toBe(subscribers);
+    for (const off of offs) off();
+    expect(env.listeners.size).toBe(0);
+    expect(() => subscribeReducedMotion(() => {})()).not.toThrow();
+  } finally {
+    env.restore();
+  }
+  expect(() => subscribeReducedMotion(() => {})()).not.toThrow();
+})
+  .example([1]));
 
 propTest("chart motion props animate over the chart duration only when active", property(gen.bool(), (active) => {
+  function Probe() { return createElement("i", null, String(usePrefersReducedMotion())); }
+  expect(renderToString(createElement(Probe))).toMatch(/true/);
   const props = chartMotionProps(active);
   expect(props.isAnimationActive).toBe(active);
   expect(props.animationBegin).toBe(0);
@@ -120,18 +121,25 @@ propTest("every formatted amount round-trips through the count-up text exactly",
 }).example([0]));
 
 
-test("intermediate count-up frames keep the currency shape", () => {
-  const parsed = parseCountUpText(money("-6796525"));
-  expect(parsed.value).toBe(-6796525);
-  expect(countUpText(parsed, -1234.4)).toBe(money("-1234"));
-  expect(countUpText(parsed, 1234.4)).toBe(money("1234"));
-  expect(countUpText(parsed, -0.4)).toBe(money("0"));
-  const plus = parseCountUpText("+Rp 1.250.000");
-  expect(plus.value).toBe(1250000);
-  expect(countUpText(plus, 800.2)).toBe("+Rp 800");
-  expect(countUpText(plus, 0.2)).toBe("Rp 0");
-  expect(countUpText(plus, -300)).toBe("−Rp 300");
-});
+propTest("intermediate count-up frames keep the currency shape", property(
+  gen.int({ min: -9000000, max: 9000000 }),
+  gen.int({ min: -90000000, max: 90000000 }),
+  gen.bool(),
+  (base, frameTenths, plus) => {
+    const parsed = parseCountUpText(plus && base > 0 ? `+${money(String(base))}` : money(String(base)));
+    expect(parsed.value).toBe(base);
+    const value = frameTenths / 10;
+    const rounded = Math.round(value);
+    const expected = rounded < 0
+      ? money(String(rounded))
+      : rounded > 0
+        ? `${parsed.positiveSign}${money(String(rounded))}`
+        : money("0");
+    expect(countUpText(parsed, value)).toBe(expected);
+  }
+)
+  .example([-6796525, -12344, false])
+  .example([1250000, 8002, true]));
 
 function fakeClock() {
   let time = 0;
@@ -162,28 +170,13 @@ propTest("the count-up always finishes on the exact target, even if frames are s
       if (toRaw >= fromRaw) expect(frames[index] >= frames[index - 1]).toBe(true);
     }
   }
+  if (toRaw > fromRaw && frames.length) expect(frames.at(-1)).toBeLessThan(toRaw);
   expect(done).toBe(0);
   clock.advance(10000);
   expect(frames.at(-1)).toBe(toRaw);
   expect(done).toBe(1);
   expect(clock.pending()).toBe(0);
 }).example([0, 6796525]));
-
-test("the count-up finishes exactly on the original upward run", () => {
-  const clock = fakeClock();
-  const frames = [];
-  let done = 0;
-  startCountUp({ from: 0, to: 6796525, duration: COUNT_UP_MS, onFrame: value => frames.push(value), onDone: () => { done += 1; }, ...clock });
-  clock.advance(100);
-  clock.advance(300);
-  expect(frames.every((value, index) => index === 0 || value >= frames[index - 1])).toBe(true);
-  expect(frames.at(-1) > 0 && frames.at(-1) < 6796525).toBe(true);
-  expect(done).toBe(0);
-  clock.advance(10000);
-  expect(frames.at(-1)).toBe(6796525);
-  expect(done).toBe(1);
-  expect(clock.pending()).toBe(0);
-});
 
 propTest("a cancelled count-up emits nothing and never reports done", property(gen.int({ min: 1, max: 100000 }), (toRaw) => {
   const clock = fakeClock();

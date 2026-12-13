@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect } from "bun:test";
 import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
 import { dateTime, displayDate, minusSign, money } from "../app/lib/format.js";
@@ -39,10 +39,11 @@ propTest("displayDate degrades empty and invalid input to a dash", property(gen.
   expect(displayDate(value)).toBe("—");
 }));
 
-test("dateTime degrades empty input to a dash", () => {
-  expect(dateTime("")).toBe("—");
-  expect(dateTime(null)).toBe("—");
-});
+propTest("dateTime degrades empty input to a dash", property(gen.oneOf(gen.constant(""), gen.constant(null)), (value) => {
+  expect(dateTime(value)).toBe("—");
+})
+  .example([""])
+  .example([null]));
 
 propTest("dateTime keeps the dotted Jakarta clock format", property(dateParts, gen.int({ min: 0, max: 16 }), gen.int({ min: 0, max: 59 }), ([year, month, day], hourUtc, minute) => {
   const jakarta = new Date(Date.parse(`${isoDay([year, month, day])}T00:00:00Z`) + (hourUtc + 7) * 3600000 + minute * 60000);
@@ -80,32 +81,36 @@ propTest("minusSign only rewrites a leading hyphen", property(gen.string({ maxLe
 }));
 
 
-test("not-found metadata is its own Indonesian copy", () => {
-  expect(notFoundMeta.title).toBe("Halaman tidak ditemukan · Richmod");
-  expect(notFoundMeta.description.length > 0).toBe(true);
-  expect(metaFor("/definitely-missing")).toBeNull();
-});
+const routeIndexGen = gen.int({ min: 0, max: APP_ROUTES.length - 1 });
 
-propTest("every app route sets its own title and description", property(gen.constantFrom(...APP_ROUTES), (route) => {
+propTest("every app route sets its own unique title and description", property(routeIndexGen, (index) => {
+  const route = APP_ROUTES[index];
   const entry = routeMeta[`/${route}`];
   expect(entry.title).toMatch(/ · Richmod$/);
   expect(entry.description.length > 0).toBe(true);
   expect(entry.title).not.toBe(siteMeta.title);
-}));
-
-test("route titles are unique and transactions keeps its exact title", () => {
   const titles = new Map();
-  for (const route of APP_ROUTES) {
-    const { title } = routeMeta[`/${route}`];
-    titles.set(title, route);
-  }
-  expect(titles.size).toBe(10);
+  for (const other of APP_ROUTES) titles.set(routeMeta[`/${other}`].title, other);
+  expect(titles.size).toBe(APP_ROUTES.length);
   expect(routeMeta["/transactions"].title).toBe("Catatan · Richmod");
   expect(metaFor("/")).toEqual({ title: siteMeta.title, description: siteMeta.description });
   expect(metaFor("/transactions").title).toBe("Catatan · Richmod");
-});
+})
+  .example([0])
+  .example([APP_ROUTES.length - 1]));
 
-test("snapshot source labels cover exactly the schema values", () => {
-  expect(Object.keys(snapshotSourceLabel).sort()).toEqual(["DOCUMENT", "MANUAL", "SYSTEM"]);
+propTest("snapshot source labels cover exactly the schema values", property(gen.int({ min: 0, max: 2 }), (index) => {
+  const keys = Object.keys(snapshotSourceLabel).sort();
+  expect(keys).toEqual(["DOCUMENT", "MANUAL", "SYSTEM"]);
   expect(Object.values(snapshotSourceLabel).every(value => value.length > 0)).toBe(true);
-});
+  expect(snapshotSourceLabel[keys[index]].length).toBeGreaterThan(0);
+})
+  .example([0])
+  .example([2]));
+
+propTest("not-found metadata is its own Indonesian copy and unknown paths do not match", property(gen.string({ minLength: 1, maxLength: 12, charset: "alphanumeric" }), (probe) => {
+  expect(notFoundMeta.title).toBe("Halaman tidak ditemukan · Richmod");
+  expect(notFoundMeta.description.length > 0).toBe(true);
+  expect(metaFor(`/__${probe}`)).toBeNull();
+})
+  .example(["missing"]));

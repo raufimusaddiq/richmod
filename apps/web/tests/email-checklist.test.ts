@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect } from "bun:test";
 import { component } from "./support/component.mjs";
 import { renderToStaticMarkup } from "react-dom/server";
 import React from "react";
@@ -18,12 +18,16 @@ const stepsGen = gen.record({
   activated: stepStateGen,
 });
 
-test("renders nothing until the server reports step states", () => {
-  expect(render({ ingress: null, owner: true })).toBe("");
-  expect(render({ ingress: { address: null }, owner: true })).toBe("");
-  expect(render({ ingress: undefined, owner: false })).toBe("");
-  expect(render({ ingress: {}, owner: true })).toBe("");
-});
+propTest("renders nothing until the server reports step states", property(gen.oneOf(
+  gen.record({ ingress: gen.constant(null), owner: gen.bool() }),
+  gen.record({ ingress: gen.constant({ address: null }), owner: gen.bool() }),
+  gen.record({ ingress: gen.constant({}), owner: gen.bool() }),
+  gen.constant({ ingress: undefined, owner: false }),
+), (props) => {
+  expect(render(props)).toBe("");
+})
+  .example([{ ingress: null, owner: true }])
+  .example([{ ingress: {}, owner: false }]));
 
 propTest("checklist states mirror the server steps for owners and members", property(stepsGen, gen.bool(), (steps, owner) => {
   const html = render({ ingress: ingress(steps), owner });
@@ -43,17 +47,6 @@ propTest("checklist states mirror the server steps for owners and members", prop
   if (steps.activated === "current") expect(html).toMatch(/aria-current="step"/);
 }).example([{ address: "current", sender: "blocked", forwarding: "blocked", activated: "blocked" }, true]));
 
-
-test("the Gmail confirmation code and link appear inline for owners only", () => {
-  const forwardingAction = { id: "action-1", title: "Konfirmasi penerusan Gmail", actionUrl: "https://mail-settings.google.com/mail/vf-abc", actionCode: "123456789" };
-  const props = { ingress: ingress({ address: "done", sender: "done", forwarding: "current", activated: "current" }, { forwardingAction }) };
-  const owner = render({ ...props, owner: true });
-  expect(owner).toMatch(/123456789/);
-  expect(owner).toMatch(/href="https:\/\/mail-settings\.google\.com\/mail\/vf-abc"[^>]*rel="noopener noreferrer"/);
-  expect(owner).toMatch(/Tandai selesai/);
-  const member = render({ ...props, owner: false });
-  expect(member).not.toMatch(/123456789|mail-settings|Tandai selesai/);
-});
 
 propTest("forwarding confirmation stays owner-only across generated actions", property(gen.record({
   code: gen.string({ minLength: 4, maxLength: 9, charset: "alphanumeric" }),

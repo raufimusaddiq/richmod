@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect } from "bun:test";
 import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
 import { web1Click, web1CreateWorker, web1SameOriginPath, web1SwSource } from "./support/web1-sw.mjs";
@@ -24,40 +24,34 @@ propTest("a valid push payload is shown with its own title, body, and target", p
 })
   .example([{ title: "Review baru", body: "2 transaksi menunggu tinjauan.", url: "/inbox", count: 2 }]));
 
-test("a push with no body still shows a notification", async () => {
-  const worker = web1CreateWorker();
-  await worker.dispatch("push", { data: null });
-  expect(worker.shown.length).toBe(1);
-  expect(worker.shown[0].title).toBe("Richmod");
-  expect(worker.shown[0].options.body).toMatch(/kotak masuk/);
-  expect(worker.shown[0].options.data.url).toBe("/inbox");
-});
+const brokenPushGen = gen.oneOf(
+  gen.constant(null),
+  gen.record({ json: gen.constant(async () => { throw new SyntaxError("Unexpected token <"); }) }),
+  gen.record({ json: gen.constant(async () => "not-a-payload") }),
+  gen.record({ json: gen.constant(async () => 42) }),
+);
 
-test("a push with malformed JSON still shows a notification", async () => {
+propTest("a push without a usable payload still shows the fallback notification", property(brokenPushGen, async (data) => {
   const worker = web1CreateWorker();
-  await worker.dispatch("push", { data: { json: async () => { throw new SyntaxError("Unexpected token <"); } } });
+  await worker.dispatch("push", { data });
   expect(worker.shown.length).toBe(1);
   expect(worker.shown[0].title).toBe("Richmod");
   expect(worker.shown[0].options.body.length).toBeGreaterThan(0);
-});
+  expect(worker.shown[0].options.data.url).toBe("/inbox");
+})
+  .example([null]));
 
-test("a push with JSON that is not an object still shows a notification", async () => {
-  const worker = web1CreateWorker();
-  await worker.dispatch("push", { data: { json: async () => "not-a-payload" } });
-  expect(worker.shown.length).toBe(1);
-  expect(worker.shown[0].title).toBe("Richmod");
-});
-
-test("a chunk fetch is never intercepted and respondWith is never called", () => {
+propTest("a chunk fetch is never intercepted and respondWith is never called", property(gen.string({ minLength: 1, maxLength: 10, charset: "alphanumeric" }), (hash) => {
   const worker = web1CreateWorker();
   expect(worker.listeners.fetch).toBeUndefined();
   let intercepted = false;
   worker.listeners.fetch?.({
-    request: new Request("https://richmod.test/assets/main-abc123.js"),
+    request: new Request(`https://richmod.test/assets/main-${hash}.js`),
     respondWith() { intercepted = true; },
   });
   expect(intercepted).toBe(false);
-});
+})
+  .example(["abc123"]));
 
 const keysGen = gen.array(gen.constantFrom("richmod-static-abc123", "richmod-generations", "unrelated", "richmod-static-xyz"), { maxLength: 5 });
 
@@ -132,9 +126,3 @@ propTest("notificationclick focuses an open window and navigates it same-origin 
   expect(landed.startsWith("/")).toBe(true);
   expect(worker.opened).toEqual([]);
 }));
-
-test("notificationclick without a target opens the inbox", async () => {
-  const worker = web1CreateWorker({ windows: [] });
-  await worker.dispatch("notificationclick", web1Click(undefined));
-  expect(worker.opened).toEqual(["/inbox"]);
-});

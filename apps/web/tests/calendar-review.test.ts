@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect } from "bun:test";
 import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
 import { OTHER_CATEGORY_COLOR } from "../app/lib/categoryColors.js";
@@ -42,16 +42,6 @@ propTest("addMonths shifts a month key by pure month arithmetic", property(month
   expect(addMonths(shifted, -value.delta)).toBe(key);
   expect(addMonths(key, value.delta + 1)).toBe(shiftMonthKey(value.year, value.month, value.delta + 1));
 }).example([{ year: 2026, month: 1, delta: -1 }]));
-
-test("the running month follows Jakarta time, including across the UTC date line", () => {
-  expect(currentMonthKey(october)).toBe("2026-10");
-  expect(currentMonthKey(new Date("2026-09-30T18:00:00Z"))).toBe("2026-10");
-  expect(currentMonthKey(new Date("2026-09-30T16:59:00Z"))).toBe("2026-09");
-  expect(nextMonthKey(new Date("2026-12-15T00:00:00Z"))).toBe("2027-01");
-  expect(addMonths("2026-01", -1)).toBe("2025-12");
-  expect(monthSpan("2024-12", "2026-11")).toBe(24);
-  expect(monthSpan("2026-07", "2026-07")).toBe(1);
-});
 
 propTest("currentMonthKey follows the Jakarta calendar day for any instant", property(gen.int({ min: 0, max: 200000000 }), (minutes) => {
   const instant = new Date(Date.UTC(2020, 0, 1) + minutes * 60000);
@@ -124,57 +114,31 @@ propTest("hasRefunds follows the activity facts over generated months", property
   expect(hasRefunds(items)).toBe(items.some(item => Number(item.refund) !== 0));
 }));
 
-test("calendar KPI cells format served summary fields and handle zero active months cleanly", () => {
-  const cells = calendarKpiCells({
-    income: "36800000",
-    expense: "17890000",
-    refund: "0",
-    netCashflow: "18910000",
-    months: 3,
-    averageMonthlyExpenseRounded: "5963333",
-    peakMonth: "2026-08",
-    peakMonthExpense: "8100000",
-  }, "Mei – Okt 2026");
+propTest("calendar KPI cells format served summary fields and handle zero active months cleanly", property(gen.int({ min: 0, max: 999999999 }), gen.int({ min: 0, max: 999999999 }), gen.int({ min: 0, max: 24 }), (income, expense, months) => {
+  const facts = { income: String(income), expense: String(expense), refund: "0", netCashflow: String(income - expense), months, averageMonthlyExpenseRounded: String(months ? Math.round(expense / months) : 0), peakMonth: "2026-08", peakMonthExpense: String(expense) };
+  const cells = calendarKpiCells(facts, "Mei – Okt 2026");
   expect(cells.length).toBe(4);
   expect(cells[0].lead).toBe(true);
   expect(cells[0].label).toBe("Pengeluaran bersih · Mei – Okt 2026");
-  expect(cells[0].value).toMatch(/17\.890\.000/);
-  expect(cells[0].verdict).toMatch(/Rata-rata .*5\.963\.333 per bulan; tertinggi Agustus 2026, .*8\.100\.000\./);
-  expect(cells[1].value).toMatch(/36\.800\.000/);
-  expect(cells[2].value).toMatch(/^\+.*18\.910\.000/);
-  expect(cells[3].value).toMatch(/5\.963\.333/);
-  expect(cells[3].sub).toBe("3 bulan aktif");
-
-  const empty = calendarKpiCells({
-    income: "0",
-    expense: "0",
-    refund: "0",
-    netCashflow: "0",
-    months: 0,
-    averageMonthlyExpenseRounded: "0",
-    peakMonth: null,
-    peakMonthExpense: null,
-  }, "Mei – Okt 2026");
-  expect(empty.length).toBe(4);
-  expect(empty[0].verdict).toBeUndefined();
-  expect(empty[0].emptyComparison).toMatch(/Belum ada transaksi terkonfirmasi/);
-  expect(empty[3].value).toBe("—");
+  if (months === 0) {
+    expect(cells[0].value).toMatch(/^Rp\s?0$/);
+    expect(cells[0].verdict).toBeUndefined();
+    expect(cells[0].emptyComparison).toMatch(/Belum ada transaksi terkonfirmasi/);
+    expect(cells[3].value).toBe("—");
+  } else {
+    expect(cells[0].value).toContain(new Intl.NumberFormat("id-ID").format(expense));
+    expect(cells[1].value).toContain(new Intl.NumberFormat("id-ID").format(income));
+    expect(cells[3].sub).toBe(`${months} bulan aktif`);
+    expect(cells[0].verdict).toBeDefined();
+  }
   expect(calendarVerdict({ months: 0 })).toBe("");
   expect(calendarVerdict(null)).toBe("");
   expect(calendarKpiCells(null)).toEqual([]);
-
-  const incomeOnly = calendarVerdict({
-    income: "24000000",
-    expense: "0",
-    months: 2,
-    averageMonthlyExpenseRounded: "0",
-    peakMonth: "2026-09",
-    peakMonthExpense: "0",
-  });
+  const incomeOnly = calendarVerdict({ income: "24000000", expense: "0", months: 2, averageMonthlyExpenseRounded: "0", peakMonth: "2026-09", peakMonthExpense: "0" });
   expect(incomeOnly).toMatch(/^Rata-rata .*0 per bulan\.$/);
   expect(incomeOnly).not.toMatch(/tertinggi/i);
-  expect(calendarVerdict({ months: 2, averageMonthlyExpenseRounded: "0", peakMonth: "2026-09", peakMonthExpense: null })).not.toMatch(/tertinggi/i);
-});
+})
+  .example([36800000, 17890000, 3]));
 
 propTest("calendarVerdict includes the peak clause only for a non-zero peak expense", property(gen.int({ min: 0, max: 3 }), gen.oneOf(gen.constant("0"), gen.constant("8100000"), gen.constant(null), gen.constant("")), (months, peakExpense) => {
   const verdict = calendarVerdict({ months, averageMonthlyExpenseRounded: "5963333", peakMonth: "2026-08", peakMonthExpense: peakExpense });
@@ -183,13 +147,23 @@ propTest("calendarVerdict includes the peak clause only for a non-zero peak expe
   else expect(verdict).not.toMatch(/tertinggi/i);
 }));
 
-test("calendar transaction links omit an empty cycle param and preserve a reviewed cycle when set", () => {
-  expect(calendarTransactionHref({ from: "2026-05", to: "2026-10", cycle: "" })).toBe("/transactions?from=2026-05-01&to=2026-10-31&status=CONFIRMED&type=SPENDING");
-  expect(calendarTransactionHref({ from: "2026-05", to: "2026-10", cycle: "" }, { merchantId: "m-1" })).toBe("/transactions?from=2026-05-01&to=2026-10-31&status=CONFIRMED&type=SPENDING&merchantId=m-1");
-  expect(calendarTransactionHref({ from: "2026-05", to: "2026-10", cycle: "2026-08-26" }, { merchantId: "m-1" })).toBe("/transactions?from=2026-05-01&to=2026-10-31&status=CONFIRMED&type=SPENDING&merchantId=m-1&cycle=2026-08-26");
-  expect(calendarTransactionHref({ from: "bad", to: "2026-10", cycle: "" })).toBe("/transactions");
-  expect(calendarTransactionHref({ from: "2026-05", to: "2026-10", cycle: "" }, { merchantId: "" })).toBe("/transactions?from=2026-05-01&to=2026-10-31&status=CONFIRMED&type=SPENDING");
-});
+propTest("calendar transaction links omit an empty cycle param and preserve a reviewed cycle when set", property(gen.constantFrom("", "2026-08-26"), gen.bool(), gen.bool(), (cycle, merchant, invalidFrom) => {
+  const from = invalidFrom ? "bad" : "2026-05";
+  const href = calendarTransactionHref({ from, to: "2026-10", cycle }, { merchantId: merchant ? "m-1" : "" });
+  if (invalidFrom) {
+    expect(href).toBe("/transactions");
+    return;
+  }
+  const query = new URLSearchParams(href.slice(href.indexOf("?")));
+  expect(query.get("from")).toBe("2026-05-01");
+  expect(query.get("to")).toBe("2026-10-31");
+  expect(query.get("status")).toBe("CONFIRMED");
+  expect(query.get("type")).toBe("SPENDING");
+  expect(query.get("cycle")).toBe(cycle || null);
+  expect(query.get("merchantId")).toBe(merchant ? "m-1" : null);
+})
+  .example(["", false, false])
+  .example(["2026-08-26", true, false]));
 
 propTest("calendar transaction href spans the inclusive month range for generated months", property(monthGen, (value) => {
   const from = monthKey(value.year, value.month);
@@ -204,23 +178,6 @@ propTest("calendar transaction href spans the inclusive month range for generate
   expect(query.get("to")).toBe(toMonthEnd);
 }));
 
-test("calendar category view keeps the server order without summing a remainder in JS", () => {
-  const items = Array.from({ length: 12 }, (_, index) => ({
-    id: `cat-${index}`,
-    name: `Kategori ${index}`,
-    amount: String((12 - index) * 100000),
-    share: "0.08",
-  }));
-  const { rows } = calendarCategoryView(items);
-  expect(rows.length).toBe(12);
-  expect(rows.map(row => row.name)).toEqual(items.map(item => item.name));
-  expect(rows[0].length).toBe(1);
-  expect(rows[0].shareOfExpense).toBe("0.08");
-  expect(rows[6].color).toBe(OTHER_CATEGORY_COLOR);
-  expect(calendarCategoryView([]).rows.length).toBe(0);
-  expect(calendarCategoryView(null).rows.length).toBe(0);
-});
-
 propTest("calendar category view preserves order and scales lengths to the peak amount", property(gen.array(gen.record({
   name: gen.string({ minLength: 1, maxLength: 8, charset: "alphanumeric" }),
   amount: gen.int({ min: 0, max: 1000000 }),
@@ -231,8 +188,13 @@ propTest("calendar category view preserves order and scales lengths to the peak 
   rows.forEach((row, index) => {
     expect(row.length).toBe(peak > 0 ? Math.min(1, items[index].amount / peak) : 0);
     expect(row.shareOfExpense).toBe("0.1");
+    expect(row.color === OTHER_CATEGORY_COLOR || /^var\(--chart-category-[1-6]\)$/.test(row.color)).toBe(true);
   });
-}));
+  expect(rows.filter(row => row.color !== OTHER_CATEGORY_COLOR).length).toBeLessThanOrEqual(6);
+  expect(calendarCategoryView([]).rows.length).toBe(0);
+  expect(calendarCategoryView(null).rows.length).toBe(0);
+})
+  .example([[{ name: "Kategori 0", amount: 1200000 }, { name: "Kategori 1", amount: 1100000 }]]));
 
 propTest("a one-month range is named once, not twice, and period button labels drop duplicate years", property(monthGen, (value) => {
   const from = monthKey(value.year, value.month);

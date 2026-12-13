@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect } from "bun:test";
 import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
 import { cycleRangeLabel, inclusiveEnd } from "../app/lib/cycleDates.js";
@@ -59,8 +59,8 @@ propTest("analytics and wealth share one formatter", property(dateGen, gen.bool(
   expect(cycleLabel(period)).toBe(cycleRangeLabel({ start: period.start, end: period.end, active: period.state === "ACTIVE" }));
 }));
 
-test("invalid input degrades to a dash", () => {
-  expect(cycleRangeLabel({ start: "", end: "2026-10-23" })).toBe("—");
-  expect(cycleRangeLabel({ start: "bukan", end: "2026-10-23" })).toBe("—");
-  expect(cycleRangeLabel({ start: "", end: null })).toBe("—");
-});
+propTest("invalid input degrades to a dash", property(gen.oneOf(gen.constant(""), gen.constant("bukan"), gen.constant("2026-13-40"), gen.constant(null)), (start) => {
+  expect(cycleRangeLabel({ start, end: start ? "2026-10-23" : null })).toBe("—");
+})
+  .example([""])
+  .example(["bukan"]));

@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect } from "bun:test";
 import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
 import { averageDailyText, baselineFor, deltaTone, deltaView, isComparisonTooEarly, isZero, kpiCells, shouldShowLastCycleCard } from "../app/lib/cycleKpi.js";
@@ -81,7 +81,39 @@ propTest("the daily average is the served rounded figure, never rounded in the b
 }));
 
 
-test("four KPI cells: active lead tile carries verdict and same-day plus median chips in neutral words", () => {
+const kpiFixtureGen = gen.constantFrom("active", "closed", "first", "noSpending");
+
+propTest("KPI cells follow the served cycle facts for active, closed, first and no-spending cycles", property(kpiFixtureGen, (kind) => {
+  if (kind === "first") {
+    const cells = Object.fromEntries(kpiCells(firstCycleFacts()).map(cell => [cell.key, cell]));
+    expect(cells.expense.chips).toEqual([]);
+    expect(cells.expense.emptyComparison).toBe("Belum ada pembanding");
+    return;
+  }
+  if (kind === "noSpending") {
+    const cells = Object.fromEntries(kpiCells(noSpendingFacts()).map(cell => [cell.key, cell]));
+    expect(text(cells.expense.value)).toMatch(/^Rp\s?0$/);
+    expect(cells.expense.chips[0].tone).toBe("good");
+    expect(text(cells.net.value)).toMatch(/^Rp\s?0$/);
+    expect(text(cells.saved.sub)).toMatch(/^Belum dialokasikan Rp\s?0$/);
+    return;
+  }
+  if (kind === "closed") {
+    const facts = cycleFacts("2026-08-26");
+    const cells = kpiCells(facts);
+    const expense = cells[0];
+    expect(expense.chips.length).toBe(1);
+    expect(expense.chips[0].text).toMatch(/vs siklus lalu \(penuh\)$/);
+    expect(expense.footnote).toMatch(/6 hari · siklus lalu 31 hari · per hari ada di Siklus ke siklus/);
+    expect(cells[2].label).toBe("Arus kas bersih");
+    delete facts.takeaways.verdict;
+    expect(kpiCells(facts)[0].verdict).toBe("");
+    facts.comparison = { ...facts.comparison, previous: null, previousFullCycle: null, expense: { ...facts.comparison.expense, deltaVsPreviousFullCycle: null, relativeDeltaVsPreviousFullCycle: null, previousFullCycle: null } };
+    const missing = kpiCells(facts)[0];
+    expect(missing.chips).toEqual([]);
+    expect(missing.emptyComparison).toBe("Belum ada pembanding");
+    return;
+  }
   const facts = cycleFacts();
   const cells = Object.fromEntries(kpiCells(facts).map(cell => [cell.key, cell]));
   expect(Object.keys(cells)).toEqual(["expense", "income", "net", "saved"]);
@@ -98,35 +130,8 @@ test("four KPI cells: active lead tile carries verdict and same-day plus median 
   expect(cells.net.footnote).toBe("belum final");
   expect(cells.saved.sub).toMatch(/^Belum dialokasikan Rp/);
   expect(JSON.stringify(kpiCells(facts))).not.toMatch(/hemat|boros/);
-});
-
-test("closed KPI lead tile shows one full-cycle chip and a day-count footnote", () => {
-  const facts = cycleFacts("2026-08-26");
-  const cells = kpiCells(facts);
-  const expense = cells[0];
-  expect(expense.chips.length).toBe(1);
-  expect(expense.chips[0].text).toMatch(/vs siklus lalu \(penuh\)$/);
-  expect(expense.footnote).toMatch(/6 hari · siklus lalu 31 hari · per hari ada di Siklus ke siklus/);
-  expect(cells[2].label).toBe("Arus kas bersih");
-  delete facts.takeaways.verdict;
-  expect(kpiCells(facts)[0].verdict).toBe("");
-  facts.comparison = { ...facts.comparison, previous: null, previousFullCycle: null, expense: { ...facts.comparison.expense, deltaVsPreviousFullCycle: null, relativeDeltaVsPreviousFullCycle: null, previousFullCycle: null } };
-  const missing = kpiCells(facts)[0];
-  expect(missing.chips).toEqual([]);
-  expect(missing.emptyComparison).toBe("Belum ada pembanding");
-});
-
-
-test("first cycle: the lead comparison is named as missing, never invented", () => {
-  const cells = Object.fromEntries(kpiCells(firstCycleFacts()).map(cell => [cell.key, cell]));
-  expect(cells.expense.chips).toEqual([]);
-  expect(cells.expense.emptyComparison).toBe("Belum ada pembanding");
-});
-
-test("a cycle with no spending shows zero everywhere and the served delta decides the tone", () => {
-  const cells = Object.fromEntries(kpiCells(noSpendingFacts()).map(cell => [cell.key, cell]));
-  expect(text(cells.expense.value)).toMatch(/^Rp\s?0$/);
-  expect(cells.expense.chips[0].tone).toBe("good");
-  expect(text(cells.net.value)).toMatch(/^Rp\s?0$/);
-  expect(text(cells.saved.sub)).toMatch(/^Belum dialokasikan Rp\s?0$/);
-});
+})
+  .example(["active"])
+  .example(["closed"])
+  .example(["first"])
+  .example(["noSpending"]));

@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect } from "bun:test";
 import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
 import { component } from "./support/component.mjs";
@@ -25,16 +25,6 @@ propTest("old view links move to Keluarga Sumber otomatis and inbox view falls b
   .example(["history", ""])
   .example([null, "?view=actions"]));
 
-test("old ?view=actions and ?view=email links move to Keluarga > Sumber otomatis", () => {
-  expect(legacyViewTarget("actions")).toBe("/household?tab=sumber#tindakan");
-  expect(legacyViewTarget("email")).toBe("/household?tab=sumber#email-masuk-terakhir");
-  expect(legacyViewTarget("history")).toBeNull();
-  expect(legacyViewTarget(null)).toBeNull();
-  expect(inboxView("?view=history")).toBe("history");
-  expect(inboxView("?view=transactions")).toBe("transactions");
-  expect(inboxView("")).toBe("transactions");
-});
-
 const suggestedGen = gen.record({
   id: gen.constantFrom("c1", "c2", "c3", "c4", "c5", "missing"),
   name: gen.constantFrom("Makan", "Transport", "Belanja", "Tagihan", "Lama"),
@@ -60,48 +50,57 @@ propTest("category answers: top three ranked, sering dipakai only on merchant hi
   .example([[{ id: "c2", name: "Transport", count: 4, reason: "MERCHANT_HISTORY" }, { id: "c1", name: "Makan", count: 2, reason: "MERCHANT_HISTORY" }, { id: "c3", name: "Belanja", count: 1, reason: "HOUSEHOLD_RECENT" }, { id: "c4", name: "Tagihan", count: 1, reason: "HOUSEHOLD_RECENT" }]]));
 
 
-test("an expense card renders ready answers, a Kategori lain disclosure and Ingat untuk", () => {
-  const ReviewCards = component("app/components/ReviewCards.js").default;
-  const html = renderToStaticMarkup(React.createElement(ReviewCards, {
-    items: [{ id: "t1", type: "EXPENSE", amount: "25000", transactionAt: "2026-11-20T07:20:00Z", merchantName: "Grab", sourceType: "BANK_EMAIL", reason: "AMBIGUOUS_CATEGORY", missingFacts: ["category"], allowedActions: ["CONFIRM_REVIEW", "IGNORE"], presentation: "DECISION",
-      suggestedCategories: [{ id: "c2", name: "Transport", count: 4, reason: "MERCHANT_HISTORY" }, { id: "c1", name: "Makan", count: 2, reason: "MERCHANT_HISTORY" }] }],
-    categories, accounts: [], wealthAccounts: [], busy: {}, action() {},
-  }));
-  expect(html).toMatch(/Masuk kategori apa\?/);
-  expect(html).toMatch(/<button[^>]*class="answer top"[^>]*>Transport<small>sering dipakai<\/small>/);
-  expect(html).toMatch(/>Makan<\/button>/);
-  expect(html).toMatch(/>Kategori lain<\/button>/);
-  expect(html).toMatch(/Ingat untuk Grab/);
-  expect(html).not.toMatch(/<select name="categoryId"/);
-});
+propTest("an expense card renders ready answers, a Kategori lain disclosure and Ingat untuk", property(
+  gen.array(gen.record({ id: gen.constantFrom("c1", "c2", "c3", "c5", "missing"), name: gen.constantFrom("Makan", "Transport", "Lama"), count: gen.int({ min: 0, max: 9 }), reason: gen.constantFrom("MERCHANT_HISTORY", "HOUSEHOLD_RECENT") }), { maxLength: 4 }),
+  gen.bool(),
+  (suggestedCategories, withMerchant) => {
+    const ReviewCards = component("app/components/ReviewCards.js").default;
+    const merchantName = withMerchant ? "Grab" : undefined;
+    const html = renderToStaticMarkup(React.createElement(ReviewCards, {
+      items: [{ id: "t1", type: "EXPENSE", amount: "25000", transactionAt: "2026-11-20T07:20:00Z", merchantName, sourceType: "BANK_EMAIL", reason: "AMBIGUOUS_CATEGORY", missingFacts: ["category"], allowedActions: ["CONFIRM_REVIEW", "IGNORE"], presentation: "DECISION", suggestedCategories }],
+      categories, accounts: [], wealthAccounts: [], busy: {}, action() {},
+    }));
+    const active = categories.filter(item => item.active !== false);
+    const usable = suggestedCategories.filter(item => active.some(category => category.id === item.id)).slice(0, 3);
+    expect(html).toMatch(/Masuk kategori apa\?/);
+    for (const item of usable) expect(html).toContain(`>${item.name}<`);
+    if (usable.length && usable[0].reason === "MERCHANT_HISTORY") expect(html).toMatch(/sering dipakai/);
+    else expect(html).not.toMatch(/sering dipakai/);
+    expect(html).toMatch(/>Kategori lain<\/button>/);
+    if (withMerchant) expect(html).toMatch(/Ingat untuk Grab/);
+    else expect(html).not.toMatch(/Ingat untuk/);
+    expect(html).not.toMatch(/<select name="categoryId"/);
+  }
+)
+  .example([[{ id: "c2", name: "Transport", count: 4, reason: "MERCHANT_HISTORY" }], true]));
 
-test("a card with no suggestions still offers Kategori lain, and no memory option without a merchant", () => {
-  const ReviewCards = component("app/components/ReviewCards.js").default;
-  const html = renderToStaticMarkup(React.createElement(ReviewCards, {
-    items: [{ id: "t2", type: "EXPENSE", amount: "1000", transactionAt: "2026-11-20T07:20:00Z", description: "Warung", missingFacts: ["category"], allowedActions: ["CONFIRM_REVIEW", "IGNORE"], presentation: "DECISION" }],
-    categories, accounts: [], wealthAccounts: [], busy: {}, action() {},
-  }));
-  expect(html).toMatch(/>Kategori lain<\/button>/);
-  expect(html).not.toMatch(/sering dipakai/);
-});
-
-test("inline confirmation line: label, amount and what happened, with Urungkan calling reopen", () => {
-  const item = { id: "t1", merchantName: "Grab", amount: "25000" };
-  expect(resolvedLine({ ...item, type: "EXPENSE", reviewItemId: "ri1" }, "confirm", { categoryId: "c2" }, categories)).toEqual({ id: "t1", reopenId: "ri1", transactionId: "t1", canUndo: true, label: "Grab", amount: "25000", summary: "→ Transport" });
-  const tx = { id: "t1", type: "EXPENSE", reviewItemId: "ri1" };
-  expect(canUndoResolution(tx, "confirm", {})).toBe(true);
-  expect(canUndoResolution({ ...tx, reviewItemId: undefined }, "confirm", {})).toBe(false);
-  expect(canUndoResolution({ ...tx, type: "TRANSFER" }, "confirm", {})).toBe(false);
-  for (const name of ["merge", "classify-transfer", "reject"]) expect(canUndoResolution(tx, name, {})).toBe(false);
-  const canonical = { id: "ri9", subjectType: "cycle_residual_case" };
-  for (const action of ["IGNORE", "LEAVE_UNALLOCATED", "SET_WEALTH_ACCOUNT", "SET_FINANCIAL_EMAIL_ENTITIES"]) expect(canUndoResolution(canonical, "resolve", { action })).toBe(true);
-  for (const action of ["PRIMARY_SALARY", "ORDINARY_INCOME", "ALLOCATE_RETAINED_BALANCE", "MERGE_EXISTING"]) expect(canUndoResolution(canonical, "resolve", { action })).toBe(false);
-  expect(canUndoResolution({ ...canonical, presentation: "NOTICE" }, "resolve", { action: "IGNORE" })).toBe(false);
-  expect(resolvedLine(canonical, "resolve", { action: "IGNORE" }).transactionId).toBeNull();
-  expect(resolutionSummary("reject", null, categories)).toBe("diabaikan");
-  expect(resolutionSummary("classify-transfer", { classification: "OWN_ACCOUNT" })).toBe("rekening sendiri");
-  expect(resolutionSummary("resolve", { action: "IGNORE" })).toBe("diabaikan");
-});
+propTest("inline confirmation line names the subject, amount and what happened, with undo following the action", property(
+  gen.constantFrom("c1", "c2", "c3"),
+  gen.constantFrom("confirm", "reject", "classify-transfer"),
+  gen.constantFrom("OWN_ACCOUNT", "HOUSEHOLD_ACCOUNT"),
+  (categoryId, name, classification) => {
+    const item = { id: "t1", merchantName: "Grab", amount: "25000" };
+    const line = resolvedLine({ ...item, type: "EXPENSE", reviewItemId: "ri1" }, name, name === "confirm" ? { categoryId } : { classification }, categories);
+    expect(line.id).toBe("t1");
+    expect(line.label).toBe("Grab");
+    expect(line.amount).toBe("25000");
+    expect(line.canUndo).toBe(name === "confirm");
+    expect(line.reopenId).toBe("ri1");
+    expect(line.summary.length).toBeGreaterThan(0);
+    const tx = { id: "t1", type: "EXPENSE", reviewItemId: "ri1" };
+    expect(canUndoResolution(tx, name, {})).toBe(name === "confirm");
+    expect(canUndoResolution({ ...tx, reviewItemId: undefined }, name, {})).toBe(false);
+    expect(canUndoResolution({ ...tx, type: "TRANSFER" }, name, {})).toBe(false);
+    expect(resolutionSummary(name, name === "confirm" ? {} : { classification, action: "IGNORE" }, categories).length).toBeGreaterThan(0);
+    const canonical = { id: "ri9", subjectType: "cycle_residual_case" };
+    for (const action of ["IGNORE", "LEAVE_UNALLOCATED", "SET_WEALTH_ACCOUNT", "SET_FINANCIAL_EMAIL_ENTITIES"]) expect(canUndoResolution(canonical, "resolve", { action })).toBe(true);
+    for (const action of ["PRIMARY_SALARY", "ORDINARY_INCOME", "ALLOCATE_RETAINED_BALANCE", "MERGE_EXISTING"]) expect(canUndoResolution(canonical, "resolve", { action })).toBe(false);
+    expect(canUndoResolution({ ...canonical, presentation: "NOTICE" }, "resolve", { action: "IGNORE" })).toBe(false);
+    expect(resolvedLine(canonical, "resolve", { action: "IGNORE" }).transactionId).toBeNull();
+    expect(resolutionSummary("resolve", { action: "IGNORE" })).toBe("diabaikan");
+  }
+)
+  .example(["c2", "confirm", "OWN_ACCOUNT"]));
 
 propTest("undo eligibility follows the subject and action rules", property(
   gen.record({

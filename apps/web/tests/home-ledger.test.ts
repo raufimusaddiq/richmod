@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect } from "bun:test";
 import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
 import { buildCategoryParents, categoryColorFor, categoryColorMap, categoryIconColorFor, OTHER_CATEGORY_COLOR } from "../app/lib/categoryColors.js";
@@ -33,24 +33,25 @@ propTest("category names map to a Phosphor icon, never a letter box", property(g
 }));
 
 
-test("category tone uses the six ranked chart tones for top-6 categories and other for the rest", () => {
-  const ranked = [
-    { id: "c1", name: "Dana darurat", amount: "900000" },
-    { id: "c2", name: "Kopi", amount: "400000" },
-  ];
-  const palette = new Map([["c1", "var(--chart-category-1)"], ["c2", "var(--chart-category-2)"]]);
-  const first = categoryVisual(ranked[0], palette);
-  const again = categoryVisual(ranked[0], palette);
-  expect(first).toEqual(again);
-  expect(first.tone).toBe(1);
-  expect(first.color).toBe("var(--chart-category-1)");
-  const unranked = categoryVisual({ id: "c9", name: "Hiburan" }, palette);
-  expect(unranked.tone).toBe("other");
-  expect(unranked.color).toBe("var(--chart-category-other)");
-  const noPalette = categoryVisual("Dana darurat");
-  expect(noPalette.tone).toBe("other");
-  expect(noPalette.color).toBe("var(--chart-category-other)");
-});
+propTest("category tone uses the six ranked chart tones for top-6 categories and other for the rest", property(gen.int({ min: 0, max: 6 }), gen.bool(), (rank, withPalette) => {
+  const ranked = Array.from({ length: 6 }, (_, index) => ({ id: `c${index + 1}`, name: `Kategori ${index + 1}`, amount: String((6 - index) * 100000) }));
+  const palette = withPalette
+    ? new Map(ranked.map((row, index) => [row.id, `var(--chart-category-${index + 1})`]))
+    : new Map();
+  const item = rank < ranked.length ? ranked[rank] : { id: "c9", name: "Hiburan" };
+  const visual = categoryVisual(item, palette);
+  expect(visual).toEqual(categoryVisual(item, palette));
+  if (withPalette && rank < ranked.length) {
+    expect(visual.tone).toBe(rank + 1);
+    expect(visual.color).toBe(`var(--chart-category-${rank + 1})`);
+  } else {
+    expect(visual.tone).toBe("other");
+    expect(visual.color).toBe("var(--chart-category-other)");
+  }
+  expect(categoryVisual("Dana darurat").tone).toBe("other");
+  expect(categoryVisual("Dana darurat").icon).toBeTruthy();
+})
+  .example([0, true]));
 
 const familyPalette = new Map([
   ["makan-luar", "var(--chart-category-6)"],
@@ -146,14 +147,16 @@ propTest("the daily chart caps near the 90th-percentile day so at most a few bar
 }));
 
 
-test("no cap when most days are zero (median 0) and the average is exact integer math", () => {
-  const sparse = dailyChartModel([day("2026-11-01", 0), day("2026-11-02", 0), day("2026-11-03", 9000)]);
-  expect(sparse.cap).toBeNull();
-  expect(sparse.average).toBe("3000");
-  expect(sparse.spendDays).toBe(1);
+propTest("no cap when most days are zero (median 0) and the average is exact integer math", property(gen.int({ min: 1, max: 10 }), gen.int({ min: 0, max: 9000000 }), (zeroDays, spend) => {
+  const items = [...Array.from({ length: zeroDays }, (_, index) => day(`2026-11-${String(index + 1).padStart(2, "0")}`, 0)), day("2026-11-28", spend)];
+  const model = dailyChartModel(items);
+  expect(model.cap).toBeNull();
+  expect(model.average).toBe((BigInt(spend) / BigInt(items.length)).toString());
+  expect(model.spendDays).toBe(spend > 0 ? 1 : 0);
   expect(dailyChartModel([]).average).toBe("0");
   expect(dailyChartModel([]).biggest).toBeNull();
-});
+})
+  .example([2, 9000]));
 
 propTest("daily axis produces distinct round ticks", property(gen.int({ min: 0, max: 5000000 }), (ceiling) => {
   const axis = dailyAxis(ceiling);
@@ -174,22 +177,25 @@ propTest("formatDailyTick rounds below 1 jt to rb and at or above 1 jt to jt", p
   else expect(/^\d+$/.test(text.replace("−", ""))).toBe(true);
 }));
 
-const clippedRows = Array.from({ length: 15 }, (_, index) => ({
-  period: `2026-11-${String(index + 1).padStart(2, "0")}`,
-  expenseValue: index === 0 ? 2500000 : index === 9 ? 2150000 : index === 10 ? 900000 : 100000,
-  capped: index === 0 || index === 9 || index === 10,
-}));
-
-test("clipped bar labels stagger nearby spikes and label only the largest on narrow widths", () => {
-  const wide = clippedBarLabels(clippedRows, { narrow: false });
-  expect(wide.get(0)?.tier).toBe(0);
-  expect(wide.get(9)?.tier).toBe(0);
-  expect(wide.get(10)?.tier).toBe(1);
-  expect(wide.get(10)?.text).toBe("900rb");
-  const narrow = clippedBarLabels(clippedRows, { narrow: true });
+propTest("clipped bar labels stagger nearby spikes and label only the largest on narrow widths", property(gen.int({ min: 0, max: 20 }), gen.int({ min: 1, max: 8 }), gen.int({ min: 0, max: 8 }), (start, gap, extra) => {
+  const rows = Array.from({ length: 22 }, (_, index) => ({ period: `2026-11-${String(index + 1).padStart(2, "0")}`, expenseValue: 0, capped: false }));
+  const first = { ...rows[start], expenseValue: 2500000, capped: true };
+  const secondIndex = start + gap;
+  const second = secondIndex < rows.length ? { ...rows[secondIndex], expenseValue: 900000 + extra * 100000, capped: true } : null;
+  rows[start] = first;
+  if (second) rows[secondIndex] = second;
+  const wide = clippedBarLabels(rows, { narrow: false });
+  expect(wide.get(start)?.tier).toBe(0);
+  if (second) {
+    if (gap < 4) expect([0, 1]).toContain(wide.get(secondIndex)?.tier);
+    else expect(wide.get(secondIndex)?.tier).toBe(0);
+  }
+  const narrow = clippedBarLabels(rows, { narrow: true });
   expect(narrow.size).toBe(1);
-  expect(narrow.get(0)?.text).toBe("2,5 jt");
-});
+  expect(narrow.get(start)?.text).toBe("2,5 jt");
+})
+  .example([9, 1, 0])
+  .example([0, 8, 0]));
 
 propTest("clipped bar labels only ever label capped rows and respect the narrow cap", property(gen.array(gen.record({ period: gen.constant("2026-11-01"), expenseValue: gen.int({ min: 0, max: 3000000 }), capped: gen.bool() }), { maxLength: 12 }), gen.bool(), (rows, narrow) => {
   const labels = clippedBarLabels(rows, { narrow });
@@ -229,33 +235,30 @@ propTest("Beranda state: empty, expenses-only, or normal", property(gen.int({ mi
 }));
 
 
-test("the comparison line follows the server delta and names the compared day or the shorter previous period", () => {
-  expect(comparisonLine({ expenseDelta: null, previousExpense: null })).toBeNull();
-  const lower = comparisonLine({ periodKind: "CURRENT_CYCLE", previousExpense: "900000", previousDays: 15, elapsedDays: 15, expenseDelta: "-700000" });
-  expect([lower.direction, lower.amount]).toEqual(["down", "700000"]);
-  expect(lower.text).toBe("lebih rendah dari siklus lalu di hari ke-15");
-  expect(comparisonLine({ periodKind: "CURRENT_CYCLE", previousExpense: "900000", previousDays: 28, elapsedDays: 31, expenseDelta: "0" }).text).toBe("Sama dengan siklus lalu (penuh, 28 hari)");
-  const higher = comparisonLine({ periodKind: "CALENDAR_MONTH", previousExpense: "100", previousDays: 30, expenseDelta: "50" });
-  expect([higher.direction, higher.amount]).toEqual(["up", "50"]);
-  expect(higher.text).toMatch(/lebih tinggi dari bulan lalu/);
-  expect(comparisonLine({ previousExpense: "5", expenseDelta: "0" }).direction).toBe("same");
-});
-
-propTest("comparison line direction follows the delta sign for generated deltas", property(gen.int({ min: -1000000, max: 1000000 }), (delta) => {
-  const line = comparisonLine({ periodKind: "CALENDAR_MONTH", previousExpense: "100", previousDays: 30, elapsedDays: 10, expenseDelta: String(delta) });
-  if (delta === 0) {
-    expect(line.direction).toBe("same");
-    expect(line.text).toBe("Sama dengan bulan lalu di hari ke-10");
-  } else if (delta < 0) {
-    expect(line.direction).toBe("down");
-    expect(line.amount).toBe(String(-delta));
-    expect(line.text).toMatch(/^lebih rendah dari bulan lalu/);
-  } else {
-    expect(line.direction).toBe("up");
-    expect(line.amount).toBe(String(delta));
-    expect(line.text).toMatch(/^lebih tinggi dari bulan lalu/);
+propTest("the comparison line follows the server delta and names the compared day or the shorter previous period", property(
+  gen.constantFrom("CURRENT_CYCLE", "CALENDAR_MONTH"),
+  gen.int({ min: 1, max: 40 }),
+  gen.option(gen.int({ min: -1000000, max: 1000000 })),
+  gen.int({ min: 1, max: 40 }),
+  (periodKind, previousDays, deltaOrNull, elapsedDays) => {
+    const line = comparisonLine({ periodKind, previousExpense: "900000", previousDays, elapsedDays, expenseDelta: deltaOrNull == null ? null : String(deltaOrNull) });
+    if (deltaOrNull == null) {
+      expect(line).toBeNull();
+      return;
+    }
+    const unit = periodKind === "CURRENT_CYCLE" ? "siklus lalu" : "bulan lalu";
+    const days = elapsedDays > previousDays ? ` (penuh, ${previousDays} hari)` : ` di hari ke-${elapsedDays}`;
+    if (deltaOrNull === 0) {
+      expect(line).toEqual({ direction: "same", amount: "0", text: `Sama dengan ${unit}${days}` });
+    } else {
+      const lower = deltaOrNull < 0;
+      expect([line.direction, line.amount]).toEqual([lower ? "down" : "up", String(Math.abs(deltaOrNull))]);
+      expect(line.text).toBe(`${lower ? "lebih rendah" : "lebih tinggi"} dari ${unit}${days}`);
+    }
   }
-}));
+)
+  .example(["CURRENT_CYCLE", 15, -700000, 15])
+  .example(["CURRENT_CYCLE", 28, 0, 31]));
 
 const rankedGen = gen.array(gen.record({ id: gen.string({ minLength: 1, maxLength: 4, charset: "alphanumeric" }), name: gen.string({ minLength: 1, maxLength: 6, charset: "alphanumeric" }), amount: gen.int({ min: -100, max: 1000 }).map(value => String(value)) }), { maxLength: 10 });
 
@@ -272,43 +275,54 @@ propTest("ranked categories keep the top six and fold the rest into Kategori lai
 }));
 
 
-test("drilldown links keep the active window and uncategorized spend", () => {
-  expect(dayLedgerHref("2026-11-20")).toBe("/transactions?from=2026-11-20&to=2026-11-20");
-  expect(categoryLedgerHref("abc", { start: "2026-10-25", end: "2026-11-21" })).toBe("/transactions?categoryId=abc&from=2026-10-25&to=2026-11-21");
+propTest("drilldown links keep the active window and uncategorized spend", property(gen.string({ minLength: 1, maxLength: 8, charset: "alphanumeric" }), gen.int({ min: 0, max: 12 }), gen.int({ min: 0, max: 12 }), (id, fromDay, toDay) => {
+  const period = `2026-11-${String(fromDay + 1).padStart(2, "0")}`;
+  expect(dayLedgerHref(period)).toBe(`/transactions?from=${period}&to=${period}`);
+  if (fromDay <= toDay) {
+    const start = `2026-11-${String(fromDay + 1).padStart(2, "0")}`;
+    const end = `2026-11-${String(toDay + 1).padStart(2, "0")}`;
+    expect(categoryLedgerHref(id, { start, end })).toBe(`/transactions?categoryId=${id}&from=${start}&to=${end}`);
+  }
   expect(categoryLedgerHref(null, null)).toBe("/transactions?categoryId=uncategorized");
-});
+  expect(categoryLedgerHref(null, { start: "", end: "" })).toBe("/transactions?categoryId=uncategorized");
+})
+  .example(["abc", 0, 12]));
 
 const tx = (id: string, at: string, type: string, status: string, amount: string) => ({ id, transactionAt: at, type, status, amount });
 
-test("the ledger groups by Jakarta day and subtotals confirmed net spending", () => {
-  const days = groupByDay([
-    tx("a", "2026-11-20T23:30:00+07:00", "EXPENSE", "CONFIRMED", "30000"),
-    tx("b", "2026-11-20T09:00:00+07:00", "REFUND", "CONFIRMED", "5000.00"),
-    tx("c", "2026-11-20T08:00:00+07:00", "EXPENSE", "VOIDED", "999999"),
-    tx("d", "2026-11-19T20:00:00+07:00", "EXPENSE", "NEEDS_REVIEW", "12000"),
-    tx("e", "2026-11-19T08:00:00+07:00", "INCOME", "CONFIRMED", "9000000"),
-  ]);
-  expect(days.length).toBe(2);
-  expect(days[0].day).toBe("2026-11-20");
-  expect(days[0].heading).toBe("Jumat, 20 Nov");
-  expect(days[0].spend).toBe("25000");
-  expect(days[1].spend).toBe("0");
-  expect(days[1].income).toBe("9000000");
-  expect(days[1].reviewCount).toBe(1);
+const ledgerTxGen = gen.record({
+  dayOffset: gen.int({ min: 0, max: 2 }),
+  hour: gen.int({ min: 0, max: 23 }),
+  type: gen.constantFrom("EXPENSE", "REFUND", "INCOME", "TRANSFER"),
+  status: gen.constantFrom("CONFIRMED", "VOIDED", "NEEDS_REVIEW"),
+  amount: gen.int({ min: 0, max: 9000000 }),
 });
 
-test("a UTC late-evening timestamp lands on the next Jakarta day", () => {
-  expect(jakartaDay("2026-11-20T18:00:00Z")).toBe("2026-11-21");
-});
+propTest("the ledger groups by Jakarta day and subtotals confirmed net spending", property(gen.array(ledgerTxGen, { minLength: 1, maxLength: 6 }), (specs) => {
+  const items = specs.map((spec, index) => tx(`t${index}`, `2026-11-${String(18 + spec.dayOffset).padStart(2, "0")}T${String(spec.hour).padStart(2, "0")}:00:00+07:00`, spec.type, spec.status, String(spec.amount)))
+    .sort((left, right) => right.transactionAt.localeCompare(left.transactionAt));
+  const days = groupByDay(items);
+  const expectedDays = [...new Set(items.map(item => jakartaDay(item.transactionAt)))];
+  expect(days.map(entry => entry.day)).toEqual(expectedDays);
+  for (const entry of days) {
+    const onDay = items.filter(item => jakartaDay(item.transactionAt) === entry.day);
+    const confirmed = onDay.filter(item => item.status === "CONFIRMED");
+    const spend = confirmed.reduce((sum, item) => sum + (item.type === "EXPENSE" ? BigInt(item.amount) : item.type === "REFUND" ? -BigInt(item.amount) : 0n), 0n);
+    expect(entry.spend).toBe(spend.toString());
+    expect(entry.income).toBe(confirmed.filter(item => item.type === "INCOME").reduce((sum, item) => sum + BigInt(item.amount), 0n).toString());
+    expect(entry.reviewCount).toBe(onDay.filter(item => item.status === "NEEDS_REVIEW").length);
+    expect(entry.heading).toMatch(/\d/);
+  }
+  expect(days.every((entry, index) => index === 0 || days[index - 1].day > entry.day)).toBe(true);
+})
+  .example([[{ dayOffset: 2, hour: 23, type: "EXPENSE", status: "CONFIRMED", amount: 30000 }, { dayOffset: 2, hour: 9, type: "REFUND", status: "CONFIRMED", amount: 5000 }, { dayOffset: 2, hour: 8, type: "EXPENSE", status: "VOIDED", amount: 999999 }]]));
 
-test("voided rows are hidden unless a status is chosen or showVoided is on", () => {
-  expect(withVoidedPolicy("?limit=50")).toBe("?limit=50&exclude_voided=true");
-  expect(withVoidedPolicy("?status=VOIDED&limit=50")).toBe("?status=VOIDED&limit=50");
-  expect(withVoidedPolicy("?showVoided=1&limit=50")).toBe("?limit=50");
-  expect(hidesVoided("?q=x")).toBe(true);
-  expect(hidesVoided("?showVoided=1")).toBe(false);
-  expect(hidesVoided("?status=CONFIRMED")).toBe(false);
-});
+propTest("a UTC late-evening timestamp lands on the next Jakarta day", property(gen.tuple(gen.int({ min: 2024, max: 2028 }), gen.int({ min: 1, max: 12 }), gen.int({ min: 1, max: 28 })), gen.int({ min: 17, max: 23 }), ([year, month, dayOfMonth], hourUtc) => {
+  const base = `${year}-${String(month).padStart(2, "0")}-${String(dayOfMonth).padStart(2, "0")}`;
+  const next = new Date(Date.parse(`${base}T00:00:00Z`) + 86400000).toISOString().slice(0, 10);
+  expect(jakartaDay(`${base}T${String(hourUtc).padStart(2, "0")}:00:00Z`)).toBe(next);
+})
+  .example([[2026, 11, 20], 18]));
 
 propTest("voided policy never leaks showVoided and hides only without status", property(gen.constantFrom("?limit=50", "?status=VOIDED&limit=50", "?showVoided=1&limit=50", "?q=x&showVoided=1"), (search) => {
   const policy = withVoidedPolicy(search);
@@ -317,46 +331,51 @@ propTest("voided policy never leaks showVoided and hides only without status", p
   expect(hidesVoided(search)).toBe(!query.get("status") && query.get("showVoided") !== "1");
 }));
 
-const periodCtx = { cycle: { start: "2026-10-25" }, today: "2026-11-21" };
-
 function shiftDay(dayValue: string, offset: number) {
   const date = new Date(`${dayValue}T00:00:00Z`);
   date.setUTCDate(date.getUTCDate() + offset);
   return date.toISOString().slice(0, 10);
 }
 
-test("Periode presets resolve from dates alone and round-trip through the URL", () => {
-  const ctx = periodCtx;
-  expect(periodRange("cycle", ctx)).toEqual({ from: "2026-10-25", to: "2026-11-21" });
-  expect(periodRange("7d", ctx)).toEqual({ from: "2026-11-15", to: "2026-11-21" });
-  expect(periodRange("30d", ctx)).toEqual({ from: "2026-10-23", to: "2026-11-21" });
-  expect(periodRange("all", ctx)).toEqual({ from: "", to: "" });
-  expect(periodRange("cycle", { cycle: null, today: "2026-11-21" })).toEqual({ from: "", to: "" });
-  expect(periodValue("?from=2026-10-25&to=2026-11-21", ctx)).toBe("cycle");
-  expect(periodValue("?limit=50", ctx)).toBe("all");
-  expect(periodValue("?from=2026-01-01&to=2026-01-31", ctx)).toBe("custom");
-});
-
-propTest("period presets shift by whole days and round-trip", property(gen.int({ min: 1, max: 12 }), gen.int({ min: 1, max: 28 }), (month, dayOfMonth) => {
+propTest("period presets shift by whole days and round-trip", property(gen.int({ min: 1, max: 12 }), gen.int({ min: 1, max: 28 }), gen.bool(), (month, dayOfMonth, hasCycle) => {
   const today = `2026-${String(month).padStart(2, "0")}-${String(dayOfMonth).padStart(2, "0")}`;
-  const ctx = { cycle: { start: "2026-10-25" }, today };
+  const ctx = { cycle: hasCycle ? { start: "2026-10-25" } : null, today };
   expect(periodRange("7d", ctx)).toEqual({ from: shiftDay(today, -6), to: today });
   expect(periodRange("30d", ctx)).toEqual({ from: shiftDay(today, -29), to: today });
   expect(periodRange("all", ctx)).toEqual({ from: "", to: "" });
   expect(periodValue("?limit=50", ctx)).toBe("all");
   const range = periodRange("7d", ctx);
   expect(periodValue(`?from=${range.from}&to=${range.to}`, ctx)).toBe("7d");
-}));
+  if (hasCycle) expect(periodRange("cycle", ctx)).toEqual({ from: "2026-10-25", to: today });
+  else expect(periodRange("cycle", ctx)).toEqual({ from: "", to: "" });
+  expect(periodValue("?from=2026-01-01&to=2026-01-31", ctx)).toBe("custom");
+})
+  .example([11, 21, true]));
 
-test("Asal-usul & bukti reads evidence and creation events oldest first; the rest is change history", () => {
-  const evidence = [{ id: "e1", evidenceType: "BANK_EMAIL", receivedAt: "2026-11-20T10:00:00+07:00" }];
-  const audit = [
-    { id: "a2", action: "EDIT_TRANSACTION", actorType: "USER", createdAt: "2026-11-21T08:00:00+07:00" },
-    { id: "a1", action: "CREATE_FROM_BANK_EMAIL", actorType: "WORKER", createdAt: "2026-11-20T10:00:05+07:00" },
-  ];
-  const { origin, changes } = originTimeline(evidence, audit);
-  expect(origin.map(item => item.key)).toEqual(["e-e1", "a-a1"]);
-  expect(origin[0].title).toBe("Email bank");
-  expect(changes.map(item => item.key)).toEqual(["a-a2"]);
-  for (const item of [...origin, ...changes]) expect(`${item.title} ${item.detail}`).not.toMatch(/[A-Z]{3,}_[A-Z]{3,}/);
-});
+propTest("Asal-usul & bukti reads evidence and creation events oldest first; the rest is change history", property(
+  gen.array(gen.constantFrom("evidence", "create", "edit", "void"), { maxLength: 6 }),
+  gen.array(gen.int({ min: 0, max: 23 }), { maxLength: 6 }),
+  (kinds, hours) => {
+    const evidence = [];
+    const audit = [];
+    kinds.forEach((kind, index) => {
+      const stamp = `2026-11-${String(19 + (index % 3)).padStart(2, "0")}T${String(hours[index % hours.length] ?? 0).padStart(2, "0")}:00:00+07:00`;
+      if (kind === "evidence") evidence.push({ id: `e${index}`, evidenceType: index % 2 ? "BANK_EMAIL" : "TELEGRAM_TEXT", receivedAt: stamp });
+      else audit.push({ id: `a${index}`, action: kind === "create" ? "CREATE_FROM_BANK_EMAIL" : kind === "edit" ? "EDIT_TRANSACTION" : "VOIDED", actorType: index % 2 ? "USER" : "WORKER", createdAt: stamp });
+    });
+    const { origin, changes } = originTimeline(evidence, audit);
+    const expectedOrigin = [
+      ...evidence.map(item => `e-${item.id}`),
+      ...audit.filter(item => /CREATE|CONFIRM|LINK_/.test(item.action)).map(item => `a-${item.id}`),
+    ];
+    expect(origin.map(item => item.key).sort()).toEqual(expectedOrigin.sort());
+    expect(changes.map(item => item.key).sort()).toEqual(audit.filter(item => !/CREATE|CONFIRM|LINK_/.test(item.action)).map(item => `a-${item.id}`).sort());
+    expect(origin.every((item, index) => index === 0 || String(origin[index - 1].at) <= String(item.at))).toBe(true);
+    for (const item of [...origin, ...changes]) {
+      expect(item.title.length).toBeGreaterThan(0);
+      expect(item.detail.length).toBeGreaterThan(0);
+      expect(`${item.title} ${item.detail}`).not.toMatch(/[A-Z]{3,}_[A-Z]{3,}/);
+    }
+  }
+)
+  .example([["evidence", "create", "edit"], [10, 8, 12]]));

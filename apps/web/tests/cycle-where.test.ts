@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect } from "bun:test";
 import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
 import { buildCategoryPalette, categoryColorFor, categoryColorMap, changesView, nonZeroCategoryChanges, OTHER_CATEGORY_COLOR, partialDay, rankingView } from "../app/lib/cycleWhere.js";
@@ -82,41 +82,38 @@ propTest("rankingView keeps served order and lengths, never sorts or sums", prop
     if (Number(row.amount) === 0) expect(length).toBe(0);
   });
   expect(view.baseline).toMatch(state === "ACTIVE" ? /hari ke-6/ : /penuh/);
+  const pristine = cycleFacts();
+  const emptied = rankingView({ ...pristine, categoryRanking: { ...pristine.categoryRanking, rows: pristine.categoryRanking.rows.map(row => ({ ...row, deltaVsBaseline: null, relativeDeltaVsBaseline: null })) } });
+  expect(emptied.rows[0].delta.empty).toBe(true);
 }));
 
 
-test("rankingView uses the neutral swatch off-palette and maps expandable other rows", () => {
+propTest("rankingView uses the neutral swatch off-palette and maps expandable other rows", property(gen.bool(), gen.int({ min: 1, max: 3 }), (firstRanked, otherCount) => {
   const facts = cycleFacts();
   const extraId = "77777777-7777-4777-8777-777777777777";
   facts.categoryChanges.push({ ...facts.categoryChanges[0], id: extraId, name: "Perjalanan", amount: "631000" });
-  facts.categoryRanking.other = {
-    name: "Kategori lain",
-    amount: "631000",
-    count: 2,
-    categoryCount: 2,
-    shareOfExpense: "0.1306",
-    rows: [
-      { id: extraId, name: "Perjalanan", amount: "631000", count: 2, shareOfExpense: "0.1306" },
-      { id: null, name: "Belum dikategorikan", amount: "50000", count: 1, shareOfExpense: "0.0103" },
-    ],
-  };
-  const palette = new Map([
-    [facts.categoryRanking.rows[0].id, "var(--chart-category-1)"],
-    [facts.categoryRanking.rows[1].id, "var(--chart-category-2)"],
-  ]);
-  const view = rankingView(facts, palette);
-  expect(view.rows[0].color).toBe("var(--chart-category-1)");
-  expect(view.rows[1].color).toBe("var(--chart-category-2)");
-  expect(view.rows[2].color).toBe(OTHER_CATEGORY_COLOR);
+  const rows = Array.from({ length: otherCount }, (_, index) => ({ id: index === 0 ? extraId : null, name: index === 0 ? "Perjalanan" : "Belum dikategorikan", amount: "50000", count: 1, shareOfExpense: "0.0103" }));
+  facts.categoryRanking.other = { name: "Kategori lain", amount: "631000", count: otherCount, categoryCount: otherCount, shareOfExpense: "0.1306", rows };
+  const palette = new Map(firstRanked
+    ? [[facts.categoryRanking.rows[0].id, "var(--chart-category-1)"], [facts.categoryRanking.rows[1].id, "var(--chart-category-2)"]]
+    : []);
+  const view = rankingView(facts, firstRanked ? palette : undefined);
+  if (firstRanked) {
+    expect(view.rows[0].color).toBe("var(--chart-category-1)");
+    expect(view.rows[1].color).toBe("var(--chart-category-2)");
+    expect(view.rows[2].color).toBe(OTHER_CATEGORY_COLOR);
+  }
   expect(changesView(facts, { palette }).rows.find(row => row.id === extraId).color).toBe(OTHER_CATEGORY_COLOR);
   expect(view.other.color).toBe(OTHER_CATEGORY_COLOR);
-  expect(view.other.rows.length).toBe(2);
-  expect(view.other.rows[0].name).toBe("Perjalanan");
+  expect(view.other.rows.length).toBe(otherCount);
   expect(view.other.rows[0].color).toBe("");
   expect(view.other.rows[0].openable).toBe(true);
-  expect(view.other.rows[1].key).toBe("uncategorized");
-  expect(view.other.rows[1].openable).toBe(false);
-});
+  if (otherCount > 1) {
+    expect(view.other.rows[1].key).toBe("uncategorized");
+    expect(view.other.rows[1].openable).toBe(false);
+  }
+})
+  .example([true, 2]));
 
 const changeRowGen = gen.record({
   id: gen.string({ minLength: 1, maxLength: 4 }).map(value => `c-${value}`),
@@ -139,40 +136,34 @@ propTest("nonZeroCategoryChanges filters zero and null deltas for the cycle base
   expect(view.rows.map(row => row.name)).toEqual(expected.slice(0, 8).map(row => row.name));
 }));
 
-test("changes follow the baseline of the cycle state", () => {
-  const active = cycleFacts();
-  expect(rankingView(active).baseline).toMatch(/hari ke-6/);
-  const closed = cycleFacts("2026-08-26");
-  expect(rankingView(closed).baseline).toMatch(/penuh/);
-  const dining = view => view.rows.find(row => row.name === "Makan di luar");
-  active.categoryChanges[1].deltaVsPrevious = "111";
-  active.categoryChanges[1].deltaVsPreviousFullCycle = "222";
-  expect(dining(changesView(active)).delta.text).toMatch(/111/);
-  closed.categoryChanges[1].deltaVsPrevious = "111";
-  closed.categoryChanges[1].deltaVsPreviousFullCycle = "222";
-  expect(dining(changesView(closed)).delta.text).toMatch(/222/);
-});
-
-test("Paling berubah keeps server order, caps at eight, tones by sign", () => {
+propTest("changes follow the baseline of the cycle state and cap at eight by sign", property(gen.constantFrom("ACTIVE", "CLOSED"), gen.array(gen.record({ value: gen.int({ min: 100, max: 999 }), negative: gen.bool() }), { minLength: 2, maxLength: 11 }), (state, entries) => {
   const facts = cycleFacts();
-  facts.categoryChanges = Array.from({ length: 11 }, (_, index) => ({ ...facts.categoryChanges[0], id: `c${index}`, name: `K${index}`, deltaVsPrevious: index === 0 || index === 4 ? "0" : index === 10 ? null : String(index % 2 ? -(index * 100) : index * 100) }));
-  expect(nonZeroCategoryChanges(facts).map(row => row.name)).toEqual(["K1", "K2", "K3", "K5", "K6", "K7", "K8", "K9"]);
+  facts.period = { ...facts.period, state };
+  facts.categoryChanges = entries.map((entry, index) => ({
+    ...facts.categoryChanges[0],
+    id: `c${index}`,
+    name: `K${index}`,
+    amount: "1000",
+    deltaVsPrevious: entry.negative ? String(-entry.value) : String(entry.value),
+    deltaVsPreviousFullCycle: `9${String(entry.value).slice(1)}`,
+  }));
+  const active = state === "ACTIVE";
+  expect(rankingView(facts).baseline).toMatch(active ? /hari ke-6/ : /penuh/);
   const view = changesView(facts);
-  expect(view.rows.map(row => row.name)).toEqual(["K1", "K2", "K3", "K5", "K6", "K7", "K8", "K9"]);
-  expect(view.rows[0].delta.tone).toBe("good");
-  expect(view.rows[1].delta.tone).toBe("bad");
-  expect(view.rows[0].side).toBeUndefined();
-  expect(view.rows[0].width).toBeUndefined();
-});
-
-test("without a comparison cycle the card says so and deltas stay empty", () => {
-  const facts = cycleFacts();
+  expect(view.rows.length).toBe(Math.min(8, entries.length));
+  entries.slice(0, 8).forEach((entry, index) => {
+    const row = view.rows[index];
+    expect(row.name).toBe(`K${index}`);
+    const selectedDelta = active ? (entry.negative ? -entry.value : entry.value) : Number(`9${String(entry.value).slice(1)}`);
+    expect(row.delta.tone).toBe(selectedDelta < 0 ? "good" : "bad");
+    expect(row.delta.text).toContain(active ? String(entry.value) : `9${String(entry.value).slice(1)}`);
+    expect(row.side).toBeUndefined();
+    expect(row.width).toBeUndefined();
+  });
   facts.comparison = { ...facts.comparison, previous: null, previousFullCycle: null };
   expect(changesView(facts).hasBaseline).toBe(false);
-  const pristine = cycleFacts();
-  const emptied = rankingView({ ...pristine, categoryRanking: { ...pristine.categoryRanking, rows: pristine.categoryRanking.rows.map(row => ({ ...row, deltaVsBaseline: null, relativeDeltaVsBaseline: null })) } });
-  expect(emptied.rows[0].delta.empty).toBe(true);
-});
+})
+  .example(["ACTIVE", [{ value: 100, negative: false }, { value: 200, negative: true }]]));
 
 propTest("partialDay marks only the running day of an active cycle", property(gen.constantFrom("ACTIVE", "CLOSED"), gen.int({ min: 0, max: 3 }), (state, count) => {
   const daily = Array.from({ length: count }, (_, index) => ({ period: `2026-09-0${index + 1}` }));

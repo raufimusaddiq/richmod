@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect } from "bun:test";
 import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
 import { GOOGLE_INVITE_START_PATH, googleLoginErrorMessage, googleStartHref } from "../app/lib/authErrors.js";
@@ -30,15 +30,11 @@ propTest("googleLoginErrorMessage maps known codes, falls back, stays empty for 
   .example([""]));
 
 
-propTest("googleStartHref is constant and never takes a token", property(gen.string({ minLength: 8, maxLength: 32, charset: "ascii_printable" }), (token) => {
+propTest("googleStartHref is constant, never takes a token, and the invite flow uses its own start", property(gen.string({ minLength: 8, maxLength: 32, charset: "ascii_printable" }), (token) => {
   const href = googleStartHref(token);
   expect(href).toBe("/api/v1/auth/google/start");
   expect(href.includes(token)).toBe(false);
   expect(googleStartHref()).toBe(href);
+  expect(GOOGLE_INVITE_START_PATH).toBe("/api/v1/auth/google/invite");
 })
   .example(["abc-DEF_123"]));
-
-test("google invite start path is the invite endpoint", () => {
-  expect(GOOGLE_INVITE_START_PATH).toBe("/api/v1/auth/google/invite");
-  expect(googleStartHref()).toBe("/api/v1/auth/google/start");
-});

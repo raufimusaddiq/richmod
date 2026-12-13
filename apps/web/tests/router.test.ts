@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect } from "bun:test";
 import { existsSync, readdirSync } from "node:fs";
 import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
@@ -22,28 +22,32 @@ propTest("isPlainLeftClick is true only for button 0 without modifiers", propert
 const modifierGen = gen.constantFrom("metaKey", "ctrlKey", "shiftKey", "altKey");
 
 
-test("every route in the table has a component or redirect and metadata", () => {
-  for (const path of Object.keys(routeMeta)) {
-    const route = matchRoute(path);
-    expect(Boolean(route.redirect) || typeof route.component === "function", path).toBe(true);
-    expect(Boolean(route.title && route.description), path).toBe(true);
-  }
-  expect(matchRoute("/definitely-missing").title).toBe("Halaman tidak ditemukan · Richmod");
-  expect(matchRoute("/definitely-missing").redirect).toBeUndefined();
+const routePaths = Object.keys(routeMeta);
+const pageDirs = readdirSync(new URL("../app/", import.meta.url), { withFileTypes: true })
+  .filter(entry => entry.isDirectory() && existsSync(new URL(`${entry.name}/page.js`, new URL("../app/", import.meta.url))))
+  .map(entry => `/${entry.name}`);
+
+propTest("every route in the table has a component or redirect and metadata", property(gen.int({ min: 0, max: routePaths.length - 1 }), gen.string({ maxLength: 16, charset: "alphanumeric" }), (index, probe) => {
+  const path = routePaths[index];
+  const route = matchRoute(path);
+  expect(Boolean(route.redirect) || typeof route.component === "function", path).toBe(true);
+  expect(Boolean(route.title && route.description), path).toBe(true);
+  const missing = `/definitely-missing-${probe}`;
+  expect(matchRoute(missing).title).toBe("Halaman tidak ditemukan · Richmod");
+  expect(matchRoute(missing).redirect).toBeUndefined();
   expect(matchRoute("/actions").redirect).toBe("/inbox?view=actions");
   expect(matchRoute("/reviews").redirect).toBe("/inbox?view=transactions");
-});
+})
+  .example([0, "x"])
+  .example([routePaths.length - 1, "y"]));
 
-test("every page.js route directory on disk is registered and resolves", () => {
+propTest("every page.js route directory on disk is registered and resolves", property(gen.int({ min: 0, max: pageDirs.length - 1 }), (index) => {
   const appDir = new URL("../app/", import.meta.url);
   expect(existsSync(new URL("page.js", appDir))).toBe(true);
   expect(typeof matchRoute("/").component).toBe("function");
-  for (const entry of readdirSync(appDir, { withFileTypes: true })) {
-    if (!entry.isDirectory()) continue;
-    if (existsSync(new URL(`${entry.name}/page.js`, appDir))) {
-      const routePath = `/${entry.name}`;
-      expect(routePath in routeMeta, `${routePath} must be registered in siteMeta.routeMeta`).toBe(true);
-      expect(typeof matchRoute(routePath).component, `${routePath} must resolve to a component`).toBe("function");
-    }
-  }
-});
+  const routePath = pageDirs[index];
+  expect(routePath in routeMeta, `${routePath} must be registered in siteMeta.routeMeta`).toBe(true);
+  expect(typeof matchRoute(routePath).component, `${routePath} must resolve to a component`).toBe("function");
+})
+  .example([0])
+  .example([pageDirs.length - 1]));

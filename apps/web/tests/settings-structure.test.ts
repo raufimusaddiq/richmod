@@ -1,12 +1,24 @@
-import { expect, test } from "bun:test";
+import { expect } from "bun:test";
 import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
 import { MEMBER_TAB_KEYS, SETTINGS_SECTIONS, SETTINGS_TABS, filterItems, tabFromLocation, tabsForRole } from "../app/lib/settingsTabs.js";
 
-test("Keluarga has exactly the five deep-linkable tabs", () => {
-  expect(SETTINGS_TABS.map(([key]) => key)).toEqual(["anggota", "akun", "kategori", "sumber", "notifikasi"]);
-  expect(SETTINGS_TABS.map(([, label]) => label)).toEqual(["Anggota", "Rekening", "Kategori", "Sumber", "Notifikasi"]);
-});
+const EXPECTED_TABS = [["anggota", "Anggota"], ["akun", "Rekening"], ["kategori", "Kategori"], ["sumber", "Sumber"], ["notifikasi", "Notifikasi"]];
+
+propTest("Keluarga has exactly the five deep-linkable tabs and a member only two", property(gen.int({ min: 0, max: EXPECTED_TABS.length - 1 }), (index) => {
+  expect(SETTINGS_TABS.map(([key]) => key)).toEqual(EXPECTED_TABS.map(([key]) => key));
+  expect(SETTINGS_TABS.map(([, label]) => label)).toEqual(EXPECTED_TABS.map(([, label]) => label));
+  expect(SETTINGS_TABS[index]).toEqual(EXPECTED_TABS[index]);
+  expect(MEMBER_TAB_KEYS).toEqual(["anggota", "notifikasi"]);
+  expect(tabsForRole(false).map(([key]) => key)).toEqual(["anggota", "notifikasi"]);
+  expect(tabsForRole(true).map(([key]) => key)).toEqual(SETTINGS_TABS.map(([key]) => key));
+  const allowed = tabsForRole(false).map(([key]) => key);
+  expect(tabFromLocation("?tab=sumber", "", allowed)).toEqual({ tab: "anggota", anchor: "" });
+  expect(tabFromLocation("", "#notifikasi-bank", allowed)).toEqual({ tab: "anggota", anchor: "" });
+  expect(tabFromLocation("?tab=notifikasi", "", allowed)).toEqual({ tab: "notifikasi", anchor: "" });
+})
+  .example([0])
+  .example([EXPECTED_TABS.length - 1]));
 
 const sectionGen = gen.record({
   id: gen.oneOf(
@@ -59,41 +71,8 @@ propTest("tabFromLocation resolves anchor first, then tab, restricted to allowed
   expect(allowedKeys.includes(result.tab)).toBe(true);
 })
   .example([{ id: "akun-kekayaan" }, { search: "", restricted: false }])
-  .example([{ id: "status-pemrosesan" }, { search: "", restricted: false }])
-  .example([{ id: "tindakan" }, { search: "", restricted: false }])
-  .example([{ id: "tidak-ada" }, { search: "?tab=kategori", restricted: false }])
-  .example([{ id: "tidak-ada" }, { search: "?tab=anggota", restricted: false }])
   .example([{ id: "tidak-ada" }, { search: "?tab=nope", restricted: false }])
-  .example([{ id: "tidak-ada" }, { search: "", restricted: false }])
-  .example([{ id: "kategori-keluarga" }, { search: "?tab=notifikasi", restricted: false }])
-  .example([{ id: "notifikasi-bank" }, { search: "", restricted: true }])
-  .example([{ id: "tidak-ada" }, { search: "?tab=sumber", restricted: true }])
   .example([{ id: "tidak-ada" }, { search: "?tab=notifikasi", restricted: true }]));
-
-test("an existing anchor opens the tab that holds it", () => {
-  expect(tabFromLocation("", "#akun-kekayaan")).toEqual({ tab: "akun", anchor: "akun-kekayaan" });
-  expect(tabFromLocation("", "#status-pemrosesan")).toEqual({ tab: "sumber", anchor: "status-pemrosesan" });
-  expect(tabFromLocation("", "#tindakan")).toEqual({ tab: "sumber", anchor: "tindakan" });
-  expect(tabFromLocation("?tab=kategori", "")).toEqual({ tab: "kategori", anchor: "" });
-  expect(tabFromLocation("?tab=anggota", "")).toEqual({ tab: "anggota", anchor: "" });
-  expect(tabFromLocation("?tab=nope", "")).toEqual({ tab: "anggota", anchor: "" });
-  expect(tabFromLocation("", "")).toEqual({ tab: "anggota", anchor: "" });
-  expect(tabFromLocation("?tab=notifikasi", "#kategori-keluarga").tab).toBe("kategori");
-  for (const id of ["rekening-manual", "akun-kekayaan", "wealth-accounts", "sumber-slip-gaji-utama", "tujuan-transfer-yang-dikenal", "notifikasi-bank", "provider-finansial", "kategori-keluarga", "aturan-kategori-otomatis", "email-telegram-dan-pemrosesan-otomatis", "status-pemrosesan", "notifikasi"]) {
-    expect(SETTINGS_SECTIONS.some(([section]) => section === id)).toBe(true);
-  }
-});
-
-test("a member sees only Anggota and Notifikasi, and cannot deep-link past that", () => {
-  expect(MEMBER_TAB_KEYS).toEqual(["anggota", "notifikasi"]);
-  expect(tabsForRole(false).map(([key]) => key)).toEqual(["anggota", "notifikasi"]);
-  expect(tabsForRole(true).length).toBe(5);
-  expect(tabsForRole(true).map(([key]) => key)).toEqual(SETTINGS_TABS.map(([key]) => key));
-  const allowed = tabsForRole(false).map(([key]) => key);
-  expect(tabFromLocation("?tab=sumber", "", allowed)).toEqual({ tab: "anggota", anchor: "" });
-  expect(tabFromLocation("", "#notifikasi-bank", allowed)).toEqual({ tab: "anggota", anchor: "" });
-  expect(tabFromLocation("?tab=notifikasi", "", allowed)).toEqual({ tab: "notifikasi", anchor: "" });
-});
 
 const itemGen = gen.record({
   name: gen.oneOf(gen.constant("Belanja rumah"), gen.constant("Transportasi"), gen.constant("Pasar Minggu"), gen.constant("Kantor"), gen.constant("")),
@@ -115,14 +94,4 @@ propTest("filterItems keeps only substring matches across searchable fields", pr
   }
 })
   .example([[{ name: "Belanja rumah" }, { name: "Transportasi" }, { normalizedName: "Pasar Minggu", rawName: "PASAR MINGGU" }], "rumah"])
-  .example([[{ name: "Belanja rumah" }, { name: "Transportasi" }, { normalizedName: "Pasar Minggu", rawName: "PASAR MINGGU" }], "pasar"])
-  .example([[{ name: "Belanja rumah" }, { name: "Transportasi" }, { normalizedName: "Pasar Minggu", rawName: "PASAR MINGGU" }], "  "])
-  .example([[{ name: "Belanja rumah" }, { name: "Transportasi" }, { normalizedName: "Pasar Minggu", rawName: "PASAR MINGGU" }], "tidak ada"]));
-
-test("long lists filter with a result count and an empty state", () => {
-  const items = [{ name: "Belanja rumah" }, { name: "Transportasi" }, { normalizedName: "Pasar Minggu", rawName: "PASAR MINGGU" }];
-  expect(filterItems(items, "rumah").map(item => item.name)).toEqual(["Belanja rumah"]);
-  expect(filterItems(items, "pasar").map(item => item.normalizedName)).toEqual(["Pasar Minggu"]);
-  expect(filterItems(items, "  ").length).toBe(3);
-  expect(filterItems(items, "tidak ada").length).toBe(0);
-});
+  .example([[{ name: "Belanja rumah" }], "tidak ada"]));

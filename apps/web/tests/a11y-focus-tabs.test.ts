@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect } from "bun:test";
 import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
 import { nextTabIndex, trapTarget } from "../app/lib/focusTrap.js";
@@ -38,16 +38,17 @@ propTest("nextTabIndex implements the tablist arrow, Home and End keys", propert
 }));
 
 
-test("settings jump links point at the documented section ids", () => {
-  const links = SETTINGS_SECTIONS.map(([id]) => id);
+propTest("settings jump links point at unique documented section ids", property(gen.int({ min: 0, max: SETTINGS_SECTIONS.length - 1 }), (index) => {
+  const [id, tab] = SETTINGS_SECTIONS[index];
+  const links = SETTINGS_SECTIONS.map(([sectionId]) => sectionId);
   expect(links).toContain("akun-kekayaan");
   expect(links).toContain("status-pemrosesan");
   expect(links).not.toContain("akun-wealth");
   expect(new Set(links).size).toBe(links.length);
-  for (const [id, tab] of SETTINGS_SECTIONS) {
-    expect(typeof id).toBe("string");
-    expect(typeof tab).toBe("string");
-    expect(id.length).toBeGreaterThan(0);
-    expect(tab.length).toBeGreaterThan(0);
-  }
-});
+  expect(typeof id).toBe("string");
+  expect(typeof tab).toBe("string");
+  expect(id.length).toBeGreaterThan(0);
+  expect(tab.length).toBeGreaterThan(0);
+})
+  .example([0])
+  .example([SETTINGS_SECTIONS.length - 1]));
