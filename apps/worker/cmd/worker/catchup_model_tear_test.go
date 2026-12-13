@@ -83,6 +83,7 @@ type cuReply struct {
 	Pending int    `json:"pending"`
 	Revs    []int  `json:"revs"`
 	Deleted int64  `json:"deleted"`
+	Delta   int    `json:"delta"`
 	OK      bool   `json:"ok"`
 	Err     bool   `json:"err"`
 	Msg     string `json:"msg,omitempty"`
@@ -100,7 +101,7 @@ func cuDef() tearhost.TestDef {
 	return tearhost.TestDef{
 		Info: tearhost.TestInfo{
 			ID:          "residual-catchup-model",
-			Description: "catch-up enqueues once per revision, never re-enqueues settled, prune keeps residual jobs",
+			Description: "catch-up enqueues once per revision, never re-enqueues settled, prune keeps residual jobs, the global branch sweeps every household",
 			MaxSteps:    10,
 			Hosts:       []string{"app"},
 			Concurrency: 2,
@@ -122,6 +123,9 @@ func cuDef() tearhost.TestDef {
 				tearhost.Generated("catchup", tearhost.GObject(
 					tearhost.GenField{Name: "op", Gen: tearhost.GConst("catchup")},
 				), 3),
+				tearhost.Generated("global", tearhost.GObject(
+					tearhost.GenField{Name: "op", Gen: tearhost.GConst("global")},
+				), 2),
 				tearhost.Generated("settlejob", tearhost.GObject(
 					tearhost.GenField{Name: "op", Gen: tearhost.GConst("settlejob")},
 					tearhost.GenField{Name: "kind", Gen: tearhost.GElement("succeed", "fail")},
@@ -287,6 +291,20 @@ func cuDo(a *cuApp, act cuAction) cuReply {
 			msg = catchErr.Error()
 		}
 		return cuReply{Op: act.Op, Jobs: t, Pending: p, Revs: revs, OK: catchErr == nil, Err: catchErr != nil, Msg: msg}
+	case "global":
+		pre, _, _ := a.jobs()
+		cctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+		defer cancel()
+		err1 := catchUpResidualReviewsFor(cctx, a.pool, 1, "")
+		err2 := catchUpResidualReviewsFor(cctx, a.pool, 1, "")
+		post, _, revs := a.jobs()
+		msg := ""
+		if err1 != nil {
+			msg = err1.Error()
+		} else if err2 != nil {
+			msg = err2.Error()
+		}
+		return cuReply{Op: act.Op, Jobs: post, Delta: post - pre, Revs: revs, OK: err1 == nil && err2 == nil, Err: err1 != nil || err2 != nil, Msg: msg}
 	case "settlejob":
 		kind := "SUCCEEDED"
 		if act.Kind == "fail" {
@@ -406,6 +424,14 @@ func cuDo(a *cuApp, act cuAction) cuReply {
 }
 
 func cuJudge(a *cuApp, act cuAction, r cuReply, acts []cuAction) error {
+	if act.Op == "global" {
+		if r.Err {
+			return tearhost.Assert("catchup-global-no-error", fmt.Sprintf("msg=%s", r.Msg))
+		}
+		if r.Delta > 1 {
+			return tearhost.Assert("catchup-global-idempotent", fmt.Sprintf("delta=%d jobs=%d", r.Delta, r.Jobs))
+		}
+	}
 	if act.Op == "catchup" || act.Op == "prune" {
 		for _, o := range acts {
 			if o.Op == "revise" && act.Op == "catchup" {
