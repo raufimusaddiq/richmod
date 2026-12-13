@@ -353,7 +353,7 @@ func tgAgentProgressDef() tearhost.TestDef {
 	return tearhost.TestDef{
 		Info: tearhost.TestInfo{
 			ID: "tg-agent-progress", Description: "turn progress and terminal failure handling: one notice per message, one terminal reply, one retired card, one failed item, replays inert",
-			MaxSteps: 10, Concurrency: 2, Hosts: []string{"app"},
+			MaxSteps: 10, Hosts: []string{"app"},
 		},
 		Open:    tgAgentProgressOpen,
 		Close:   func(app any) error { app.(*tgAgentProgressApp).close(); return nil },

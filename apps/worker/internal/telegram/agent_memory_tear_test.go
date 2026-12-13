@@ -29,6 +29,8 @@ type tgAgentMemoryApp struct {
 	aSaved         []string
 	bSaved         []string
 	cSaved         []string
+	aTools         []string
+	bTools         []string
 	repeat         []string
 	reads          []tgAgentMemoryRead
 	step           int
@@ -137,6 +139,22 @@ func (a *tgAgentMemoryApp) save(target, role, text string) {
 	_ = a.p.persistTurn(a.ctx, household, source, update, role, text, "", nil)
 }
 
+func (a *tgAgentMemoryApp) saveTool(target string) {
+	household := a.f.householdID
+	known := &a.aTools
+	if target == "B" {
+		household = a.otherHousehold
+		known = &a.bTools
+	}
+	update := a.update(target)
+	source := a.freshSource(household)
+	text := tgAgentToolText + "-" + target
+	a.mu.Lock()
+	*known = append(*known, text)
+	a.mu.Unlock()
+	_ = a.p.persistTurn(a.ctx, household, source, update, "TOOL", text, tgAgentToolName, tgAgentToolTurnContext())
+}
+
 func (a *tgAgentMemoryApp) repeatSave(role string) {
 	update := a.update("A")
 	a.mu.Lock()
@@ -178,6 +196,12 @@ func tgAgentMemoryChoices(*tearhost.World) ([]tearhost.Choice, error) {
 			tearhost.GenField{Name: "role", Gen: tearhost.GElement("USER", "ASSISTANT")},
 			tearhost.GenField{Name: "text", Gen: tearhost.GConst("")},
 		), 2),
+		tearhost.Generated("tool", tearhost.GObject(
+			tearhost.GenField{Name: "op", Gen: tearhost.GConst("tool")},
+			tearhost.GenField{Name: "target", Gen: tearhost.GElement("A", "B")},
+			tearhost.GenField{Name: "role", Gen: tearhost.GConst("TOOL")},
+			tearhost.GenField{Name: "text", Gen: tearhost.GConst("")},
+		), 3),
 		tearhost.Generated("read", tearhost.GObject(
 			tearhost.GenField{Name: "op", Gen: tearhost.GConst("read")},
 			tearhost.GenField{Name: "target", Gen: tearhost.GElement("A", "B")},
@@ -198,6 +222,8 @@ func tgAgentMemoryAct(w *tearhost.World, raw tearhost.Raw) (tearhost.Raw, error)
 		app.save(act.Target, act.Role, act.Target+":"+act.Text)
 	case "repeat":
 		app.repeatSave(act.Role)
+	case "tool":
+		app.saveTool(act.Target)
 	case "read":
 		app.read(act.Target)
 	}
@@ -230,6 +256,8 @@ func tgAgentMemoryCheck(w *tearhost.World) error {
 	bSaved := append([]string(nil), app.bSaved...)
 	repeat := append([]string(nil), app.repeat...)
 	cSaved := append([]string(nil), app.cSaved...)
+	aTools := append([]string(nil), app.aTools...)
+	bTools := append([]string(nil), app.bTools...)
 	app.mu.Unlock()
 
 	knownA := map[string]bool{}
@@ -239,9 +267,13 @@ func tgAgentMemoryCheck(w *tearhost.World) error {
 	for _, text := range aSaved {
 		knownA[text] = true
 	}
+	for _, text := range aTools {
+		knownA[text] = true
+	}
 	for _, text := range repeat {
 		knownA[text] = true
 	}
+	bSaved = append(bSaved, bTools...)
 	for _, read := range reads {
 		if len(read.Turns) > 40 {
 			return tearhost.Assert("memory-scan-bounded", fmt.Sprintf("read %s returned %d turns", read.Target, len(read.Turns)))
@@ -282,6 +314,13 @@ func tgAgentMemoryCheck(w *tearhost.World) error {
 				hasTool = true
 				if len(turn.Context) > 0 {
 					sawToolContext = true
+					if turn.Context["keep_marker"] != tgAgentKeepMarker {
+						return tearhost.Assert("memory-tool-context", "a tool turn lost the context fields it must keep")
+					}
+					encoded, _ := json.Marshal(turn.Context)
+					if tgAgentExpiredRefToken.MatchString(string(encoded)) {
+						return tearhost.Assert("memory-tool-refs-dropped", "an expired analytics ref survived into tool context: "+string(encoded))
+					}
 				}
 			}
 			if read.Target == "A" {

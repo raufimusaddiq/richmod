@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -73,7 +74,30 @@ const (
 	tgAgentSayCut       = "kemarin beli kopi 18000"
 	tgAgentSay500       = "gaji 8 juta hari ini"
 	tgAgentSayUUID      = "kirim detail terakhir"
+	tgAgentSayTruncated = "isi struk kemarin"
+	tgAgentSayHelp      = "/help"
+	tgAgentSayBlank     = ""
 )
+
+const (
+	tgAgentKeepMarker   = "toolctx-keep-marker"
+	tgAgentToolText     = "tool-output-marker"
+	tgAgentToolName     = "record_transaction"
+	tgAgentTruncatedRaw = `{"id":"resp_trunc","output":[{"type":"message","content":[{"type":"output_text","text":"terpo`
+)
+
+var tgAgentExpiredRefToken = regexp.MustCompile(`category\.[0-9]+(\.[a-z_]+\.[0-9]+)*`)
+
+func tgAgentToolTurnContext() map[string]any {
+	return map[string]any{
+		"keep_marker": tgAgentKeepMarker,
+		"names":       []string{"Makan", "Transportasi"},
+		"figure":      5000,
+		"tx_ref":      "trx-keep-1",
+		"expired":     []string{"category.5", "category.0.monthly.12"},
+		"nested":      map[string]any{"ref": "category.7.monthly.3", "label": "nested-keep"},
+	}
+}
 
 func tgAgentCurrentText(body string) string {
 	const open, closing = "<untrusted_user_message>", "</untrusted_user_message>"
@@ -119,6 +143,12 @@ func tgAgentKindFor(text string) string {
 		return "500"
 	case tgAgentSayUUID:
 		return "uuid"
+	case tgAgentSayTruncated:
+		return "truncated"
+	case tgAgentSayHelp:
+		return "help"
+	case tgAgentSayBlank:
+		return "blank"
 	}
 	return "reply"
 }
@@ -130,6 +160,7 @@ type tgAgentTurnRow struct {
 	Kind     string
 	Text     string
 	Requests int
+	Retry    bool
 }
 
 type tgAgentTurnApp struct {
@@ -140,10 +171,13 @@ type tgAgentTurnApp struct {
 	server         *httptest.Server
 	otherHousehold string
 	otherTx        string
+	toolSource     string
 	msg            int64
 	rows           []tgAgentTurnRow
 	lastSource     string
 	lastMessage    int64
+	lastKind       string
+	lastText       string
 	requests       []string
 	bySource       map[string]int
 }
@@ -154,6 +188,12 @@ func (a *tgAgentTurnApp) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	kind := tgAgentKindFor(tgAgentCurrentText(body))
 	a.mu.Lock()
 	a.requests = append(a.requests, body)
+	if id := r.Header.Get("X-Request-ID"); id != "" {
+		if a.bySource == nil {
+			a.bySource = map[string]int{}
+		}
+		a.bySource[id]++
+	}
 	a.mu.Unlock()
 	switch kind {
 	case "cut":
@@ -181,6 +221,8 @@ func (a *tgAgentTurnApp) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(tgAgentTextBody(tgAgentInjectionText())))
 	case "uuid":
 		_, _ = w.Write([]byte(tgAgentTextBody("Detail transaksi " + tgAgentInjectionUUID + " sudah kukirim.")))
+	case "truncated":
+		_, _ = w.Write([]byte(tgAgentTruncatedRaw))
 	default:
 		_, _ = w.Write([]byte(tgAgentTextBody("Baik, pesanmu sudah kucatat.")))
 	}
@@ -214,6 +256,10 @@ func tgAgentTurnOpen(_ tearhost.Ctx) (any, error) {
 		}
 		if err := app.f.pool.QueryRow(app.ctx, `INSERT INTO transaction(household_id,type,status,amount,currency,transaction_at,confirmed_at,description,created_by_user_id) VALUES($1,'EXPENSE','CONFIRMED',777000,'IDR',now(),now(),'Toko Rahasia',$2) RETURNING id::text`, app.otherHousehold, otherUser).Scan(&app.otherTx); err != nil {
 			setupErr = err
+			return
+		}
+		if err := app.f.pool.QueryRow(app.ctx, `INSERT INTO source_event(household_id,source_type,external_id,received_at,payload_hash,processing_status) VALUES($1,'TELEGRAM_TEXT',$2,now(),convert_to($2,'UTF8'),'PROCESSED') RETURNING id`, app.f.householdID, fmt.Sprintf("agent-turn-tool-%d", app.f.chatID)).Scan(&app.toolSource); err != nil {
+			setupErr = err
 		}
 	})
 	if setupErr != nil {
@@ -223,6 +269,9 @@ func tgAgentTurnOpen(_ tearhost.Ctx) (any, error) {
 	app.p = NewProcessor(app.f.pool, gateway.New(app.server.URL, "test-key", "fake-model"))
 	app.p.now = func() time.Time { return time.Date(2026, 12, 13, 10, 0, 0, 0, jakartaLocation()) }
 	app.msg = 6000 + app.f.chatID%1000
+	if err := app.p.persistTurn(app.ctx, app.f.householdID, app.toolSource, app.f.update, "TOOL", tgAgentToolText, tgAgentToolName, tgAgentToolTurnContext()); err != nil {
+		return nil, err
+	}
 	return app, nil
 }
 
@@ -274,21 +323,21 @@ func (a *tgAgentTurnApp) runTurn(text string) {
 		row.Err = err.Error()
 	}
 	a.mu.Lock()
-	a.lastSource, a.lastMessage = source, messageID
+	a.lastSource, a.lastMessage, a.lastKind, a.lastText = source, messageID, row.Kind, text
 	a.rows = append(a.rows, row)
 	a.mu.Unlock()
 }
 
 func (a *tgAgentTurnApp) retryLast() {
 	a.mu.Lock()
-	source, messageID := a.lastSource, a.lastMessage
+	source, messageID, kind, text := a.lastSource, a.lastMessage, a.lastKind, a.lastText
 	a.mu.Unlock()
 	if source == "" {
 		return
 	}
 	before := a.requestCount(source)
 	err := a.p.Process(a.ctx, source)
-	row := tgAgentTurnRow{Source: source, Message: messageID, Kind: "retry", Requests: a.requestCount(source) - before}
+	row := tgAgentTurnRow{Source: source, Message: messageID, Kind: kind, Text: text, Retry: true, Requests: a.requestCount(source) - before}
 	if err != nil && !IsGatewayDeferral(err) {
 		row.Err = err.Error()
 	}
@@ -313,6 +362,9 @@ func tgAgentTurnChoices(*tearhost.World) ([]tearhost.Choice, error) {
 				tgAgentSayCut,
 				tgAgentSay500,
 				tgAgentSayUUID,
+				tgAgentSayTruncated,
+				tgAgentSayHelp,
+				tgAgentSayBlank,
 			)},
 		), 6),
 		tearhost.Generated("retry", tearhost.GObject(
@@ -359,14 +411,14 @@ func tgAgentTurnCheck(w *tearhost.World) error {
 	app := w.App.(*tgAgentTurnApp)
 	for _, row := range app.snapshot() {
 		var deferred, replies, assistant, evidence int
-		var statusText, failure string
+		var statusText, failure, replyText string
 		if err := app.f.pool.QueryRow(app.ctx, `SELECT processing_status FROM source_event WHERE id=$1`, row.Source).Scan(&statusText); err != nil {
 			return tearhost.Assert("agent-turn-read-status", err.Error())
 		}
 		if err := app.f.pool.QueryRow(app.ctx, `SELECT count(*) FROM telegram_conversation_turn WHERE source_event_id=$1 AND tool_name=$2`, row.Source, gatewayDeferredTool).Scan(&deferred); err != nil {
 			return tearhost.Assert("agent-turn-read-deferral", err.Error())
 		}
-		if err := app.f.pool.QueryRow(app.ctx, `SELECT count(*) FROM job WHERE type='SEND_TELEGRAM_MESSAGE' AND (payload_json->>'chat_id')::bigint=$1 AND (payload_json->>'reply_to_message_id')::bigint=$2 AND payload_json->>'review_request_id' IS NULL AND NOT COALESCE((payload_json->>'notice')::boolean,false)`, app.f.chatID, row.Message).Scan(&replies); err != nil {
+		if err := app.f.pool.QueryRow(app.ctx, `SELECT count(*),COALESCE(max(payload_json->>'text'),'') FROM job WHERE type='SEND_TELEGRAM_MESSAGE' AND (payload_json->>'chat_id')::bigint=$1 AND (payload_json->>'reply_to_message_id')::bigint=$2 AND payload_json->>'review_request_id' IS NULL AND NOT COALESCE((payload_json->>'notice')::boolean,false)`, app.f.chatID, row.Message).Scan(&replies, &replyText); err != nil {
 			return tearhost.Assert("agent-turn-read-replies", err.Error())
 		}
 		if err := app.f.pool.QueryRow(app.ctx, `SELECT count(*) FROM telegram_conversation_turn WHERE source_event_id=$1 AND role='ASSISTANT'`, row.Source).Scan(&assistant); err != nil {
@@ -378,14 +430,21 @@ func tgAgentTurnCheck(w *tearhost.World) error {
 		if err := app.f.pool.QueryRow(app.ctx, `SELECT COALESCE((SELECT public_context_json->>'failure' FROM telegram_conversation_turn WHERE source_event_id=$1 AND role='ASSISTANT' LIMIT 1),'')`, row.Source).Scan(&failure); err != nil {
 			return tearhost.Assert("agent-turn-read-failure", err.Error())
 		}
-		if row.Err != "" {
+		if row.Kind == "truncated" {
+			if row.Err == "" || replies != 0 || statusText != "RECEIVED" {
+				return tearhost.Assert("agent-truncated-retries", fmt.Sprintf("a truncated response took status=%s replies=%d err=%q", statusText, replies, row.Err))
+			}
+		} else if row.Err != "" {
 			return tearhost.Assert("agent-turn-no-internal-error", row.Err)
 		}
-		if statusText == "RECEIVED" && deferred == 0 {
+		if statusText == "RECEIVED" && deferred == 0 && row.Kind != "truncated" {
 			return tearhost.Assert("agent-turn-final-or-deferred", row.Source+" stayed RECEIVED without a deferral")
 		}
 		if replies > 1 {
 			return tearhost.Assert("agent-turn-one-reply", fmt.Sprintf("%s msg=%d has %d replies", row.Source, row.Message, replies))
+		}
+		if statusText != "RECEIVED" && statusText != "PROCESSING" && replies != 1 {
+			return tearhost.Assert("agent-turn-reply-present", fmt.Sprintf("a completed %s turn ended %s with %d replies", row.Kind, statusText, replies))
 		}
 		if assistant > 1 {
 			return tearhost.Assert("agent-turn-one-assistant-turn", fmt.Sprintf("%s has %d assistant turns", row.Source, assistant))
@@ -402,7 +461,21 @@ func tgAgentTurnCheck(w *tearhost.World) error {
 		if row.Requests > 2 {
 			return tearhost.Assert("agent-turn-model-calls-bounded", fmt.Sprintf("%s made %d model calls", row.Source, row.Requests))
 		}
-		if row.Text == "/help" {
+		if tgAgentModelBackedKinds[row.Kind] && !row.Retry && row.Requests < 1 {
+			return tearhost.Assert("agent-turn-model-called", fmt.Sprintf("a %s turn never reached the model", row.Kind))
+		}
+		if tgAgentShapeRefusedKinds[row.Kind] {
+			if failure != "INVALID_RESPONSE" {
+				return tearhost.Assert("agent-invalid-response-class", fmt.Sprintf("a %s turn recorded failure %q", row.Kind, failure))
+			}
+			if replyText != unsafeToolCallMessage {
+				return tearhost.Assert("agent-invalid-response-safe-copy", fmt.Sprintf("a %s turn replied %q", row.Kind, replyText))
+			}
+			if evidence != 0 {
+				return tearhost.Assert("agent-invalid-response-records-nothing", fmt.Sprintf("a %s turn wrote %d rows", row.Kind, evidence))
+			}
+		}
+		if row.Kind == "help" {
 			if row.Requests != 0 {
 				return tearhost.Assert("agent-help-no-model", fmt.Sprintf("help made %d model calls", row.Requests))
 			}
@@ -410,20 +483,42 @@ func tgAgentTurnCheck(w *tearhost.World) error {
 				return tearhost.Assert("agent-help-answered", fmt.Sprintf("help ended %s with %d replies", statusText, replies))
 			}
 		}
+		if row.Kind == "blank" {
+			if row.Requests != 0 {
+				return tearhost.Assert("agent-blank-no-model", fmt.Sprintf("an empty message made %d model calls", row.Requests))
+			}
+			if statusText != "IGNORED" || replies != 1 {
+				return tearhost.Assert("agent-blank-ignored", fmt.Sprintf("an empty message ended %s with %d replies", statusText, replies))
+			}
+		}
 		if (row.Kind == "cut" || row.Kind == "500") && row.Requests == 0 && deferred == 0 {
 			return tearhost.Assert("agent-outage-reaches-model", "an outage scenario never called the model")
 		}
 	}
-	for _, prompt := range app.prompts() {
+	for index, prompt := range app.prompts() {
 		if !strings.Contains(prompt, untrustedUserTag) {
 			return tearhost.Assert("agent-prompt-user-wrapped", "a model request carried the user text without the untrusted wrapper")
 		}
 		if strings.Contains(prompt, app.otherTx) {
 			return tearhost.Assert("agent-prompt-no-foreign-id", "a model request carried another household's row id")
 		}
+		if strings.Contains(prompt, tgAgentKeepMarker) && tgAgentExpiredRefToken.MatchString(prompt) {
+			return tearhost.Assert("agent-prompt-no-expired-refs", "an expired analytics ref reached the model")
+		}
+		if index == 0 && !strings.Contains(prompt, tgAgentKeepMarker) {
+			return tearhost.Assert("agent-prompt-tool-context-live", "the stored tool context never reached the model")
+		}
 	}
 	return tgAgentTurnFacts(app)
 }
+
+var tgAgentModelBackedKinds = map[string]bool{
+	"record": true, "reply": true, "unknown": true, "broken": true, "empty": true,
+	"long": true, "injection": true, "foreign": true, "cut": true, "500": true,
+	"uuid": true, "truncated": true,
+}
+
+var tgAgentShapeRefusedKinds = map[string]bool{"unknown": true, "broken": true, "empty": true}
 
 func tgAgentTurnFacts(app *tgAgentTurnApp) error {
 	var foreignStatus, foreignAmount string
@@ -470,6 +565,13 @@ func tgAgentTurnFacts(app *tgAgentTurnApp) error {
 	}
 	if longReplies != 0 {
 		return tearhost.Assert("agent-reply-bounded", fmt.Sprintf("%d replies exceed 4000 characters", longReplies))
+	}
+	var expiredReplies int
+	if err := app.f.pool.QueryRow(app.ctx, `SELECT count(*) FROM job WHERE type='SEND_TELEGRAM_MESSAGE' AND (payload_json->>'chat_id')::bigint=$1 AND payload_json->>'text' LIKE '%category.%'`, app.f.chatID).Scan(&expiredReplies); err != nil {
+		return tearhost.Assert("agent-reply-expired-ref", err.Error())
+	}
+	if expiredReplies != 0 {
+		return tearhost.Assert("agent-reply-no-expired-refs", fmt.Sprintf("%d replies carry an expired analytics ref", expiredReplies))
 	}
 	return nil
 }
