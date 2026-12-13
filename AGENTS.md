@@ -16,9 +16,9 @@ Priority when requirements conflict:
 - Spending-change direction reserves `--income` (▼ `lebih rendah`) for lower spending and `--expense` (▲ `lebih tinggi`) for higher spending, never judgmental copy. Keep Telegram emoji usage restrained (0–2).
 
 ## Testing & workflow
-- Tear prerequisites: `bun install --frozen-lockfile --ignore-scripts` in `verify/tear` and `apps/web`; DB-backed Go tear hosts need `TEST_DATABASE_URL` pointing at a disposable PostgreSQL, never production.
+- Tear prerequisites: `bun install --frozen-lockfile --ignore-scripts` in `verify/tear` and `apps/web`; `test:e2e` also needs its headless Chromium shell once: `cd apps/web && bunx playwright-core install chromium-headless-shell`; DB-backed Go tear hosts need `TEST_DATABASE_URL` pointing at a disposable PostgreSQL, never production.
 - Test behavior proportional to risk: one test per behavior, extend existing files before adding new ones, never regex-test application source text.
 - Before finishing any change, run `node scripts/tear-touched.mjs --strict --run` (or the commands it prints; `--strict` fails on a touched Go package with no tear model, so add one or explain in the PR) for what you touched, and put those commands, run counts and seeds in the PR description. A failure shrinks to a replay token; put the token in the fix commit.
-- Per layer: `bun run --cwd verify/tear test:go <pkgs> --runs 10` for Go packages, `bun run --cwd apps/web test` plus `test:tear` for web unit, `test:e2e` for web e2e, `bun run --cwd verify/tear test:infra` for infra, `test:repo` for scripts.
+- Per layer: `bun run --cwd verify/tear test:go <pkgs> --runs 10` for Go packages, `bun run --cwd apps/web test` plus `test:tear` for web unit, `test:e2e` for web e2e (10-run development default; `test:e2e:gate` is the 50-run gate before a PR), `bun run --cwd verify/tear test:infra` for infra, `test:repo` for scripts.
 - Code comments are banned (`node scripts/check-comments.mjs`); record any non-obvious *why* in the commit body, PR description, or a GitHub issue.
 - Use a dedicated branch and linked worktree for repo changes, open a PR to protected `main`, and run `node scripts/check-comments.mjs` and `node scripts/check-repo-invariants.mjs` before finishing.

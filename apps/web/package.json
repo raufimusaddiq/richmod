@@ -11,7 +11,8 @@
     "start": "bun scripts/static-server.mjs",
     "test": "bun scripts/build-id.mjs && bun test tests/",
     "test:tear": "bun scripts/build-id.mjs && tear test tests/router-navigate.tear.ts tests/use-load-state.tear.ts tests/build-update.tear.ts tests/keyboard-viewport.tear.ts tests/site-build.tear.ts --runs 30",
-    "test:e2e": "bun run build && tear test e2e/tear/web-app.system.ts --runs 30",
+    "test:e2e": "bun run build && tear test e2e/tear/web-app.system.ts --runs 10 --max-trials 60",
+    "test:e2e:gate": "bun run build && tear test e2e/tear/web-app.system.ts --runs 50 --max-trials 60",
     "capture:readme": "node scripts/capture-readme.mjs"
   },
   "dependencies": {

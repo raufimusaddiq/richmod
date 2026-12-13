@@ -54,6 +54,7 @@ export function makeHost(options: {
   const colorScheme = options.colorScheme ?? "light";
 
   async function start(page: any, ctx: any) {
+    await page.clock.setFixedTime(new Date("2026-09-12T10:00:00+07:00"));
     await applyEnvironmentOverrides(page, { locale, timezoneId, reducedMotion, colorScheme });
     if (userStart) return userStart(page, ctx);
     return undefined;

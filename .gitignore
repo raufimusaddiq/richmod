@@ -5,12 +5,9 @@
 node_modules
 coverage/
 dist/
-test-results/
 .tear-failures/
 apps/web/out/
 .cache/
 apps/web/app/lib/buildId.generated.js
 apps/web/public/build-id.txt
-playwright-report/
-blob-report/
 verify/bend/**/PROOF.bend

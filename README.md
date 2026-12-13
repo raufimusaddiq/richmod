@@ -95,6 +95,7 @@ Further households are added by a Super Admin or with `/bootstrap --new-househol
 ```bash
 (cd verify/tear && bun install --frozen-lockfile --ignore-scripts)
 (cd apps/web && bun install --frozen-lockfile --ignore-scripts)
+(cd apps/web && bunx playwright-core install chromium-headless-shell)  # browser for test:e2e
 node scripts/tear-touched.mjs --strict --run
 go vet ./apps/api/... ./apps/worker/... ./apps/reviewdomain/...
 ```
