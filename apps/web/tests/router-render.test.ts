@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect } from "bun:test";
 import { Suspense, createElement } from "react";
 import { renderToString } from "react-dom/server";
 import { Link, RouterProvider, usePathname, useSearchParams } from "../app/router/index.js";
