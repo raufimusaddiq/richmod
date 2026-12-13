@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/raufimusaddiq/richmod/apps/api/internal/platform/httpx"
 	"github.com/raufimusaddiq/richmod/apps/reviewdomain"
@@ -108,6 +109,10 @@ type resolveInput struct {
 func (h *Handler) Resolve(w http.ResponseWriter, r *http.Request) {
 	p, household, ok := principalHousehold(w, r)
 	if !ok {
+		return
+	}
+	if uuid.Validate(r.PathValue("id")) != nil {
+		writeJSON(w, 404, map[string]string{"error": "review not found"})
 		return
 	}
 	var in resolveInput

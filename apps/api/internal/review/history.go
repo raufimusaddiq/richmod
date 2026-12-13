@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/raufimusaddiq/richmod/apps/reviewdomain"
@@ -76,6 +77,10 @@ func (h *Handler) Resolved(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) Reopen(w http.ResponseWriter, r *http.Request) {
 	p, household, ok := principalHousehold(w, r)
 	if !ok {
+		return
+	}
+	if uuid.Validate(r.PathValue("id")) != nil {
+		writeJSON(w, 404, map[string]string{"error": "review not found"})
 		return
 	}
 	tx, err := h.pool.Begin(r.Context())
