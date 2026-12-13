@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/raufimusaddiq/richmod/apps/reviewdomain"
 	"github.com/raufimusaddiq/richmod/apps/reviewdomain/tearhost"
 	"github.com/raufimusaddiq/richmod/apps/worker/internal/gateway"
 )
@@ -136,6 +137,24 @@ func bankPureDef() tearhost.TestDef {
 					tearhost.GenField{Name: "amount", Gen: tearhost.GElement("4000", "18502", "54000", "1", "99999999999999999999")},
 					tearhost.GenField{Name: "desc", Gen: tearhost.GElement("Pembayaran toko", "  ", "Warung Baru")},
 				), 1),
+				tearhost.Generated("corpus", tearhost.GObject(
+					tearhost.GenField{Name: "op", Gen: tearhost.GConst("corpus")},
+					tearhost.GenField{Name: "kind", Gen: tearhost.GElement("TRANSACTION", "TRANSACTION", "NON_TRANSACTION", "UNKNOWN")},
+					tearhost.GenField{Name: "direction", Gen: tearhost.GElement("OUTGOING", "OUTGOING", "INCOMING", "UNKNOWN", "")},
+					tearhost.GenField{Name: "channel", Gen: tearhost.GElement("DEBIT_CARD", "MERCHANT_PAYMENT", "RDN", "UNKNOWN", "")},
+					tearhost.GenField{Name: "amount", Gen: tearhost.GElement("54000", "1500000", "3000000", "250000")},
+					tearhost.GenField{Name: "body", Gen: tearhost.GElement(
+						"Transaksi Berhasil Merchant: Toko Nominal: Rp 54.000",
+						"Pembayaran Berhasil Merchant: Kantin Total: Rp 18.500 Hubungi 1500 330",
+						"Pembayaran Berhasil Merchant: Apotek Total: Rp 96.000 Lihat https://jago.com/history?ref=x",
+						"Promo spesial cashback 50% hingga Rp 50.000 Pakai kode: HEMAT50",
+						"Ringkasan Bulanan Total pengeluaran: Rp 4.120.000 Ini bukan bukti transaksi tunggal",
+						"Transaksi Berhasil Merchant: Bengkel Estimasi: Rp 250.000 Total: Rp 265.000",
+						"Transaksi Berhasil Jenis: Pembelian Reksa Dana Nominal: Rp 3.000.000 Dana dipotong dari RDN",
+						"Dana Masuk Nominal: Rp 1.500.000 Pengirim: Budi Santoso Referensi: 2026082808301234",
+					)},
+					tearhost.GenField{Name: "strict", Gen: tearhost.GInt(0, 4)},
+				), 2),
 			}, nil
 		},
 		Act: func(w *tearhost.World, raw tearhost.Raw) (tearhost.Raw, error) {
@@ -598,9 +617,48 @@ func beDo(a beAction) (any, error) {
 			}
 		}
 		return map[string]any{"op": a.Op}, nil
+	case "corpus":
+		at := time.Date(2026, 8, 28, 14, 5, 5, 0, time.FixedZone("WIB", 7*60*60))
+		received := time.Date(2026, 8, 28, 14, 6, 0, 0, time.FixedZone("WIB", 7*60*60))
+		e := Extraction{Kind: a.Kind, AmountIDR: bePtr(a.Amount), TransactionAt: &at, Confidence: 0.9}
+		if a.Direction != "" {
+			e.Direction = bePtr(a.Direction)
+		}
+		if a.Channel != "" {
+			e.Channel = bePtr(a.Channel)
+		}
+		e.Merchant = bePtr("Toko Contoh")
+		mem := MerchantMemory{MerchantID: "m1", CategoryID: "cat-food", AutoApply: true}
+		res := EvaluateBankEmail(Listener{TrackingPolicy: "SPENDING_ONLY"}, e, nil, mem)
+		evid := applyExtractionEvidence(res, e, "Notifikasi Transaksi", a.Body, received)
+		if res.AutoConfirm && evid.AutoConfirm && !reviewdomain.EmailAmountSupports(*e.AmountIDR, a.Body) {
+			return nil, tearhost.Assert("corpus-autoconfirm-amount-evidenced", fmt.Sprintf("body=%q amount=%s", a.Body, *e.AmountIDR))
+		}
+		if evid.AutoConfirm && evid.Status == "NEEDS_REVIEW" {
+			return nil, tearhost.Assert("corpus-autoconfirm-is-confirmed", fmt.Sprintf("%+v", evid))
+		}
+		if res.AutoConfirm && !reviewdomain.EmailAmountSupports(*e.AmountIDR, a.Body) {
+			if evid.AutoConfirm || evid.ReviewType != "DOCUMENT_EXTRACTION_LOW_CONFIDENCE" {
+				return nil, tearhost.Assert("corpus-unevidenced-amount-held-for-review", fmt.Sprintf("body=%q -> %+v", a.Body, evid))
+			}
+		}
+		if a.Direction == "INCOMING" && evid.AutoConfirm {
+			return nil, tearhost.Assert("corpus-incoming-never-confirms", fmt.Sprintf("%+v", evid))
+		}
+		if a.Channel == "RDN" && evid.AutoConfirm {
+			return nil, tearhost.Assert("corpus-internal-never-confirms", fmt.Sprintf("%+v", evid))
+		}
+		if a.Kind == "TRANSACTION" && evid.AutoConfirm && e.Merchant != nil {
+			merchant := strings.TrimSpace(*e.Merchant)
+			if strings.Contains(a.Body, "Hubungi") && (strings.Contains(merchant, "1500 330") || strings.Contains(merchant, "0811-1000-330")) {
+				return nil, tearhost.Assert("corpus-merchant-not-from-footer", merchant)
+			}
+		}
+		return map[string]any{"op": a.Op, "auto": evid.AutoConfirm}, nil
 	}
 	return map[string]any{"op": a.Op}, nil
 }
+
 
 func beBodyInRequest(req string) string {
 	i := strings.Index(req, "<untrusted_email_body>")

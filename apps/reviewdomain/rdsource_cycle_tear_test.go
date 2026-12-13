@@ -639,7 +639,7 @@ func rscCycleDef() tearhost.TestDef {
 					tearhost.GenField{Name: "op", Gen: tearhost.GConst("basis-tx")},
 					tearhost.GenField{Name: "kind", Gen: tearhost.GElement("INCOME", "EXPENSE", "REFUND", "TRANSFER")},
 					tearhost.GenField{Name: "purpose", Gen: tearhost.GElement("GENERAL", "SAVINGS_TRANSFER", "DEBT_PRINCIPAL_PAYMENT", "INTERNAL_TRANSFER")},
-					tearhost.GenField{Name: "status", Gen: tearhost.GElement("CONFIRMED", "VOIDED", "NEEDS_REVIEW")},
+					tearhost.GenField{Name: "status", Gen: tearhost.GElement("CONFIRMED", "VOIDED", "NEEDS_REVIEW", "PENDING")},
 					tearhost.GenField{Name: "phase", Gen: tearhost.GElement("before", "start", "inside", "end", "after")},
 					tearhost.GenField{Name: "amount", Gen: tearhost.GElement("1", "20", "50", "100")},
 				), 3),
@@ -1202,6 +1202,8 @@ func rscVoidCloseStep(a *rscApp, st *rscCycleState, bound bool, solo bool) {
 		if reason != "SALARY_VOIDED" {
 			panic(tearhost.Assert("void-close-reason-salary-voided", reason))
 		}
+	} else if bound && before != "OPEN|" && after != before {
+		panic(tearhost.Assert("void-close-keeps-resolved-case", fmt.Sprintf("before=%s after=%s", before, after)))
 	} else if !bound && after != before {
 		panic(tearhost.Assert("void-close-leaves-unbound-unchanged", fmt.Sprintf("before=%s after=%s", before, after)))
 	}

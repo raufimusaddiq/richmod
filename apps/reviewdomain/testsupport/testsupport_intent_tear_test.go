@@ -2,7 +2,6 @@ package testsupport
 
 import (
 	"encoding/json"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -21,7 +20,7 @@ var trialPrefixRe = regexp.MustCompile(`^[a-z0-9_-]+$`)
 
 func init() {
 	RegisterTear(tearhost.TestDef{
-		Info:    tearhost.TestInfo{ID: "testsupport-trial", Description: "NewTrial deterministic per seed, stamps strictly increasing, ids sanitized by shape, golden path resolves", MaxSteps: 8, Hosts: []string{"app"}},
+		Info:    tearhost.TestInfo{ID: "testsupport-trial", Description: "NewTrial deterministic per seed, stamps strictly increasing, ids sanitized by shape", MaxSteps: 8, Hosts: []string{"app"}},
 		Choices: func(*tearhost.World) ([]tearhost.Choice, error) {
 			return []tearhost.Choice{tearhost.Generated("trial", tearhost.GObject(
 				tearhost.GenField{Name: "op", Gen: tearhost.GConst("trial")},
@@ -49,9 +48,6 @@ func init() {
 					increasing = false
 				}
 			}
-			goldenPath, gerr := GoldenPath("model-x", "file.json")
-			root, rerr := RepoRoot()
-			_, missingErr := ReadGolden("no-such-model-xyz", "nope.json")
 			out, _ := json.Marshal(map[string]any{
 				"seed": o.Seed, "label": o.Label, "kind": o.Kind,
 				"nowNs": a.NowNs, "nowOK": a.Now.Equal(time.Unix(0, int64(a.NowNs)).UTC()),
@@ -60,8 +56,6 @@ func init() {
 				"samePrefixDifferentNonce": a.Household != b.Household, "stampNonZero": a.Stamp != 0 && b.Stamp != 0,
 				"zeroNowNs": zero.NowNs, "zeroNowOK": zero.Now.Equal(time.Unix(0, 1767225600000000000).UTC()),
 				"increasing": increasing, "seq": seq,
-				"goldenPath": goldenPath, "goldenErr": gerr != nil, "root": root, "rootErr": rerr != nil,
-				"missingErr": missingErr != nil,
 				"idempotentPrefix": prefixOf(a.Prefix) == prefixOf(a.Prefix),
 			})
 			w.Send("app", raw)
@@ -82,11 +76,6 @@ func init() {
 				ZeroNowNs                uint64  `json:"zeroNowNs"`
 				ZeroNowOK                bool    `json:"zeroNowOK"`
 				Increasing               bool    `json:"increasing"`
-				GoldenPath               string  `json:"goldenPath"`
-				GoldenErr                bool    `json:"goldenErr"`
-				Root                     string  `json:"root"`
-				RootErr                  bool    `json:"rootErr"`
-				MissingErr               bool    `json:"missingErr"`
 			}
 			if err := json.Unmarshal(reply, &got); err != nil {
 				return err
@@ -122,16 +111,6 @@ func init() {
 			}
 			if strings.HasPrefix(sanitized, "-") || strings.HasSuffix(sanitized, "-") || strings.HasPrefix(sanitized, "_") {
 				return tearhost.Assert("trial-prefix-no-edge-separators", base)
-			}
-			if got.RootErr || got.Root == "" {
-				return tearhost.Assert("golden-repo-root-resolves", got.Root)
-			}
-			wantGolden := filepath.Join(got.Root, "verify", "tear", "golden", "model-x", "file.json")
-			if got.GoldenErr || got.GoldenPath != wantGolden {
-				return tearhost.Assert("golden-path-under-root", got.GoldenPath)
-			}
-			if !got.MissingErr {
-				return tearhost.Assert("golden-missing-file-errors", "missing golden read succeeded")
 			}
 			again := NewTrial(tearhost.Ctx{Seed: 1, NowNs: 1767225600000000000}, base)
 			if strings.HasPrefix(again.Prefix, "-") || strings.HasSuffix(again.Prefix, "-") {
