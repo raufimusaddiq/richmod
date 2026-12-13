@@ -13,6 +13,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/raufimusaddiq/richmod/apps/api/internal/auth"
+	"github.com/raufimusaddiq/richmod/apps/reviewdomain"
 	"github.com/raufimusaddiq/richmod/apps/reviewdomain/tearhost"
 	"github.com/raufimusaddiq/richmod/apps/reviewdomain/testsupport"
 )
@@ -24,6 +25,8 @@ type smApp struct {
 	member    auth.Principal
 	household string
 	sources   map[string]string
+	employers map[string]string
+	paySource string
 }
 
 type smState struct {
@@ -42,6 +45,7 @@ type smReply struct {
 	Role   string `json:"role"`
 	Status int    `json:"status"`
 	Leak   bool   `json:"leak,omitempty"`
+	Err    string `json:"err,omitempty"`
 }
 
 type smSnap struct {
@@ -57,7 +61,7 @@ func smDef() tearhost.TestDef {
 	return tearhost.TestDef{
 		Info: tearhost.TestInfo{
 			ID:          "salary-model",
-			Description: "owner-only primary salary selection scoped to the household's active sources, audited once per success, two calls at a time",
+			Description: "owner-only primary salary selection scoped to the household's active sources, audited once per success, two calls at a time, racing the payslip salary-mark path on the same household",
 			MaxSteps:    10,
 			Hosts:       []string{"app"},
 			Concurrency: 2,
@@ -84,6 +88,10 @@ func smDef() tearhost.TestDef {
 				tearhost.GenWeighted{Weight: 3, Gen: tearhost.GConst("owner")},
 				tearhost.GenWeighted{Weight: 1, Gen: tearhost.GConst("member")},
 			)
+			markSource := tearhost.GFrequency(
+				tearhost.GenWeighted{Weight: 1, Gen: tearhost.GConst("own0")},
+				tearhost.GenWeighted{Weight: 1, Gen: tearhost.GConst("own1")},
+			)
 			return []tearhost.Choice{
 				tearhost.Generated("select", tearhost.GObject(
 					tearhost.GenField{Name: "op", Gen: tearhost.GConst("select")},
@@ -93,6 +101,10 @@ func smDef() tearhost.TestDef {
 				tearhost.Generated("list", tearhost.GObject(
 					tearhost.GenField{Name: "op", Gen: tearhost.GConst("list")},
 				), 1),
+				tearhost.Generated("mark", tearhost.GObject(
+					tearhost.GenField{Name: "op", Gen: tearhost.GConst("mark")},
+					tearhost.GenField{Name: "source", Gen: markSource},
+				), 4),
 			}, nil
 		},
 		Act: func(w *tearhost.World, raw tearhost.Raw) (tearhost.Raw, error) {
@@ -128,7 +140,7 @@ func smOpen(ctx tearhost.Ctx) (any, error) {
 		err := pool.QueryRow(bg, sql, args...).Scan(&id)
 		return id, err
 	}
-	a := &smApp{pool: pool, h: NewHandler(pool), sources: map[string]string{}}
+	a := &smApp{pool: pool, h: NewHandler(pool), sources: map[string]string{}, employers: map[string]string{}}
 	var household, foreignHH, user string
 	if household, err = q(`INSERT INTO household(name) VALUES($1) RETURNING id`, trial.Household); err != nil {
 		return fail(err)
@@ -142,19 +154,24 @@ func smOpen(ctx tearhost.Ctx) (any, error) {
 	a.household = household
 	a.owner = auth.Principal{UserID: user, HouseholdID: household, HasHousehold: true, HouseholdRole: "OWNER"}
 	a.member = auth.Principal{UserID: user, HouseholdID: household, HasHousehold: true, HouseholdRole: "MEMBER"}
+	a.employers["own0"] = "PT Satu " + stamp
+	a.employers["own1"] = "PT Dua " + stamp
 	src := func(hh, employer string, primary, active bool) (string, error) {
-		return q(`INSERT INTO salary_source(household_id,user_id,employer,normalized_employer,is_primary,active) VALUES($1,$2,$3,$3,$4,$5) RETURNING id`, hh, user, employer, primary, active)
+		return q(`INSERT INTO salary_source(household_id,user_id,employer,normalized_employer,is_primary,active) VALUES($1,$2,$3,lower($3),$4,$5) RETURNING id`, hh, user, employer, primary, active)
 	}
-	if a.sources["own0"], err = src(household, "PT Satu "+stamp, true, true); err != nil {
+	if a.sources["own0"], err = src(household, a.employers["own0"], true, true); err != nil {
 		return fail(err)
 	}
-	if a.sources["own1"], err = src(household, "PT Dua "+stamp, false, true); err != nil {
+	if a.sources["own1"], err = src(household, a.employers["own1"], false, true); err != nil {
 		return fail(err)
 	}
 	if a.sources["inactive"], err = src(household, "PT Lama "+stamp, false, false); err != nil {
 		return fail(err)
 	}
 	if a.sources["foreign"], err = src(foreignHH, "PT Asing "+stamp, true, true); err != nil {
+		return fail(err)
+	}
+	if a.paySource, err = q(`INSERT INTO source_event(household_id,source_type,external_id,received_at,payload_hash,processing_status) VALUES($1,'SYSTEM',$2,now(),'\x01','PROCESSED') RETURNING id`, household, trial.Prefix+"-pay-src"); err != nil {
 		return fail(err)
 	}
 	return a, nil
@@ -184,6 +201,9 @@ func smSnapshot(a *smApp) (smSnap, error) {
 }
 
 func smDo(a *smApp, act smAction) smReply {
+	if act.Op == "mark" {
+		return smMark(a, a.employers[act.Source])
+	}
 	if act.Op == "list" {
 		r := httptest.NewRequest(http.MethodGet, "/api/v1/salary/sources", nil)
 		r = r.WithContext(auth.ContextWithPrincipal(r.Context(), a.owner))
@@ -205,6 +225,39 @@ func smDo(a *smApp, act smAction) smReply {
 	rec := httptest.NewRecorder()
 	a.h.Sources(rec, r)
 	return smReply{Op: act.Op, Source: act.Source, Role: act.Role, Status: rec.Code}
+}
+
+func smMark(a *smApp, employer string) smReply {
+	bg := context.Background()
+	var txnID string
+	if err := a.pool.QueryRow(bg, `INSERT INTO transaction(household_id,type,status,amount,currency,transaction_at,confirmed_at) VALUES($1,'INCOME','CONFIRMED',1000000,'IDR',now(),now()) RETURNING id`, a.household).Scan(&txnID); err != nil {
+		return smReply{Op: "mark", Source: employer, Status: 500, Err: err.Error()}
+	}
+	tx, err := a.pool.Begin(bg)
+	if err != nil {
+		return smReply{Op: "mark", Source: employer, Status: 500, Err: err.Error()}
+	}
+	defer tx.Rollback(bg)
+	if _, err := tx.Exec(bg, `SELECT pg_advisory_xact_lock(hashtext($1::text),0)`, a.household); err != nil {
+		return smReply{Op: "mark", Source: employer, Status: 500, Err: err.Error()}
+	}
+	if _, err := reviewdomain.RecordSalaryEvent(bg, tx, reviewdomain.SalaryCommand{
+		HouseholdID: a.household,
+		UserID:      a.owner.UserID,
+		Employer:    employer,
+		Period:      "2025-01",
+		PayDate:     time.Date(2025, 1, 31, 0, 0, 0, 0, time.UTC),
+		NetPay:      "1000000",
+		Transaction: txnID,
+		SourceEvent: a.paySource,
+		MakePrimary: true,
+	}); err != nil {
+		return smReply{Op: "mark", Source: employer, Status: 500, Err: err.Error()}
+	}
+	if err := tx.Commit(bg); err != nil {
+		return smReply{Op: "mark", Source: employer, Status: 500, Err: err.Error()}
+	}
+	return smReply{Op: "mark", Source: employer, Status: 200}
 }
 
 func smRound(w *tearhost.World, raws []tearhost.Raw) ([]tearhost.Raw, error) {
@@ -247,9 +300,25 @@ func smRound(w *tearhost.World, raws []tearhost.Raw) ([]tearhost.Raw, error) {
 func smJudge(a *smApp, st *smState, acts []smAction, replies []smReply, pre, post smSnap) error {
 	n2xx := 0
 	memberSeen, scopedSeen := false, false
+	hasMark := false
+	for _, r := range replies {
+		if r.Op == "mark" {
+			hasMark = true
+		}
+	}
 	for i, r := range replies {
+		if r.Op == "mark" {
+			if r.Status >= 500 {
+				return tearhost.Assert("salary-select-payslip-no-deadlock", "select/payslip race produced an error")
+			}
+			st.SelectOK = true
+			continue
+		}
 		if r.Status >= 500 {
-			return tearhost.Assert("salary-no-5xx", fmt.Sprintf("op=%s source=%s role=%s status=%d", r.Op, r.Source, r.Role, r.Status))
+			if hasMark {
+				return tearhost.Assert("salary-select-payslip-no-deadlock", "select/payslip race produced an error")
+			}
+			return tearhost.Assert("salary-no-5xx", "a concurrent round produced a 500")
 		}
 		if r.Op == "list" {
 			if r.Leak {
@@ -273,6 +342,9 @@ func smJudge(a *smApp, st *smState, acts []smAction, replies []smReply, pre, pos
 			}
 		default:
 			if r.Status != http.StatusOK {
+				if hasMark {
+					return tearhost.Assert("salary-select-payslip-no-deadlock", "select/payslip race produced an error")
+				}
 				return tearhost.Assert("salary-select-audited-once", fmt.Sprintf("owner select %s got %d want 2xx", act.Source, r.Status))
 			}
 		}
@@ -284,7 +356,7 @@ func smJudge(a *smApp, st *smState, acts []smAction, replies []smReply, pre, pos
 	if post.audits-pre.audits != n2xx {
 		return tearhost.Assert("salary-select-audited-once", fmt.Sprintf("audit delta %d want %d", post.audits-pre.audits, n2xx))
 	}
-	if n2xx == 0 && pre.sources != post.sources {
+	if n2xx == 0 && !hasMark && pre.sources != post.sources {
 		if memberSeen {
 			return tearhost.Assert("salary-owner-only", fmt.Sprintf("member select changed sources %s -> %s", pre.sources, post.sources))
 		}
