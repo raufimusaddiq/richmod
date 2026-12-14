@@ -1131,6 +1131,7 @@ func tgCycleModelDef() tearhost.TestDef {
 			}
 			if a.Op == "overshoot" {
 				tr.shim(func(t *testing.T) {
+					tr.h.deliver()
 					if tr.hasButton("Bagi ke beberapa akun") {
 						tr.h.tapLabel("Bagi ke beberapa akun")
 					}
@@ -1142,11 +1143,13 @@ func tgCycleModelDef() tearhost.TestDef {
 					}
 				})
 				tr.must(tr.has("Berapa ke") || tr.hasButton("Semua sisa"), "cycle-overshoot-reached-split", tr.labelStr())
+				allocSQL := `SELECT COALESCE(sum(amount_idr),0)::bigint FROM cycle_residual_allocation WHERE cycle_residual_case_id=$1`
+				before := tr.count(allocSQL, tr.h.caseID)
 				tr.reply("999999999")
 				tr.must(tr.itemStatus() != "RESOLVED", "cycle-overshoot-no-settle", tr.itemStatus())
 				tr.must(tr.has("tidak lebih dari sisa") || tr.has("Berapa ke"), "cycle-overshoot-reshown", tr.labelStr())
-				total := tr.count(`SELECT COALESCE(sum(amount_idr),0)::bigint FROM cycle_residual_allocation WHERE cycle_residual_case_id=$1`, tr.h.caseID)
-				tr.must(total == 0, "cycle-overshoot-no-allocation", fmt.Sprint(total))
+				after := tr.count(allocSQL, tr.h.caseID)
+				tr.must(after == before, "cycle-overshoot-no-allocation", fmt.Sprintf("%d -> %d", before, after))
 				return
 			}
 			_, textBefore, _ := tr.card()
@@ -1861,11 +1864,19 @@ func tgResolverDef() tearhost.TestDef {
 				}
 				tr.shim(func(t *testing.T) { tr.h.deliver() })
 				isLabelBefore := false
-				for _, lbl := range tr.labels() {
-					if strings.EqualFold(lbl, a.Text) {
-						isLabelBefore = true
+				tr.shim(func(t *testing.T) {
+					cards, err := tr.h.p.loadWaitingCards(tr.h.ctx, tr.h.f.householdID, tr.h.f.chatID)
+					mustAgentTest(t, err)
+					for _, card := range cards {
+						buttons, err := tr.h.p.cardButtons(tr.h.ctx, tr.h.f.householdID, card.ReviewRequestID, tr.h.f.update.Message.From.ID)
+						mustAgentTest(t, err)
+						for _, button := range buttons {
+							if normalizedLabel(button.Text) == normalizedLabel(a.Text) {
+								isLabelBefore = true
+							}
+						}
 					}
-				}
+				})
 				tgDoText(tr, a.Mode, a.Text)
 				evAfter := tr.count(`SELECT count(*) FROM product_telemetry_event WHERE household_id=$1 AND event_type='INTERACTION' AND action='ANSWERED'`, tr.h.f.householdID)
 				if evAfter > evBefore {

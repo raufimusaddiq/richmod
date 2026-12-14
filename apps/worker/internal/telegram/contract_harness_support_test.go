@@ -51,6 +51,7 @@ type contractHarness struct {
 	p             *Processor
 	picker        *scriptedPicker
 	kind          string
+	merchantName  string
 	txType        string
 	reconcile     bool
 	mergeSource   string
@@ -71,8 +72,6 @@ type contractHarness struct {
 	categorized   bool
 	ev            evidenceSetup
 	checked       map[string]bool
-	markups       map[int64][]string
-	texts         map[int64]string
 }
 
 type contractOption func(*contractHarness)
@@ -96,6 +95,10 @@ func withSecondMember() contractOption {
 
 func withTransactionType(kind string) contractOption {
 	return func(h *contractHarness) { h.txType = kind }
+}
+
+func withMerchantName(name string) contractOption {
+	return func(h *contractHarness) { h.merchantName = name }
 }
 
 func withAssetAccounts(names ...string) contractOption {
@@ -133,30 +136,39 @@ func withActiveMergeTarget() contractOption {
 	}
 }
 
-func withRememberedMerchant() contractOption {
-	return func(h *contractHarness) {
-		var merchantID, categoryID string
-		mustAgentTest(h.t, h.f.pool.QueryRow(h.ctx, `INSERT INTO merchant(household_id,normalized_name) VALUES($1,'Warung Contoh') RETURNING id`, h.f.householdID).Scan(&merchantID))
-		mustAgentTest(h.t, h.f.pool.QueryRow(h.ctx, `SELECT id FROM category WHERE household_id=$1 AND slug='makan'`, h.f.householdID).Scan(&categoryID))
-		h.exec(`INSERT INTO merchant_alias(household_id,raw_name,normalized_merchant_id,default_category_id,auto_apply,created_from_user_confirmation) VALUES($1,'Warung Contoh',$2,$3,true,true)`, h.f.householdID, merchantID, categoryID)
-	}
-}
-
 func newContractHarness(t *testing.T, kind string, options ...contractOption) *contractHarness {
 	t.Helper()
+	return newContractHarnessOn(t, newAgentIntegrationFixture(t, "contract"), kind, options...)
+}
+
+func newContractHarnessOn(t *testing.T, f agentIntegrationFixture, kind string, options ...contractOption) *contractHarness {
+	t.Helper()
 	ctx := context.Background()
-	f := newAgentIntegrationFixture(t, "contract")
 	picker := &scriptedPicker{}
-	h := &contractHarness{t: t, ctx: ctx, f: f, p: NewProcessor(f.pool, picker), picker: picker, kind: kind, txType: "EXPENSE",
-		chatB: testsupport.UniqueStamp() + contractStampOffset.Add(1), checked: map[string]bool{}, markups: map[int64][]string{}, texts: map[int64]string{}}
-	for index, row := range [][3]string{{"Makan", "makan"}, {"Transportasi", "transportasi"}, {"Belanja", "belanja"}} {
-		h.exec(`INSERT INTO category(household_id,name,slug,sort_order) VALUES($1,$2,$3,$4)`, f.householdID, row[0], row[1], index+1)
-	}
+	h := &contractHarness{t: t, ctx: ctx, f: f, p: NewProcessor(f.pool, picker), picker: picker, kind: kind,
+		merchantName: "Toko Contoh", txType: "EXPENSE",
+		chatB: testsupport.UniqueStamp() + contractStampOffset.Add(1), checked: map[string]bool{}}
+	h.seedCategories()
 	for _, option := range options {
 		option(h)
 	}
 	h.openReview()
 	return h
+}
+
+func (h *contractHarness) seedCategories() {
+	h.t.Helper()
+	for index, row := range [][3]string{{"Makan", "makan"}, {"Transportasi", "transportasi"}, {"Belanja", "belanja"}} {
+		h.exec(`INSERT INTO category(household_id,name,slug,sort_order) VALUES($1,$2,$3,$4) ON CONFLICT (household_id, slug) WHERE parent_id IS NULL DO NOTHING`, h.f.householdID, row[0], row[1], index+1)
+	}
+}
+
+func (h *contractHarness) merchantID(name string) string {
+	h.t.Helper()
+	h.exec(`INSERT INTO merchant(household_id,normalized_name) VALUES($1,$2) ON CONFLICT DO NOTHING`, h.f.householdID, name)
+	var id string
+	mustAgentTest(h.t, h.f.pool.QueryRow(h.ctx, `SELECT id FROM merchant WHERE household_id=$1 AND normalized_name=$2`, h.f.householdID, name).Scan(&id))
+	return id
 }
 
 func (h *contractHarness) exec(sql string, args ...any) {
@@ -208,7 +220,7 @@ func (h *contractHarness) openReview() {
 	}
 	merchant := ""
 	if h.kind == "AMBIGUOUS_CATEGORY" {
-		mustAgentTest(h.t, h.f.pool.QueryRow(h.ctx, `INSERT INTO merchant(household_id,normalized_name) VALUES($1,'Toko Contoh') RETURNING id`, h.f.householdID).Scan(&merchant))
+		merchant = h.merchantID(h.merchantName)
 	}
 	mustAgentTest(h.t, h.f.pool.QueryRow(h.ctx, `INSERT INTO transaction(household_id,type,status,amount,currency,transaction_at,merchant_id,created_by_user_id) VALUES($1,$4,'NEEDS_REVIEW',25000,'IDR',now(),NULLIF($2,'')::uuid,$3) RETURNING id`, h.f.householdID, merchant, h.f.userID, h.txType).Scan(&h.txID))
 	if h.kind == "MISSING_TRANSACTION_DATE" || h.categorized {
@@ -219,7 +231,7 @@ func (h *contractHarness) openReview() {
 	}
 	facts := "Nominal: Rp25.000"
 	if merchant != "" {
-		facts += "\nMerchant: Toko Contoh"
+		facts += "\nMerchant: " + h.merchantName
 	}
 	tx, err := h.f.pool.Begin(h.ctx)
 	mustAgentTest(h.t, err)
@@ -272,10 +284,11 @@ func (h *contractHarness) audit() {
 	for _, job := range fresh {
 		h.checked[job.id] = true
 		var payload struct {
-			ReviewRequestID string                `json:"review_request_id"`
-			MessageID       int64                 `json:"message_id"`
-			Text            string                `json:"text"`
-			ReplyMarkup     *InlineKeyboardMarkup `json:"reply_markup"`
+			ReviewRequestID  string                `json:"review_request_id"`
+			ReplyToMessageID int64                 `json:"reply_to_message_id"`
+			MessageID        int64                 `json:"message_id"`
+			Text             string                `json:"text"`
+			ReplyMarkup      *InlineKeyboardMarkup `json:"reply_markup"`
 		}
 		mustAgentTest(h.t, json.Unmarshal(job.payload, &payload))
 		if problems := copyViolations(payload.Text); payload.Text != "" && len(problems) > 0 {
@@ -292,7 +305,7 @@ func (h *contractHarness) audit() {
 		}
 		switch job.kind {
 		case "SEND_TELEGRAM_MESSAGE":
-			if payload.ReviewRequestID == "" {
+			if payload.ReviewRequestID == "" && payload.ReplyToMessageID == 0 {
 				h.t.Fatalf("a send without a bound card: %s", job.payload)
 			}
 		case "EDIT_TELEGRAM_MESSAGE":
@@ -323,16 +336,32 @@ func (h *contractHarness) openUbahDate() {
 
 func (h *contractHarness) releaseLegacyQueue() {
 	h.t.Helper()
-	h.exec(`INSERT INTO job(type,payload_json,max_attempts) SELECT 'SEND_TELEGRAM_MESSAGE',queued_payload,8 FROM review_request_recipient WHERE delivery_status='QUEUED' AND queued_payload IS NOT NULL AND telegram_chat_id=ANY($1)`, h.chats())
-	h.exec(`UPDATE review_request_recipient SET delivery_status='PENDING',queued_payload=NULL WHERE delivery_status='QUEUED' AND queued_payload IS NOT NULL AND telegram_chat_id=ANY($1)`, h.chats())
+	h.exec(`WITH src AS (
+		SELECT id, queued_payload FROM review_request_recipient
+		WHERE delivery_status='QUEUED' AND queued_payload IS NOT NULL AND telegram_chat_id=ANY($1)
+		FOR UPDATE
+	), ins AS (
+		INSERT INTO job(type,payload_json,max_attempts)
+		SELECT 'SEND_TELEGRAM_MESSAGE', src.queued_payload, 8 FROM src
+		RETURNING 1
+	)
+	UPDATE review_request_recipient rr SET delivery_status='PENDING', queued_payload=NULL
+	FROM src WHERE rr.id=src.id`, h.chats())
 }
 
 func (h *contractHarness) deliver() {
 	h.t.Helper()
 	h.audit()
-	h.releaseLegacyQueue()
 	for {
-		rows, err := h.f.pool.Query(h.ctx, `SELECT id::text,type,payload_json FROM job WHERE type IN ('SEND_TELEGRAM_MESSAGE','EDIT_TELEGRAM_MESSAGE','RETIRE_TELEGRAM_REVIEW_CARD') AND status='PENDING' AND (payload_json->>'chat_id')::bigint=ANY($1) ORDER BY created_at,id`, h.chats())
+		h.releaseLegacyQueue()
+		rows, err := h.f.pool.Query(h.ctx, `UPDATE job SET status='RUNNING',locked_at=now()
+			WHERE id IN (
+				SELECT id FROM job
+				WHERE status='PENDING' AND type IN ('SEND_TELEGRAM_MESSAGE','EDIT_TELEGRAM_MESSAGE','RETIRE_TELEGRAM_REVIEW_CARD') AND (payload_json->>'chat_id')::bigint=ANY($1)
+				ORDER BY created_at,id
+				FOR UPDATE SKIP LOCKED
+			)
+			RETURNING id::text,type,payload_json`, h.chats())
 		mustAgentTest(h.t, err)
 		type queued struct {
 			id, kind string
@@ -346,12 +375,18 @@ func (h *contractHarness) deliver() {
 		}
 		rows.Close()
 		if len(jobs) == 0 {
-			return
+			break
 		}
 		for _, job := range jobs {
 			h.deliverOne(job.id, job.kind, job.payload)
 			h.exec(`UPDATE job SET status='SUCCEEDED',finished_at=now() WHERE id=$1`, job.id)
 		}
+	}
+	for attempt := 0; attempt < 60; attempt++ {
+		if h.num(`SELECT count(*) FROM job WHERE status='RUNNING' AND (payload_json->>'chat_id')::bigint=ANY($1)`, h.chats()) == 0 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 
@@ -386,17 +421,27 @@ func (h *contractHarness) deliverOne(jobID, kind string, raw []byte) {
 	case "RETIRE_TELEGRAM_REVIEW_CARD":
 		var payload RetireCardPayload
 		mustAgentTest(h.t, json.Unmarshal(raw, &payload))
-		h.remember(payload.MessageID, h.texts[payload.MessageID], nil)
+		h.f.memu.Lock()
+		text := h.f.texts[payload.MessageID]
+		h.f.memu.Unlock()
+		h.remember(payload.MessageID, text, nil)
 	}
 }
 
 func (h *contractHarness) remember(messageID int64, text string, markup *InlineKeyboardMarkup) {
-	h.texts[messageID] = text
-	h.markups[messageID] = nil
+	if text == "" && markup == nil {
+		return
+	}
+	h.f.memu.Lock()
+	defer h.f.memu.Unlock()
+	if text != "" || h.f.texts[messageID] == "" {
+		h.f.texts[messageID] = text
+	}
+	h.f.markups[messageID] = nil
 	if markup != nil {
 		for _, row := range markup.InlineKeyboard {
 			for _, button := range row {
-				h.markups[messageID] = append(h.markups[messageID], button.Text+"|"+button.CallbackData)
+				h.f.markups[messageID] = append(h.f.markups[messageID], button.Text+"|"+button.CallbackData)
 			}
 		}
 	}
@@ -406,7 +451,9 @@ func (h *contractHarness) card(chat int64) (int64, string, []string) {
 	h.t.Helper()
 	var messageID int64
 	mustAgentTest(h.t, h.f.pool.QueryRow(h.ctx, `SELECT COALESCE(telegram_message_id,0) FROM review_request_recipient WHERE review_request_id=$1 AND telegram_chat_id=$2`, h.reviewID, chat).Scan(&messageID))
-	return messageID, h.texts[messageID], h.markups[messageID]
+	h.f.memu.Lock()
+	defer h.f.memu.Unlock()
+	return messageID, h.f.texts[messageID], h.f.markups[messageID]
 }
 
 func (h *contractHarness) current() (int64, string, []string) { return h.card(h.f.chatID) }
@@ -458,6 +505,25 @@ func (h *contractHarness) replyTo(messageID int64, text string) {
 	h.t.Helper()
 	_, err := sendText(h.t, h.ctx, h.f, h.p, text, messageID)
 	mustAgentTest(h.t, err)
+	h.deliver()
+}
+
+func (h *contractHarness) labelTogether(word string) {
+	h.t.Helper()
+	messageID, _, _ := h.current()
+	errs := make(chan error, 2)
+	start := make(chan struct{})
+	for range 2 {
+		source := seedText(h.t, h.ctx, h.f, word, nextMessageID(), messageID)
+		go func(source string) {
+			<-start
+			errs <- h.p.ProcessAgent(h.ctx, source)
+		}(source)
+	}
+	close(start)
+	for range 2 {
+		mustAgentTest(h.t, <-errs)
+	}
 	h.deliver()
 }
 
@@ -567,15 +633,6 @@ func (h *contractHarness) wantNoButtons() {
 	}
 }
 
-func (h *contractHarness) wantTransaction(status, merchant, category string) {
-	h.t.Helper()
-	var gotStatus, gotMerchant, gotCategory string
-	mustAgentTest(h.t, h.f.pool.QueryRow(h.ctx, `SELECT t.status,COALESCE(m.normalized_name,''),COALESCE(c.name,'') FROM transaction t LEFT JOIN merchant m ON m.id=t.merchant_id LEFT JOIN category c ON c.id=t.category_id WHERE t.id=$1`, h.txID).Scan(&gotStatus, &gotMerchant, &gotCategory))
-	if gotStatus != status || gotMerchant != merchant || gotCategory != category {
-		h.t.Fatalf("transaction = %s / %q / %q, want %s / %q / %q", gotStatus, gotMerchant, gotCategory, status, merchant, category)
-	}
-}
-
 func (h *contractHarness) wantAlias(want bool) {
 	h.t.Helper()
 	var count int
@@ -637,8 +694,6 @@ func (h *contractHarness) wantJobs(sql string, want int, args ...any) {
 		h.t.Fatalf("%s = %d, want %d", sql, got, want)
 	}
 }
-
-var contractDone = "✅ Tersimpan: Warung Contoh · Makan · Rp25.000"
 
 const (
 	payslipHeldDecision     = `{"version":1,"reasonCode":"PAYSLIP_CONFIRMATION","decisionClass":"HUMAN_POLICY_CHOICE","interactionMode":"POLICY_CHOICE","knownFacts":{},"missingFacts":["salary_classification"],"allowedActions":["HOUSEHOLD_POLICY","ORDINARY_INCOME","IGNORE"],"whyNotAutoConfirm":"the payslip's gross pay, allowances and deductions do not add up to net pay","decisionSource":"DETERMINISTIC"}`
