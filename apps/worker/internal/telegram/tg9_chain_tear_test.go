@@ -23,7 +23,7 @@ func tg9ChainWritesOf(a *tg9App, req, tx string) tg9ChainWrites {
 	tg9Must(a.pool.QueryRow(a.ctx, `SELECT count(*) FROM audit_log WHERE entity_id=$1 AND action='RESOLVE_REVIEW'`, tx).Scan(&w.audit))
 	tg9Must(a.pool.QueryRow(a.ctx, `SELECT count(*) FROM transaction t JOIN review_request r ON r.transaction_id=t.id WHERE r.id=$1`, req).Scan(&w.txs))
 	tg9Must(a.pool.QueryRow(a.ctx, `SELECT count(*) FROM job WHERE type IN ('SEND_TELEGRAM_MESSAGE','EDIT_TELEGRAM_MESSAGE') AND (payload_json->>'review_request_id'=$1 OR payload_json->>'outcome_request_id'=$1)`, req).Scan(&w.jobs))
-	_, w.item, w.conv, w.txSt = tg9ChainRead(a, req)
+	w.item, _, w.conv, w.txSt = tg9ChainRead(a, req)
 	return w
 }
 
