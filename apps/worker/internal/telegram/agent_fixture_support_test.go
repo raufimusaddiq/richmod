@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"sync"
 	"testing"
 	"time"
 
@@ -19,6 +20,9 @@ type agentIntegrationFixture struct {
 	chatID      int64
 	update      telegramUpdate
 	state       *agentState
+	memu        *sync.Mutex
+	texts       map[int64]string
+	markups     map[int64][]string
 }
 
 func newAgentIntegrationFixture(t *testing.T, label string) agentIntegrationFixture {
@@ -50,6 +54,7 @@ func newAgentIntegrationFixture(t *testing.T, label string) agentIntegrationFixt
 	return agentIntegrationFixture{
 		pool: pool, householdID: householdID, userID: userID, sourceID: sourceID, chatID: chatID, update: update,
 		state: &agentState{SourceEventID: sourceID, HouseholdID: householdID, Update: update, Now: time.Now().In(jakartaLocation()), ModelPhases: 1},
+		memu: &sync.Mutex{}, texts: map[int64]string{}, markups: map[int64][]string{},
 	}
 }
 

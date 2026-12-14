@@ -1861,11 +1861,19 @@ func tgResolverDef() tearhost.TestDef {
 				}
 				tr.shim(func(t *testing.T) { tr.h.deliver() })
 				isLabelBefore := false
-				for _, lbl := range tr.labels() {
-					if strings.EqualFold(lbl, a.Text) {
-						isLabelBefore = true
+				tr.shim(func(t *testing.T) {
+					cards, err := tr.h.p.loadWaitingCards(tr.h.ctx, tr.h.f.householdID, tr.h.f.chatID)
+					mustAgentTest(t, err)
+					for _, card := range cards {
+						buttons, err := tr.h.p.cardButtons(tr.h.ctx, tr.h.f.householdID, card.ReviewRequestID, tr.h.f.update.Message.From.ID)
+						mustAgentTest(t, err)
+						for _, button := range buttons {
+							if normalizedLabel(button.Text) == normalizedLabel(a.Text) {
+								isLabelBefore = true
+							}
+						}
 					}
-				}
+				})
 				tgDoText(tr, a.Mode, a.Text)
 				evAfter := tr.count(`SELECT count(*) FROM product_telemetry_event WHERE household_id=$1 AND event_type='INTERACTION' AND action='ANSWERED'`, tr.h.f.householdID)
 				if evAfter > evBefore {

@@ -3,23 +3,28 @@ package telegram
 import (
 	"encoding/json"
 	"fmt"
+	"sync/atomic"
 	"testing"
 
 	"github.com/raufimusaddiq/richmod/apps/reviewdomain/tearhost"
 )
 
 type tgLearnAct struct {
-	Op      string `json:"op"`
 	History string `json:"history"`
 }
 
-func tgLearnHistory(h *contractHarness, history string, merchant, chosen, other string) {
+type tgLearnApp struct {
+	f   agentIntegrationFixture
+	seq atomic.Int64
+}
+
+func tgLearnHistory(h *contractHarness, history, merchantName, merchant, chosen, other string) {
 	if history == "none" {
 		return
 	}
 	switch history {
 	case "alias":
-		h.exec(`INSERT INTO merchant_alias(household_id,raw_name,normalized_merchant_id,default_category_id,auto_apply,created_from_user_confirmation) VALUES($1,'Toko Contoh',$2,$3,true,true)`, h.f.householdID, merchant, chosen)
+		h.exec(`INSERT INTO merchant_alias(household_id,raw_name,normalized_merchant_id,default_category_id,auto_apply,created_from_user_confirmation) VALUES($1,$2,$3,$4,true,true)`, h.f.householdID, merchantName, merchant, chosen)
 	case "same":
 		h.exec(`INSERT INTO transaction(household_id,type,status,amount,transaction_at,merchant_id,category_id,confirmed_at,auto_confirmed_at) VALUES($1,'EXPENSE','CONFIRMED',25000,now()-interval '3 days',$2,$3,now(),now())`, h.f.householdID, merchant, chosen)
 	case "other-manual":
@@ -37,13 +42,12 @@ func tgLearnAsk(history string) bool {
 	return history == "none" || history == "same" || history == "other-auto"
 }
 
-func tgLearnCase(t *testing.T, history string) {
-	h := newContractHarness(t, "AMBIGUOUS_CATEGORY")
-	defer h.f.pool.Close()
+func tgLearnCase(t *testing.T, f agentIntegrationFixture, history, merchantName string) tearhost.Raw {
+	h := newContractHarnessOn(t, f, "AMBIGUOUS_CATEGORY", withMerchantName(merchantName))
 	merchant := h.str(`SELECT COALESCE(merchant_id::text,'') FROM transaction WHERE id=$1`, h.txID)
 	chosen := h.categoryID("Makan")
 	other := h.categoryID("Transportasi")
-	tgLearnHistory(h, history, merchant, chosen, other)
+	tgLearnHistory(h, history, merchantName, merchant, chosen, other)
 	evidenceBefore := h.num(`SELECT count(*) FROM transaction_evidence WHERE transaction_id=$1`, h.txID)
 	auditBefore := h.num(`SELECT count(*) FROM audit_log WHERE entity_id=$1 AND action='RESOLVE_REVIEW'`, h.txID)
 	h.tap(callbackCategory + chosen)
@@ -56,6 +60,33 @@ func tgLearnCase(t *testing.T, history string) {
 	tgRestRequire("learning-audit-once", h.num(`SELECT count(*) FROM audit_log WHERE entity_id=$1 AND action='RESOLVE_REVIEW'`, h.txID) == auditBefore+1, "the category answer did not record exactly one audit row")
 	actor := h.str(`SELECT COALESCE(actor_id::text,'') FROM audit_log WHERE entity_id=$1 AND action='RESOLVE_REVIEW' ORDER BY created_at DESC LIMIT 1`, h.txID)
 	tgRestRequire("learning-audit-attributed", actor == h.f.userID, "the resolution was attributed to %q, want %q", actor, h.f.userID)
+	messageID, _, _ := h.current()
+	return tearhost.Raw(fmt.Sprintf(`{"household":%q,"chat":%d,"card":%d,"merchant":%q}`, f.householdID, f.chatID, messageID, merchantName))
+}
+
+func tgLearnRun(w *tearhost.World, raw tearhost.Raw) (res tearhost.Raw, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			switch v := r.(type) {
+			case *tearhost.Failure:
+				err = v
+			case tg5Fail:
+				err = tearhost.Assert("harness-step", v.msg)
+			default:
+				panic(r)
+			}
+		}
+	}()
+	var act tgLearnAct
+	if e := json.Unmarshal(raw, &act); e != nil {
+		return nil, e
+	}
+	app := w.App.(*tgLearnApp)
+	merchantName := fmt.Sprintf("Toko Contoh %d", app.seq.Add(1))
+	tg5Shim(func(t *testing.T) {
+		res = tgLearnCase(t, app.f, act.History, merchantName)
+	})
+	return res, nil
 }
 
 func tgLearnDef() tearhost.TestDef {
@@ -67,23 +98,24 @@ func tgLearnDef() tearhost.TestDef {
 			Concurrency: 2,
 			Hosts:       []string{"app"},
 		},
-		Open: func(tearhost.Ctx) (any, error) { return &struct{}{}, nil },
+		Open: func(tearhost.Ctx) (any, error) {
+			app := &tgLearnApp{}
+			tg5Shim(func(t *testing.T) { app.f = newAgentIntegrationFixture(t, "tg-learn") })
+			return app, nil
+		},
+		Close: func(app any) error {
+			app.(*tgLearnApp).f.pool.Close()
+			return nil
+		},
 		Choices: func(*tearhost.World) ([]tearhost.Choice, error) {
 			return []tearhost.Choice{
 				tearhost.Generated("category", tearhost.GObject(
-					tearhost.GenField{Name: "op", Gen: tearhost.GConst("category")},
 					tearhost.GenField{Name: "history", Gen: tearhost.GElement("none", "none", "same", "other-manual", "other-auto", "other-auto-corrected", "alias")},
 				), 6),
 			}, nil
 		},
-		Act: func(_ *tearhost.World, raw tearhost.Raw) (tearhost.Raw, error) {
-			var act tgLearnAct
-			if err := json.Unmarshal(raw, &act); err != nil {
-				return nil, err
-			}
-			tg5Shim(func(t *testing.T) { tgLearnCase(t, act.History) })
-			return tearhost.Raw(`{"ok":true}`), nil
-		},
+		Act:   tgLearnRun,
+		Round: tgParallelRound(tgLearnRun),
 	}
 }
 

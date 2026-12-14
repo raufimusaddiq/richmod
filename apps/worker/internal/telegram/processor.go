@@ -489,11 +489,13 @@ func enqueueReplyMarkup(ctx context.Context, tx pgx.Tx, update telegramUpdate, m
 	return err
 }
 
+var cleanGapPattern = regexp.MustCompile(` {2,}`)
+
 func clean(value string, limit int) string {
-	value = strings.TrimSpace(value)
+	value = cleanGapPattern.ReplaceAllString(strings.TrimSpace(value), " ")
 	runes := []rune(value)
 	if len(runes) > limit {
-		return string(runes[:limit])
+		return strings.TrimSpace(string(runes[:limit]))
 	}
 	return value
 }
