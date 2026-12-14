@@ -82,7 +82,7 @@ export function checkBunVersionParity(root) {
   const errors = [];
   const bunVersionPath = join(root, "apps/web/.bun-version");
   const pkgPath = join(root, "apps/web/package.json");
-  const ciPath = join(root, ".github/workflows/ci.yml");
+  const tearPkgPath = join(root, "verify/tear/package.json");
   const dockerfilePath = join(root, "infra/docker/api.Dockerfile");
 
   const pins = [];
@@ -101,13 +101,13 @@ export function checkBunVersionParity(root) {
     else pins.push({ source: "apps/web/package.json", version: match[1] });
   }
 
-  if (!existsSync(ciPath)) {
-    errors.push("missing .github/workflows/ci.yml");
+  if (!existsSync(tearPkgPath)) {
+    errors.push("missing verify/tear/package.json");
   } else {
-    const ci = readFileSync(ciPath, "utf8");
-    const matches = [...ci.matchAll(/bun-version:\s*["']?([0-9]+\.[0-9]+\.[0-9]+)["']?/g)];
-    if (matches.length === 0) errors.push(".github/workflows/ci.yml missing bun-version pins");
-    for (const m of matches) pins.push({ source: ".github/workflows/ci.yml", version: m[1] });
+    const pkg = JSON.parse(readFileSync(tearPkgPath, "utf8"));
+    const match = typeof pkg.packageManager === "string" ? pkg.packageManager.match(/^bun@(\S+)$/) : null;
+    if (!match) errors.push("verify/tear/package.json missing bun@<version> packageManager");
+    else pins.push({ source: "verify/tear/package.json", version: match[1] });
   }
 
   if (!existsSync(dockerfilePath)) {

@@ -110,6 +110,9 @@ type ReopenCommand struct {
 }
 
 func ReopenReview(ctx context.Context, tx pgx.Tx, cmd ReopenCommand) (string, error) {
+	if cmd.ReviewItemID == "" {
+		return "", ErrReopenNotReversible
+	}
 	var status, kind string
 	var decision []byte
 	var resolution *string

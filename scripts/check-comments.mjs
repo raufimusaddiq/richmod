@@ -17,7 +17,7 @@ function languageOf(path) {
   const base = basename(path);
   const ext = extname(path);
   if (ext === ".go") return "go";
-  if (ext === ".js" || ext === ".mjs") return "js";
+  if (ext === ".js" || ext === ".mjs" || ext === ".ts" || ext === ".tsx") return "js";
   if (ext === ".css") return "css";
   if (ext === ".sql") return "sql";
   if (ext === ".sh" || ext === ".yml" || ext === ".yaml") return base.endsWith(".sh") ? "sh" : "yaml";

@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/raufimusaddiq/richmod/apps/api/internal/auth"
@@ -335,6 +336,10 @@ func (h *Handler) Confirm(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	id, ok := reviewID(w, r)
+	if !ok {
+		return
+	}
 	var input confirmInput
 	if err := decodeOptionalJSON(r, &input); err != nil {
 		writeJSON(w, 400, map[string]string{"error": "invalid review confirmation"})
@@ -351,18 +356,17 @@ func (h *Handler) Confirm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback(r.Context())
-	id := r.PathValue("id")
-	var storedDecisionJSON []byte
-	if err := tx.QueryRow(r.Context(), `SELECT COALESCE(decision,'{}'::jsonb) FROM review_item WHERE household_id=$1 AND transaction_id=$2 AND status IN ('PENDING_SEND','OPEN') FOR UPDATE`, household, id).Scan(&storedDecisionJSON); err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		writeJSON(w, 500, map[string]string{"error": "unable to confirm review"})
-		return
-	}
 	var kind string
 	var currentCategory, merchantID *string
 	if err := reviewdomain.ValidateTransactionReview(r.Context(), tx, household, id); errors.Is(err, reviewdomain.ErrAlreadyResolved) {
 		writeJSON(w, 404, map[string]string{"error": "review not found"})
 		return
 	} else if err != nil {
+		writeJSON(w, 500, map[string]string{"error": "unable to confirm review"})
+		return
+	}
+	var storedDecisionJSON []byte
+	if err := tx.QueryRow(r.Context(), `SELECT COALESCE(decision,'{}'::jsonb) FROM review_item WHERE household_id=$1 AND transaction_id=$2 AND status IN ('PENDING_SEND','OPEN') FOR UPDATE`, household, id).Scan(&storedDecisionJSON); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		writeJSON(w, 500, map[string]string{"error": "unable to confirm review"})
 		return
 	}
@@ -411,6 +415,13 @@ func (h *Handler) Confirm(w http.ResponseWriter, r *http.Request) {
 	}
 	if blocked := confirmationBlockers(storedDecisionJSON, suppliedAt != nil, categorySupplied, merchantName != ""); len(blocked) > 0 {
 		writeJSON(w, http.StatusConflict, map[string]any{"error": "review still has unresolved required facts", "missingFacts": blocked})
+		return
+	}
+	if protected, err := reviewdomain.ActiveMergeTarget(r.Context(), tx, household, id); err != nil {
+		writeJSON(w, 500, map[string]string{"error": "unable to confirm review"})
+		return
+	} else if protected {
+		httpx.WriteMergeTargetRefusal(w)
 		return
 	}
 	if kind == "UNCLASSIFIED" {
@@ -500,6 +511,10 @@ func (h *Handler) ClassifyTransfer(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	id, ok := reviewID(w, r)
+	if !ok {
+		return
+	}
 	var input transferClassificationInput
 	if decodeJSON(r, &input) != nil {
 		writeJSON(w, 400, map[string]string{"error": "invalid transfer classification"})
@@ -533,7 +548,6 @@ func (h *Handler) ClassifyTransfer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback(r.Context())
-	id := r.PathValue("id")
 	transfer, err := reviewdomain.ClassifyTransferReview(r.Context(), tx, reviewdomain.TransferCommand{
 		HouseholdID: household, ActorUserID: p.UserID, TransactionID: id,
 		Classification: input.Classification, CategoryID: stringValue(input.CategoryID),
@@ -555,6 +569,9 @@ func (h *Handler) ClassifyTransfer(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, reviewdomain.ErrExpenseCategoryRequired):
 		writeJSON(w, 400, map[string]string{"error": "expense category is required"})
 		return
+	case errors.Is(err, reviewdomain.ErrInvalidCandidate):
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "choose an active household category", "missingFacts": []string{"category"}})
+		return
 	case errors.Is(err, reviewdomain.ErrWealthAccountRequired):
 		writeJSON(w, 400, map[string]string{"error": "asset purchase requires a Wealth Account"})
 		return
@@ -566,6 +583,13 @@ func (h *Handler) ClassifyTransfer(w http.ResponseWriter, r *http.Request) {
 		return
 	case err != nil:
 		writeJSON(w, 500, map[string]string{"error": "unable to classify transfer"})
+		return
+	}
+	if protected, err := reviewdomain.ActiveMergeTarget(r.Context(), tx, household, id); err != nil {
+		writeJSON(w, 500, map[string]string{"error": "unable to classify transfer"})
+		return
+	} else if protected {
+		httpx.WriteMergeTargetRefusal(w)
 		return
 	}
 	if rememberAccount {
@@ -592,13 +616,16 @@ func (h *Handler) Reject(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	id, ok := reviewID(w, r)
+	if !ok {
+		return
+	}
 	tx, err := h.pool.Begin(r.Context())
 	if err != nil {
 		writeJSON(w, 500, map[string]string{"error": "unable to reject review"})
 		return
 	}
 	defer tx.Rollback(r.Context())
-	id := r.PathValue("id")
 	if err := reviewdomain.RejectTransactionReview(r.Context(), tx, reviewdomain.RejectCommand{
 		HouseholdID: household, ActorUserID: p.UserID, TransactionID: id, Action: "REJECT_REVIEW",
 	}); err != nil {
@@ -629,8 +656,12 @@ func (h *Handler) Merge(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	id, ok := reviewID(w, r)
+	if !ok {
+		return
+	}
 	var input mergeInput
-	if decodeJSON(r, &input) != nil || input.TargetTransactionID == "" || input.TargetTransactionID == r.PathValue("id") {
+	if decodeJSON(r, &input) != nil || input.TargetTransactionID == "" || input.TargetTransactionID == id {
 		writeJSON(w, 400, map[string]string{"error": "invalid merge target"})
 		return
 	}
@@ -641,7 +672,7 @@ func (h *Handler) Merge(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback(r.Context())
 	duplicate, err := reviewdomain.MergeDuplicateReview(r.Context(), tx, reviewdomain.DuplicateCommand{
-		HouseholdID: household, ActorUserID: p.UserID, TransactionID: r.PathValue("id"),
+		HouseholdID: household, ActorUserID: p.UserID, TransactionID: id,
 		TargetTransactionID: input.TargetTransactionID, Action: "MERGE_REVIEW",
 	})
 	if errors.Is(err, reviewdomain.ErrEvidenceDisputeConfirmationRequired) {
@@ -672,7 +703,7 @@ func (h *Handler) Merge(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 500, map[string]string{"error": "unable to merge review"})
 		return
 	}
-	if err := audit(r.Context(), tx, household, p.UserID, "MERGE_REVIEW", r.PathValue("id"), map[string]any{"target_transaction_id": input.TargetTransactionID, "merge_id": duplicate.MergeID}); err != nil || tx.Commit(r.Context()) != nil {
+	if err := audit(r.Context(), tx, household, p.UserID, "MERGE_REVIEW", id, map[string]any{"target_transaction_id": input.TargetTransactionID, "merge_id": duplicate.MergeID}); err != nil || tx.Commit(r.Context()) != nil {
 		writeJSON(w, 500, map[string]string{"error": "unable to merge review"})
 		return
 	}
@@ -737,6 +768,15 @@ func principalHousehold(w http.ResponseWriter, r *http.Request) (auth.Principal,
 		return auth.Principal{}, "", false
 	}
 	return p, p.HouseholdID, true
+}
+
+func reviewID(w http.ResponseWriter, r *http.Request) (string, bool) {
+	id := r.PathValue("id")
+	if uuid.Validate(id) != nil {
+		writeJSON(w, 404, map[string]string{"error": "review not found"})
+		return "", false
+	}
+	return id, true
 }
 
 func decodeJSON(r *http.Request, output any) error {

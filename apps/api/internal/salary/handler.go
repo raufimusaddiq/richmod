@@ -35,6 +35,10 @@ func (h *Handler) Sources(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		defer tx.Rollback(r.Context())
+		if _, err = tx.Exec(r.Context(), `SELECT pg_advisory_xact_lock(hashtext($1::text),0)`, household); err != nil {
+			http.Error(w, `{"error":"unable to update salary source"}`, 500)
+			return
+		}
 		var valid string
 		if err = tx.QueryRow(r.Context(), `SELECT id FROM salary_source WHERE id=$1 AND household_id=$2 AND active FOR UPDATE`, body.SourceID, household).Scan(&valid); err != nil {
 			http.Error(w, `{"error":"active household salary source not found"}`, 400)

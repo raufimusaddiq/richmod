@@ -6,7 +6,6 @@
 
 Self-hosted household finance: email, Telegram and documents go into one ledger, and anything uncertain goes to a human.
 
-[![CI](https://github.com/raufimusaddiq/richmod/actions/workflows/ci.yml/badge.svg)](https://github.com/raufimusaddiq/richmod/actions/workflows/ci.yml)
 ![Go](https://img.shields.io/badge/Go-1.27-00ADD8?logo=go&logoColor=white)
 ![Bun](https://img.shields.io/badge/Bun-1.4-black?logo=bun)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-17-4169E1?logo=postgresql&logoColor=white)
@@ -94,13 +93,16 @@ Further households are added by a Super Admin or with `/bootstrap --new-househol
 ## Develop
 
 ```bash
+(cd verify/tear && bun install --frozen-lockfile --ignore-scripts)
+(cd apps/web && bun install --frozen-lockfile --ignore-scripts)
+(cd apps/web && bun run install:e2e-browser)  # browser for test:e2e
+node scripts/tear-touched.mjs --strict --run
 node scripts/check-comments.mjs
-cd apps/web && bun install --frozen-lockfile --ignore-scripts && bun run test && bun run build
-cd apps/api && go test ./... && go vet ./...
-cd apps/worker && go test ./... && go vet ./...
+(cd apps/web && bun run build)
+go vet ./apps/api/... ./apps/worker/... ./apps/reviewdomain/...
 ```
 
-Database-backed tests need an isolated PostgreSQL instance (`TEST_DATABASE_URL`). Changes require a dedicated feature branch, linked worktree, and pull request to protected `main`.
+`tear-touched` prints and runs the per-layer tear commands for what you touched: `bun run --cwd verify/tear test:go <pkgs> --runs 10` for Go packages, `bun run --cwd apps/web test`, `test:tear` and `test:e2e` for web, `test:infra` and `test:repo` for infra and scripts (the full list is in [AGENTS.md](AGENTS.md)). The pre-PR e2e gate is two 25-run seed batches, `bun run --cwd apps/web test:e2e:gate:1` then `test:e2e:gate:2`, run as separate commands so each stays under the 15-minute remote cap. `go test ./...` is not a test command here: it only vets compile, because every tear host skips outside tear. A failure shrinks to a replay token: rerun it with the printed command and put the token in the fix commit. Go DB-backed tear hosts need `TEST_DATABASE_URL` pointing at a disposable PostgreSQL, never production. Changes require a dedicated feature branch, linked worktree, and pull request to protected `main`.
 
 ## Scope
 

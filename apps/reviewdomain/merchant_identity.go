@@ -267,7 +267,14 @@ func ResolveOrCreateMerchant(ctx context.Context, q MerchantQuerier, household, 
 	if runes := []rune(stored); len(runes) > 160 {
 		stored = string(runes[:160])
 	}
-	err = q.QueryRow(ctx, `INSERT INTO merchant(household_id,normalized_name) VALUES($1,$2) ON CONFLICT(household_id,(lower(regexp_replace(btrim(normalized_name), '[[:space:]]+', ' ', 'g')))) DO UPDATE SET updated_at=merchant.updated_at RETURNING id`, household, stored).Scan(&id)
+	return InsertMerchantRow(ctx, q, household, stored, merchantUpsertSQL)
+}
+
+const merchantUpsertSQL = `INSERT INTO merchant(household_id,normalized_name) VALUES($1,$2) ON CONFLICT(household_id,(lower(regexp_replace(btrim(normalized_name), '[[:space:]]+', ' ', 'g')))) DO UPDATE SET updated_at=merchant.updated_at RETURNING id`
+
+func InsertMerchantRow(ctx context.Context, q MerchantQuerier, household, stored, upsertSQL string) (string, error) {
+	var id string
+	err := q.QueryRow(ctx, upsertSQL, household, stored).Scan(&id)
 	return id, err
 }
 

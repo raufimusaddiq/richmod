@@ -254,9 +254,9 @@ func (h *Handler) edit(ctx context.Context, p auth.Principal, household, id stri
 	var aliasChange map[string]any
 	if in.merchantName.set {
 		name := *in.merchantName.value
-		var resolved string
-		if err := tx.QueryRow(ctx, `INSERT INTO merchant(household_id,normalized_name) VALUES($1,$2) ON CONFLICT(household_id,(lower(regexp_replace(btrim(normalized_name), '[[:space:]]+', ' ', 'g')))) DO UPDATE SET normalized_name=excluded.normalized_name,updated_at=CASE WHEN merchant.normalized_name IS DISTINCT FROM excluded.normalized_name THEN now() ELSE merchant.updated_at END RETURNING id::text`, household, name).Scan(&resolved); err != nil {
-			return fmt.Errorf("resolve merchant: %w", err)
+		resolved, resolveErr := reviewdomain.InsertMerchantRow(ctx, tx, household, name, `INSERT INTO merchant(household_id,normalized_name) VALUES($1,$2) ON CONFLICT(household_id,(lower(regexp_replace(btrim(normalized_name), '[[:space:]]+', ' ', 'g')))) DO UPDATE SET normalized_name=excluded.normalized_name,updated_at=CASE WHEN merchant.normalized_name IS DISTINCT FROM excluded.normalized_name THEN now() ELSE merchant.updated_at END RETURNING id::text`)
+		if resolveErr != nil {
+			return fmt.Errorf("resolve merchant: %w", resolveErr)
 		}
 		if !equalPtr(&resolved, merchantID) || !equalPtr(&name, merchantCurrent) {
 			newMerchantID = &resolved

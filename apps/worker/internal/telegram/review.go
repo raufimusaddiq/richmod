@@ -280,21 +280,24 @@ func (c categoryPage) keyboard() [][]InlineKeyboardButton {
 	return keyboard
 }
 
-func resolveCanonicalReviewItem(ctx context.Context, tx pgx.Tx, reviewID, userID, action string) error {
+func resolveCanonicalReviewItem(ctx context.Context, tx pgx.Tx, reviewID, userID, action string) (bool, error) {
 	var household, itemID, transaction string
 	if err := tx.QueryRow(ctx, `SELECT rr.household_id::text,COALESCE(rr.review_item_id::text,''),COALESCE(ri.transaction_id::text,'')
 		FROM review_request rr LEFT JOIN review_item ri ON ri.id=rr.review_item_id WHERE rr.id=$1`, reviewID).Scan(&household, &itemID, &transaction); err != nil {
-		return err
+		return false, err
 	}
 	if itemID != "" && transaction == "" {
-		_, err := tx.Exec(ctx, `UPDATE review_item ri SET status='RESOLVED',resolved_at=now(),resolution_action=$2,updated_at=now() FROM review_request rr WHERE rr.id=$1 AND ri.id=rr.review_item_id AND ri.status IN ('PENDING_SEND','OPEN')`, reviewID, action)
-		return err
+		tag, err := tx.Exec(ctx, `UPDATE review_item ri SET status='RESOLVED',resolved_at=now(),resolution_action=$2,updated_at=now() FROM review_request rr WHERE rr.id=$1 AND ri.id=rr.review_item_id AND ri.status IN ('PENDING_SEND','OPEN')`, reviewID, action)
+		if err != nil {
+			return false, err
+		}
+		return tag.RowsAffected() == 1, nil
 	}
 	err := reviewdomain.ResolveByID(ctx, tx, reviewdomain.Command{HouseholdID: household, ActorUserID: userID, ReviewItemID: itemID, RequestID: reviewID, SubjectID: transaction, Action: action})
 	if errors.Is(err, reviewdomain.ErrAlreadyResolved) {
-		return nil
+		return false, nil
 	}
-	return err
+	return err == nil, err
 }
 
 const chooserPageSize = 8

@@ -61,8 +61,8 @@ docker exec idx-caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddy
 
 ## GitHub release-image and deployment workflow
 
-Production builds must move off the host. `Release Images` runs after a
-successful `main` CI run and publishes immutable API (with the web app embedded), worker, and migration
+Production builds run off the host. `Release Images` runs on pushes to
+`main` and publishes immutable API (with the web app embedded), worker, and migration
 images to GHCR tagged `sha-<full-main-commit>`. It does not deploy.
 
 `Deploy Production` is manual-only and uses the GitHub `production` Environment;
@@ -96,7 +96,7 @@ environment file.
 
 Use this order for every normal production release:
 
-1. Merge the verified branch to `main`; wait for `main` CI and `Release Images`
+1. Merge the verified branch to `main`; wait for `Release Images`
    to succeed.
 2. After immutable `sha-<main-commit>` images exist in GHCR, reclaim only safe
    local artifacts: merged linked worktrees, their local branches, disposable

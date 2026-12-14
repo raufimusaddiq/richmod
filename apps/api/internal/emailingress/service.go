@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/raufimusaddiq/richmod/apps/api/internal/integrationaction"
 )
@@ -266,6 +267,16 @@ func (s *Service) Provision(ctx context.Context, householdID, userID string) (Ad
 }
 
 func (s *Service) Rotate(ctx context.Context, householdID, userID string) (Address, error) {
+	for attempt := 0; ; attempt++ {
+		address, err := s.rotateOnce(ctx, householdID, userID)
+		var pgErr *pgconn.PgError
+		if !(attempt < 5 && errors.As(err, &pgErr) && pgErr.Code == "23505") {
+			return address, err
+		}
+	}
+}
+
+func (s *Service) rotateOnce(ctx context.Context, householdID, userID string) (Address, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return Address{}, err
@@ -346,6 +357,14 @@ func (s *Service) Deliver(ctx context.Context, in deliveryInput) error {
 		return err
 	}
 	address.Address = address.LocalPart + "@" + s.domain
+	var recordedAddressID string
+	if err = tx.QueryRow(ctx, `SELECT address_id FROM email_ingress_delivery WHERE object_key=$1`, in.Signed.ObjectKey).Scan(&recordedAddressID); err == nil {
+		if recordedAddressID != address.ID {
+			return tx.Commit(ctx)
+		}
+	} else if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
 	var existingDeliveryID, existingStatus string
 	err = tx.QueryRow(ctx, `SELECT id,status FROM email_ingress_delivery WHERE address_id=$1 AND content_sha256=$2`, address.ID, in.Signed.ContentHash[:]).Scan(&existingDeliveryID, &existingStatus)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
@@ -584,6 +603,9 @@ func (s *Service) persistDelivery(ctx context.Context, tx pgx.Tx, address Addres
 	err := tx.QueryRow(ctx, `INSERT INTO email_ingress_delivery(address_id,household_id,listener_id,source_event_id,provider,object_key,content_sha256,raw_size,envelope_from,observed_sender,internet_message_id,subject,email_date,authentication_results,arc_authentication_results,status,reason_code,received_at) VALUES($1,$2,NULLIF($3,'')::uuid,NULLIF($4,'')::uuid,'CLOUDFLARE_EMAIL',$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,NULLIF($16,''),now()) ON CONFLICT DO NOTHING RETURNING id`, address.ID, address.HouseholdID, listenerID, sourceID, in.Signed.ObjectKey, in.Signed.ContentHash[:], len(in.Raw), in.Signed.EnvelopeFrom, in.Email.Sender, in.Email.MessageID, in.Email.Subject, in.Email.Date, in.Email.AuthenticationResults, in.Email.ARCAuthenticationResults, status, reason).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = tx.QueryRow(ctx, `SELECT id FROM email_ingress_delivery WHERE address_id=$1 AND content_sha256=$2`, address.ID, in.Signed.ContentHash[:]).Scan(&id)
+		if errors.Is(err, pgx.ErrNoRows) {
+			err = tx.QueryRow(ctx, `SELECT id FROM email_ingress_delivery WHERE object_key=$1 AND household_id=$2`, in.Signed.ObjectKey, address.HouseholdID).Scan(&id)
+		}
 	}
 	return id, err
 }
@@ -593,6 +615,9 @@ func (s *Service) persistFinancialDelivery(ctx context.Context, tx pgx.Tx, addre
 	err := tx.QueryRow(ctx, `INSERT INTO email_ingress_delivery(address_id,household_id,financial_source_id,source_event_id,provider,object_key,content_sha256,raw_size,envelope_from,observed_sender,internet_message_id,subject,email_date,authentication_results,arc_authentication_results,status,reason_code,received_at) VALUES($1,$2,$3,NULLIF($4,'')::uuid,'CLOUDFLARE_EMAIL',$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,NULLIF($16,''),now()) ON CONFLICT DO NOTHING RETURNING id`, address.ID, address.HouseholdID, financialSourceID, sourceEventID, in.Signed.ObjectKey, in.Signed.ContentHash[:], len(in.Raw), in.Signed.EnvelopeFrom, in.Email.Sender, in.Email.MessageID, in.Email.Subject, in.Email.Date, in.Email.AuthenticationResults, in.Email.ARCAuthenticationResults, status, reason).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = tx.QueryRow(ctx, `SELECT id FROM email_ingress_delivery WHERE address_id=$1 AND content_sha256=$2`, address.ID, in.Signed.ContentHash[:]).Scan(&id)
+		if errors.Is(err, pgx.ErrNoRows) {
+			err = tx.QueryRow(ctx, `SELECT id FROM email_ingress_delivery WHERE object_key=$1 AND household_id=$2`, in.Signed.ObjectKey, address.HouseholdID).Scan(&id)
+		}
 	}
 	return id, err
 }

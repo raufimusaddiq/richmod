@@ -110,6 +110,9 @@ func (h *Handler) Resolve(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if _, ok := reviewID(w, r); !ok {
+		return
+	}
 	var in resolveInput
 	if decodeJSON(r, &in) != nil {
 		writeJSON(w, 400, map[string]string{"error": "invalid review resolution"})
@@ -125,6 +128,18 @@ func (h *Handler) Resolve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback(r.Context())
+	var preTx *string
+	if err := tx.QueryRow(r.Context(), `SELECT transaction_id::text FROM review_item WHERE id=$1 AND household_id=$2`, r.PathValue("id"), household).Scan(&preTx); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		writeJSON(w, 500, map[string]string{"error": "unable to resolve review"})
+		return
+	}
+	if preTx != nil {
+		var lockedTx string
+		if err := tx.QueryRow(r.Context(), `SELECT id::text FROM transaction WHERE id=$1 AND household_id=$2 FOR UPDATE`, *preTx, household).Scan(&lockedTx); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			writeJSON(w, 500, map[string]string{"error": "unable to resolve review"})
+			return
+		}
+	}
 	var kind, status string
 	var decisionJSON []byte
 	var proposal, source, document, transaction, residualCase, wealthObservation, financialObservation *string

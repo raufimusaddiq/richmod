@@ -7,19 +7,10 @@ import { cycleRangeLabel } from "../lib/cycleDates";
 import Presence from "../components/Presence";
 import CountUp from "../components/CountUp";
 import { usageRoleLabel, wealthTypeLabel, snapshotSourceLabel } from "../lib/labels";
+import { jakartaDateTimeLocal, wealthSnapshotPayload } from "../lib/wealthSnapshot";
 
 const empty = { accounts: [], snapshots: [], latest: null, previous: null, summary: null, currentCycle: null, cycleRecaps: [], observation: null, observations: [] };
 const reviewStatusLabel = { CURRENT: "Perlu direkonsiliasi", RESOLVED: "Sudah direkonsiliasi", STALE: "Perlu diperbarui", LEFT_UNALLOCATED: "Dibiarkan belum dialokasikan", NO_LONGER_APPLICABLE: "Tidak berlaku", NOT_REVIEWED: "Belum ditinjau" };
-
-export function jakartaDateTimeLocal(date = new Date()) {
-  const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jakarta", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(date);
-  const value = Object.fromEntries(parts.map(part => [part.type, part.value]));
-  return `${value.year}-${value.month}-${value.day}T${value.hour}:${value.minute}`;
-}
-
-export function jakartaLocalToRFC3339(value) {
-  return `${value}:00+07:00`;
-}
 
 function signedMoney(value) {
   try { return BigInt(value || "0") > 0n ? `+${money(value)}` : money(value); } catch { return money(value); }
@@ -131,13 +122,7 @@ export default function WealthWorkspace({ user, updateSignal = 0 }) {
     const formEl = event.currentTarget, form = new FormData(formEl);
     setWorking(true); setError("");
     try {
-      const items = data.accounts.filter(item => item.active !== false).map(item => {
-        const result = { wealthAccountId: item.id, valueIdr: form.get(`value-${item.id}`), source: "MANUAL", note: form.get(`note-${item.id}`) || null };
-        if (data.observation?.resolvedWealthAccountId === item.id) result.source = "DOCUMENT";
-        return result;
-      });
-      const observedAt = jakartaLocalToRFC3339(form.get("observedAt"));
-      const response = await fetch("/api/v1/wealth/snapshots", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ observedAt, observationId: data.observation?.id || null, items }) });
+      const response = await fetch("/api/v1/wealth/snapshots", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(wealthSnapshotPayload(data.accounts, data.observation, form)) });
       if (!response.ok) { setError("Catatan posisi belum dapat disimpan."); return; }
       beforeSave.current = latest ? [latest.netWorthIdr, latest.assetTotalIdr, latest.liabilityTotalIdr] : null; setSnapshotOpen(false); dropQueryParam("observationId");
       await load();
