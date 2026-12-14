@@ -300,7 +300,7 @@ func (a *daRcptApp) seedTx(amount string, at time.Time, merchantID *string, desc
 
 func (a *daRcptApp) seedMerchant(name string) (string, error) {
 	var id string
-	err := a.pool.QueryRow(a.ctx, `INSERT INTO merchant(household_id,normalized_name) VALUES($1,$2) ON CONFLICT (household_id, normalized_name) DO UPDATE SET normalized_name=EXCLUDED.normalized_name RETURNING id`, a.household, name).Scan(&id)
+	err := a.pool.QueryRow(a.ctx, `INSERT INTO merchant(household_id,normalized_name) VALUES($1,$2) ON CONFLICT (household_id,(lower(regexp_replace(btrim(normalized_name), '[[:space:]]+', ' ', 'g')))) DO UPDATE SET normalized_name=EXCLUDED.normalized_name RETURNING id`, a.household, name).Scan(&id)
 	return id, err
 }
 

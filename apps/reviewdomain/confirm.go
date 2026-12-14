@@ -171,25 +171,11 @@ func ConfirmTransactionReview(ctx context.Context, tx pgx.Tx, cmd ConfirmCommand
 		return result, err
 	}
 	if cmd.RememberMerchant && merchantID != nil && categoryID != nil {
-		if err := ExecAliasUpsert(ctx, tx, func(q AliasQuerier) error {
-			_, err := q.Exec(ctx, "INSERT INTO merchant_alias (household_id,raw_name,normalized_merchant_id,default_category_id,auto_apply,created_from_user_confirmation) SELECT $1,normalized_name,id,$3,true,true FROM merchant WHERE id=$2 ON CONFLICT (household_id,lower(regexp_replace(btrim(raw_name), '[[:space:]]+', ' ', 'g'))) DO UPDATE SET raw_name=excluded.raw_name,default_category_id=excluded.default_category_id,auto_apply=true,created_from_user_confirmation=true", cmd.HouseholdID, merchantID, categoryID)
-			return err
-		}, func(q AliasQuerier) (bool, error) {
-			var ok bool
-			err := q.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM merchant_alias a JOIN merchant m ON m.id=$2 AND m.household_id=$1 WHERE a.household_id=$1 AND a.normalized_merchant_id=$2 AND lower(regexp_replace(btrim(a.raw_name),'[[:space:]]+',' ','g'))=lower(regexp_replace(btrim(m.normalized_name),'[[:space:]]+',' ','g')))`, cmd.HouseholdID, merchantID).Scan(&ok)
-			return ok, err
-		}); err != nil {
+		if _, err := tx.Exec(ctx, "INSERT INTO merchant_alias (household_id,raw_name,normalized_merchant_id,default_category_id,auto_apply,created_from_user_confirmation) SELECT $1,normalized_name,id,$3,true,true FROM merchant WHERE id=$2 ON CONFLICT (household_id,lower(regexp_replace(btrim(raw_name), '[[:space:]]+', ' ', 'g'))) DO UPDATE SET raw_name=excluded.raw_name,default_category_id=excluded.default_category_id,auto_apply=true,created_from_user_confirmation=true", cmd.HouseholdID, merchantID, categoryID); err != nil {
 			return result, err
 		}
 		if strings.TrimSpace(rawMerchant) != "" {
-			if err := ExecAliasUpsert(ctx, tx, func(q AliasQuerier) error {
-				_, err := q.Exec(ctx, "INSERT INTO merchant_alias (household_id,raw_name,normalized_merchant_id,default_category_id,auto_apply,created_from_user_confirmation) VALUES($1,left(btrim($2),160),$3,$4,true,true) ON CONFLICT (household_id,lower(regexp_replace(btrim(raw_name), '[[:space:]]+', ' ', 'g'))) DO UPDATE SET normalized_merchant_id=excluded.normalized_merchant_id,default_category_id=excluded.default_category_id,auto_apply=true,created_from_user_confirmation=true", cmd.HouseholdID, rawMerchant, merchantID, categoryID)
-				return err
-			}, func(q AliasQuerier) (bool, error) {
-				var ok bool
-				err := q.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM merchant_alias WHERE household_id=$1 AND lower(regexp_replace(btrim(raw_name),'[[:space:]]+',' ','g'))=lower(regexp_replace(btrim($2),'[[:space:]]+',' ','g')))`, cmd.HouseholdID, rawMerchant).Scan(&ok)
-				return ok, err
-			}); err != nil {
+			if _, err := tx.Exec(ctx, "INSERT INTO merchant_alias (household_id,raw_name,normalized_merchant_id,default_category_id,auto_apply,created_from_user_confirmation) VALUES($1,left(btrim($2),160),$3,$4,true,true) ON CONFLICT (household_id,lower(regexp_replace(btrim(raw_name), '[[:space:]]+', ' ', 'g'))) DO UPDATE SET normalized_merchant_id=excluded.normalized_merchant_id,default_category_id=excluded.default_category_id,auto_apply=true,created_from_user_confirmation=true", cmd.HouseholdID, rawMerchant, merchantID, categoryID); err != nil {
 				return result, err
 			}
 		}

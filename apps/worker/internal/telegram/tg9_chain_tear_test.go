@@ -181,7 +181,7 @@ func tg9ChainStep(a *tg9App, st *tg9ChainState, act tg9ChainAct) (tearhost.Raw, 
 		tg9Must(a.pool.QueryRow(ctx, `SELECT id::text FROM category WHERE household_id=$1 AND slug='kopi' LIMIT 1`, a.household).Scan(&catID))
 	}
 	if act.Merchant == "merch" {
-		tg9Must(a.pool.QueryRow(ctx, `INSERT INTO merchant(household_id,normalized_name) VALUES($1,'Warung') ON CONFLICT (household_id,normalized_name) DO UPDATE SET normalized_name=EXCLUDED.normalized_name RETURNING id`, a.household).Scan(&merchID))
+		tg9Must(a.pool.QueryRow(ctx, `INSERT INTO merchant(household_id,normalized_name) VALUES($1,'Warung') ON CONFLICT (household_id,(lower(regexp_replace(btrim(normalized_name), '[[:space:]]+', ' ', 'g')))) DO UPDATE SET normalized_name=EXCLUDED.normalized_name RETURNING id`, a.household).Scan(&merchID))
 	}
 	out, _ := json.Marshal(map[string]any{"op": act.Op})
 	switch act.Op {
