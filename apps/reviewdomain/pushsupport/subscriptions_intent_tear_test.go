@@ -38,15 +38,21 @@ type subOp struct {
 
 func init() {
 	RegisterTear(tearhost.TestDef{
-		Info:        tearhost.TestInfo{ID: "push-subscription", Description: "upsert only for active members; re-enable revives and deads pending outbox; non-member reuse leaves row unchanged", MaxSteps: 12, Hosts: []string{"app"}, Concurrency: 2},
-		NewState:    func() any { return &subState{} },
-		Open:        subOpen,
-		Close:       func(app any) error { app.(*subApp).pool.Close(); return nil },
-		Choices:     subChoices,
-		Act:         func(w *tearhost.World, raw tearhost.Raw) (tearhost.Raw, error) { out, e := subRound(w, []tearhost.Raw{raw}); if e != nil { return nil, e }; return out[0], nil },
-		Round:       subRound,
-		Observe:     func(app any, _ tearhost.Ctx) tearhost.Raw { b, _ := json.Marshal(map[string]any{}); return b },
-		Check:       subCheck,
+		Info:     tearhost.TestInfo{ID: "push-subscription", Description: "upsert only for active members; re-enable revives and deads pending outbox; non-member reuse leaves row unchanged", MaxSteps: 12, Hosts: []string{"app"}, Concurrency: 2},
+		NewState: func() any { return &subState{} },
+		Open:     subOpen,
+		Close:    func(app any) error { app.(*subApp).pool.Close(); return nil },
+		Choices:  subChoices,
+		Act: func(w *tearhost.World, raw tearhost.Raw) (tearhost.Raw, error) {
+			out, e := subRound(w, []tearhost.Raw{raw})
+			if e != nil {
+				return nil, e
+			}
+			return out[0], nil
+		},
+		Round:   subRound,
+		Observe: func(app any, _ tearhost.Ctx) tearhost.Raw { b, _ := json.Marshal(map[string]any{}); return b },
+		Check:   subCheck,
 	})
 }
 

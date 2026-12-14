@@ -25,13 +25,13 @@ type plAction struct {
 }
 
 type plReply struct {
-	Op     string `json:"op"`
-	Code   string `json:"code"`
-	Out    any    `json:"out,omitempty"`
-	Label  string `json:"label,omitempty"`
-	Found  bool   `json:"found"`
+	Op     string   `json:"op"`
+	Code   string   `json:"code"`
+	Out    any      `json:"out,omitempty"`
+	Label  string   `json:"label,omitempty"`
+	Found  bool     `json:"found"`
 	Leaves []string `json:"leaves,omitempty"`
-	Idem   bool   `json:"idem"`
+	Idem   bool     `json:"idem"`
 }
 
 var plCodes = []any{

@@ -21,12 +21,12 @@ func init() {
 }
 
 type uiApp struct {
-	pool     *pgxpool.Pool
-	h        *Handler
-	a, b     string
-	stamp    string
-	prins    map[string]auth.Principal
-	recs     []uiRec
+	pool  *pgxpool.Pool
+	h     *Handler
+	a, b  string
+	stamp string
+	prins map[string]auth.Principal
+	recs  []uiRec
 }
 
 type uiRec struct {
@@ -49,11 +49,14 @@ type uiAction struct {
 
 func uiDef() tearhost.TestDef {
 	return tearhost.TestDef{
-		Info:      tearhost.TestInfo{ID: "uitelemetry-model", Description: "allowlisted SCREEN_VIEW recorded under caller household only; everything else 400/403 and records nothing; DB constraints reject free text", MaxSteps: 10, Hosts: []string{"app"}},
-		NewState:  func() any { return &uiState{} },
-		Open:      uiOpen,
-		Close:     func(app any) error { app.(*uiApp).pool.Close(); return nil },
-		Observe:   func(app any, _ tearhost.Ctx) tearhost.Raw { b, _ := json.Marshal(map[string]any{"a": app.(*uiApp).a}); return b },
+		Info:     tearhost.TestInfo{ID: "uitelemetry-model", Description: "allowlisted SCREEN_VIEW recorded under caller household only; everything else 400/403 and records nothing; DB constraints reject free text", MaxSteps: 10, Hosts: []string{"app"}},
+		NewState: func() any { return &uiState{} },
+		Open:     uiOpen,
+		Close:    func(app any) error { app.(*uiApp).pool.Close(); return nil },
+		Observe: func(app any, _ tearhost.Ctx) tearhost.Raw {
+			b, _ := json.Marshal(map[string]any{"a": app.(*uiApp).a})
+			return b
+		},
 		Choices: func(*tearhost.World) ([]tearhost.Choice, error) {
 			return []tearhost.Choice{
 				tearhost.Generated("post-event", tearhost.GObject(

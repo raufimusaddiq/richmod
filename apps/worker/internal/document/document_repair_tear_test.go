@@ -33,30 +33,30 @@ type daRepairAction struct {
 }
 
 type daRepairReply struct {
-	Failed   bool   `json:"failed"`
-	Err      bool   `json:"err"`
-	PropErr  bool   `json:"propErr"`
-	Total    string `json:"total"`
-	Merchant string `json:"merchant"`
-	F1Amt    string `json:"f1Amt"`
-	NItems   int    `json:"nItems"`
-	PromptHasTool bool `json:"promptHasTool"`
-	PromptHasField bool `json:"promptHasField"`
-	PromptHasCode bool `json:"promptHasCode"`
-	PromptLeak  bool   `json:"promptLeak"`
-	ContentLen  int    `json:"contentLen"`
-	Wrapped     bool   `json:"wrapped"`
-	SceneFields string `json:"sceneFields"`
-	SchemaFields int `json:"schemaFields"`
-	RowAmtPattern string `json:"rowAmtPattern"`
-	RowIdentDesc bool `json:"rowIdentDesc"`
-	CatSlugOpen bool `json:"catSlugOpen"`
-	TopLevel    string `json:"topLevel"`
-	UTF8OK      bool   `json:"utf8ok"`
-	EncLen      int    `json:"encLen"`
-	Required    bool   `json:"required"`
-	DisableStrict bool `json:"disableStrict"`
-	Model       string `json:"model"`
+	Failed         bool   `json:"failed"`
+	Err            bool   `json:"err"`
+	PropErr        bool   `json:"propErr"`
+	Total          string `json:"total"`
+	Merchant       string `json:"merchant"`
+	F1Amt          string `json:"f1Amt"`
+	NItems         int    `json:"nItems"`
+	PromptHasTool  bool   `json:"promptHasTool"`
+	PromptHasField bool   `json:"promptHasField"`
+	PromptHasCode  bool   `json:"promptHasCode"`
+	PromptLeak     bool   `json:"promptLeak"`
+	ContentLen     int    `json:"contentLen"`
+	Wrapped        bool   `json:"wrapped"`
+	SceneFields    string `json:"sceneFields"`
+	SchemaFields   int    `json:"schemaFields"`
+	RowAmtPattern  string `json:"rowAmtPattern"`
+	RowIdentDesc   bool   `json:"rowIdentDesc"`
+	CatSlugOpen    bool   `json:"catSlugOpen"`
+	TopLevel       string `json:"topLevel"`
+	UTF8OK         bool   `json:"utf8ok"`
+	EncLen         int    `json:"encLen"`
+	Required       bool   `json:"required"`
+	DisableStrict  bool   `json:"disableStrict"`
+	Model          string `json:"model"`
 }
 
 type daRepairGW struct {
@@ -437,8 +437,8 @@ func daRepairReplyCheck(_ *tearhost.World, sent tearhost.Sent, raw tearhost.Raw)
 			docType = "RECEIPT"
 		}
 		wantFields := map[string][]string{
-			"RECEIPT": {"category_confidence", "category_slug", "confidence", "currency", "discount", "items", "merchant", "payment_method_hint", "service_charge", "subtotal", "tax", "total", "transaction_at"},
-			"PAYSLIP": {"allowances", "confidence", "currency", "deductions", "employer", "gross_pay", "net_pay", "other_components", "pay_date", "period"},
+			"RECEIPT":            {"category_confidence", "category_slug", "confidence", "currency", "discount", "items", "merchant", "payment_method_hint", "service_charge", "subtotal", "tax", "total", "transaction_at"},
+			"PAYSLIP":            {"allowances", "confidence", "currency", "deductions", "employer", "gross_pay", "net_pay", "other_components", "pay_date", "period"},
 			"EWALLET_SCREENSHOT": {"account_hint", "confidence", "due_date", "transactions"},
 		}
 		if wf, ok := wantFields[docType]; ok {
@@ -466,4 +466,3 @@ func daRepairReplyCheck(_ *tearhost.World, sent tearhost.Sent, raw tearhost.Raw)
 	}
 	return nil
 }
-

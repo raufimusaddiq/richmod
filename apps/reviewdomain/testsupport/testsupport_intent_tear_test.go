@@ -20,7 +20,7 @@ var trialPrefixRe = regexp.MustCompile(`^[a-z0-9_-]+$`)
 
 func init() {
 	RegisterTear(tearhost.TestDef{
-		Info:    tearhost.TestInfo{ID: "testsupport-trial", Description: "NewTrial deterministic per seed, stamps strictly increasing, ids sanitized by shape", MaxSteps: 8, Hosts: []string{"app"}},
+		Info: tearhost.TestInfo{ID: "testsupport-trial", Description: "NewTrial deterministic per seed, stamps strictly increasing, ids sanitized by shape", MaxSteps: 8, Hosts: []string{"app"}},
 		Choices: func(*tearhost.World) ([]tearhost.Choice, error) {
 			return []tearhost.Choice{tearhost.Generated("trial", tearhost.GObject(
 				tearhost.GenField{Name: "op", Gen: tearhost.GConst("trial")},
@@ -52,7 +52,7 @@ func init() {
 				"seed": o.Seed, "label": o.Label, "kind": o.Kind,
 				"nowNs": a.NowNs, "nowOK": a.Now.Equal(time.Unix(0, int64(a.NowNs)).UTC()),
 				"sinceGapH": a.Now.Sub(a.Since).Hours(),
-				"prefix": a.Prefix, "household": a.Household, "external": a.ExternalID(o.Kind), "symbol": a.Symbol("x"),
+				"prefix":    a.Prefix, "household": a.Household, "external": a.ExternalID(o.Kind), "symbol": a.Symbol("x"),
 				"samePrefixDifferentNonce": a.Household != b.Household, "stampNonZero": a.Stamp != 0 && b.Stamp != 0,
 				"zeroNowNs": zero.NowNs, "zeroNowOK": zero.Now.Equal(time.Unix(0, 1767225600000000000).UTC()),
 				"increasing": increasing, "seq": seq,

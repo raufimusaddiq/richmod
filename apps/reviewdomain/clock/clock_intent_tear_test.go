@@ -16,7 +16,7 @@ type clockOp struct {
 
 func init() {
 	RegisterTear(tearhost.TestDef{
-		Info:    tearhost.TestInfo{ID: "household-clock", Description: "household timezone is Asia/Jakarta UTC+7 with no DST", MaxSteps: 6, Hosts: []string{"app"}},
+		Info: tearhost.TestInfo{ID: "household-clock", Description: "household timezone is Asia/Jakarta UTC+7 with no DST", MaxSteps: 6, Hosts: []string{"app"}},
 		Choices: func(*tearhost.World) ([]tearhost.Choice, error) {
 			return []tearhost.Choice{tearhost.Generated("instant", tearhost.GObject(
 				tearhost.GenField{Name: "op", Gen: tearhost.GConst("instant")},

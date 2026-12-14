@@ -18,28 +18,28 @@ import (
 )
 
 type smApp struct {
-	pool      *pgxpool.Pool
-	h         *Handler
-	owner     auth.Principal
-	member    auth.Principal
-	foreign   auth.Principal
-	household string
-	otherHH   string
-	otherW    string
-	seedAcc   string
-	seedCatP  string
-	seedCatC  string
+	pool        *pgxpool.Pool
+	h           *Handler
+	owner       auth.Principal
+	member      auth.Principal
+	foreign     auth.Principal
+	household   string
+	otherHH     string
+	otherW      string
+	seedAcc     string
+	seedCatP    string
+	seedCatC    string
 	inactiveCat string
-	seedKA    string
-	seedAlias string
-	seedSrc   string
-	userID    string
-	mu        sync.Mutex
-	accounts  []string
-	cats      []string
-	listeners []string
-	sources   []string
-	knowns    []string
+	seedKA      string
+	seedAlias   string
+	seedSrc     string
+	userID      string
+	mu          sync.Mutex
+	accounts    []string
+	cats        []string
+	listeners   []string
+	sources     []string
+	knowns      []string
 }
 
 type smState struct {
@@ -72,21 +72,21 @@ type smAction struct {
 }
 
 type smReply struct {
-	Op      string `json:"op"`
-	ID      string `json:"id,omitempty"`
-	Status  int    `json:"status"`
-	Body    string `json:"body,omitempty"`
-	Policy  string `json:"policy,omitempty"`
-	Value   string `json:"value,omitempty"`
-	PreStat string `json:"prestat,omitempty"`
-	PreVer  int    `json:"prever,omitempty"`
-	PreDef  string `json:"predef,omitempty"`
-	PreAud  int    `json:"preaud,omitempty"`
-	PreSys  int    `json:"presys,omitempty"`
-	PreUpd  int    `json:"preupd,omitempty"`
-	Bank    string `json:"bank,omitempty"`
-	EntType string `json:"enttype,omitempty"`
-	PreTested bool `json:"pretested,omitempty"`
+	Op        string `json:"op"`
+	ID        string `json:"id,omitempty"`
+	Status    int    `json:"status"`
+	Body      string `json:"body,omitempty"`
+	Policy    string `json:"policy,omitempty"`
+	Value     string `json:"value,omitempty"`
+	PreStat   string `json:"prestat,omitempty"`
+	PreVer    int    `json:"prever,omitempty"`
+	PreDef    string `json:"predef,omitempty"`
+	PreAud    int    `json:"preaud,omitempty"`
+	PreSys    int    `json:"presys,omitempty"`
+	PreUpd    int    `json:"preupd,omitempty"`
+	Bank      string `json:"bank,omitempty"`
+	EntType   string `json:"enttype,omitempty"`
+	PreTested bool   `json:"pretested,omitempty"`
 }
 
 func init() {
@@ -461,7 +461,9 @@ func smDo(a *smApp, act smAction) smReply {
 		rec := a.serve(p, http.MethodPost, "/api/v1/accounts", "", string(b), a.h.Accounts)
 		r := smReply{Op: act.Op, Status: status(rec), Body: body(rec)}
 		if rec.Code == http.StatusCreated {
-			var c struct{ ID string `json:"id"` }
+			var c struct {
+				ID string `json:"id"`
+			}
 			_ = json.Unmarshal(rec.Body.Bytes(), &c)
 			r.ID = c.ID
 			a.mu.Lock()
@@ -520,7 +522,9 @@ func smDo(a *smApp, act smAction) smReply {
 		rec := a.serve(p, http.MethodPost, "/api/v1/categories", "", string(b), a.h.Categories)
 		r := smReply{Op: act.Op, Status: status(rec), Body: body(rec)}
 		if rec.Code == http.StatusCreated {
-			var c struct{ ID string `json:"id"` }
+			var c struct {
+				ID string `json:"id"`
+			}
 			_ = json.Unmarshal(rec.Body.Bytes(), &c)
 			r.ID = c.ID
 			a.mu.Lock()
@@ -554,7 +558,9 @@ func smDo(a *smApp, act smAction) smReply {
 			r.Value = "dup"
 		}
 		if rec.Code == http.StatusCreated {
-			var c struct{ ID string `json:"id"` }
+			var c struct {
+				ID string `json:"id"`
+			}
 			_ = json.Unmarshal(rec.Body.Bytes(), &c)
 			r.ID = c.ID
 			a.mu.Lock()
@@ -591,7 +597,9 @@ func smDo(a *smApp, act smAction) smReply {
 		rec := a.serve(p, http.MethodPost, "/api/v1/financial-email-sources", "", string(b), a.h.FinancialEmailSources)
 		r := smReply{Op: act.Op, Status: status(rec), Body: body(rec)}
 		if rec.Code == http.StatusCreated {
-			var c struct{ ID string `json:"id"` }
+			var c struct {
+				ID string `json:"id"`
+			}
 			_ = json.Unmarshal(rec.Body.Bytes(), &c)
 			r.ID = c.ID
 			a.mu.Lock()
@@ -635,7 +643,9 @@ func smDo(a *smApp, act smAction) smReply {
 		rec := a.serve(p, http.MethodPost, "/api/v1/financial-email-sources/"+id+"/test", id, `{"subject":"s","body":"sample"}`, a.h.TestFinancialEmailSource)
 		r := smReply{Op: act.Op, ID: id, Status: status(rec), Body: body(rec)}
 		if rec.Code == http.StatusAccepted {
-			var c struct{ ID string `json:"id"` }
+			var c struct {
+				ID string `json:"id"`
+			}
 			_ = json.Unmarshal(rec.Body.Bytes(), &c)
 			r.ID = c.ID
 			_, _ = a.pool.Exec(context.Background(), `UPDATE financial_email_preview SET status='SUCCEEDED' WHERE id=$1`, c.ID)
@@ -653,7 +663,9 @@ func smDo(a *smApp, act smAction) smReply {
 		rec := a.serve(p, http.MethodPost, "/api/v1/known-accounts", "", string(b), a.h.KnownAccounts)
 		r := smReply{Op: act.Op, Status: status(rec), Body: body(rec)}
 		if rec.Code == http.StatusCreated {
-			var c struct{ ID string `json:"id"` }
+			var c struct {
+				ID string `json:"id"`
+			}
 			_ = json.Unmarshal(rec.Body.Bytes(), &c)
 			r.ID = c.ID
 			a.mu.Lock()

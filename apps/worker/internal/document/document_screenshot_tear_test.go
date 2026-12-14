@@ -22,53 +22,53 @@ func init() {
 }
 
 type daShotAppT struct {
-	ctx       context.Context
-	pool      *pgxpool.Pool
-	trial     testsupport.Trial
-	household string
-	foreignHH string
-	user      string
-	catID     string
-	cat2ID    string
-	catSlug   string
-	cat2Slug  string
-	stamp     int64
-	seq       int64
-	mu        sync.Mutex
+	ctx         context.Context
+	pool        *pgxpool.Pool
+	trial       testsupport.Trial
+	household   string
+	foreignHH   string
+	user        string
+	catID       string
+	cat2ID      string
+	catSlug     string
+	cat2Slug    string
+	stamp       int64
+	seq         int64
+	mu          sync.Mutex
 	repairCount int
 }
 
 type daShotState struct {
-	Seeded   bool              `json:"seeded"`
-	Docs     map[string]string `json:"docs"`
-	DocsSrc  map[string]string `json:"docsSrc"`
-	Reviewed map[string]bool   `json:"reviewed"`
-	Resolved map[string]bool   `json:"resolved"`
-	ReprocSrc map[string]bool  `json:"reprocSrc"`
-	Outcome  map[string]string `json:"outcome"`
-	Amount   map[string]string `json:"amount"`
-	RowCount map[string]int    `json:"rowCount"`
-	DocCount map[string]int    `json:"docCount"`
+	Seeded    bool              `json:"seeded"`
+	Docs      map[string]string `json:"docs"`
+	DocsSrc   map[string]string `json:"docsSrc"`
+	Reviewed  map[string]bool   `json:"reviewed"`
+	Resolved  map[string]bool   `json:"resolved"`
+	ReprocSrc map[string]bool   `json:"reprocSrc"`
+	Outcome   map[string]string `json:"outcome"`
+	Amount    map[string]string `json:"amount"`
+	RowCount  map[string]int    `json:"rowCount"`
+	DocCount  map[string]int    `json:"docCount"`
 }
 
 type daShotAction struct {
-	Op        string `json:"op"`
-	Batch     string `json:"batch"`
-	Kill      bool   `json:"kill"`
-	Recipient string `json:"recipient"`
-	ResolveAmt string `json:"resolveAmt"`
-	ResolveZero bool `json:"resolveZero"`
-	ResolveSecond bool `json:"resolveSecond"`
-	Spot      string `json:"spot"`
-	DayOff    int    `json:"dayOff"`
-	PriorKind string `json:"priorKind"`
-	IdentMode string `json:"identMode"`
-	PriorMeta string `json:"priorMeta"`
-	PairKind  string `json:"pairKind"`
-	Precision string `json:"precision"`
-	OutcomeCase string `json:"outcomeCase"`
-	Scenario  string `json:"scenario"`
-	PriorType string `json:"priorType"`
+	Op            string `json:"op"`
+	Batch         string `json:"batch"`
+	Kill          bool   `json:"kill"`
+	Recipient     string `json:"recipient"`
+	ResolveAmt    string `json:"resolveAmt"`
+	ResolveZero   bool   `json:"resolveZero"`
+	ResolveSecond bool   `json:"resolveSecond"`
+	Spot          string `json:"spot"`
+	DayOff        int    `json:"dayOff"`
+	PriorKind     string `json:"priorKind"`
+	IdentMode     string `json:"identMode"`
+	PriorMeta     string `json:"priorMeta"`
+	PairKind      string `json:"pairKind"`
+	Precision     string `json:"precision"`
+	OutcomeCase   string `json:"outcomeCase"`
+	Scenario      string `json:"scenario"`
+	PriorType     string `json:"priorType"`
 }
 
 type daShotCounts struct {
@@ -83,70 +83,70 @@ type daShotCounts struct {
 }
 
 type daShotReply struct {
-	Op         string       `json:"op"`
-	Batch      string       `json:"batch"`
-	DocID      string       `json:"docId,omitempty"`
-	SrcID      string       `json:"srcId,omitempty"`
-	Before     daShotCounts `json:"before"`
-	After      daShotCounts `json:"after"`
-	Err        string       `json:"err,omitempty"`
-	Raced      bool         `json:"raced,omitempty"`
-	ResolveErr string       `json:"resolveErr,omitempty"`
-	TxID       string       `json:"txId,omitempty"`
-	TxStatus   string       `json:"txStatus,omitempty"`
-	ReviewType string       `json:"reviewType,omitempty"`
-	Missing    []string     `json:"missing,omitempty"`
-	ProposalAmtNil bool      `json:"proposalAmtNil,omitempty"`
-	DocStatus  string       `json:"docStatus,omitempty"`
-	SrcStatus  string       `json:"srcStatus,omitempty"`
-	Summary    string       `json:"summary,omitempty"`
-	RepairCount int         `json:"repairCount,omitempty"`
-	GwCalls    int          `json:"gwCalls,omitempty"`
-	Recipient  string       `json:"recipient,omitempty"`
-	CardChats  []int64      `json:"cardChats,omitempty"`
-	SummaryChats []int64    `json:"summaryChats,omitempty"`
-	PriorTx    string       `json:"priorTx,omitempty"`
-	LinkEvidence int        `json:"linkEvidence,omitempty"`
-	OpenDupReviews int      `json:"openDupReviews,omitempty"`
-	CandidateCount int       `json:"candidateCount,omitempty"`
-	TopScore   float64      `json:"topScore,omitempty"`
-	PriorScore float64      `json:"priorScore,omitempty"`
-	PriorFound bool         `json:"priorFound,omitempty"`
-	Reason     string       `json:"reason,omitempty"`
-	DocConf    int          `json:"docConf,omitempty"`
-	DocRevTx   int          `json:"docRevTx,omitempty"`
-	DocRevOpen int          `json:"docRevOpen,omitempty"`
-	DocProp    int          `json:"docProp,omitempty"`
-	DocAccepted int         `json:"docAccepted,omitempty"`
-	DocMerged  int          `json:"docMerged,omitempty"`
-	DocNeedsRevProp int     `json:"docNeedsRevProp,omitempty"`
-	SummaryText string      `json:"summaryText,omitempty"`
-	ConfCat string          `json:"confCat,omitempty"`
-	ConfAmt   string        `json:"confAmt,omitempty"`
-	ReviewTypes string      `json:"reviewTypes,omitempty"`
-	ResolveSecondErr string `json:"resolveSecondErr,omitempty"`
-	ResolveTxAmt string     `json:"resolveTxAmt,omitempty"`
-	ResolveTxType string    `json:"resolveTxType,omitempty"`
-	ResolveTxCat string     `json:"resolveTxCat,omitempty"`
-	ResolveTxAt  string     `json:"resolveTxAt,omitempty"`
-	ResolveHasMerchID bool  `json:"resolveHasMerchID,omitempty"`
-	AfterDupReviews int     `json:"afterDupReviews,omitempty"`
-	AfterMerchReviews int   `json:"afterMerchReviews,omitempty"`
-	AfterKnownCat bool      `json:"afterKnownCat,omitempty"`
-	AfterMerchGap bool      `json:"afterMerchGap,omitempty"`
-	AfterKnownMerch bool    `json:"afterKnownMerch,omitempty"`
-	AfterCatGap bool        `json:"afterCatGap,omitempty"`
-	CardChatsDoc []int64    `json:"cardChatsDoc,omitempty"`
-	SummaryChatsDoc []int64 `json:"summaryChatsDoc,omitempty"`
-	WantCardChats []int64   `json:"wantCardChats,omitempty"`
-	WantSummaryChats []int64 `json:"wantSummaryChats,omitempty"`
-	PriorCarried bool       `json:"priorCarried,omitempty"`
-	LinkedPrior bool        `json:"linkedPrior,omitempty"`
-	ForeignChat int64       `json:"foreignChat,omitempty"`
-	Reviews int `json:"reviewsDoc,omitempty"`
-	Requests int `json:"requestsDoc,omitempty"`
-	PrimaryChat int64       `json:"primaryChat,omitempty"`
-	FallbackChat int64      `json:"fallbackChat,omitempty"`
+	Op                string       `json:"op"`
+	Batch             string       `json:"batch"`
+	DocID             string       `json:"docId,omitempty"`
+	SrcID             string       `json:"srcId,omitempty"`
+	Before            daShotCounts `json:"before"`
+	After             daShotCounts `json:"after"`
+	Err               string       `json:"err,omitempty"`
+	Raced             bool         `json:"raced,omitempty"`
+	ResolveErr        string       `json:"resolveErr,omitempty"`
+	TxID              string       `json:"txId,omitempty"`
+	TxStatus          string       `json:"txStatus,omitempty"`
+	ReviewType        string       `json:"reviewType,omitempty"`
+	Missing           []string     `json:"missing,omitempty"`
+	ProposalAmtNil    bool         `json:"proposalAmtNil,omitempty"`
+	DocStatus         string       `json:"docStatus,omitempty"`
+	SrcStatus         string       `json:"srcStatus,omitempty"`
+	Summary           string       `json:"summary,omitempty"`
+	RepairCount       int          `json:"repairCount,omitempty"`
+	GwCalls           int          `json:"gwCalls,omitempty"`
+	Recipient         string       `json:"recipient,omitempty"`
+	CardChats         []int64      `json:"cardChats,omitempty"`
+	SummaryChats      []int64      `json:"summaryChats,omitempty"`
+	PriorTx           string       `json:"priorTx,omitempty"`
+	LinkEvidence      int          `json:"linkEvidence,omitempty"`
+	OpenDupReviews    int          `json:"openDupReviews,omitempty"`
+	CandidateCount    int          `json:"candidateCount,omitempty"`
+	TopScore          float64      `json:"topScore,omitempty"`
+	PriorScore        float64      `json:"priorScore,omitempty"`
+	PriorFound        bool         `json:"priorFound,omitempty"`
+	Reason            string       `json:"reason,omitempty"`
+	DocConf           int          `json:"docConf,omitempty"`
+	DocRevTx          int          `json:"docRevTx,omitempty"`
+	DocRevOpen        int          `json:"docRevOpen,omitempty"`
+	DocProp           int          `json:"docProp,omitempty"`
+	DocAccepted       int          `json:"docAccepted,omitempty"`
+	DocMerged         int          `json:"docMerged,omitempty"`
+	DocNeedsRevProp   int          `json:"docNeedsRevProp,omitempty"`
+	SummaryText       string       `json:"summaryText,omitempty"`
+	ConfCat           string       `json:"confCat,omitempty"`
+	ConfAmt           string       `json:"confAmt,omitempty"`
+	ReviewTypes       string       `json:"reviewTypes,omitempty"`
+	ResolveSecondErr  string       `json:"resolveSecondErr,omitempty"`
+	ResolveTxAmt      string       `json:"resolveTxAmt,omitempty"`
+	ResolveTxType     string       `json:"resolveTxType,omitempty"`
+	ResolveTxCat      string       `json:"resolveTxCat,omitempty"`
+	ResolveTxAt       string       `json:"resolveTxAt,omitempty"`
+	ResolveHasMerchID bool         `json:"resolveHasMerchID,omitempty"`
+	AfterDupReviews   int          `json:"afterDupReviews,omitempty"`
+	AfterMerchReviews int          `json:"afterMerchReviews,omitempty"`
+	AfterKnownCat     bool         `json:"afterKnownCat,omitempty"`
+	AfterMerchGap     bool         `json:"afterMerchGap,omitempty"`
+	AfterKnownMerch   bool         `json:"afterKnownMerch,omitempty"`
+	AfterCatGap       bool         `json:"afterCatGap,omitempty"`
+	CardChatsDoc      []int64      `json:"cardChatsDoc,omitempty"`
+	SummaryChatsDoc   []int64      `json:"summaryChatsDoc,omitempty"`
+	WantCardChats     []int64      `json:"wantCardChats,omitempty"`
+	WantSummaryChats  []int64      `json:"wantSummaryChats,omitempty"`
+	PriorCarried      bool         `json:"priorCarried,omitempty"`
+	LinkedPrior       bool         `json:"linkedPrior,omitempty"`
+	ForeignChat       int64        `json:"foreignChat,omitempty"`
+	Reviews           int          `json:"reviewsDoc,omitempty"`
+	Requests          int          `json:"requestsDoc,omitempty"`
+	PrimaryChat       int64        `json:"primaryChat,omitempty"`
+	FallbackChat      int64        `json:"fallbackChat,omitempty"`
 }
 
 func daShotNewState() *daShotState {
@@ -311,9 +311,9 @@ func (a *daShotAppT) uniq(prefix string) string {
 
 type daShotDoc struct {
 	household, source, document string
-	chatID                    int64
-	fallbackChat              int64
-	srcChat                   int64
+	chatID                      int64
+	fallbackChat                int64
+	srcChat                     int64
 }
 
 func (a *daShotAppT) seedDoc(label string) (*daShotDoc, error) {
@@ -421,7 +421,9 @@ func (a *daShotAppT) seedDocWithHH(mode string) (*daShotDoc, error) {
 
 func daShotTime(t time.Time) string { return t.Format(time.RFC3339) }
 
-func daShotRowTime() time.Time { return time.Date(2026, 9, 23, 15, 30, 0, 0, time.FixedZone("WIB", 7*3600)) }
+func daShotRowTime() time.Time {
+	return time.Date(2026, 9, 23, 15, 30, 0, 0, time.FixedZone("WIB", 7*3600))
+}
 
 func (a *daShotAppT) dataRow(rowType, amount, merchant string) validatedScreenshotRow {
 	return validatedScreenshotRow{Value: screenshotRow{Amount: &amount, Currency: "IDR", Merchant: merchant, Direction: "OUT", Confidence: .95, CategoryConfidence: .95}, Type: rowType, TransactionAt: daShotRowTime(), DateKnown: true}
@@ -625,7 +627,7 @@ func daShotDo(w *tearhost.World, act daShotAction) daShotReply {
 			r.CandidateCount = len(matches)
 			row.Candidates = matches
 			if act.Spot == "vanished" && len(seeded) > 0 {
-			 _, _ = a.pool.Exec(a.ctx, `UPDATE transaction SET status='VOIDED',voided_at=now(),confirmed_at=NULL WHERE id=$1`, seeded[0])
+				_, _ = a.pool.Exec(a.ctx, `UPDATE transaction SET status='VOIDED',voided_at=now(),confirmed_at=NULL WHERE id=$1`, seeded[0])
 				err = a.persist(d, []validatedScreenshotRow{row})
 				if errors.Is(err, reviewdomain.ErrLedgerRaced) {
 					r.Raced = true
@@ -1055,8 +1057,6 @@ func daShotDo(w *tearhost.World, act daShotAction) daShotReply {
 	return r
 }
 
-
-
 func (a *daShotAppT) seedIdentityCandidate(d *daShotDoc, metadata string, at time.Time) (string, error) {
 	ctx := a.ctx
 	var transactionID, proposalID string
@@ -1233,7 +1233,11 @@ func daShotReplyCheck(_ *tearhost.World, sent tearhost.Sent, raw tearhost.Raw) e
 		fallback := r.FallbackChat
 		foreign := r.ForeignChat
 		var wantCards, wantSummary []int64
-		sorted := func(v []int64) []int64 { out := append([]int64(nil), v...); sort.Slice(out, func(i, j int) bool { return out[i] < out[j] }); return out }
+		sorted := func(v []int64) []int64 {
+			out := append([]int64(nil), v...)
+			sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
+			return out
+		}
 		eq := func(a, b []int64) bool {
 			if len(a) != len(b) {
 				return false
@@ -1256,7 +1260,7 @@ func daShotReplyCheck(_ *tearhost.World, sent tearhost.Sent, raw tearhost.Raw) e
 			wantCards, wantSummary = []int64{fallback}, []int64{fallback}
 		case "inactive-identity", "inactive-member", "no-identity":
 			wantCards, wantSummary = nil, nil
-	}
+		}
 		if foreign != 0 && foreign != primary {
 			for _, c := range append(append([]int64(nil), r.CardChatsDoc...), r.SummaryChatsDoc...) {
 				if c == foreign {
@@ -1307,7 +1311,6 @@ func daShotReplyCheck(_ *tearhost.World, sent tearhost.Sent, raw tearhost.Raw) e
 	}
 	return nil
 }
-
 
 func daShotCheck(w *tearhost.World) error {
 	a := w.App.(*daShotAppT)

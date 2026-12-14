@@ -54,22 +54,22 @@ type beDBAction struct {
 }
 
 type beDBReply struct {
-	Op         string `json:"op"`
-	Src        string `json:"src,omitempty"`
-	Status     string `json:"status,omitempty"`
-	Calls      int    `json:"calls,omitempty"`
-	Replay     int    `json:"replay,omitempty"`
-	Reviews    int    `json:"reviews,omitempty"`
-	Notices    int    `json:"notices,omitempty"`
-	Actor      string `json:"actor,omitempty"`
-	Audit      bool   `json:"audit,omitempty"`
-	Err        string `json:"err,omitempty"`
-	Evidence   int    `json:"evidence,omitempty"`
-	Props      int    `json:"props,omitempty"`
-	Txs        int    `json:"txs,omitempty"`
-	TxStatus   string `json:"txStatus,omitempty"`
-	ReviewType string `json:"reviewType,omitempty"`
-	TxType     string `json:"txType,omitempty"`
+	Op         string         `json:"op"`
+	Src        string         `json:"src,omitempty"`
+	Status     string         `json:"status,omitempty"`
+	Calls      int            `json:"calls,omitempty"`
+	Replay     int            `json:"replay,omitempty"`
+	Reviews    int            `json:"reviews,omitempty"`
+	Notices    int            `json:"notices,omitempty"`
+	Actor      string         `json:"actor,omitempty"`
+	Audit      bool           `json:"audit,omitempty"`
+	Err        string         `json:"err,omitempty"`
+	Evidence   int            `json:"evidence,omitempty"`
+	Props      int            `json:"props,omitempty"`
+	Txs        int            `json:"txs,omitempty"`
+	TxStatus   string         `json:"txStatus,omitempty"`
+	ReviewType string         `json:"reviewType,omitempty"`
+	TxType     string         `json:"txType,omitempty"`
 	Nums       map[string]int `json:"nums,omitempty"`
 }
 

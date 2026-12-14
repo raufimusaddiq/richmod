@@ -22,21 +22,21 @@ func init() {
 }
 
 type opApp struct {
-	pool    *pgxpool.Pool
-	h       *Handler
-	hh      string
-	fhh     string
-	stamp   string
-	owner   auth.Principal
-	member  auth.Principal
-	noHH    auth.Principal
+	pool   *pgxpool.Pool
+	h      *Handler
+	hh     string
+	fhh    string
+	stamp  string
+	owner  auth.Principal
+	member auth.Principal
+	noHH   auth.Principal
 }
 
 type opAction struct {
-	Op      string `json:"op"`
-	Kind    string `json:"kind"`
-	Who     string `json:"who"`
-	Slow    bool   `json:"slow"`
+	Op   string `json:"op"`
+	Kind string `json:"kind"`
+	Who  string `json:"who"`
+	Slow bool   `json:"slow"`
 }
 
 type opReply struct {
@@ -47,11 +47,14 @@ type opReply struct {
 
 func opsDef() tearhost.TestDef {
 	return tearhost.TestDef{
-		Info:      tearhost.TestInfo{ID: "operations-model", Description: "owner gate, degraded sections, household-scoped counts, product aggregate rates, interaction weekly windows, stuck source events", MaxSteps: 12, Hosts: []string{"app"}},
-		NewState:  func() any { return &struct{}{} },
-		Open:      opOpen,
-		Close:     func(app any) error { app.(*opApp).pool.Close(); return nil },
-		Observe:   func(app any, _ tearhost.Ctx) tearhost.Raw { b, _ := json.Marshal(map[string]any{"hh": app.(*opApp).hh}); return b },
+		Info:     tearhost.TestInfo{ID: "operations-model", Description: "owner gate, degraded sections, household-scoped counts, product aggregate rates, interaction weekly windows, stuck source events", MaxSteps: 12, Hosts: []string{"app"}},
+		NewState: func() any { return &struct{}{} },
+		Open:     opOpen,
+		Close:    func(app any) error { app.(*opApp).pool.Close(); return nil },
+		Observe: func(app any, _ tearhost.Ctx) tearhost.Raw {
+			b, _ := json.Marshal(map[string]any{"hh": app.(*opApp).hh})
+			return b
+		},
 		Choices: func(*tearhost.World) ([]tearhost.Choice, error) {
 			return []tearhost.Choice{
 				tearhost.Generated("status", tearhost.GObject(
@@ -340,11 +343,11 @@ func opInteraction(a *opApp, act opAction) opReply {
 	}
 	var body struct {
 		Current struct {
-			CardsSent      int            `json:"cardsSent"`
-			FinishedTelegram int          `json:"finishedTelegram"`
-			Answers        int            `json:"answers"`
-			UnusableAnswers int           `json:"unusableAnswers"`
-			AnswerSources  map[string]int `json:"answerSources"`
+			CardsSent        int            `json:"cardsSent"`
+			FinishedTelegram int            `json:"finishedTelegram"`
+			Answers          int            `json:"answers"`
+			UnusableAnswers  int            `json:"unusableAnswers"`
+			AnswerSources    map[string]int `json:"answerSources"`
 		} `json:"current"`
 	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &body)
@@ -486,7 +489,6 @@ func opJudge(a *opApp, act opAction, r opReply) error {
 	}
 	return nil
 }
-
 
 type slowQueryer struct{ delay time.Duration }
 

@@ -35,16 +35,16 @@ type daRcptState struct {
 }
 
 type daRcptAction struct {
-	Op       string `json:"op"`
-	Kind     string `json:"kind"`
-	Kill     bool   `json:"kill"`
+	Op       string  `json:"op"`
+	Kind     string  `json:"kind"`
+	Kill     bool    `json:"kill"`
 	Conf     float64 `json:"conf"`
 	CatConf  float64 `json:"catConf"`
-	WithDate bool   `json:"withDate"`
-	WithCat  bool   `json:"withCat"`
-	ArithOK  bool   `json:"arithOK"`
+	WithDate bool    `json:"withDate"`
+	WithCat  bool    `json:"withCat"`
+	ArithOK  bool    `json:"arithOK"`
 	HoursAgo float64 `json:"hoursAgo"`
-	Merchant string `json:"merchant"`
+	Merchant string  `json:"merchant"`
 }
 
 type daRcptCounts struct {
@@ -58,44 +58,44 @@ type daRcptCounts struct {
 }
 
 type daRcptReply struct {
-	Op         string       `json:"op"`
-	Kind       string       `json:"kind"`
-	DocID      string       `json:"docId,omitempty"`
-	SrcID      string       `json:"srcId,omitempty"`
-	Before     daRcptCounts `json:"before"`
-	After      daRcptCounts `json:"after"`
-	Err        string       `json:"err,omitempty"`
-	DocStatus  string       `json:"docStatus,omitempty"`
-	SrcStatus  string       `json:"srcStatus,omitempty"`
-	ReviewType string       `json:"reviewType,omitempty"`
-	Missing    []string     `json:"missing,omitempty"`
-	KnownAmt   string       `json:"knownAmt,omitempty"`
-	KnownDate  bool         `json:"knownDate,omitempty"`
-	Fallback   bool         `json:"fallback,omitempty"`
-	MerchGap   bool         `json:"merchGap,omitempty"`
-	MerchKnown bool         `json:"merchKnown,omitempty"`
-	CatGap     bool         `json:"catGap,omitempty"`
-	DupGap     bool         `json:"dupGap,omitempty"`
-	NoticeText string       `json:"noticeText,omitempty"`
-	NoticeJobs int          `json:"noticeJobs,omitempty"`
-	ChatOK     bool         `json:"chatOk,omitempty"`
-	ReplyOK    bool         `json:"replyOk,omitempty"`
-	TxCount    int          `json:"txCount,omitempty"`
-	ArithOK    bool         `json:"arithOK,omitempty"`
-	SingleConf bool         `json:"singleConf,omitempty"`
-	Evidence   int          `json:"evidenceC,omitempty"`
-	PropStatus string       `json:"propStatus,omitempty"`
-	DocConf    int          `json:"docConf,omitempty"`
-	DocRevHist int          `json:"docRevHist,omitempty"`
-	DocReviewsOpen int       `json:"docReviewsOpen,omitempty"`
-	DocAccepted int         `json:"docAccepted,omitempty"`
-	DocMerged  int          `json:"docMerged,omitempty"`
-	DocPropSecond int       `json:"docPropSecond,omitempty"`
-	KnownCat   bool         `json:"knownCat,omitempty"`
-	KnownType  string       `json:"knownType,omitempty"`
-	KnownAt    string       `json:"knownAt,omitempty"`
-	Requests   int          `json:"requests,omitempty"`
-	Tot        string       `json:"tot,omitempty"`
+	Op             string       `json:"op"`
+	Kind           string       `json:"kind"`
+	DocID          string       `json:"docId,omitempty"`
+	SrcID          string       `json:"srcId,omitempty"`
+	Before         daRcptCounts `json:"before"`
+	After          daRcptCounts `json:"after"`
+	Err            string       `json:"err,omitempty"`
+	DocStatus      string       `json:"docStatus,omitempty"`
+	SrcStatus      string       `json:"srcStatus,omitempty"`
+	ReviewType     string       `json:"reviewType,omitempty"`
+	Missing        []string     `json:"missing,omitempty"`
+	KnownAmt       string       `json:"knownAmt,omitempty"`
+	KnownDate      bool         `json:"knownDate,omitempty"`
+	Fallback       bool         `json:"fallback,omitempty"`
+	MerchGap       bool         `json:"merchGap,omitempty"`
+	MerchKnown     bool         `json:"merchKnown,omitempty"`
+	CatGap         bool         `json:"catGap,omitempty"`
+	DupGap         bool         `json:"dupGap,omitempty"`
+	NoticeText     string       `json:"noticeText,omitempty"`
+	NoticeJobs     int          `json:"noticeJobs,omitempty"`
+	ChatOK         bool         `json:"chatOk,omitempty"`
+	ReplyOK        bool         `json:"replyOk,omitempty"`
+	TxCount        int          `json:"txCount,omitempty"`
+	ArithOK        bool         `json:"arithOK,omitempty"`
+	SingleConf     bool         `json:"singleConf,omitempty"`
+	Evidence       int          `json:"evidenceC,omitempty"`
+	PropStatus     string       `json:"propStatus,omitempty"`
+	DocConf        int          `json:"docConf,omitempty"`
+	DocRevHist     int          `json:"docRevHist,omitempty"`
+	DocReviewsOpen int          `json:"docReviewsOpen,omitempty"`
+	DocAccepted    int          `json:"docAccepted,omitempty"`
+	DocMerged      int          `json:"docMerged,omitempty"`
+	DocPropSecond  int          `json:"docPropSecond,omitempty"`
+	KnownCat       bool         `json:"knownCat,omitempty"`
+	KnownType      string       `json:"knownType,omitempty"`
+	KnownAt        string       `json:"knownAt,omitempty"`
+	Requests       int          `json:"requests,omitempty"`
+	Tot            string       `json:"tot,omitempty"`
 }
 
 func documentReceiptDef() tearhost.TestDef {
@@ -236,7 +236,9 @@ func (a *daRcptApp) seedDoc(withChat bool) (*daRcptDoc, error) {
 	return d, nil
 }
 
-func daRcptTime() time.Time { return time.Date(2026, 9, 23, 13, 45, 0, 0, time.FixedZone("WIB", 7*3600)) }
+func daRcptTime() time.Time {
+	return time.Date(2026, 9, 23, 13, 45, 0, 0, time.FixedZone("WIB", 7*3600))
+}
 
 func (a *daRcptApp) counts() daRcptCounts {
 	var c daRcptCounts

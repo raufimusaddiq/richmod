@@ -67,9 +67,13 @@ func canonicalMoneyDef() tearhost.TestDef {
 			MaxSteps:    8,
 			Hosts:       []string{"app"},
 		},
-		NewState: func() any { return &struct{ N int `json:"n"` }{} },
-		Open:     func(_ tearhost.Ctx) (any, error) { return struct{}{}, nil },
-		Observe:  func(_ any, _ tearhost.Ctx) tearhost.Raw { return tearhost.Raw(`{"ok":true}`) },
+		NewState: func() any {
+			return &struct {
+				N int `json:"n"`
+			}{}
+		},
+		Open:    func(_ tearhost.Ctx) (any, error) { return struct{}{}, nil },
+		Observe: func(_ any, _ tearhost.Ctx) tearhost.Raw { return tearhost.Raw(`{"ok":true}`) },
 		Choices: func(_ *tearhost.World) ([]tearhost.Choice, error) {
 			return []tearhost.Choice{
 				tearhost.Generated("money", tearhost.GObject(
@@ -289,47 +293,47 @@ type feCountsT struct {
 }
 
 type feReply struct {
-	Op         string    `json:"op"`
-	Obs        string    `json:"obs"`
-	Status     string    `json:"status,omitempty"`
-	Before     feCountsT `json:"before"`
-	After      feCountsT `json:"after"`
-	Purpose    string    `json:"purpose,omitempty"`
-	Related    string    `json:"related,omitempty"`
-	Resol      string    `json:"resol,omitempty"`
-	ProcStat   string    `json:"procStat,omitempty"`
-	PreviewS   string    `json:"previewS,omitempty"`
-	GwCalls    int64     `json:"gwCalls"`
-	ObsID      string    `json:"obsId,omitempty"`
-	ReviewType string    `json:"reviewType,omitempty"`
-	Actions    []string  `json:"actions,omitempty"`
-	Missing    []string  `json:"missing,omitempty"`
-	KnownAcct  string    `json:"knownAcct,omitempty"`
-	Gw2Calls   int64     `json:"gw2Calls"`
-	ReqN       int       `json:"reqN"`
-	RecipN     int       `json:"recipN"`
-	SendN      int       `json:"sendN"`
-	IngActN    int       `json:"ingActN"`
-	Resolved   string    `json:"resolved,omitempty"`
-	WealthStat string    `json:"wealthStat,omitempty"`
-	PairTx     int       `json:"pairTx,omitempty"`
-	PairObs    int       `json:"pairObs,omitempty"`
-	AfterPV    feCountsT `json:"afterPV"`
-	ProdStatus string    `json:"prodStatus,omitempty"`
-	PersistOK  bool      `json:"persistOk,omitempty"`
-	FromRound  bool      `json:"fromRound,omitempty"`
-	CasesN     int       `json:"casesN,omitempty"`
-	MissingBindN int     `json:"missingBindN,omitempty"`
-	ExtractStatus string `json:"extractStatus,omitempty"`
-	ExtractCount  int    `json:"extractCount,omitempty"`
-	PreviewStat   string `json:"previewStat,omitempty"`
-	PersistAcct   string `json:"persistAcct,omitempty"`
-	PersistWealth string `json:"persistWealth,omitempty"`
-	ConflictOK    bool   `json:"conflictOk,omitempty"`
-	ReplanOK      bool   `json:"replanOk,omitempty"`
-	ConfN         int    `json:"confN,omitempty"`
-	WealthChildStat string `json:"wealthChildStat,omitempty"`
-	WealthRevN    int    `json:"wealthRevN,omitempty"`
+	Op              string    `json:"op"`
+	Obs             string    `json:"obs"`
+	Status          string    `json:"status,omitempty"`
+	Before          feCountsT `json:"before"`
+	After           feCountsT `json:"after"`
+	Purpose         string    `json:"purpose,omitempty"`
+	Related         string    `json:"related,omitempty"`
+	Resol           string    `json:"resol,omitempty"`
+	ProcStat        string    `json:"procStat,omitempty"`
+	PreviewS        string    `json:"previewS,omitempty"`
+	GwCalls         int64     `json:"gwCalls"`
+	ObsID           string    `json:"obsId,omitempty"`
+	ReviewType      string    `json:"reviewType,omitempty"`
+	Actions         []string  `json:"actions,omitempty"`
+	Missing         []string  `json:"missing,omitempty"`
+	KnownAcct       string    `json:"knownAcct,omitempty"`
+	Gw2Calls        int64     `json:"gw2Calls"`
+	ReqN            int       `json:"reqN"`
+	RecipN          int       `json:"recipN"`
+	SendN           int       `json:"sendN"`
+	IngActN         int       `json:"ingActN"`
+	Resolved        string    `json:"resolved,omitempty"`
+	WealthStat      string    `json:"wealthStat,omitempty"`
+	PairTx          int       `json:"pairTx,omitempty"`
+	PairObs         int       `json:"pairObs,omitempty"`
+	AfterPV         feCountsT `json:"afterPV"`
+	ProdStatus      string    `json:"prodStatus,omitempty"`
+	PersistOK       bool      `json:"persistOk,omitempty"`
+	FromRound       bool      `json:"fromRound,omitempty"`
+	CasesN          int       `json:"casesN,omitempty"`
+	MissingBindN    int       `json:"missingBindN,omitempty"`
+	ExtractStatus   string    `json:"extractStatus,omitempty"`
+	ExtractCount    int       `json:"extractCount,omitempty"`
+	PreviewStat     string    `json:"previewStat,omitempty"`
+	PersistAcct     string    `json:"persistAcct,omitempty"`
+	PersistWealth   string    `json:"persistWealth,omitempty"`
+	ConflictOK      bool      `json:"conflictOk,omitempty"`
+	ReplanOK        bool      `json:"replanOk,omitempty"`
+	ConfN           int       `json:"confN,omitempty"`
+	WealthChildStat string    `json:"wealthChildStat,omitempty"`
+	WealthRevN      int       `json:"wealthRevN,omitempty"`
 }
 
 func feObsJSON(kind, move, amount, at, fund, provHint, ref, acctHint, valueID, obsDate string) string {
@@ -347,7 +351,9 @@ func feObsJSON(kind, move, amount, at, fund, provHint, ref, acctHint, valueID, o
 func feObsMulti(specs [][10]string) string {
 	parts := make([]string, len(specs))
 	for i, s := range specs {
-		var one struct{ Observations []json.RawMessage `json:"observations"` }
+		var one struct {
+			Observations []json.RawMessage `json:"observations"`
+		}
 		_ = json.Unmarshal([]byte(feObsJSON(s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7], s[8], s[9])), &one)
 		parts[i] = string(one.Observations[0])
 	}
@@ -686,13 +692,13 @@ func feGatewayRaw(act feAction, a *feApp) string {
 		if act.Amount != "" {
 			amt = act.Amount
 		}
-		return feObsJSON("CASH_MOVEMENT", "CONTRIBUTION", amt, at, "Jago", "RDN B", "inactive-default-" + uniq, "", "", "")
+		return feObsJSON("CASH_MOVEMENT", "CONTRIBUTION", amt, at, "Jago", "RDN B", "inactive-default-"+uniq, "", "", "")
 	case "no-default-hint":
 		amt := "3000000"
 		if act.Amount != "" {
 			amt = act.Amount
 		}
-		return feObsJSON("CASH_MOVEMENT", "CONTRIBUTION", amt, at, "Jago", "Investasi", "no-default-" + uniq, "", "", "")
+		return feObsJSON("CASH_MOVEMENT", "CONTRIBUTION", amt, at, "Jago", "Investasi", "no-default-"+uniq, "", "", "")
 	}
 	return `{"observations":[]}`
 }
@@ -1181,7 +1187,9 @@ func feDoRound(w *tearhost.World, act feAction, raw tearhost.Raw, fromRound bool
 			func() error { return p.review(bg, tx, a.household, tpSrc, obsID) },
 			func() error { return p.conflictingReferenceReview(bg, tx, a.household, tpSrc, obsID) },
 			func() error { return p.resolutionReview(bg, tx, a.household, tpSrc, obsID, "", "", nil, "") },
-			func() error { return p.reconcileReview(bg, tx, a.household, tpSrc, obsID, "", "", time.Now(), "", "", nil) },
+			func() error {
+				return p.reconcileReview(bg, tx, a.household, tpSrc, obsID, "", "", time.Now(), "", "", nil)
+			},
 		}
 		pick := act.HelperPick
 		rot := pick % 4

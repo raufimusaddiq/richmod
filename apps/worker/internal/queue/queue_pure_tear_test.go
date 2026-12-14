@@ -18,8 +18,9 @@ func (qRedactedTimeout) Unwrap() error { return context.DeadlineExceeded }
 
 type qPerm struct{ msg string }
 
-func (e qPerm) Error() string        { return e.msg }
-func (e qPerm) Permanent() bool      { return true }
+func (e qPerm) Error() string   { return e.msg }
+func (e qPerm) Permanent() bool { return true }
+
 type qRate struct{ wait time.Duration }
 
 func (e qRate) Error() string             { return "rate limited" }

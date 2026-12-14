@@ -25,37 +25,37 @@ func init() {
 }
 
 type dbThumbAction struct {
-	Op        string `json:"op"`
-	Width     int    `json:"width"`
-	Height    int    `json:"height"`
-	Garbage   bool   `json:"garbage"`
-	PreThumb  bool   `json:"preThumb"`
-	Mode      int    `json:"mode"`
-	Repeats   int    `json:"repeats"`
-	ChatID    int64  `json:"chatId"`
-	MsgID     int64  `json:"msgId"`
+	Op       string `json:"op"`
+	Width    int    `json:"width"`
+	Height   int    `json:"height"`
+	Garbage  bool   `json:"garbage"`
+	PreThumb bool   `json:"preThumb"`
+	Mode     int    `json:"mode"`
+	Repeats  int    `json:"repeats"`
+	ChatID   int64  `json:"chatId"`
+	MsgID    int64  `json:"msgId"`
 }
 
 type dbThumbReply struct {
-	Op        string `json:"op"`
-	Err       string `json:"err,omitempty"`
-	Seen      bool   `json:"seen"`
-	ThumbW    int    `json:"thumbW"`
-	ThumbH    int    `json:"thumbH"`
-	Kept      bool   `json:"kept"`
-	None      bool   `json:"none"`
-	OtherThumb bool  `json:"otherThumb"`
-	BackfillOK bool  `json:"backfillOK"`
-	DocStatus string `json:"docStatus,omitempty"`
-	SrcStatus string `json:"srcStatus,omitempty"`
-	Reviews   int    `json:"reviews"`
-	Audits    int    `json:"audits"`
-	FailedActs int   `json:"failedActs"`
-	Replies   int    `json:"replies"`
-	Invalid   int    `json:"invalid"`
-	Conversations int `json:"conversations"`
-	Width     int    `json:"width"`
-	Height    int    `json:"height"`
+	Op            string `json:"op"`
+	Err           string `json:"err,omitempty"`
+	Seen          bool   `json:"seen"`
+	ThumbW        int    `json:"thumbW"`
+	ThumbH        int    `json:"thumbH"`
+	Kept          bool   `json:"kept"`
+	None          bool   `json:"none"`
+	OtherThumb    bool   `json:"otherThumb"`
+	BackfillOK    bool   `json:"backfillOK"`
+	DocStatus     string `json:"docStatus,omitempty"`
+	SrcStatus     string `json:"srcStatus,omitempty"`
+	Reviews       int    `json:"reviews"`
+	Audits        int    `json:"audits"`
+	FailedActs    int    `json:"failedActs"`
+	Replies       int    `json:"replies"`
+	Invalid       int    `json:"invalid"`
+	Conversations int    `json:"conversations"`
+	Width         int    `json:"width"`
+	Height        int    `json:"height"`
 }
 
 type dbThumbGW struct {

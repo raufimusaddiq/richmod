@@ -39,8 +39,8 @@ type productAggregate struct {
 	ValidatorEligibleReviews    int            `json:"validatorEligibleReviews"`
 	ValidatorInducedReviews     int            `json:"validatorInducedReviews"`
 	ValidatorUnknownReviews     int            `json:"validatorUnknownReviews"`
-	ValidatorInducedRate    float64        `json:"validatorInducedRate"`
-	ResidualEligibleReviews int            `json:"residualEligibleReviews"`
+	ValidatorInducedRate        float64        `json:"validatorInducedRate"`
+	ResidualEligibleReviews     int            `json:"residualEligibleReviews"`
 	ResidualViolations          int            `json:"residualViolations"`
 	ResidualUnknownReviews      int            `json:"residualUnknownReviews"`
 	ResidualFidelityRate        float64        `json:"residualFidelityRate"`

@@ -3,12 +3,12 @@ package admin
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"crypto/sha256"
 	"os"
 	"strings"
 	"sync"
@@ -64,9 +64,9 @@ type adReply struct {
 
 func adminModelDef() tearhost.TestDef {
 	return tearhost.TestDef{
-		Info:      tearhost.TestInfo{ID: "admin-model", Description: "super-admin gate, patch-user lockouts and audit, household create/reissue, paged cursor rejection, overview health, review-ops counts and redaction", MaxSteps: 12, Hosts: []string{"app"}, Concurrency: 2},
-		NewState:  func() any { return &struct{}{} },
-		Open:      adOpen,
+		Info:     tearhost.TestInfo{ID: "admin-model", Description: "super-admin gate, patch-user lockouts and audit, household create/reissue, paged cursor rejection, overview health, review-ops counts and redaction", MaxSteps: 12, Hosts: []string{"app"}, Concurrency: 2},
+		NewState: func() any { return &struct{}{} },
+		Open:     adOpen,
 		Close: func(app any) error {
 			a := app.(*adApp)
 			if a.schema != "" {
@@ -78,7 +78,10 @@ func adminModelDef() tearhost.TestDef {
 			a.pool.Close()
 			return nil
 		},
-		Observe:   func(app any, _ tearhost.Ctx) tearhost.Raw { b, _ := json.Marshal(map[string]any{"admins": len(app.(*adApp).admins)}); return b },
+		Observe: func(app any, _ tearhost.Ctx) tearhost.Raw {
+			b, _ := json.Marshal(map[string]any{"admins": len(app.(*adApp).admins)})
+			return b
+		},
 		Choices: func(*tearhost.World) ([]tearhost.Choice, error) {
 			return []tearhost.Choice{
 				tearhost.Generated("gate", tearhost.GObject(
@@ -519,7 +522,6 @@ func hashTokenForTest(token string) []byte {
 	return h[:]
 }
 
-
 func adPagedCursor(a *adApp, act adAction) adReply {
 	cursorVal := "not-a-cursor"
 	if act.Cursor == "percent" {
@@ -542,7 +544,7 @@ func adPagedCursor(a *adApp, act adAction) adReply {
 	case "platformaudit":
 		path, handler = "/api/v1/admin/audit/platform", a.h.PlatformAudit
 	case "householdaudit":
-		path, handler = "/api/v1/admin/audit/household?householdId=" + a.hh, a.h.HouseholdAudit
+		path, handler = "/api/v1/admin/audit/household?householdId="+a.hh, a.h.HouseholdAudit
 	case "allaudit":
 		path, handler = "/api/v1/admin/audit/all", a.h.AllAudit
 	case "projections":
@@ -632,10 +634,10 @@ func adHouseholdsList(a *adApp, act adAction) adReply {
 	rec := httptest.NewRecorder()
 	a.h.Require(http.HandlerFunc(a.h.Households)).ServeHTTP(rec, req)
 	var list []struct {
-		ID             string `json:"id"`
-		Members        int    `json:"members"`
-		Transactions   int    `json:"transactions"`
-		OpenReviews    int    `json:"openReviews"`
+		ID           string `json:"id"`
+		Members      int    `json:"members"`
+		Transactions int    `json:"transactions"`
+		OpenReviews  int    `json:"openReviews"`
 	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &list)
 	kind := fmt.Sprintf("n=%d", len(list))
@@ -788,17 +790,17 @@ func adHouseholdOverview(a *adApp, act adAction) adReply {
 	rec := httptest.NewRecorder()
 	a.h.Require(http.HandlerFunc(a.h.HouseholdOverview)).ServeHTTP(rec, req)
 	var body struct {
-		Members int `json:"members"`
-		Transactions int `json:"transactions"`
-		OpenReviews int `json:"openReviews"`
+		Members           int `json:"members"`
+		Transactions      int `json:"transactions"`
+		OpenReviews       int `json:"openReviews"`
 		ReviewDiagnostics struct {
-			EligibleTelegram int `json:"eligibleTelegram"`
-			ActionableProjections int `json:"actionableProjections"`
-			ResolvedTelegram int `json:"resolvedTelegram"`
-			ResolvedWeb int `json:"resolvedWeb"`
-			LatestFailureError *string `json:"latestDeliveryFailureErrorClass"`
-			UndeliveredCards int `json:"undeliveredReviewCards"`
-			QueuedCards int `json:"queuedReviewCards"`
+			EligibleTelegram      int     `json:"eligibleTelegram"`
+			ActionableProjections int     `json:"actionableProjections"`
+			ResolvedTelegram      int     `json:"resolvedTelegram"`
+			ResolvedWeb           int     `json:"resolvedWeb"`
+			LatestFailureError    *string `json:"latestDeliveryFailureErrorClass"`
+			UndeliveredCards      int     `json:"undeliveredReviewCards"`
+			QueuedCards           int     `json:"queuedReviewCards"`
 		} `json:"reviewDiagnostics"`
 	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &body)
@@ -871,17 +873,17 @@ func adPageWalk(a *adApp, act adAction) adReply {
 }
 
 type adSummary struct {
-	OpenReviews int `json:"openReviews"`
-	Eligible int `json:"eligibleTelegramReviews"`
-	Actionable int `json:"actionableTelegramProjections"`
-	DeliveryAttempts int `json:"deliveryAttempts"`
-	DeliverySucceeded int `json:"deliverySucceeded"`
-	DeliveryFailed int `json:"deliveryFailed"`
-	Stale int `json:"staleActionAttempts"`
-	ResolvedTelegram int `json:"resolvedByTelegram"`
-	ResolvedWeb int `json:"resolvedByWeb"`
-	ResolvedSystem int `json:"resolvedBySystem"`
-	WebEscapes *float64 `json:"webEscapeRate"`
+	OpenReviews       int      `json:"openReviews"`
+	Eligible          int      `json:"eligibleTelegramReviews"`
+	Actionable        int      `json:"actionableTelegramProjections"`
+	DeliveryAttempts  int      `json:"deliveryAttempts"`
+	DeliverySucceeded int      `json:"deliverySucceeded"`
+	DeliveryFailed    int      `json:"deliveryFailed"`
+	Stale             int      `json:"staleActionAttempts"`
+	ResolvedTelegram  int      `json:"resolvedByTelegram"`
+	ResolvedWeb       int      `json:"resolvedByWeb"`
+	ResolvedSystem    int      `json:"resolvedBySystem"`
+	WebEscapes        *float64 `json:"webEscapeRate"`
 }
 
 func adSummaryCall(a *adApp) adSummary {
@@ -913,11 +915,11 @@ func adHHDiag(a *adApp, hhID string) (elig, act, web, tg, sys int) {
 	a.h.Require(http.HandlerFunc(a.h.HouseholdOverview)).ServeHTTP(rec, req)
 	var body struct {
 		ReviewDiagnostics struct {
-			EligibleTelegram int `json:"eligibleTelegram"`
+			EligibleTelegram      int `json:"eligibleTelegram"`
 			ActionableProjections int `json:"actionableProjections"`
-			ResolvedTelegram int `json:"resolvedTelegram"`
-			ResolvedWeb int `json:"resolvedWeb"`
-			ResolvedSystem int `json:"resolvedSystem"`
+			ResolvedTelegram      int `json:"resolvedTelegram"`
+			ResolvedWeb           int `json:"resolvedWeb"`
+			ResolvedSystem        int `json:"resolvedSystem"`
 		} `json:"reviewDiagnostics"`
 	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &body)
@@ -1109,7 +1111,6 @@ func adPatchFresh(a *adApp, act adAction) adReply {
 	after := a.auditCount(ctx, fresh)
 	return adReply{Op: act.Op, Status: rec.Code, Kind: fmt.Sprintf("changed=%d", after-before)}
 }
-
 
 func adFinalSuper(a *adApp) adReply {
 	ctx := context.Background()

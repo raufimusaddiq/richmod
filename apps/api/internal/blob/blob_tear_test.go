@@ -39,7 +39,7 @@ var blobRefRe = regexp.MustCompile(`^[A-Za-z0-9_-]+/[0-9a-f]{48}(\.[A-Za-z0-9]+)
 
 func blobDef() tearhost.TestDef {
 	return tearhost.TestDef{
-		Info:    tearhost.TestInfo{ID: "blob-store", Description: "put/read round-trip, unique server refs, traversal rejection, oversized rejection, local never presigns", MaxSteps: 8, Hosts: []string{"app"}},
+		Info: tearhost.TestInfo{ID: "blob-store", Description: "put/read round-trip, unique server refs, traversal rejection, oversized rejection, local never presigns", MaxSteps: 8, Hosts: []string{"app"}},
 		Open: func(ctx tearhost.Ctx) (any, error) {
 			dir := filepath.Join(ctx.DataDir, "store")
 			return &blobState{dir: dir}, nil

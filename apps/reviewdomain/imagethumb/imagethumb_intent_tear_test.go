@@ -11,15 +11,15 @@ import (
 )
 
 type thumbOp struct {
-	Op     string `json:"op"`
-	Width  int64  `json:"width"`
-	Height int64  `json:"height"`
-	Garbage int64 `json:"garbage"`
+	Op      string `json:"op"`
+	Width   int64  `json:"width"`
+	Height  int64  `json:"height"`
+	Garbage int64  `json:"garbage"`
 }
 
 func init() {
 	RegisterTear(tearhost.TestDef{
-		Info:    tearhost.TestInfo{ID: "imagethumb-intent", Description: "thumbnail is valid JPEG within 200px preserving aspect; garbage rejected", MaxSteps: 8, Hosts: []string{"app"}},
+		Info: tearhost.TestInfo{ID: "imagethumb-intent", Description: "thumbnail is valid JPEG within 200px preserving aspect; garbage rejected", MaxSteps: 8, Hosts: []string{"app"}},
 		Choices: func(*tearhost.World) ([]tearhost.Choice, error) {
 			sizes := tearhost.GOneOf(
 				tearhost.GObject(tearhost.GenField{Name: "op", Gen: tearhost.GConst("img")}, tearhost.GenField{Name: "width", Gen: tearhost.GElement(int64(1), int64(2), int64(3))}, tearhost.GenField{Name: "height", Gen: tearhost.GElement(int64(1), int64(2), int64(3))}),
@@ -44,7 +44,7 @@ func init() {
 			src := image.NewRGBA(image.Rect(0, 0, int(o.Width), int(o.Height)))
 			for y := 0; y < int(o.Height); y++ {
 				for x := 0; x < int(o.Width); x++ {
-					src.Set(x, y, color.RGBA{R: uint8((x*7 + y) % 251), G: uint8((y*5) % 251), B: uint8((x * y) % 251), A: 255})
+					src.Set(x, y, color.RGBA{R: uint8((x*7 + y) % 251), G: uint8((y * 5) % 251), B: uint8((x * y) % 251), A: 255})
 				}
 			}
 			var original bytes.Buffer

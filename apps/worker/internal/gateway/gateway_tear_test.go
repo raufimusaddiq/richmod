@@ -37,13 +37,13 @@ type gwReply struct {
 }
 
 type gwCaptured struct {
-	Auth   string           `json:"auth"`
-	Path   string           `json:"path"`
-	Strict *bool            `json:"strict,omitempty"`
-	Tools  bool             `json:"tools"`
-	Choice string           `json:"choice"`
-	Body   map[string]any   `json:"body"`
-	Raw    string           `json:"raw"`
+	Auth   string         `json:"auth"`
+	Path   string         `json:"path"`
+	Strict *bool          `json:"strict,omitempty"`
+	Tools  bool           `json:"tools"`
+	Choice string         `json:"choice"`
+	Body   map[string]any `json:"body"`
+	Raw    string         `json:"raw"`
 }
 
 type gwState struct{}
@@ -67,27 +67,27 @@ type gwAction struct {
 }
 
 type gwResp struct {
-	Op       string     `json:"op"`
-	Status   int        `json:"status"`
-	Unavail  bool       `json:"unavail"`
-	Rejected bool       `json:"rejected"`
-	Deadline bool       `json:"deadline"`
-	Shape    bool       `json:"shape"`
-	HasCall  bool       `json:"hasCall"`
-	Name     string     `json:"name"`
-	CallID   string     `json:"callId"`
-	Args     string     `json:"args"`
-	Text     string     `json:"text"`
-	Err      string     `json:"err"`
-	RetryMs  int64      `json:"retryMs"`
-	Hits     int        `json:"hits"`
-	Calls    int        `json:"calls"`
+	Op       string       `json:"op"`
+	Status   int          `json:"status"`
+	Unavail  bool         `json:"unavail"`
+	Rejected bool         `json:"rejected"`
+	Deadline bool         `json:"deadline"`
+	Shape    bool         `json:"shape"`
+	HasCall  bool         `json:"hasCall"`
+	Name     string       `json:"name"`
+	CallID   string       `json:"callId"`
+	Args     string       `json:"args"`
+	Text     string       `json:"text"`
+	Err      string       `json:"err"`
+	RetryMs  int64        `json:"retryMs"`
+	Hits     int          `json:"hits"`
+	Calls    int          `json:"calls"`
 	Reqs     []gwCaptured `json:"reqs,omitempty"`
-	Metrics  []gwMetric `json:"metrics,omitempty"`
-	Decode   string     `json:"decode,omitempty"`
-	Out      string     `json:"out,omitempty"`
-	Parsed   int64      `json:"parsed"`
-	Class    string     `json:"class,omitempty"`
+	Metrics  []gwMetric   `json:"metrics,omitempty"`
+	Decode   string       `json:"decode,omitempty"`
+	Out      string       `json:"out,omitempty"`
+	Parsed   int64        `json:"parsed"`
+	Class    string       `json:"class,omitempty"`
 }
 
 type gwMetric struct {

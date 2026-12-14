@@ -15,11 +15,11 @@ import (
 )
 
 type bmApp struct {
-	mu      sync.Mutex
-	cfgMu   sync.Mutex
-	store   *Store
-	root    string
-	refs    []string
+	mu    sync.Mutex
+	cfgMu sync.Mutex
+	store *Store
+	root  string
+	refs  []string
 }
 
 type bmState struct {
