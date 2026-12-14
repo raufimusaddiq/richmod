@@ -275,13 +275,7 @@ func (h *Handler) edit(ctx context.Context, p auth.Principal, household, id stri
 					return fmt.Errorf("read merchant alias: %w", err)
 				}
 				var aliasID string
-				if err := reviewdomain.ExecAliasUpsert(ctx, tx, func(q reviewdomain.AliasQuerier) error {
-					return q.QueryRow(ctx, `INSERT INTO merchant_alias(household_id,raw_name,normalized_merchant_id,created_from_user_confirmation) VALUES($1,left(regexp_replace(btrim($2),'[[:space:]]+',' ','g'),160),$3,true) ON CONFLICT(household_id,(lower(regexp_replace(btrim(raw_name),'[[:space:]]+',' ','g')))) DO UPDATE SET normalized_merchant_id=excluded.normalized_merchant_id,created_from_user_confirmation=true RETURNING id::text`, household, raw, resolved).Scan(&aliasID)
-				}, func(q reviewdomain.AliasQuerier) (bool, error) {
-					var ok bool
-					err := q.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM merchant_alias WHERE household_id=$1 AND lower(regexp_replace(btrim(raw_name),'[[:space:]]+',' ','g'))=lower(regexp_replace(btrim($2),'[[:space:]]+',' ','g')))`, household, raw).Scan(&ok)
-					return ok, err
-				}); err != nil {
+				if err := tx.QueryRow(ctx, `INSERT INTO merchant_alias(household_id,raw_name,normalized_merchant_id,created_from_user_confirmation) VALUES($1,left(regexp_replace(btrim($2),'[[:space:]]+',' ','g'),160),$3,true) ON CONFLICT(household_id,(lower(regexp_replace(btrim(raw_name),'[[:space:]]+',' ','g')))) DO UPDATE SET normalized_merchant_id=excluded.normalized_merchant_id,created_from_user_confirmation=true RETURNING id::text`, household, raw, resolved).Scan(&aliasID); err != nil {
 					return fmt.Errorf("upsert merchant alias: %w", err)
 				}
 				aliasChange = map[string]any{"rawName": raw, "existed": aliasExisted, "before": oldAlias, "after": resolved, "aliasId": aliasID}
