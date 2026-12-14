@@ -604,7 +604,7 @@ func (s *Service) persistDelivery(ctx context.Context, tx pgx.Tx, address Addres
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = tx.QueryRow(ctx, `SELECT id FROM email_ingress_delivery WHERE address_id=$1 AND content_sha256=$2`, address.ID, in.Signed.ContentHash[:]).Scan(&id)
 		if errors.Is(err, pgx.ErrNoRows) {
-			err = tx.QueryRow(ctx, `SELECT id FROM email_ingress_delivery WHERE object_key=$1`, in.Signed.ObjectKey).Scan(&id)
+			err = tx.QueryRow(ctx, `SELECT id FROM email_ingress_delivery WHERE object_key=$1 AND household_id=$2`, in.Signed.ObjectKey, address.HouseholdID).Scan(&id)
 		}
 	}
 	return id, err
@@ -616,7 +616,7 @@ func (s *Service) persistFinancialDelivery(ctx context.Context, tx pgx.Tx, addre
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = tx.QueryRow(ctx, `SELECT id FROM email_ingress_delivery WHERE address_id=$1 AND content_sha256=$2`, address.ID, in.Signed.ContentHash[:]).Scan(&id)
 		if errors.Is(err, pgx.ErrNoRows) {
-			err = tx.QueryRow(ctx, `SELECT id FROM email_ingress_delivery WHERE object_key=$1`, in.Signed.ObjectKey).Scan(&id)
+			err = tx.QueryRow(ctx, `SELECT id FROM email_ingress_delivery WHERE object_key=$1 AND household_id=$2`, in.Signed.ObjectKey, address.HouseholdID).Scan(&id)
 		}
 	}
 	return id, err

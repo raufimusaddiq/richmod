@@ -628,6 +628,7 @@ type eiRowSnap struct {
 	ID       string
 	Status   string
 	Received string
+	Address  string
 	Count    int
 	Found    bool
 }
@@ -1044,9 +1045,9 @@ func eiRound(w *tearhost.World, raws []tearhost.Raw) ([]tearhost.Raw, error) {
 			acts[i].ReplayLocal = rec.Local
 		}
 		if snap.Count == 1 {
-			var id, status, received string
-			if err := a.pool.QueryRow(context.Background(), `SELECT id::text,status,received_at::text FROM email_ingress_delivery WHERE object_key=$1`, rec.ObjectKey).Scan(&id, &status, &received); err == nil {
-				snap.ID, snap.Status, snap.Received, snap.Found = id, status, received, true
+			var id, status, received, address string
+			if err := a.pool.QueryRow(context.Background(), `SELECT id::text,status,received_at::text,address_id::text FROM email_ingress_delivery WHERE object_key=$1`, rec.ObjectKey).Scan(&id, &status, &received, &address); err == nil {
+				snap.ID, snap.Status, snap.Received, snap.Address, snap.Found = id, status, received, address, true
 			}
 		}
 		preKeys[rec.ObjectKey] = snap
@@ -1413,14 +1414,17 @@ func eiJudge(a *eiApp, st *eiState, pre eiSnap, preExisted map[string]string, po
 				}
 				if snap, ok := preKeys[r.ObjectKey]; ok && snap.Found {
 					var count int
-					var id, status, received string
+					var id, status, received, address string
 					_ = a.pool.QueryRow(context.Background(), `SELECT count(*) FROM email_ingress_delivery WHERE object_key=$1`, r.ObjectKey).Scan(&count)
 					if count == 1 {
-						_ = a.pool.QueryRow(context.Background(), `SELECT id::text,status,received_at::text FROM email_ingress_delivery WHERE object_key=$1`, r.ObjectKey).Scan(&id, &status, &received)
+						_ = a.pool.QueryRow(context.Background(), `SELECT id::text,status,received_at::text,address_id::text FROM email_ingress_delivery WHERE object_key=$1`, r.ObjectKey).Scan(&id, &status, &received, &address)
 					}
 					strict := r.ResolvedLocal != r.OrigLocal
 					if count != 1 || id != snap.ID || (strict && (status != snap.Status || received != snap.Received)) {
 						return tearhost.Assert("redelivered-object-key-noop", fmt.Sprintf("key=%s count=%d id=%s/%s status=%s/%s received=%s/%s", r.ObjectKey, count, id, snap.ID, status, snap.Status, received, snap.Received))
+					}
+					if address != snap.Address {
+						return tearhost.Assert("object-key-noop-touches-only-its-row", fmt.Sprintf("key=%s row moved %s->%s", r.ObjectKey, snap.Address, address))
 					}
 				}
 				if r.ResolvedLocal == r.OrigLocal {
