@@ -1,13 +1,13 @@
 import { assert, choice, expect, generated, g, test, type Choice } from "@anomaly/tear/mbt";
 import { makeHostForViewport } from "./support/host.ts";
-import { createInitialState, PUBLIC_FIXTURE_TEXT, resolveApi, toPart, type ApiState } from "./support/api.ts";
+import { apiRouteExists, createInitialState, PUBLIC_FIXTURE_TEXT, resolveApi, servedLedger, servedReviews, toPart, type ApiState } from "./support/api.ts";
 
 type WebAction =
   | { kind: "goto"; url: string }
   | { kind: "login"; email: string; password: string }
   | { kind: "logout" }
   | { kind: "record"; type: "expense" | "income"; amount: string; description: string }
-  | { kind: "confirmReview" }
+  | { kind: "confirmReview"; index: number; answer: number }
   | { kind: "serveSpending"; delta: string }
   | { kind: "resize"; label: string; width: number; height: number }
   | { kind: "settle" };
@@ -34,6 +34,7 @@ type Snapshot = {
   colors: { income: string; expense: string };
   compare: { direction: string; color: string; glyph: string } | null;
   reviewCards: number;
+  reviewMerchants: string[];
   reviewAnswers: number;
   reviewEmpty: boolean;
   dialogOpen: boolean;
@@ -114,6 +115,7 @@ const OBSERVE = () => {
     colors,
     compare,
     reviewCards: document.querySelectorAll(".review-card").length,
+    reviewMerchants: Array.from(document.querySelectorAll(".review-card h2")).map((node) => (node.textContent ?? "").replace(/\s+/g, " ").trim()),
     reviewAnswers: document.querySelectorAll(".review-ask .answer-row .answer:not(.more)").length,
     reviewEmpty: Boolean(document.querySelector("#inbox-panel .empty-state")),
     dialogOpen: Boolean(document.querySelector("dialog.quick-record[open]")),
@@ -185,9 +187,10 @@ const webHost = makeHostForViewport("desktop", {
         return { submitted: true, targets, viewportWidth };
       }
       if (action.kind === "confirmReview") {
-        const answer = page.locator(".review-ask .answer-row .answer:not(.more)").first();
-        await answer.click({ timeout: 5000 });
-        return { clicked: true };
+        const card = page.locator(".review-card").nth(action.index);
+        const merchant = ((await card.locator("h2").first().textContent()) ?? "").trim();
+        await card.locator(".review-ask .answer-row .answer:not(.more)").nth(action.answer).click({ timeout: 5000 });
+        return { clicked: true, merchant };
       }
       if (action.kind === "serveSpending") {
         await page.goto(new URL("/", ctx.appUrl).href, { waitUntil: "domcontentloaded" });
@@ -223,13 +226,26 @@ function drain(w: any) {
   const observedPath = (w.snapshots?.web as Snapshot | undefined)?.pathname;
   for (const call of w.calls) {
     const pathname = call.path.split("?")[0];
+    assert(apiRouteExists(call.method, call.path), "api-route-exists", `${call.method} ${call.path} is not registered in the API`);
     if (!state.signedIn && observedPath !== "/settings") {
       assert(pathname.startsWith("/api/v1/auth/") || pathname === "/api/v1/telemetry/events", "signed-out-no-household-requests", `${call.method} ${pathname} reached while signed out on ${observedPath}`);
     }
     if (pathname === "/api/v1/transactions" && call.method === "POST") state.recordPosts += 1;
+    if (/^\/api\/v1\/reviews\/[^/]+\/confirm$/.test(pathname) && call.method === "POST") {
+      const merchant = state.pendingConfirmMerchant;
+      const review = servedReviews(state).find((item) => item.merchantName === merchant);
+      state.confirmPosts.push({
+        postedId: pathname.split("/").at(-2) ?? "",
+        categoryId: String((call.body as any)?.categoryId ?? ""),
+        servedId: review?.id ?? null,
+        suggestions: (review?.suggestedCategories ?? []).map((item) => item.id),
+        merchant: merchant ?? "",
+      });
+      state.pendingConfirmMerchant = null;
+    }
     const spec = resolveApi(state, { path: call.path, method: call.method, body: call.body });
     w.services.api.reply(call.id, toPart(spec) as never);
-    if (call.path.startsWith("/api/v1/auth/login") && call.method === "POST") state.path = String((call.body as any)?.password ?? "") === "benar" ? "/" : "/login";
+    if (call.path.startsWith("/api/v1/auth/login") && call.method === "POST") state.path = spec.status === 200 ? "/" : "/login";
     if (call.path.startsWith("/api/v1/auth/logout") && call.method === "POST") state.path = "/";
   }
 }
@@ -252,7 +268,7 @@ export default test<Act, State>({
     }
     for (const route of ["/login", "/", "/transactions", "/inbox", "/wealth", "/settings"]) {
       if (route === state.path) continue;
-      let weight = route === "/transactions" ? 4 : route === "/" ? 2 : 1;
+      let weight = route === "/transactions" ? 4 : route === "/inbox" ? 3 : route === "/" ? 2 : 1;
       if (route === "/login" && state.signedIn) weight = 0;
       if (route === "/login" && !state.signedIn) weight = 5;
       if (weight > 0) out.push(choice<Act>({ web: { kind: "goto", url: route } }, weight));
@@ -269,8 +285,13 @@ export default test<Act, State>({
         }
         out.push(generated<Act>("record", g.element(recordActs), 13));
       }
-      if (state.path === "/inbox" && state.reviews.length > 0) {
-        out.push(choice<Act>({ web: { kind: "confirmReview" } }, 20));
+      if (state.path === "/inbox") {
+        const available = servedReviews(state).length;
+        for (let index = 0; index < available; index += 1) {
+          for (let answer = 0; answer < 3; answer += 1) {
+            out.push(choice<Act>({ web: { kind: "confirmReview", index, answer } }, 8));
+          }
+        }
       }
       if (state.path === "/") {
         out.push(choice<Act>({ web: { kind: "serveSpending", delta: "-900000" } }, 5));
@@ -308,11 +329,11 @@ export default test<Act, State>({
         description: web.description,
       };
     }
-    if (web.kind === "confirmReview") state.confirmRequested = true;
     w.hosts.web.send(web);
   },
   reply(w, sent, value: any) {
     const action = sent.action as WebAction;
+    const state = w.state as State;
     if (action.kind === "goto") expect(value, "navigation-completed").toEqual({ navigated: action.url });
     if (action.kind === "serveSpending") expect(value, "beranda-opened").toEqual({ navigated: "/" });
     if (action.kind === "login") expect(value, "login-submitted").toEqual({ submitted: true });
@@ -324,7 +345,10 @@ export default test<Act, State>({
         if (target.tag === "INPUT" && value.viewportWidth <= 760) assert(target.fontSize >= 16, "record-targets-44", `${target.text} input font is ${target.fontSize}px`);
       }
     }
-    if (action.kind === "confirmReview") expect(value, "review-confirmed").toEqual({ clicked: true });
+    if (action.kind === "confirmReview") {
+      assert(value.clicked === true, "review-confirmed", String(value.error ?? "the answer was not clicked"));
+      state.pendingConfirmMerchant = typeof value.merchant === "string" ? value.merchant : null;
+    }
     if (action.kind === "resize") expect(value, "resized").toEqual({ resized: action.label });
     if (action.kind === "settle") expect(value, "settled").toEqual({ settled: true });
   },
@@ -348,7 +372,7 @@ export default test<Act, State>({
         assert(target.height >= 44, "shell-targets-44", `${target.selector} "${target.text}" is ${target.height}px tall`);
         if (ICON_TARGETS.has(target.selector)) assert(target.width >= 44, "shell-targets-44", `${target.selector} icon target is ${target.width}px wide`);
       }
-      if (snap.pathname === "/" && state.signedIn && state.settleLeft === 0) {
+      if (snap.pathname === "/" && state.signedIn && state.settleLeft === 0 && snap.landmarks["/"]) {
         assert(snap.compare !== null, "spending-compare-shown", `home shows no comparison line at ${snap.pathname}`);
       }
       if (snap.compare && state.settleLeft === 0) {
@@ -371,7 +395,7 @@ export default test<Act, State>({
         expect(state.recordPosts, "posts-equal-records").toEqual(state.recordCount);
       }
       if (snap.pathname === "/transactions" && state.settleLeft === 0) {
-        expect(snap.transactionRows, "ledger-rows-equal-served").toEqual(state.ledger.length);
+        expect(snap.transactionRows, "ledger-rows-equal-served").toEqual(servedLedger(state).length);
       }
       if (state.lastRecord && snap.pathname === "/transactions" && state.settleLeft === 0) {
         const record = state.lastRecord;
@@ -385,9 +409,15 @@ export default test<Act, State>({
           expect(row.amountColor, "recorded-entry-colour").toEqual(expectedColor);
         }
       }
-      if (state.confirmRequested && snap.pathname === "/inbox" && state.settleLeft === 0) {
-        expect(snap.reviewCards, "review-cleared").toEqual(0);
-        expect(snap.reviewEmpty, "review-empty-state").toEqual(true);
+      if (snap.pathname === "/inbox" && state.signedIn && state.settleLeft === 0 && state.confirmPosts.length > 0) {
+        const servedMerchants = servedReviews(state).map((review) => review.merchantName);
+        for (const post of state.confirmPosts) {
+          assert(post.servedId !== null && post.postedId === post.servedId, "review-target-bound", `confirmed ${post.postedId || "nothing"}; the ${post.merchant} card is ${post.servedId}`);
+          assert(post.suggestions.includes(post.categoryId), "review-category-bound", `the ${post.merchant} card suggests ${post.suggestions.join(", ")}; posted ${post.categoryId}`);
+          assert(!snap.reviewMerchants.includes(post.merchant), "review-cleared", `${post.merchant} is still rendered after its confirm`);
+        }
+        expect(snap.reviewMerchants, "review-other-stays").toEqual(servedMerchants);
+        expect(snap.reviewEmpty, "review-empty-state").toEqual(servedMerchants.length === 0);
       }
     }
     if (state.signedIn === false && state.settleLeft === 0) {
