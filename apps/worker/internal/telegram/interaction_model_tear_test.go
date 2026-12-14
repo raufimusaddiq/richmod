@@ -1131,6 +1131,7 @@ func tgCycleModelDef() tearhost.TestDef {
 			}
 			if a.Op == "overshoot" {
 				tr.shim(func(t *testing.T) {
+					tr.h.deliver()
 					if tr.hasButton("Bagi ke beberapa akun") {
 						tr.h.tapLabel("Bagi ke beberapa akun")
 					}
@@ -1142,11 +1143,13 @@ func tgCycleModelDef() tearhost.TestDef {
 					}
 				})
 				tr.must(tr.has("Berapa ke") || tr.hasButton("Semua sisa"), "cycle-overshoot-reached-split", tr.labelStr())
+				allocSQL := `SELECT COALESCE(sum(amount_idr),0)::bigint FROM cycle_residual_allocation WHERE cycle_residual_case_id=$1`
+				before := tr.count(allocSQL, tr.h.caseID)
 				tr.reply("999999999")
 				tr.must(tr.itemStatus() != "RESOLVED", "cycle-overshoot-no-settle", tr.itemStatus())
 				tr.must(tr.has("tidak lebih dari sisa") || tr.has("Berapa ke"), "cycle-overshoot-reshown", tr.labelStr())
-				total := tr.count(`SELECT COALESCE(sum(amount_idr),0)::bigint FROM cycle_residual_allocation WHERE cycle_residual_case_id=$1`, tr.h.caseID)
-				tr.must(total == 0, "cycle-overshoot-no-allocation", fmt.Sprint(total))
+				after := tr.count(allocSQL, tr.h.caseID)
+				tr.must(after == before, "cycle-overshoot-no-allocation", fmt.Sprintf("%d -> %d", before, after))
 				return
 			}
 			_, textBefore, _ := tr.card()
