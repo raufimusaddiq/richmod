@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/raufimusaddiq/richmod/apps/reviewdomain"
 	"github.com/raufimusaddiq/richmod/apps/reviewdomain/tearhost"
 	"github.com/raufimusaddiq/richmod/apps/worker/internal/gateway"
 )
@@ -153,7 +154,7 @@ func bankPureDef() tearhost.TestDef {
 						"Transaksi Berhasil Jenis: Pembelian Reksa Dana Nominal: Rp 3.000.000 Dana dipotong dari RDN",
 						"Dana Masuk Nominal: Rp 1.500.000 Pengirim: Budi Santoso Referensi: 2026082808301234",
 					)},
-					tearhost.GenField{Name: "merchantMode", Gen: tearhost.GInt(0, 3)},
+					tearhost.GenField{Name: "merchantMode", Gen: tearhost.GInt(0, 5)},
 					tearhost.GenField{Name: "strict", Gen: tearhost.GInt(0, 4)},
 				), 2),
 			}, nil
@@ -636,8 +637,15 @@ func beDo(a beAction) (any, error) {
 			e.Merchant = bePtr("Apotek")
 		case 3:
 			e.Merchant = bePtr("Jago Care")
+		case 4:
+			e.Merchant = bePtr("1500 330")
+		case 5:
+			e.Merchant = bePtr("0811-1000-330")
 		}
-		mem := MerchantMemory{MerchantID: "m1", CategoryID: "cat-food", AutoApply: true}
+		mem := MerchantMemory{}
+		if reviewdomain.NormalizePayeeName(*e.Merchant) != "" {
+			mem = MerchantMemory{MerchantID: "m1", CategoryID: "cat-food", AutoApply: true}
+		}
 		res := EvaluateBankEmail(Listener{TrackingPolicy: "SPENDING_ONLY"}, e, nil, mem)
 		evid := applyExtractionEvidence(res, e, "Notifikasi Transaksi", a.Body, received)
 		if res.AutoConfirm && evid.AutoConfirm && !beCorpusAmountPlaced(a.Body, *e.AmountIDR) {
@@ -657,13 +665,13 @@ func beDo(a beAction) (any, error) {
 		if a.Channel == "RDN" && evid.AutoConfirm {
 			return nil, tearhost.Assert("corpus-internal-never-confirms", fmt.Sprintf("%+v", evid))
 		}
-		if a.Kind == "TRANSACTION" && evid.AutoConfirm && e.Merchant != nil {
-			merchant := strings.TrimSpace(*e.Merchant)
-			if strings.Contains(a.Body, "1500 330") && strings.Contains(merchant, "1500 330") {
-				return nil, tearhost.Assert("corpus-merchant-not-from-footer", merchant)
+		if a.Kind == "TRANSACTION" && e.Merchant != nil {
+			chosen := reviewdomain.NormalizePayeeName(*e.Merchant)
+			if strings.Contains(a.Body, "1500 330") && strings.Contains(chosen, "1500 330") {
+				return nil, tearhost.Assert("corpus-merchant-not-from-footer", chosen)
 			}
-			if strings.Contains(a.Body, "0811-1000-330") && strings.Contains(merchant, "0811-1000-330") {
-				return nil, tearhost.Assert("corpus-merchant-not-from-footer", merchant)
+			if strings.Contains(a.Body, "0811-1000-330") && strings.Contains(chosen, "0811-1000-330") {
+				return nil, tearhost.Assert("corpus-merchant-not-from-footer", chosen)
 			}
 		}
 		return map[string]any{"op": a.Op, "auto": evid.AutoConfirm}, nil
