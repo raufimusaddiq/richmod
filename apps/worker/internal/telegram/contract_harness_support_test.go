@@ -477,12 +477,14 @@ func (h *contractHarness) tapOn(chat, messageID int64, text, data string) {
 
 func (h *contractHarness) tap(data string) {
 	h.t.Helper()
+	h.deliver()
 	messageID, text, _ := h.current()
 	h.tapOn(h.f.chatID, messageID, text, data)
 }
 
 func (h *contractHarness) tapLabel(label string) {
 	h.t.Helper()
+	h.deliver()
 	_, _, buttons := h.current()
 	for _, button := range buttons {
 		if strings.HasPrefix(button, label+"|") {
@@ -495,6 +497,7 @@ func (h *contractHarness) tapLabel(label string) {
 
 func (h *contractHarness) reply(text string) {
 	h.t.Helper()
+	h.deliver()
 	messageID, _, _ := h.current()
 	_, err := sendText(h.t, h.ctx, h.f, h.p, text, messageID)
 	mustAgentTest(h.t, err)
@@ -503,6 +506,7 @@ func (h *contractHarness) reply(text string) {
 
 func (h *contractHarness) replyTo(messageID int64, text string) {
 	h.t.Helper()
+	h.deliver()
 	_, err := sendText(h.t, h.ctx, h.f, h.p, text, messageID)
 	mustAgentTest(h.t, err)
 	h.deliver()
