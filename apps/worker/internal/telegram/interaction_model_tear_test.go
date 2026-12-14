@@ -171,6 +171,10 @@ func (tr *tgTrip) closeH() {
 	tr.h = nil
 }
 
+func (tr *tgTrip) settle() {
+	tr.shim(func(t *testing.T) { tr.h.deliver() })
+}
+
 func (tr *tgTrip) tapLabel(label string) {
 	tr.shim(func(t *testing.T) { tr.h.tapLabel(label) })
 }
@@ -419,6 +423,7 @@ func tgDef(cfg tgCfg, choices func(tr *tgTrip) []tearhost.Choice, act func(tr *t
 			st := w.State.(*tgState)
 			st.Step++
 			if !tr.dead {
+				tr.settle()
 				act(tr, a)
 			}
 			tgSend(w, a)
@@ -444,6 +449,7 @@ func tgDef(cfg tgCfg, choices func(tr *tgTrip) []tearhost.Choice, act func(tr *t
 						}
 					}()
 					if !tr.dead {
+						tr.settle()
 						act(tr, a)
 					}
 				}()
@@ -884,6 +890,7 @@ func tgDateAmbiguityDef() tearhost.TestDef {
 			tr.must(tr.txDate(skip.tx) == skipAt, "date-ambiguity-other-unbound", tr.txDate(skip.tx))
 			tr.must(tr.itemStatusFor(pick.tx) == "RESOLVED", "date-ambiguity-chosen-resolved", tr.itemStatusFor(pick.tx))
 			tr.must(tr.itemStatusFor(skip.tx) != "RESOLVED", "date-ambiguity-other-open", tr.itemStatusFor(skip.tx))
+			tr.shim(func(t *testing.T) { tr.h.absorb() })
 		},
 		func(tr *tgTrip) {})
 }
