@@ -1865,17 +1865,29 @@ func tgResolverDef() tearhost.TestDef {
 				tr.shim(func(t *testing.T) { tr.h.deliver() })
 				isLabelBefore := false
 				tr.shim(func(t *testing.T) {
-					cards, err := tr.h.p.loadWaitingCards(tr.h.ctx, tr.h.f.householdID, tr.h.f.chatID)
-					mustAgentTest(t, err)
-					for _, card := range cards {
-						buttons, err := tr.h.p.cardButtons(tr.h.ctx, tr.h.f.householdID, card.ReviewRequestID, tr.h.f.update.Message.From.ID)
+					offers := func(reviewRequestID string) bool {
+						buttons, err := tr.h.p.cardButtons(tr.h.ctx, tr.h.f.householdID, reviewRequestID, tr.h.f.update.Message.From.ID)
 						mustAgentTest(t, err)
 						for _, button := range buttons {
 							if normalizedLabel(button.Text) == normalizedLabel(a.Text) {
-								isLabelBefore = true
+								return true
 							}
 						}
+						return false
 					}
+					if a.Mode == "plain" {
+						cards, err := tr.h.p.loadWaitingCards(tr.h.ctx, tr.h.f.householdID, tr.h.f.chatID)
+						mustAgentTest(t, err)
+						offered := 0
+						for _, card := range cards {
+							if offers(card.ReviewRequestID) {
+								offered++
+							}
+						}
+						isLabelBefore = offered == 1
+						return
+					}
+					isLabelBefore = offers(tr.h.reviewID)
 				})
 				tgDoText(tr, a.Mode, a.Text)
 				evAfter := tr.count(`SELECT count(*) FROM product_telemetry_event WHERE household_id=$1 AND event_type='INTERACTION' AND action='ANSWERED'`, tr.h.f.householdID)
