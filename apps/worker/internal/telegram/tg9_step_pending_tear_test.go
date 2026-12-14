@@ -108,7 +108,11 @@ func tg9StepDef() tearhost.TestDef {
 				if !has {
 					return fail("reachable-step-defined", "CATEGORY facts has=false")
 				}
-				if kindName != "choice" {
+				if rev == "UNKNOWN_MERCHANT" && !in.Merchant {
+					if kindName != "fact" || fact != "merchant" {
+						return fail("merchant-gate-beats-category", fmt.Sprintf("step=%s fact=%s", kindName, fact))
+					}
+				} else if kindName != "choice" {
 					return fail("category-is-choice", fmt.Sprintf("step=%s fact=%s", kindName, fact))
 				}
 			}
