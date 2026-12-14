@@ -242,7 +242,7 @@ function drain(w: any) {
     if (!state.signedIn && observedPath !== "/settings") {
       assert(pathname.startsWith("/api/v1/auth/") || pathname === "/api/v1/telemetry/events", "signed-out-no-household-requests", `${call.method} ${pathname} reached while signed out on ${observedPath}`);
     }
-    if (state.signedIn && state.sessionKind === "no-household" && observedPath === "/") {
+    if (state.signedIn && state.sessionKind === "no-household" && state.path === "/") {
       assert(pathname.startsWith("/api/v1/auth/") || pathname === "/api/v1/telemetry/events", "no-household-no-scoped-requests", `${call.method} ${pathname} reached while the account has no household`);
     }
     if (pathname === "/api/v1/transactions" && call.method === "POST") state.recordPosts += 1;
@@ -389,6 +389,12 @@ export default test<Act, State>({
       assert(snap.landmarks[state.expectPath] === true, "navigated", `${snap.pathname} did not render its own page`);
     }
 
+    if ((snap.landing || snap.login) && state.signedIn === false) {
+      expect(snap.appFrame, "public-screen-hides-app").toEqual(false);
+      const leaks = PUBLIC_FIXTURE_TEXT.filter((word) => snap.publicText.includes(word));
+      assert(leaks.length === 0, "public-screen-hides-data", `public screen shows ${leaks.join(", ")}`);
+    }
+
     if (snap.appFrame) {
       assert(snap.regions.topbar && snap.regions.main && snap.regions.heading.length > 0, "shell-regions-visible", `${snap.pathname} is missing the topbar, main or heading`);
       assert(snap.regions.topNav || snap.regions.mobileNav, "shell-navigation-visible", `${snap.pathname} shows no primary navigation`);
@@ -455,12 +461,6 @@ export default test<Act, State>({
     }
     if (state.signedIn === false && state.settleLeft === 0) {
       assert(!snap.appFrame, "signed-out-hides-app", `${snap.pathname} shows the app shell while signed out`);
-    }
-
-    if ((snap.landing || snap.login) && state.signedIn === false) {
-      expect(snap.appFrame, "public-screen-hides-app").toEqual(false);
-      const leaks = PUBLIC_FIXTURE_TEXT.filter((word) => snap.publicText.includes(word));
-      assert(leaks.length === 0, "public-screen-hides-data", `public screen shows ${leaks.join(", ")}`);
     }
     if (state.failedLogin && snap.login && state.settleLeft === 0) {
       expect(snap.loginError, "login-error-named").toEqual("Email atau kata sandi tidak cocok.");
