@@ -78,7 +78,8 @@ func (h *Handler) Reopen(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if _, ok := reviewID(w, r); !ok {
+	reviewItemID, ok := reviewID(w, r)
+	if !ok {
 		return
 	}
 	tx, err := h.pool.Begin(r.Context())
@@ -88,7 +89,7 @@ func (h *Handler) Reopen(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback(r.Context())
 	var preTx *string
-	if err := tx.QueryRow(r.Context(), `SELECT transaction_id::text FROM review_item WHERE id=$1 AND household_id=$2`, r.PathValue("id"), household).Scan(&preTx); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+	if err := tx.QueryRow(r.Context(), `SELECT transaction_id::text FROM review_item WHERE id=$1 AND household_id=$2`, reviewItemID, household).Scan(&preTx); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		writeJSON(w, 500, map[string]string{"error": "unable to reopen review"})
 		return
 	}
@@ -99,7 +100,7 @@ func (h *Handler) Reopen(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	id, err := reviewdomain.ReopenReview(r.Context(), tx, reviewdomain.ReopenCommand{HouseholdID: household, ActorUserID: p.UserID, ReviewItemID: r.PathValue("id")})
+	id, err := reviewdomain.ReopenReview(r.Context(), tx, reviewdomain.ReopenCommand{HouseholdID: household, ActorUserID: p.UserID, ReviewItemID: reviewItemID})
 	if errors.Is(err, reviewdomain.ErrReopenNotReversible) {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "keputusan ini tidak dapat dibuka kembali dari tinjauan"})
 		return
