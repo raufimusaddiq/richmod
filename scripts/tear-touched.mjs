@@ -144,11 +144,16 @@ for (const file of changed) {
     if (host) go.add(host);
     else uncovered.add(pkgDir);
   }
-  if (file.startsWith("apps/web/app/") || file.startsWith("apps/web/tests/")) {
+  const webBuildInput =
+    file.startsWith("apps/web/scripts/") ||
+    file.startsWith("apps/web/public/") ||
+    file === "apps/web/package.json" ||
+    file === "apps/web/bun.lock";
+  if (file.startsWith("apps/web/app/") || file.startsWith("apps/web/tests/") || webBuildInput) {
     web.add("bun run --cwd apps/web test");
     web.add("bun run --cwd apps/web test:tear");
   }
-  if (file.startsWith("apps/web/app/") || file.startsWith("apps/web/e2e/")) {
+  if (file.startsWith("apps/web/app/") || file.startsWith("apps/web/e2e/") || webBuildInput) {
     webE2e.add("bun run --cwd apps/web test:e2e");
   }
   if (file.startsWith("verify/tear/infra/") || file.startsWith("infra/")) {
