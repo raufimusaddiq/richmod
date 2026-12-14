@@ -1,10 +1,10 @@
 import { assert, choice, expect, generated, g, test, type Choice } from "@anomaly/tear/mbt";
 import { makeHostForViewport } from "./support/host.ts";
-import { apiRouteExists, createInitialState, PUBLIC_FIXTURE_TEXT, resolveApi, servedLedger, servedReviews, toPart, type ApiState } from "./support/api.ts";
+import { apiRouteExists, createInitialState, PUBLIC_FIXTURE_TEXT, resolveApi, servedLedger, servedReviews, toPart, type ApiState, type SessionKind } from "./support/api.ts";
 
 type WebAction =
   | { kind: "goto"; url: string }
-  | { kind: "login"; email: string; password: string }
+  | { kind: "login"; email: string; password: string; session: SessionKind }
   | { kind: "logout" }
   | { kind: "record"; type: "expense" | "income"; amount: string; description: string }
   | { kind: "confirmReview"; index: number; answer: number }
@@ -36,7 +36,9 @@ type Snapshot = {
   reviewCards: number;
   reviewMerchants: string[];
   reviewAnswers: number;
+  reviewBadge: boolean;
   reviewEmpty: boolean;
+  noHousehold: boolean;
   dialogOpen: boolean;
   toast: string | null;
   publicText: string;
@@ -45,6 +47,7 @@ type Snapshot = {
 
 const ICON_TARGETS = new Set([".mobile-review", ".theme-toggle"]);
 const RECORD_AMOUNTS = ["1", "999", "1000", "12500", "2500000", "9007199254740993"];
+const SESSION_KINDS: SessionKind[] = ["owner", "member", "no-household", "admin", "5xx-once"];
 
 type State = ApiState;
 
@@ -117,7 +120,9 @@ const OBSERVE = () => {
     reviewCards: document.querySelectorAll(".review-card").length,
     reviewMerchants: Array.from(document.querySelectorAll(".review-card h2")).map((node) => (node.textContent ?? "").replace(/\s+/g, " ").trim()),
     reviewAnswers: document.querySelectorAll(".review-ask .answer-row .answer:not(.more)").length,
+    reviewBadge: Boolean(document.querySelector(".mobile-review .nav-badge")),
     reviewEmpty: Boolean(document.querySelector("#inbox-panel .empty-state")),
+    noHousehold: Boolean(document.querySelector(".no-household-shell")),
     dialogOpen: Boolean(document.querySelector("dialog.quick-record[open]")),
     toast: document.querySelector(".quick-toast")?.textContent?.trim() ?? null,
     publicText: publicScreen ? document.body.innerText.replace(/[\u00a0\u202f]/g, " ").replace(/\s+/g, " ").slice(0, 3000) : "",
@@ -159,10 +164,17 @@ const webHost = makeHostForViewport("desktop", {
         return { submitted: true };
       }
       if (action.kind === "logout") {
-        await page.click(".profile-button");
-        await page.waitForSelector(".profile-menu", { timeout: 5000 });
-        await page.locator(".profile-menu button", { hasText: "Keluar" }).click({ timeout: 5000 });
-        return { clicked: true };
+        const profile = page.locator(".profile-button").first();
+        try {
+          await profile.click({ timeout: 5000 });
+          await page.waitForSelector(".profile-menu", { timeout: 5000 });
+          const adminLink = Boolean(await page.locator(".admin-link").count());
+          await page.locator(".profile-menu button", { hasText: "Keluar" }).click({ timeout: 5000 });
+          return { clicked: true, adminLink };
+        } catch {
+          await page.locator(".no-household-shell button", { hasText: "Keluar" }).click({ timeout: 5000 });
+          return { clicked: true, adminLink: false };
+        }
       }
       if (action.kind === "record") {
         const opened = await clickAny(page, ['button[aria-label="Tambah transaksi"]', ".top-cta", ".mobile-add"]);
@@ -230,6 +242,9 @@ function drain(w: any) {
     if (!state.signedIn && observedPath !== "/settings") {
       assert(pathname.startsWith("/api/v1/auth/") || pathname === "/api/v1/telemetry/events", "signed-out-no-household-requests", `${call.method} ${pathname} reached while signed out on ${observedPath}`);
     }
+    if (state.signedIn && state.sessionKind === "no-household" && observedPath === "/") {
+      assert(pathname.startsWith("/api/v1/auth/") || pathname === "/api/v1/telemetry/events", "no-household-no-scoped-requests", `${call.method} ${pathname} reached while the account has no household`);
+    }
     if (pathname === "/api/v1/transactions" && call.method === "POST") state.recordPosts += 1;
     if (/^\/api\/v1\/reviews\/[^/]+\/confirm$/.test(pathname) && call.method === "POST") {
       const merchant = state.pendingConfirmMerchant;
@@ -263,8 +278,9 @@ export default test<Act, State>({
     if (state.settleLeft > 0) return [choice<Act>({ web: { kind: "settle" } }, 1)];
     const out: Choice<Act>[] = [];
     if (state.path === "/login" && !state.signedIn) {
-      out.push(choice<Act>({ web: { kind: "login", email: "rafi@example.test", password: "benar" } }, 8));
-      out.push(choice<Act>({ web: { kind: "login", email: "rafi@example.test", password: "salah" } }, 2));
+      const loginActs: Act[] = SESSION_KINDS.map((session) => ({ web: { kind: "login", email: "rafi@example.test", password: "benar", session } }));
+      loginActs.push({ web: { kind: "login", email: "rafi@example.test", password: "salah", session: "owner" } });
+      out.push(generated<Act>("login", g.element(loginActs), 10));
     }
     for (const route of ["/login", "/", "/transactions", "/inbox", "/wealth", "/settings"]) {
       if (route === state.path) continue;
@@ -274,8 +290,8 @@ export default test<Act, State>({
       if (weight > 0) out.push(choice<Act>({ web: { kind: "goto", url: route } }, weight));
     }
     if (state.signedIn) {
-      out.push(choice<Act>({ web: { kind: "logout" } }, 3));
-      if (state.path === "/transactions") {
+      if (!state.sessionErrorSeen) out.push(choice<Act>({ web: { kind: "logout" } }, 3));
+      if (state.path === "/transactions" && state.sessionKind !== "no-household" && !state.sessionErrorSeen) {
         const recordNumber = state.recordCount + 1;
         const recordActs: Act[] = [];
         for (const type of ["expense", "income"] as const) {
@@ -285,7 +301,7 @@ export default test<Act, State>({
         }
         out.push(generated<Act>("record", g.element(recordActs), 13));
       }
-      if (state.path === "/inbox") {
+      if (state.path === "/inbox" && !state.sessionErrorSeen) {
         const available = servedReviews(state).length;
         for (let index = 0; index < available; index += 1) {
           for (let answer = 0; answer < 3; answer += 1) {
@@ -321,6 +337,11 @@ export default test<Act, State>({
       state.expectPath = "/";
       state.path = "/";
     }
+    if (web.kind === "login") {
+      state.sessionKind = web.session;
+      state.session5xxUsed = false;
+      state.sessionErrorSeen = false;
+    }
     if (web.kind === "record") {
       state.recordCount += 1;
       state.lastRecord = {
@@ -337,7 +358,10 @@ export default test<Act, State>({
     if (action.kind === "goto") expect(value, "navigation-completed").toEqual({ navigated: action.url });
     if (action.kind === "serveSpending") expect(value, "beranda-opened").toEqual({ navigated: "/" });
     if (action.kind === "login") expect(value, "login-submitted").toEqual({ submitted: true });
-    if (action.kind === "logout") expect(value, "logout-clicked").toEqual({ clicked: true });
+    if (action.kind === "logout") {
+      assert(value.clicked === true, "logout-clicked", String(value.error ?? "the menu did not open"));
+      expect(Boolean(value.adminLink), "admin-link-only-for-admin").toEqual(state.sessionKind === "admin");
+    }
     if (action.kind === "record") {
       assert(value.submitted === true, "record-submitted", String(value.error ?? "the dialog did not submit"));
       for (const target of value.targets ?? []) {
@@ -409,6 +433,9 @@ export default test<Act, State>({
           expect(row.amountColor, "recorded-entry-colour").toEqual(expectedColor);
         }
       }
+      if (snap.appFrame && state.signedIn && state.settleLeft === 0) {
+        expect(snap.reviewBadge, "review-link-only-while-waiting").toEqual(servedReviews(state).length > 0);
+      }
       if (snap.pathname === "/inbox" && state.signedIn && state.settleLeft === 0 && state.confirmPosts.length > 0) {
         const servedMerchants = servedReviews(state).map((review) => review.merchantName);
         for (const post of state.confirmPosts) {
@@ -419,6 +446,12 @@ export default test<Act, State>({
         expect(snap.reviewMerchants, "review-other-stays").toEqual(servedMerchants);
         expect(snap.reviewEmpty, "review-empty-state").toEqual(servedMerchants.length === 0);
       }
+    }
+    if (state.signedIn && state.sessionKind === "no-household" && state.settleLeft === 0) {
+      assert(snap.noHousehold && !snap.appFrame, "no-household-waiting-screen", `${snap.pathname} shows ${snap.noHousehold ? "the app frame" : "no waiting screen"} for a household-less account`);
+    }
+    if (state.sessionErrorSeen && state.settleLeft === 0) {
+      expect(snap.landing, "session-error-does-not-sign-out").toEqual(false);
     }
     if (state.signedIn === false && state.settleLeft === 0) {
       assert(!snap.appFrame, "signed-out-hides-app", `${snap.pathname} shows the app shell while signed out`);

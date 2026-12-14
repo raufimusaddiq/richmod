@@ -31,12 +31,17 @@ export type Review = {
   suggestedCategories: { id: string; name: string; reason: string }[];
 };
 
+export type SessionKind = "owner" | "member" | "no-household" | "admin" | "5xx-once";
+
 export type ConfirmPost = { postedId: string; categoryId: string; servedId: string | null; suggestions: string[]; merchant: string };
 
 export type ApiState = {
   path: string;
   settleLeft: number;
   signedIn: boolean;
+  sessionKind: SessionKind | null;
+  session5xxUsed: boolean;
+  sessionErrorSeen: boolean;
   recorded: Tx[];
   confirmedIds: string[];
   expenseDelta: string;
@@ -70,13 +75,20 @@ export function apiRouteExists(method: string, path: string) {
 
 const HOUSEHOLD = { id: "household-1", name: "Rumah Rafi" };
 
-const OWNER = {
+const PRINCIPAL = {
   userId: "user-1",
   email: "rafi@example.test",
   displayName: "Rafi",
   isSuperAdmin: false,
   household: { id: "household-1", role: "OWNER" },
 };
+
+function principalFor(kind: SessionKind | null) {
+  if (kind === "member") return { ...PRINCIPAL, household: { id: "household-1", role: "MEMBER" } };
+  if (kind === "no-household") return { ...PRINCIPAL, household: null };
+  if (kind === "admin") return { ...PRINCIPAL, isSuperAdmin: true };
+  return PRINCIPAL;
+}
 
 const TRANSACTION_BODY_KEYS = new Set(["type", "amount", "transactionAt", "description", "note", "accountId", "categoryId", "purpose", "relatedWealthAccountId"]);
 
@@ -199,6 +211,7 @@ export function servedLedger(state: ApiState): Tx[] {
 }
 
 export function servedReviews(state: ApiState): Review[] {
+  if (state.sessionKind === "no-household") return [];
   return REVIEW_FIXTURES.filter((review) => !state.confirmedIds.includes(review.id));
 }
 
@@ -217,6 +230,9 @@ export function createInitialState(): ApiState {
     path: "/",
     settleLeft: 0,
     signedIn: false,
+    sessionKind: null,
+    session5xxUsed: false,
+    sessionErrorSeen: false,
     recorded: [],
     confirmedIds: [],
     expenseDelta: "-900000",
@@ -294,17 +310,26 @@ export function resolveApi(state: ApiState, call: { path: string; method: string
     }
     state.signedIn = true;
     state.failedLogin = false;
-    return { status: 200, json: OWNER };
+    state.session5xxUsed = false;
+    return { status: 200, json: principalFor(state.sessionKind) };
   }
   if (pathname === "/api/v1/auth/logout" && method === "POST") {
     state.signedIn = false;
+    state.sessionKind = null;
+    state.sessionErrorSeen = false;
     return { status: 204, json: null };
   }
   if (pathname === "/api/v1/auth/me") {
     if (!state.signedIn) {
       return { status: 401, json: { error: "authentication required" } };
     }
-    return { status: 200, json: OWNER };
+    if (state.sessionKind === "5xx-once" && !state.session5xxUsed) {
+      state.session5xxUsed = true;
+      state.sessionErrorSeen = true;
+      return { status: 503, json: { error: "unable to resolve account context" } };
+    }
+    state.sessionErrorSeen = false;
+    return { status: 200, json: principalFor(state.sessionKind) };
   }
   if (!state.signedIn) return { status: 401, json: { error: "authentication required" } };
 
