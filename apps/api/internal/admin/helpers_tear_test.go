@@ -32,9 +32,9 @@ type ahAction struct {
 
 func adminHelpersDef() tearhost.TestDef {
 	return tearhost.TestDef{
-		Info:    tearhost.TestInfo{ID: "admin-helpers", Description: "cursor round-trip and kind rejection, pageLimit clamp, dateBound, safeJobRefs redaction, reviewAgeMs freeze", MaxSteps: 6, Hosts: []string{"app"}},
-		Open:    func(_ tearhost.Ctx) (any, error) { return &struct{}{}, nil },
-		Close:   func(any) error { return nil },
+		Info:  tearhost.TestInfo{ID: "admin-helpers", Description: "cursor round-trip and kind rejection, pageLimit clamp, dateBound, safeJobRefs redaction, reviewAgeMs freeze", MaxSteps: 6, Hosts: []string{"app"}},
+		Open:  func(_ tearhost.Ctx) (any, error) { return &struct{}{}, nil },
+		Close: func(any) error { return nil },
 		Choices: func(*tearhost.World) ([]tearhost.Choice, error) {
 			return []tearhost.Choice{
 				tearhost.Generated("cursor", tearhost.GObject(

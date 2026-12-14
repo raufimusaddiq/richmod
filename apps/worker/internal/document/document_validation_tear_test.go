@@ -42,6 +42,7 @@ func daExpectIdentity(ids []screenshotIdentifier, prec string, hasAt bool) bool 
 	}
 	return true
 }
+
 var daGroupedRe = regexp.MustCompile(`^ Rp[0-9]{1,3}(\.[0-9]{3})*$`)
 
 var daShotReceived = time.Date(2026, 9, 23, 8, 30, 0, 0, time.UTC)
@@ -650,7 +651,7 @@ func daDoValidation(a daValAction) daValReply {
 	case "autoconfirm-row":
 		row := validatedScreenshotRow{
 			Value: screenshotRow{Direction: "OUT", Amount: ptr("54000"), Merchant: "Warung", Confidence: a.Conf, CategoryConfidence: a.CatConf},
-			Type: a.Type, DateKnown: a.DateKnown, CategoryDecided: a.CatKnown, MerchantReview: a.MerchRev,
+			Type:  a.Type, DateKnown: a.DateKnown, CategoryDecided: a.CatKnown, MerchantReview: a.MerchRev,
 			CategoryFromMemory: a.Memory, Matched: nil,
 		}
 		if !a.HasAmount {
@@ -1185,4 +1186,3 @@ func daPriorIDsForMode(m int) []screenshotIdentifier {
 }
 
 func daCurrIDsForMode(m int) []screenshotIdentifier { return daCurrIdsForMode(m) }
-

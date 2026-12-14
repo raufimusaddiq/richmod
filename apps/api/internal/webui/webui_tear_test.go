@@ -36,9 +36,9 @@ var wuFiles = fstest.MapFS{
 
 func webuiDef() tearhost.TestDef {
 	return tearhost.TestDef{
-		Info:    tearhost.TestInfo{ID: "webui-rules", Description: "method gate, cache classes, redirect, traversal, 404 page, content types", MaxSteps: 8, Hosts: []string{"app"}},
-		Open:    func(_ tearhost.Ctx) (any, error) { return NewHandler(wuFiles), nil },
-		Close:   func(any) error { return nil },
+		Info:  tearhost.TestInfo{ID: "webui-rules", Description: "method gate, cache classes, redirect, traversal, 404 page, content types", MaxSteps: 8, Hosts: []string{"app"}},
+		Open:  func(_ tearhost.Ctx) (any, error) { return NewHandler(wuFiles), nil },
+		Close: func(any) error { return nil },
 		Choices: func(*tearhost.World) ([]tearhost.Choice, error) {
 			return []tearhost.Choice{
 				tearhost.Generated("fetch", tearhost.GObject(
@@ -94,7 +94,7 @@ func wuJudge(act wuAction, rec *httptest.ResponseRecorder) error {
 	}
 	wantCache := map[string]string{
 		"/": "no-store, max-age=0", "/transactions": "no-store, max-age=0", "/transactions.html": "no-store, max-age=0",
-		"/login": cacheOtherHTML,
+		"/login":                 cacheOtherHTML,
 		"/assets/main-abc123.js": cacheImmutable, "/fonts/inter.woff2": cachePublic, "/icons/icon-192.png": cachePublic,
 		"/opengraph-image": cacheMetadata, "/manifest.webmanifest": cacheMetadata, "/build-id.txt": cacheMetadata,
 		"/sw.js": cacheServiceWorker,

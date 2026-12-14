@@ -28,17 +28,17 @@ type wm2Action struct {
 }
 
 type wm2Reply struct {
-	Op       string `json:"op"`
-	Action   string `json:"action"`
-	Perm     bool   `json:"perm"`
-	FinalQ   bool   `json:"finalq"`
-	Same     bool   `json:"same"`
-	Enabled  bool   `json:"enabled"`
-	Drained  bool   `json:"drained"`
-	TermNil  bool   `json:"term_nil"`
-	DimsOK   bool   `json:"dims_ok"`
-	UUIDOK   bool   `json:"uuid_ok"`
-	Kind     string `json:"kind"`
+	Op      string `json:"op"`
+	Action  string `json:"action"`
+	Perm    bool   `json:"perm"`
+	FinalQ  bool   `json:"finalq"`
+	Same    bool   `json:"same"`
+	Enabled bool   `json:"enabled"`
+	Drained bool   `json:"drained"`
+	TermNil bool   `json:"term_nil"`
+	DimsOK  bool   `json:"dims_ok"`
+	UUIDOK  bool   `json:"uuid_ok"`
+	Kind    string `json:"kind"`
 }
 
 func init() { RegisterTear(wm2Def()) }

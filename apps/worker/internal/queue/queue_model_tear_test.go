@@ -22,14 +22,14 @@ type qmApp struct {
 }
 
 type qmState struct {
-	Seeded   bool              `json:"seeded"`
+	Seeded   bool                 `json:"seeded"`
 	Jobs     map[string]qmJobInfo `json:"jobs"`
-	Claimed  map[string]bool   `json:"claimed"`
-	Terminal map[string]string `json:"terminal"`
-	Hooks    map[string]int    `json:"hooks"`
-	Order    []string          `json:"order"`
-	Prev     map[string]qmSnap `json:"prev,omitempty"`
-	Fair     qmFair            `json:"fair"`
+	Claimed  map[string]bool      `json:"claimed"`
+	Terminal map[string]string    `json:"terminal"`
+	Hooks    map[string]int       `json:"hooks"`
+	Order    []string             `json:"order"`
+	Prev     map[string]qmSnap    `json:"prev,omitempty"`
+	Fair     qmFair               `json:"fair"`
 	mu       sync.Mutex
 }
 
@@ -216,23 +216,23 @@ func qmChoices(w *tearhost.World) ([]tearhost.Choice, error) {
 		), 4),
 		tearhost.Generated("settle", tearhost.GObject(
 			tearhost.GenField{Name: "op", Gen: tearhost.GConst("settle")},
-			tearhost.GenField{Name: "job", Gen: tearhost.GInt(0, int64(n - 1))},
+			tearhost.GenField{Name: "job", Gen: tearhost.GInt(0, int64(n-1))},
 			tearhost.GenField{Name: "worker", Gen: tearhost.GInt(0, 2)},
 			tearhost.GenField{Name: "kind", Gen: tearhost.GElement("succeed", "fail", "defer", "release", "permfail")},
 			tearhost.GenField{Name: "hook", Gen: tearhost.GElement("none", "ok", "err")},
 		), 4),
 		tearhost.Generated("expire", tearhost.GObject(
 			tearhost.GenField{Name: "op", Gen: tearhost.GConst("expire")},
-			tearhost.GenField{Name: "job", Gen: tearhost.GInt(0, int64(n - 1))},
+			tearhost.GenField{Name: "job", Gen: tearhost.GInt(0, int64(n-1))},
 		), 1),
 		tearhost.Generated("renew", tearhost.GObject(
 			tearhost.GenField{Name: "op", Gen: tearhost.GConst("renews")},
-			tearhost.GenField{Name: "job", Gen: tearhost.GInt(0, int64(n - 1))},
+			tearhost.GenField{Name: "job", Gen: tearhost.GInt(0, int64(n-1))},
 			tearhost.GenField{Name: "worker", Gen: tearhost.GInt(0, 2)},
 		), 1),
 		tearhost.Generated("makedue", tearhost.GObject(
 			tearhost.GenField{Name: "op", Gen: tearhost.GConst("makedue")},
-			tearhost.GenField{Name: "job", Gen: tearhost.GInt(0, int64(n - 1))},
+			tearhost.GenField{Name: "job", Gen: tearhost.GInt(0, int64(n-1))},
 		), 1),
 		tearhost.Generated("claimall", tearhost.GObject(
 			tearhost.GenField{Name: "op", Gen: tearhost.GConst("claimall")},

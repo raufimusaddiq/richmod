@@ -55,7 +55,7 @@ var acdbCounter atomic.Uint64
 
 func init() {
 	tearTests = append(tearTests, tearhost.TestDef{
-		Info:    tearhost.TestInfo{ID: "ac-intent-db", Description: "Load isolates households, counts only confirmed cycle activity by generated sums, quality scoped, wealth reconciles exactly", MaxSteps: 12, Hosts: []string{"app"}},
+		Info: tearhost.TestInfo{ID: "ac-intent-db", Description: "Load isolates households, counts only confirmed cycle activity by generated sums, quality scoped, wealth reconciles exactly", MaxSteps: 12, Hosts: []string{"app"}},
 		Open: func(ctx tearhost.Ctx) (any, error) {
 			url := os.Getenv("TEST_DATABASE_URL")
 			if url == "" {
@@ -443,7 +443,7 @@ func (a *acdbApp) seedCase(ctx context.Context, mode, bAmt, cAmt, dAmt int64) (a
 	}
 	a.selfEvent = insert(`INSERT INTO source_event(household_id,source_type,external_id,received_at,payload_hash,processing_status) VALUES($1,'TELEGRAM_TEXT',$2,('2026-09-09'::date::timestamp AT TIME ZONE 'Asia/Jakarta'),decode(md5($2::text),'hex'),'RECEIVED') RETURNING id`, a.household, "self-"+extra)
 	for _, st := range []string{"RECEIVED", "PROCESSING", "FAILED"} {
-		_ = insert(`INSERT INTO source_event(household_id,source_type,external_id,received_at,payload_hash,processing_status) VALUES($1,'TELEGRAM_TEXT',$2,('2026-09-09'::date::timestamp AT TIME ZONE 'Asia/Jakarta'),decode(md5($2::text),'hex'),$3) RETURNING id`, a.household, ("other-"+st+"-"+extra), st)
+		_ = insert(`INSERT INTO source_event(household_id,source_type,external_id,received_at,payload_hash,processing_status) VALUES($1,'TELEGRAM_TEXT',$2,('2026-09-09'::date::timestamp AT TIME ZONE 'Asia/Jakarta'),decode(md5($2::text),'hex'),$3) RETURNING id`, a.household, ("other-" + st + "-" + extra), st)
 	}
 	_ = insert(`INSERT INTO source_event(household_id,source_type,external_id,received_at,payload_hash,processing_status) VALUES($1,'TELEGRAM_TEXT',$2,('2026-08-20'::date::timestamp AT TIME ZONE 'Asia/Jakarta'),decode(md5($2::text),'hex'),'FAILED') RETURNING id`, a.household, "previous-failure-"+extra)
 	prevNW := int64(20000000)

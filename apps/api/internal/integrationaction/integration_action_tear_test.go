@@ -33,9 +33,9 @@ type iaApp struct {
 }
 
 type iaSource struct {
-	ID      string
-	Status  string
-	Jobs    []string
+	ID     string
+	Status string
+	Jobs   []string
 }
 
 type iaActionRow struct {
@@ -61,18 +61,18 @@ type iaAct struct {
 }
 
 type iaReply struct {
-	Op       string   `json:"op"`
-	Status   int      `json:"status"`
-	Count    int      `json:"count"`
-	IDs      []string `json:"ids,omitempty"`
-	HasURL   *bool    `json:"hasUrl,omitempty"`
-	HasCode  *bool    `json:"hasCode,omitempty"`
-	SrcStatus string  `json:"srcStatus,omitempty"`
-	Audit    int      `json:"audit"`
-	ResolveAudit int  `json:"resolveAudit"`
-	AutoAudit    int  `json:"autoAudit"`
-	SrcID    string   `json:"srcId,omitempty"`
-	ActionID string   `json:"actionId,omitempty"`
+	Op           string   `json:"op"`
+	Status       int      `json:"status"`
+	Count        int      `json:"count"`
+	IDs          []string `json:"ids,omitempty"`
+	HasURL       *bool    `json:"hasUrl,omitempty"`
+	HasCode      *bool    `json:"hasCode,omitempty"`
+	SrcStatus    string   `json:"srcStatus,omitempty"`
+	Audit        int      `json:"audit"`
+	ResolveAudit int      `json:"resolveAudit"`
+	AutoAudit    int      `json:"autoAudit"`
+	SrcID        string   `json:"srcId,omitempty"`
+	ActionID     string   `json:"actionId,omitempty"`
 }
 
 func iaNewState() *iaState {

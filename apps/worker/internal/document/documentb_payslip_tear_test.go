@@ -36,23 +36,23 @@ type dbPSState struct {
 }
 
 type dbPSAction struct {
-	Op         string  `json:"op"`
-	Period     string  `json:"period"`
-	Employer   string  `json:"employer"`
-	EmpLen     int     `json:"empLen"`
-	NetMode    int     `json:"netMode"`
-	GrossMode  int     `json:"grossMode"`
-	Currency   string  `json:"currency"`
-	PayKind    int     `json:"payKind"`
-	Conf       float64 `json:"conf"`
-	AllowKind  int     `json:"allowKind"`
-	DedKind    int     `json:"dedKind"`
-	OtherKind  int     `json:"otherKind"`
-	RawMode    int     `json:"rawMode"`
-	ArithOK    bool    `json:"arithOK"`
-	DescLen    int     `json:"descLen"`
-	WholeMode  int     `json:"wholeMode"`
-	WholePos   bool    `json:"wholePos"`
+	Op        string  `json:"op"`
+	Period    string  `json:"period"`
+	Employer  string  `json:"employer"`
+	EmpLen    int     `json:"empLen"`
+	NetMode   int     `json:"netMode"`
+	GrossMode int     `json:"grossMode"`
+	Currency  string  `json:"currency"`
+	PayKind   int     `json:"payKind"`
+	Conf      float64 `json:"conf"`
+	AllowKind int     `json:"allowKind"`
+	DedKind   int     `json:"dedKind"`
+	OtherKind int     `json:"otherKind"`
+	RawMode   int     `json:"rawMode"`
+	ArithOK   bool    `json:"arithOK"`
+	DescLen   int     `json:"descLen"`
+	WholeMode int     `json:"wholeMode"`
+	WholePos  bool    `json:"wholePos"`
 }
 
 type dbPSReply struct {
@@ -107,10 +107,10 @@ func dbBuildPayslip(a dbPSAction) payslipExtraction {
 		employer = strings.Repeat("x", a.EmpLen)
 	}
 	v := payslipExtraction{
-		Period:   a.Period,
-		Employer: employer,
-		NetPay:   "16000000",
-		Currency: a.Currency,
+		Period:     a.Period,
+		Employer:   employer,
+		NetPay:     "16000000",
+		Currency:   a.Currency,
 		Confidence: a.Conf,
 	}
 	gross := dbMoney(int64(a.GrossMode), 0)
@@ -258,7 +258,7 @@ func dbPayslipDef() tearhost.TestDef {
 					f("grossMode", tearhost.GElement(-1, 0, 10)),
 					f("otherKind", tearhost.GInt(0, 2)),
 					f("arithOK", tearhost.GBool()),
-								),
+				),
 				mk("wholeschema", 2,
 					f("wholeMode", tearhost.GInt(0, 8)),
 					f("wholePos", tearhost.GBool()),

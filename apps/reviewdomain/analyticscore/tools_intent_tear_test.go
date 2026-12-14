@@ -13,7 +13,7 @@ import (
 
 func init() {
 	tearTests = append(tearTests, tearhost.TestDef{
-		Info:    tearhost.TestInfo{ID: "ac-intent-tools", Description: "analytical tools strict read-only; DecodeArgs verdicts; refs session-issued; no canonical ids leak; untrusted text defanged", MaxSteps: 10, Hosts: []string{"app"}},
+		Info: tearhost.TestInfo{ID: "ac-intent-tools", Description: "analytical tools strict read-only; DecodeArgs verdicts; refs session-issued; no canonical ids leak; untrusted text defanged", MaxSteps: 10, Hosts: []string{"app"}},
 		Choices: func(*tearhost.World) ([]tearhost.Choice, error) {
 			tools := []any{}
 			for _, t := range Tools() {
@@ -114,17 +114,17 @@ func init() {
 			var o acIntentOp
 			_ = json.Unmarshal(sent.Action, &o)
 			var got struct {
-				Tool       string         `json:"tool"`
-				ArgsRaw    string         `json:"argsRaw"`
-				ArgsErr    bool           `json:"argsErr"`
-				IsRead     bool           `json:"isRead"`
-				Known      bool           `json:"known"`
-				Defanged   string         `json:"defanged"`
-				HasCycle   bool           `json:"hasCycle"`
-				HasRef     bool           `json:"hasRef"`
-				Reads      map[string]any `json:"reads"`
-				Declared   map[string]any `json:"declared"`
-				RefUsed    string         `json:"refUsed"`
+				Tool     string         `json:"tool"`
+				ArgsRaw  string         `json:"argsRaw"`
+				ArgsErr  bool           `json:"argsErr"`
+				IsRead   bool           `json:"isRead"`
+				Known    bool           `json:"known"`
+				Defanged string         `json:"defanged"`
+				HasCycle bool           `json:"hasCycle"`
+				HasRef   bool           `json:"hasRef"`
+				Reads    map[string]any `json:"reads"`
+				Declared map[string]any `json:"declared"`
+				RefUsed  string         `json:"refUsed"`
 			}
 			if err := json.Unmarshal(reply, &got); err != nil {
 				return err

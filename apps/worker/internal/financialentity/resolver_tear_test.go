@@ -20,22 +20,22 @@ func init() {
 }
 
 type resApp struct {
-	pool    *pgxpool.Pool
+	pool      *pgxpool.Pool
 	household string
-	foreign string
-	stamp   string
-	accounts []resAcct
-	wealths  []resAcct
+	foreign   string
+	stamp     string
+	accounts  []resAcct
+	wealths   []resAcct
 }
 
 type resAcct struct {
-	ID        string
-	Kind      string
-	Name      string
-	Inst      string
-	Alias     string
-	Foreign   bool
-	Inactive  bool
+	ID       string
+	Kind     string
+	Name     string
+	Inst     string
+	Alias    string
+	Foreign  bool
+	Inactive bool
 }
 
 type resState struct {
@@ -135,7 +135,7 @@ func resolverDef() tearhost.TestDef {
 				return resAcct{ID: id, Kind: "wealth", Name: name, Inst: inst, Alias: alias, Foreign: hh != a.household, Inactive: inactive}, nil
 			}
 			for _, spec := range []struct {
-				kind string
+				kind              string
 				name, inst, alias string
 				foreign, inactive bool
 			}{
@@ -210,7 +210,7 @@ func resolverDef() tearhost.TestDef {
 			}
 			ent := all[act.Idx]
 			if act.Op == "normalize" {
-				b, _ := json.Marshal(resReply{Op: act.Op, Norm: Normalize("  JÁGO—Autodebit  "+ent.Name)})
+				b, _ := json.Marshal(resReply{Op: act.Op, Norm: Normalize("  JÁGO—Autodebit  " + ent.Name)})
 				return b, nil
 			}
 			hint := ent.Name

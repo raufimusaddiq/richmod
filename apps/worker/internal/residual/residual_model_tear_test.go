@@ -17,31 +17,31 @@ import (
 type rmApp struct {
 	mu        sync.Mutex
 	intakeIDs []string
-	pool     *pgxpool.Pool
-	hh       string
-	user     string
-	primary  string
-	ordinary string
-	source   string
-	startEv  string
-	endEv    string
-	ordEv    string
-	wealth   string
-	stamp    int64
+	pool      *pgxpool.Pool
+	hh        string
+	user      string
+	primary   string
+	ordinary  string
+	source    string
+	startEv   string
+	endEv     string
+	ordEv     string
+	wealth    string
+	stamp     int64
 }
 
 type rmState struct {
-	Generated   map[string]bool `json:"generated"`
-	Open        map[string]bool `json:"open"`
-	Delta       int64           `json:"delta"`
-	DeltaPre    int64           `json:"delta_pre"`
-	DeltaAtGen  int64           `json:"delta_at_gen"`
-	HasGen      bool            `json:"has_gen"`
-	IntakeAfterGen int64        `json:"intake_after_gen"`
-	Intakes     []rmIntake      `json:"intakes"`
-	CorrDelta   int64           `json:"corr_delta"`
-	EditPrev    int             `json:"edit_prev"`
-	EditArmed   bool            `json:"edit_armed"`
+	Generated      map[string]bool `json:"generated"`
+	Open           map[string]bool `json:"open"`
+	Delta          int64           `json:"delta"`
+	DeltaPre       int64           `json:"delta_pre"`
+	DeltaAtGen     int64           `json:"delta_at_gen"`
+	HasGen         bool            `json:"has_gen"`
+	IntakeAfterGen int64           `json:"intake_after_gen"`
+	Intakes        []rmIntake      `json:"intakes"`
+	CorrDelta      int64           `json:"corr_delta"`
+	EditPrev       int             `json:"edit_prev"`
+	EditArmed      bool            `json:"edit_armed"`
 }
 
 type rmIntake struct {
@@ -65,9 +65,9 @@ type rmAction struct {
 
 type rmReply struct {
 	Edits   int    `json:"edits"`
-	Email  string `json:"email,omitempty"`
-	At     string `json:"at,omitempty"`
-	Amount int    `json:"amount,omitempty"`
+	Email   string `json:"email,omitempty"`
+	At      string `json:"at,omitempty"`
+	Amount  int    `json:"amount,omitempty"`
 	Op      string `json:"op"`
 	Target  string `json:"target"`
 	Err     bool   `json:"err"`

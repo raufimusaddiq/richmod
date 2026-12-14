@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing/fstest"
 
-	"github.com/raufimusaddiq/richmod/apps/reviewdomain/tearhost"
 	"github.com/raufimusaddiq/richmod/apps/api/internal/webui"
+	"github.com/raufimusaddiq/richmod/apps/reviewdomain/tearhost"
 )
 
 func init() {
@@ -24,9 +24,9 @@ type apiAction struct {
 
 func apiRulesDef() tearhost.TestDef {
 	return tearhost.TestDef{
-		Info:    tearhost.TestInfo{ID: "api-routing-rules", Description: "api-owned path prefixes vs UI lookalikes, API vs UI security headers", MaxSteps: 6, Hosts: []string{"app"}},
-		Open:    func(_ tearhost.Ctx) (any, error) { return &struct{}{}, nil },
-		Close:   func(any) error { return nil },
+		Info:  tearhost.TestInfo{ID: "api-routing-rules", Description: "api-owned path prefixes vs UI lookalikes, API vs UI security headers", MaxSteps: 6, Hosts: []string{"app"}},
+		Open:  func(_ tearhost.Ctx) (any, error) { return &struct{}{}, nil },
+		Close: func(any) error { return nil },
 		Choices: func(*tearhost.World) ([]tearhost.Choice, error) {
 			return []tearhost.Choice{
 				tearhost.Generated("owned", tearhost.GObject(

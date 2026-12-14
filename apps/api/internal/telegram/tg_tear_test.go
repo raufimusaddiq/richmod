@@ -155,11 +155,14 @@ func (f *tgFull) reset(err error) {
 
 func tgDef() tearhost.TestDef {
 	return tearhost.TestDef{
-		Info:      tearhost.TestInfo{ID: "telegram-model", Description: "webhook secret, routing (start/photo/document/callback/text), replay dedupe, live-card reply job, link lifecycle, unauthorized hides identity", MaxSteps: 12, Hosts: []string{"app"}, Concurrency: 2},
-		NewState:  func() any { return &struct{}{} },
-		Open:      tgOpen,
-		Close:     func(app any) error { app.(*tgApp).pool.Close(); return nil },
-		Observe:   func(app any, _ tearhost.Ctx) tearhost.Raw { b, _ := json.Marshal(map[string]any{"hh": app.(*tgApp).hh}); return b },
+		Info:     tearhost.TestInfo{ID: "telegram-model", Description: "webhook secret, routing (start/photo/document/callback/text), replay dedupe, live-card reply job, link lifecycle, unauthorized hides identity", MaxSteps: 12, Hosts: []string{"app"}, Concurrency: 2},
+		NewState: func() any { return &struct{}{} },
+		Open:     tgOpen,
+		Close:    func(app any) error { app.(*tgApp).pool.Close(); return nil },
+		Observe: func(app any, _ tearhost.Ctx) tearhost.Raw {
+			b, _ := json.Marshal(map[string]any{"hh": app.(*tgApp).hh})
+			return b
+		},
 		Choices: func(*tearhost.World) ([]tearhost.Choice, error) {
 			return []tearhost.Choice{
 				tearhost.Generated("webhook-route", tearhost.GObject(
@@ -636,7 +639,7 @@ func tgLiveCardReply(a *tgApp, act tgAction) tgReply {
 		}
 		if act.Kind == "live-recipient" {
 			replyTo = msgID
-	
+
 		} else if act.Kind == "unrelated" {
 			replyTo = msgID + 424242
 		} else {

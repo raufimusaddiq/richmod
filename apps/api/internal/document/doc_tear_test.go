@@ -29,21 +29,21 @@ func init() {
 }
 
 type docApp struct {
-	pool     *pgxpool.Pool
-	h        *Handler
-	root     string
-	stamp    string
-	hh       string
-	foreign  string
-	user     string
-	fuser    string
-	pngA     []byte
-	pngB     []byte
-	docs     []string
-	fdocs    []string
-	blobs    int
-	jobN     int
-	auditN   int
+	pool        *pgxpool.Pool
+	h           *Handler
+	root        string
+	stamp       string
+	hh          string
+	foreign     string
+	user        string
+	fuser       string
+	pngA        []byte
+	pngB        []byte
+	docs        []string
+	fdocs       []string
+	blobs       int
+	jobN        int
+	auditN      int
 	uploadedIDs []string
 }
 
@@ -65,11 +65,14 @@ type docReply struct {
 
 func docDef() tearhost.TestDef {
 	return tearhost.TestDef{
-		Info:      tearhost.TestInfo{ID: "document-model", Description: "image validation, upload dedupe and duplicate-page refusal, list scoping/paging, reprocess once, thumbnail etag", MaxSteps: 12, Hosts: []string{"app"}, Concurrency: 2},
-		NewState:  func() any { return &struct{}{} },
-		Open:      docOpen,
-		Close:     func(app any) error { app.(*docApp).pool.Close(); return nil },
-		Observe:   func(app any, _ tearhost.Ctx) tearhost.Raw { b, _ := json.Marshal(map[string]any{"docs": len(app.(*docApp).docs)}); return b },
+		Info:     tearhost.TestInfo{ID: "document-model", Description: "image validation, upload dedupe and duplicate-page refusal, list scoping/paging, reprocess once, thumbnail etag", MaxSteps: 12, Hosts: []string{"app"}, Concurrency: 2},
+		NewState: func() any { return &struct{}{} },
+		Open:     docOpen,
+		Close:    func(app any) error { app.(*docApp).pool.Close(); return nil },
+		Observe: func(app any, _ tearhost.Ctx) tearhost.Raw {
+			b, _ := json.Marshal(map[string]any{"docs": len(app.(*docApp).docs)})
+			return b
+		},
 		Choices: func(*tearhost.World) ([]tearhost.Choice, error) {
 			return []tearhost.Choice{
 				tearhost.Generated("upload", tearhost.GObject(
@@ -347,7 +350,7 @@ func docList(a *docApp, act docAction) docReply {
 			}
 		}
 		if !found {
-			return docReply{Op: act.Op, Status: 500, Kind: "foreign-leak:"+id}
+			return docReply{Op: act.Op, Status: 500, Kind: "foreign-leak:" + id}
 		}
 	}
 	if act.Kind == "walk" {

@@ -53,70 +53,70 @@ type daLifeAction struct {
 }
 
 type daLifeReply struct {
-	Op          string `json:"op"`
-	Kind        string `json:"kind"`
-	DocID       string `json:"docId,omitempty"`
-	SrcID       string `json:"srcId,omitempty"`
-	Err         string `json:"err,omitempty"`
-	DocStatus   string `json:"docStatus,omitempty"`
-	SrcStatus   string `json:"srcStatus,omitempty"`
-	Reviews     int    `json:"reviews,omitempty"`
-	Proposals   int    `json:"proposals,omitempty"`
-	Transactions int   `json:"transactions,omitempty"`
-	Actions     int    `json:"actions,omitempty"`
-	ObsStatus   string `json:"obsStatus,omitempty"`
-	ResolvedAcct string `json:"resolvedAcct,omitempty"`
-	GwCalls     int    `json:"gwCalls,omitempty"`
-	RepairCount int    `json:"repairCount,omitempty"`
-	PageCount   int    `json:"pageCount,omitempty"`
-	EvidenceJobs int   `json:"evidenceJobs,omitempty"`
-	ReviewID    string `json:"reviewId,omitempty"`
-	ReviewType  string `json:"reviewType,omitempty"`
-	ReviewStatus string `json:"reviewStatus,omitempty"`
-	Jobs        int    `json:"jobs,omitempty"`
-	Marker      bool   `json:"marker,omitempty"`
-	ChatOK      bool   `json:"chatOk,omitempty"`
-	ReplyOK     bool   `json:"replyOk,omitempty"`
-	BindOK      bool   `json:"bindOk,omitempty"`
-	TextPrefix  string `json:"textPrefix,omitempty"`
-	ProposalAmt string `json:"proposalAmt,omitempty"`
-	ProposalDesc string `json:"proposalDesc,omitempty"`
-	IdentKept   string `json:"identKept,omitempty"`
-	Desc        string `json:"desc,omitempty"`
-	Validated   bool   `json:"validated,omitempty"`
-	BaseDesc    string `json:"baseDesc,omitempty"`
-	BaseAmt     string `json:"baseAmt,omitempty"`
-	BaseMerchant string `json:"baseMerchant,omitempty"`
-	BaseCat     string `json:"baseCat,omitempty"`
-	PropMerchant string `json:"propMerchant,omitempty"`
-	PropCat     string `json:"propCat,omitempty"`
-	ReprocDoc   string `json:"reprocDoc,omitempty"`
-	ReprocSrc   string `json:"reprocSrc,omitempty"`
-	ReprocJobs  int    `json:"reprocJobs,omitempty"`
-	ReprocProps int    `json:"reprocProps,omitempty"`
-	ReprocAmt   string `json:"reprocAmt,omitempty"`
-	ReprocValidated bool `json:"reprocValidated,omitempty"`
+	Op                 string `json:"op"`
+	Kind               string `json:"kind"`
+	DocID              string `json:"docId,omitempty"`
+	SrcID              string `json:"srcId,omitempty"`
+	Err                string `json:"err,omitempty"`
+	DocStatus          string `json:"docStatus,omitempty"`
+	SrcStatus          string `json:"srcStatus,omitempty"`
+	Reviews            int    `json:"reviews,omitempty"`
+	Proposals          int    `json:"proposals,omitempty"`
+	Transactions       int    `json:"transactions,omitempty"`
+	Actions            int    `json:"actions,omitempty"`
+	ObsStatus          string `json:"obsStatus,omitempty"`
+	ResolvedAcct       string `json:"resolvedAcct,omitempty"`
+	GwCalls            int    `json:"gwCalls,omitempty"`
+	RepairCount        int    `json:"repairCount,omitempty"`
+	PageCount          int    `json:"pageCount,omitempty"`
+	EvidenceJobs       int    `json:"evidenceJobs,omitempty"`
+	ReviewID           string `json:"reviewId,omitempty"`
+	ReviewType         string `json:"reviewType,omitempty"`
+	ReviewStatus       string `json:"reviewStatus,omitempty"`
+	Jobs               int    `json:"jobs,omitempty"`
+	Marker             bool   `json:"marker,omitempty"`
+	ChatOK             bool   `json:"chatOk,omitempty"`
+	ReplyOK            bool   `json:"replyOk,omitempty"`
+	BindOK             bool   `json:"bindOk,omitempty"`
+	TextPrefix         string `json:"textPrefix,omitempty"`
+	ProposalAmt        string `json:"proposalAmt,omitempty"`
+	ProposalDesc       string `json:"proposalDesc,omitempty"`
+	IdentKept          string `json:"identKept,omitempty"`
+	Desc               string `json:"desc,omitempty"`
+	Validated          bool   `json:"validated,omitempty"`
+	BaseDesc           string `json:"baseDesc,omitempty"`
+	BaseAmt            string `json:"baseAmt,omitempty"`
+	BaseMerchant       string `json:"baseMerchant,omitempty"`
+	BaseCat            string `json:"baseCat,omitempty"`
+	PropMerchant       string `json:"propMerchant,omitempty"`
+	PropCat            string `json:"propCat,omitempty"`
+	ReprocDoc          string `json:"reprocDoc,omitempty"`
+	ReprocSrc          string `json:"reprocSrc,omitempty"`
+	ReprocJobs         int    `json:"reprocJobs,omitempty"`
+	ReprocProps        int    `json:"reprocProps,omitempty"`
+	ReprocAmt          string `json:"reprocAmt,omitempty"`
+	ReprocValidated    bool   `json:"reprocValidated,omitempty"`
 	ReprocReviewStatus string `json:"reprocReviewStatus,omitempty"`
-	ReprocResolution string `json:"reprocResolution,omitempty"`
-	ReprocExtractions int `json:"reprocExtractions,omitempty"`
-	IgnoreStatus string `json:"ignoreStatus,omitempty"`
-	IgnoreSrc   string `json:"ignoreSrc,omitempty"`
-	RerunID     string `json:"rerunId,omitempty"`
-	PromptHasKind bool `json:"promptHasKind,omitempty"`
-	PromptHasDup bool `json:"promptHasDup,omitempty"`
+	ReprocResolution   string `json:"reprocResolution,omitempty"`
+	ReprocExtractions  int    `json:"reprocExtractions,omitempty"`
+	IgnoreStatus       string `json:"ignoreStatus,omitempty"`
+	IgnoreSrc          string `json:"ignoreSrc,omitempty"`
+	RerunID            string `json:"rerunId,omitempty"`
+	PromptHasKind      bool   `json:"promptHasKind,omitempty"`
+	PromptHasDup       bool   `json:"promptHasDup,omitempty"`
 }
 
 type daLifeGW struct {
-	classifyAs string
-	extraction json.RawMessage
-	wealthRaw  json.RawMessage
-	shotRows   string
+	classifyAs   string
+	extraction   json.RawMessage
+	wealthRaw    json.RawMessage
+	shotRows     string
 	captionTests bool
-	calls      *int
-	repairs    *int
-	prompts    *[]string
-	texts      *[]string
-	extractions *int
+	calls        *int
+	repairs      *int
+	prompts      *[]string
+	texts        *[]string
+	extractions  *int
 }
 
 func (g *daLifeGW) NativeToolCall(_ context.Context, _ string, prompt string, input any, tools []gateway.ToolDefinition, _ ...gateway.NativeToolOptions) (gateway.ToolCall, gateway.Metadata, error) {

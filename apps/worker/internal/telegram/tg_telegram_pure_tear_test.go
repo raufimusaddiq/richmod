@@ -11,42 +11,42 @@ import (
 )
 
 type tgPureAct struct {
-	Op      string `json:"op"`
-	HasChat bool   `json:"hasChat"`
-	HasText bool   `json:"hasText"`
-	HasMsg  bool   `json:"hasMsg"`
-	HasSrc  bool   `json:"hasSrc"`
-	HasFile bool   `json:"hasFile"`
-	HasUser bool   `json:"hasUser"`
-	Extra   bool   `json:"extra"`
-	Unknown bool   `json:"unknown"`
-	Broken  bool   `json:"broken"`
-	Refresh bool   `json:"refresh"`
-	Chat    int64  `json:"chat"`
-	Message int64  `json:"message"`
-	TgUser  int64  `json:"tgUser"`
-	Text    string `json:"text"`
-	Source  string `json:"source"`
-	File    string `json:"file"`
-	User    string `json:"user"`
-	Status  int    `json:"status"`
-	Desc    string `json:"desc"`
-	Prefix  string `json:"prefix"`
-	Shout   bool   `json:"shout"`
-	Retry   int    `json:"retry"`
-	Plain   bool   `json:"plain"`
+	Op      string   `json:"op"`
+	HasChat bool     `json:"hasChat"`
+	HasText bool     `json:"hasText"`
+	HasMsg  bool     `json:"hasMsg"`
+	HasSrc  bool     `json:"hasSrc"`
+	HasFile bool     `json:"hasFile"`
+	HasUser bool     `json:"hasUser"`
+	Extra   bool     `json:"extra"`
+	Unknown bool     `json:"unknown"`
+	Broken  bool     `json:"broken"`
+	Refresh bool     `json:"refresh"`
+	Chat    int64    `json:"chat"`
+	Message int64    `json:"message"`
+	TgUser  int64    `json:"tgUser"`
+	Text    string   `json:"text"`
+	Source  string   `json:"source"`
+	File    string   `json:"file"`
+	User    string   `json:"user"`
+	Status  int      `json:"status"`
+	Desc    string   `json:"desc"`
+	Prefix  string   `json:"prefix"`
+	Shout   bool     `json:"shout"`
+	Retry   int      `json:"retry"`
+	Plain   bool     `json:"plain"`
 	Words   []string `json:"words"`
 	Sep     string   `json:"sep"`
 	PadL    int      `json:"padL"`
 	PadR    int      `json:"padR"`
 	Limit   int      `json:"limit"`
-	Month   int `json:"month"`
-	Day     int `json:"day"`
-	Hour    int `json:"hour"`
-	Minute  int `json:"minute"`
-	Pages   int   `json:"pages"`
-	Bytes   int64 `json:"bytes"`
-	Size    int64 `json:"size"`
+	Month   int      `json:"month"`
+	Day     int      `json:"day"`
+	Hour    int      `json:"hour"`
+	Minute  int      `json:"minute"`
+	Pages   int      `json:"pages"`
+	Bytes   int64    `json:"bytes"`
+	Size    int64    `json:"size"`
 }
 
 const tgPureMarkup = `{"inline_keyboard":[[{"text":"A","callback_data":"review:a"}]]}`

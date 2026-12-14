@@ -32,7 +32,7 @@ func init() {
 
 func rdValidateDef() tearhost.TestDef {
 	return tearhost.TestDef{
-		Info:    tearhost.TestInfo{ID: "reviewdec-validate", Description: "incomplete decisions refused, complete decisions encode", MaxSteps: 6, Hosts: []string{"app"}},
+		Info: tearhost.TestInfo{ID: "reviewdec-validate", Description: "incomplete decisions refused, complete decisions encode", MaxSteps: 6, Hosts: []string{"app"}},
 		Choices: func(*tearhost.World) ([]tearhost.Choice, error) {
 			return []tearhost.Choice{tearhost.Generated("validate", tearhost.GObject(
 				tearhost.GenField{Name: "op", Gen: tearhost.GConst("validate")},
@@ -118,7 +118,7 @@ func rdWhyDef() tearhost.TestDef {
 		"the payslip needs confirmation before it is recorded as salary":                                              "Slip gaji perlu dikonfirmasi sebelum dicatat sebagai gaji.",
 	}
 	return tearhost.TestDef{
-		Info:    tearhost.TestInfo{ID: "reviewdec-why", Description: "WhyLine returns Indonesian for every translated why, kind fallback, empty unknown", MaxSteps: 8, Hosts: []string{"app"}},
+		Info: tearhost.TestInfo{ID: "reviewdec-why", Description: "WhyLine returns Indonesian for every translated why, kind fallback, empty unknown", MaxSteps: 8, Hosts: []string{"app"}},
 		Choices: func(*tearhost.World) ([]tearhost.Choice, error) {
 			whys := make([]any, 0, len(translations)+3)
 			for k := range translations {
@@ -174,7 +174,7 @@ func rdWhyDef() tearhost.TestDef {
 
 func rdPresetDef() tearhost.TestDef {
 	return tearhost.TestDef{
-		Info:    tearhost.TestInfo{ID: "reviewdec-preset", Description: "every active reason yields a complete validating preset; unknown/incomplete refused", MaxSteps: 8, Hosts: []string{"app"}},
+		Info: tearhost.TestInfo{ID: "reviewdec-preset", Description: "every active reason yields a complete validating preset; unknown/incomplete refused", MaxSteps: 8, Hosts: []string{"app"}},
 		Choices: func(w *tearhost.World) ([]tearhost.Choice, error) {
 			reasons := ActiveReasons()
 			vals := make([]any, len(reasons))
@@ -231,22 +231,22 @@ func rdPresetDef() tearhost.TestDef {
 				active[r] = true
 			}
 			var got struct {
-				OK           bool          `json:"ok"`
-				JSONErr      string        `json:"jsonErr"`
-				Encoded      string        `json:"encoded"`
-				Actions      []string      `json:"actions"`
-				Missing      []string      `json:"missing"`
-				Class        string        `json:"class"`
-				Mode         string        `json:"mode"`
-				Why          string        `json:"why"`
+				OK           bool           `json:"ok"`
+				JSONErr      string         `json:"jsonErr"`
+				Encoded      string         `json:"encoded"`
+				Actions      []string       `json:"actions"`
+				Missing      []string       `json:"missing"`
+				Class        string         `json:"class"`
+				Mode         string         `json:"mode"`
+				Why          string         `json:"why"`
 				KnownNil     map[string]any `json:"knownNil"`
-				Source       string        `json:"source"`
-				Version      int           `json:"version"`
-				Choices      []Choice      `json:"choices"`
-				SubjectType  string        `json:"subjectType"`
-				SubjectID    string        `json:"subjectID"`
-				EvidenceRefs []EvidenceRef `json:"evidenceRefs"`
-				WhyD         string        `json:"whyd"`
+				Source       string         `json:"source"`
+				Version      int            `json:"version"`
+				Choices      []Choice       `json:"choices"`
+				SubjectType  string         `json:"subjectType"`
+				SubjectID    string         `json:"subjectID"`
+				EvidenceRefs []EvidenceRef  `json:"evidenceRefs"`
+				WhyD         string         `json:"whyd"`
 			}
 			if err := json.Unmarshal(reply, &got); err != nil {
 				return err
@@ -321,7 +321,7 @@ func rdPresetDef() tearhost.TestDef {
 
 func rdPolicyDef() tearhost.TestDef {
 	return tearhost.TestDef{
-		Info:    tearhost.TestInfo{ID: "reviewdec-payslip-policy", Description: "payslip policy branches on primary/conflict/arithmetic; idempotent; input unmutated", MaxSteps: 10, Hosts: []string{"app"}},
+		Info: tearhost.TestInfo{ID: "reviewdec-payslip-policy", Description: "payslip policy branches on primary/conflict/arithmetic; idempotent; input unmutated", MaxSteps: 10, Hosts: []string{"app"}},
 		Choices: func(w *tearhost.World) ([]tearhost.Choice, error) {
 			return []tearhost.Choice{tearhost.Generated("policy", tearhost.GObject(
 				tearhost.GenField{Name: "op", Gen: tearhost.GConst("policy")},
@@ -365,7 +365,7 @@ func rdPolicyDef() tearhost.TestDef {
 				"actions": got.AllowedActions, "missing": got.MissingFacts, "class": got.DecisionClass, "mode": got.InteractionMode, "why": got.WhyNotAuto,
 				"againActions": again.AllowedActions, "againMissing": again.MissingFacts,
 				"inputMutated": !equalStrings(in.AllowedActions, beforeActions) || !equalStrings(in.MissingFacts, beforeMissing),
-				"whyLine": WhyLine(got),
+				"whyLine":      WhyLine(got),
 			}
 			bb, _ := json.Marshal(out)
 			w.Send("app", raw)

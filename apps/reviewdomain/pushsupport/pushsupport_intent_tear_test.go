@@ -24,7 +24,7 @@ func init() {
 
 func pushNetDef() tearhost.TestDef {
 	return tearhost.TestDef{
-		Info:    tearhost.TestInfo{ID: "push-netguard", Description: "SSRF guard blocks private/reserved addresses, allows public neighbours", MaxSteps: 8, Hosts: []string{"app"}},
+		Info: tearhost.TestInfo{ID: "push-netguard", Description: "SSRF guard blocks private/reserved addresses, allows public neighbours", MaxSteps: 8, Hosts: []string{"app"}},
 		Choices: func(*tearhost.World) ([]tearhost.Choice, error) {
 			return []tearhost.Choice{tearhost.Generated("addr", tearhost.GObject(
 				tearhost.GenField{Name: "op", Gen: tearhost.GConst("check")},
@@ -151,7 +151,7 @@ type vapidOp struct {
 
 func pushVapidDef() tearhost.TestDef {
 	return tearhost.TestDef{
-		Info:    tearhost.TestInfo{ID: "push-vapid", Description: "VAPID config validates subject/key; authorization JWT verifies ES256", MaxSteps: 8, Hosts: []string{"app"}},
+		Info: tearhost.TestInfo{ID: "push-vapid", Description: "VAPID config validates subject/key; authorization JWT verifies ES256", MaxSteps: 8, Hosts: []string{"app"}},
 		Choices: func(*tearhost.World) ([]tearhost.Choice, error) {
 			return []tearhost.Choice{
 				tearhost.Generated("vapid", tearhost.GObject(

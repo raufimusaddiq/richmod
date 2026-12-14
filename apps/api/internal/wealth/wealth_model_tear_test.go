@@ -20,23 +20,23 @@ import (
 )
 
 type wmApp struct {
-	pool       *pgxpool.Pool
-	h          *Handler
-	owner      auth.Principal
-	member     auth.Principal
-	foreign    auth.Principal
-	household  string
-	otherHH    string
-	seedSrc    string
-	userID     string
-	foreignUID string
-	ledgerID   string
+	pool        *pgxpool.Pool
+	h           *Handler
+	owner       auth.Principal
+	member      auth.Principal
+	foreign     auth.Principal
+	household   string
+	otherHH     string
+	seedSrc     string
+	userID      string
+	foreignUID  string
+	ledgerID    string
 	otherLedger string
-	mu         sync.Mutex
-	accounts   []wmAcc
-	snapshots  []wmSnap
-	written    map[string]map[string]bool
-	roundRace  bool
+	mu          sync.Mutex
+	accounts    []wmAcc
+	snapshots   []wmSnap
+	written     map[string]map[string]bool
+	roundRace   bool
 }
 
 type wmAcc struct {
@@ -396,7 +396,9 @@ func wmDo(a *wmApp, act wmAction) smReply2 {
 		rec := a.serve(p, http.MethodPost, "/api/v1/wealth/accounts", "", b, a.h.Accounts)
 		r := smReply2{Op: act.Op, Status: rec.Code, Body: rec.Body.String(), Exists: preExists > 0}
 		if rec.Code == http.StatusCreated {
-			var c struct{ ID string `json:"id"` }
+			var c struct {
+				ID string `json:"id"`
+			}
 			_ = json.Unmarshal(rec.Body.Bytes(), &c)
 			r.ID = c.ID
 			if act.Actor == "owner" {
@@ -456,7 +458,9 @@ func wmDo(a *wmApp, act wmAction) smReply2 {
 			r.ObsVal = obs.Value
 		}
 		if rec.Code == http.StatusCreated {
-			var c struct{ ID string `json:"id"` }
+			var c struct {
+				ID string `json:"id"`
+			}
 			_ = json.Unmarshal(rec.Body.Bytes(), &c)
 			r.ID = c.ID
 			a.mu.Lock()

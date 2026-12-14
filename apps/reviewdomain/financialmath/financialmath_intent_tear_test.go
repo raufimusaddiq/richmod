@@ -42,7 +42,7 @@ func fmIntentDef(id, desc, op string) tearhost.TestDef {
 		fields = append(fields, amount("c"))
 	}
 	return tearhost.TestDef{
-		Info:    tearhost.TestInfo{ID: id, Description: desc, MaxSteps: 6, Hosts: []string{"app"}},
+		Info: tearhost.TestInfo{ID: id, Description: desc, MaxSteps: 6, Hosts: []string{"app"}},
 		Choices: func(*tearhost.World) ([]tearhost.Choice, error) {
 			return []tearhost.Choice{tearhost.Generated(op, tearhost.GObject(fields...), 5)}, nil
 		},

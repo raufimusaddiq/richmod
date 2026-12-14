@@ -21,17 +21,17 @@ type dbPRState struct {
 }
 
 type dbPRAction struct {
-	Op         string  `json:"op"`
-	Type       string  `json:"type"`
-	Conf       float64 `json:"conf"`
-	ArgsMode   int     `json:"argsMode"`
-	QtyMode    int     `json:"qtyMode"`
-	PriceMode  int     `json:"priceMode"`
-	DateMode   int     `json:"dateMode"`
-	UnitMode   int     `json:"unitMode"`
-	InstLen    int     `json:"instLen"`
-	PayloadMode int    `json:"payloadMode"`
-	MutKind    int     `json:"mutKind"`
+	Op          string  `json:"op"`
+	Type        string  `json:"type"`
+	Conf        float64 `json:"conf"`
+	ArgsMode    int     `json:"argsMode"`
+	QtyMode     int     `json:"qtyMode"`
+	PriceMode   int     `json:"priceMode"`
+	DateMode    int     `json:"dateMode"`
+	UnitMode    int     `json:"unitMode"`
+	InstLen     int     `json:"instLen"`
+	PayloadMode int     `json:"payloadMode"`
+	MutKind     int     `json:"mutKind"`
 }
 
 type dbPRReply struct {
@@ -412,4 +412,3 @@ func dbPRReplyFn(w *tearhost.World, sent tearhost.Sent, raw tearhost.Raw) error 
 	}
 	return nil
 }
-

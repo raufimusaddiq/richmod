@@ -671,7 +671,6 @@ func beDo(a beAction) (any, error) {
 	return map[string]any{"op": a.Op}, nil
 }
 
-
 func beBodyInRequest(req string) string {
 	i := strings.Index(req, "<untrusted_email_body>")
 	j := strings.LastIndex(req, "</untrusted_email_body>")

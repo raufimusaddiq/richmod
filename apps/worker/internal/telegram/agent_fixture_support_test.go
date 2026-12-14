@@ -54,7 +54,7 @@ func newAgentIntegrationFixture(t *testing.T, label string) agentIntegrationFixt
 	return agentIntegrationFixture{
 		pool: pool, householdID: householdID, userID: userID, sourceID: sourceID, chatID: chatID, update: update,
 		state: &agentState{SourceEventID: sourceID, HouseholdID: householdID, Update: update, Now: time.Now().In(jakartaLocation()), ModelPhases: 1},
-		memu: &sync.Mutex{}, texts: map[int64]string{}, markups: map[int64][]string{},
+		memu:  &sync.Mutex{}, texts: map[int64]string{}, markups: map[int64][]string{},
 	}
 }
 

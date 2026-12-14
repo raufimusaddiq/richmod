@@ -42,9 +42,9 @@ var cfgKeys = []string{
 
 func configDef() tearhost.TestDef {
 	return tearhost.TestDef{
-		Info:    tearhost.TestInfo{ID: "config-rules", Description: "required DB, paired Google creds, origin default and secure-cookie scheme, defaults and overrides", MaxSteps: 6, Hosts: []string{"app"}},
-		Open:    func(_ tearhost.Ctx) (any, error) { return &struct{}{}, nil },
-		Close:   func(any) error { return nil },
+		Info:  tearhost.TestInfo{ID: "config-rules", Description: "required DB, paired Google creds, origin default and secure-cookie scheme, defaults and overrides", MaxSteps: 6, Hosts: []string{"app"}},
+		Open:  func(_ tearhost.Ctx) (any, error) { return &struct{}{}, nil },
+		Close: func(any) error { return nil },
 		Choices: func(*tearhost.World) ([]tearhost.Choice, error) {
 			return []tearhost.Choice{
 				tearhost.Generated("load", tearhost.GObject(
