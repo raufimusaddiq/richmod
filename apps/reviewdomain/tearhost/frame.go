@@ -50,7 +50,7 @@ func (r *reassembler) pushLine(line []byte) ([]byte, bool, error) {
 	if json.Unmarshal(trimmed, &probe) != nil {
 		return trimmed, true, nil
 	}
-	rawChunk, hasChunk := probe["chunk"]
+	_, hasChunk := probe["chunk"]
 	if !hasChunk {
 		return trimmed, true, nil
 	}
@@ -64,7 +64,6 @@ func (r *reassembler) pushLine(line []byte) ([]byte, bool, error) {
 	if err := json.Unmarshal(trimmed, &env); err != nil {
 		return nil, false, fmt.Errorf("invalid chunk envelope: %v", err)
 	}
-	_ = rawChunk
 	if env.V != 4 {
 		return nil, false, fmt.Errorf("unsupported protocol version: %d (expected 4)", env.V)
 	}
@@ -80,11 +79,9 @@ func (r *reassembler) pushLine(line []byte) ([]byte, bool, error) {
 	if err := json.Unmarshal(env.Chunk, &body); err != nil {
 		return nil, false, fmt.Errorf("invalid chunk: %v", err)
 	}
-	idNum, err := parseDec(body.ID)
-	if err != nil {
+	if _, err := parseDec(body.ID); err != nil {
 		return nil, false, err
 	}
-	_ = idNum
 	if body.Total == 0 {
 		return nil, false, fmt.Errorf("chunk: 'total' must be at least 1")
 	}
