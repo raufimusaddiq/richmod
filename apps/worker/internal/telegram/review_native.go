@@ -44,8 +44,12 @@ func finishConfirmedReview(ctx context.Context, tx pgx.Tx, in confirmedReview) (
 			return false, err
 		}
 	}
-	if err := resolveCanonicalReviewItem(ctx, tx, in.ReviewID, in.UserID, "TELEGRAM_CONFIRMED"); err != nil {
+	resolved, err := resolveCanonicalReviewItem(ctx, tx, in.ReviewID, in.UserID, "TELEGRAM_CONFIRMED")
+	if err != nil {
 		return false, err
+	}
+	if !resolved {
+		return false, nil
 	}
 	state := "RESOLVED"
 	if askRemember {
@@ -217,7 +221,7 @@ func commitMerchantLearning(ctx context.Context, tx pgx.Tx, householdID, userID,
 			return err
 		}
 	}
-	if err = resolveCanonicalReviewItem(ctx, tx, reviewID, userID, "TELEGRAM_MERCHANT_DECISION"); err != nil {
+	if _, err = resolveCanonicalReviewItem(ctx, tx, reviewID, userID, "TELEGRAM_MERCHANT_DECISION"); err != nil {
 		return err
 	}
 	if _, err = tx.Exec(ctx, `UPDATE review_conversation SET state='RESOLVED',last_message_at=now(),updated_at=now() WHERE review_request_id=$1`, reviewID); err != nil {
