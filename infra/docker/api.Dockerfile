@@ -5,7 +5,7 @@ RUN bun install --frozen-lockfile --ignore-scripts
 COPY apps/web ./
 RUN bun run build
 
-FROM golang:1.27.4-alpine AS build
+FROM golang:1.27.5-alpine AS build
 WORKDIR /src
 COPY apps/api/go.mod ./apps/api/
 COPY apps/reviewdomain/go.mod ./apps/reviewdomain/
