@@ -13,7 +13,7 @@
 .insight-state-copy small, .insight-muted { color: var(--muted); font-size: var(--text-xs); line-height: 1.5; }
 .insight-muted { margin: 0; }
 .range-controls { align-items: center; flex-wrap: wrap; width: auto; margin: 0; gap: 8px; }
-.range-control-group, .custom-range { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
+.range-control-group, .custom-range { display: flex; align-items: center; flex-wrap: wrap; gap: 0; }
 .custom-range { margin-left: 4px; gap: 7px; }
 .custom-range select { width: 160px; min-width: 0; }
 .custom-range > span { color: var(--muted); font-size: 12px; }

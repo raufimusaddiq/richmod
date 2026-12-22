@@ -10,7 +10,6 @@
 
 .cycle-review { gap: 0; }
 .cycle-review .range-controls { align-items: center; flex-wrap: wrap; overflow: visible; }
-.cycle-review .range-control-group { gap: 4px; padding: 4px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface-muted); }
 .cycle-picker .cycle-step-button { border-color: var(--line-strong); background: var(--surface); color: var(--ink); }
 .cycle-review .custom-range { align-items: flex-end; }
 .cycle-review .custom-range button { min-height: 44px; padding: 0 16px; border-color: var(--ink); font-size: var(--text-sm); }
@@ -140,7 +139,7 @@
 .dash-card .review-explainer { margin-top: 2px; }
 .dash-card h2 { margin: 0; font-size: var(--card-title-size); font-weight: var(--card-title-weight); }
 .dash-card-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 6px var(--space-4); margin-bottom: var(--space-2); }
-.dash-card-head .segmented { margin: 0; }
+.dash-card-head .segmented { margin: 0; flex: none; }
 .dash-caption { margin: var(--space-2) 0 0; color: var(--muted); font-size: var(--text-xs); }
 .pace-card .dash-card-head { align-items: center; }
 .dash-legend { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); margin: 0; padding: 0; list-style: none; color: var(--ink-soft); font-size: var(--text-xs); }
@@ -173,9 +172,11 @@
   .cycle-review .review-section details > a { display: inline-flex; align-items: center; min-height: 44px; }
 }
 
-.segmented { display: inline-flex; flex-wrap: wrap; gap: 2px; margin: var(--space-2) 0 var(--space-3); padding: 3px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--surface-muted); }
-.segmented button { min-height: var(--control-height-compact); padding: 0 var(--space-3); border: 1px solid transparent; border-radius: calc(var(--radius-sm) - 2px); background: none; color: var(--muted); font-size: var(--control-font-compact); }
-.segmented button.active { border-color: var(--line-strong); background: var(--surface); color: var(--ink); font-weight: var(--weight-semibold); }
+.segmented, .range-control-group { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0; margin: 0; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; }
+.segmented { margin: var(--space-2) 0 var(--space-3); }
+.segmented > :is(button, a), .range-control-group > button { position: relative; display: inline-flex; align-items: center; justify-content: center; min-width: 0; min-height: 44px; padding: 0 10px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; color: var(--muted); box-shadow: none; font-size: 13px; font-weight: 500; line-height: 1.25; text-align: center; touch-action: manipulation; }
+.segmented > :is(button, a):hover:not(:disabled):not(.active):not([aria-selected="true"]):not([aria-pressed="true"]), .range-control-group > button:hover:not(:disabled):not(.active):not([aria-selected="true"]):not([aria-pressed="true"]) { border-bottom-color: transparent; background: transparent; color: var(--ink); }
+.segmented > :is(button, a):is(.active, [aria-selected="true"], [aria-pressed="true"]), .range-control-group > button:is(.active, [aria-selected="true"], [aria-pressed="true"]) { border-bottom-color: var(--accent); background: transparent; color: var(--ink); font-weight: 600; }
 .heat-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface); }
 .heat-table { width: 100%; min-width: 680px; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 .heat-table th, .heat-table td { padding: var(--space-2) var(--space-1); text-align: center; }
@@ -240,7 +241,6 @@
   .household-amount { grid-column: 3; grid-row: 1; }
   .household-share { grid-column: 3; grid-row: 2; text-align: right; }
   .discussion-body { grid-template-columns: 1fr; }
-  .segmented button { min-height: 44px; }
   .heat-row-button { min-height: 44px; }
   .discussion-links a { min-height: 44px; }
   .decision-list button.decision-revoke { min-height: 44px; }

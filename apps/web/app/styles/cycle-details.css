@@ -13,7 +13,6 @@
   letter-spacing: -.035em;
   line-height: 1.4;
 }
-.pola-flow .cycle-review .report-more > summary::after { content: none; display: none; }
 .pola-flow .cycle-review .report-more[open] > summary { margin-bottom: 0; padding-bottom: var(--space-4); }
 .report-more-title { min-width: 0; }
 .report-more-status { min-width: 0; color: var(--muted); font-size: 13px; font-weight: 400; letter-spacing: normal; line-height: 1.5; text-align: right; overflow-wrap: anywhere; }
@@ -49,10 +48,6 @@
 
 .pola-flow .report-more .cycle-chart { padding: var(--space-5) 0 var(--space-5) var(--space-6); border-left: 1px solid var(--line); min-width: 0; }
 .dash-card-heading { min-width: 0; flex: 1 1 auto; }
-.cycle-chart-switch { display: flex; flex: none; justify-content: flex-end; gap: 0; margin: 0; }
-.pola-flow .report-more .cycle-chart-switch button { min-height: 44px; padding: 0 10px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; color: var(--muted); font-size: 13px; font-weight: 500; }
-.pola-flow .report-more .cycle-chart-switch button:hover:not(:disabled) { border-bottom-color: transparent; background: transparent; color: var(--ink); }
-.pola-flow .report-more .cycle-chart-switch button[aria-pressed="true"] { border-bottom-color: var(--accent); color: var(--ink); }
 .cycle-chart-view[hidden] { display: none; }
 .pola-flow .cycle-review .report-more .cycle-chart .dash-card { margin: 0; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
 .pola-flow .report-more .cycle-chart .section-title { margin-bottom: 2px; }
@@ -89,8 +84,6 @@
 .pola-flow .report-more .cycle-chart .sparse-daily-table .review-table-wrap { margin-top: 0; }
 
 .pola-flow .report-more .review-daily { margin-top: var(--space-3); border-top: 1px solid var(--line); }
-.pola-flow .report-more .review-daily > summary { min-height: 44px; padding: var(--space-2) 0; color: var(--ink-soft); font-size: 13px; font-weight: 500; letter-spacing: normal; line-height: 1.4; }
-.pola-flow .report-more .review-daily > summary > small { color: var(--muted); font-size: 12px; font-weight: 400; }
 .pola-flow .report-more .cycle-chart .review-table-wrap { border: 0; border-radius: 0; background: none; }
 
 .pola-flow .report-more .cycle-last-cycle { padding: var(--space-5) 0; border-top: 1px solid var(--line); min-width: 0; }
@@ -107,9 +100,6 @@
 .cycle-last-facts dd[data-tone="bad"] { color: var(--expense); }
 .cycle-last-facts small { display: block; margin-top: 2px; color: var(--muted); font-size: 12px; line-height: 1.45; }
 
-.pola-flow .report-more > #quality .report-disclosure > summary { padding: var(--space-4) 0; }
-.pola-flow .report-more > #quality .report-disclosure > summary h2 { margin: 0; font-size: 19px; font-weight: 550; letter-spacing: -.035em; line-height: 1.4; }
-.pola-flow .report-more > #quality .report-disclosure > summary > span { color: var(--muted); font-size: 13px; font-weight: 400; }
 .pola-flow .report-more > #quality .report-disclosure-body { padding-bottom: var(--space-5); }
 .pola-flow .report-more > #quality .review-quality { border: 0; border-radius: 0; background: transparent; }
 .pola-flow .report-more > #quality .review-quality li { padding: 10px 0; border-bottom: 1px solid var(--line); background: transparent; }

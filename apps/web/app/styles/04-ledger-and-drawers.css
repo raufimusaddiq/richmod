@@ -103,9 +103,8 @@
 .quick-body input, .quick-body select, .quick-body textarea { width: 100%; min-width: 0; max-width: 100%; min-height: 44px; font-size: 16px; }
 .quick-body .quick-amount input { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .quick-body .quick-amount input::placeholder { font-size: var(--text-lg); font-weight: 400; color: var(--faint); }
-.quick-body .segmented { display: flex; flex-wrap: nowrap; width: 100%; max-width: 100%; min-width: 0; margin: 0; gap: 4px; padding: 4px; border: 1.5px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--surface-muted); }
-.quick-body .segmented button { display: block; flex: 1 1 0; min-width: 0; min-height: 44px; padding: 0 6px; overflow: hidden; border: 1.5px solid transparent; background: transparent; color: var(--ink-soft); font-size: 13px; font-weight: 600; text-align: center; text-overflow: ellipsis; white-space: nowrap; }
-.quick-body .segmented button.active { border-color: var(--ink); background: var(--surface); color: var(--ink); box-shadow: none; }
+.quick-body .segmented { display: flex; flex-wrap: nowrap; width: 100%; max-width: 100%; min-width: 0; margin: 0; }
+.quick-body .segmented > button { flex: 1 1 0; min-width: 0; padding: 0 4px; white-space: normal; }
 .quick-chips { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; min-width: 0; }
 .quick-chips > div { display: flex; flex-wrap: wrap; gap: 8px; }
 .quick-chips.quick-repeat > div { flex-wrap: nowrap; min-width: 0; max-width: 100%; overflow-x: auto; overscroll-behavior-x: contain; -webkit-overflow-scrolling: touch; scrollbar-width: none; padding-bottom: 2px; }

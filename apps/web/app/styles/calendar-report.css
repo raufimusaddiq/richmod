@@ -49,7 +49,7 @@
 @media (max-width: 680px) {
   .calendar-bars { height: 222px; gap: 4px; }
   .calendar-bar { flex-basis: 44px; }
-  .calendar-metric-tabs { display: flex; width: 100%; }
-  .calendar-metric-tabs button { flex: 1 1 0; min-height: 44px; padding: 0 var(--space-2); }
+  .calendar-metric-tabs { display: flex; flex-wrap: nowrap; width: 100%; }
+  .calendar-metric-tabs button { flex: 1 1 0; min-width: 0; padding: 0 4px; white-space: normal; }
   .calendar-monthly-table { min-width: 0; }
 }

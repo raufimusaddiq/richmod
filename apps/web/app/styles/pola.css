@@ -12,9 +12,6 @@
 .pola-flow .kpi-cell[data-lead] dd { color: var(--ink); font-size: clamp(26px, 2.6vw, 38px); font-weight: 540; letter-spacing: -.04em; }
 .pola-flow .kpi-cell dd { letter-spacing: -.025em; }
 .pola-flow .cycle-review .range-controls { border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: transparent; padding: 8px 0 14px; }
-.pola-flow .segmented button:not(.active):hover:not(:disabled) { background: var(--surface-strong); color: var(--ink); }
-.pola-flow .segmented { --slide-bg: var(--surface-muted); }
-.pola-flow .segmented button.active { background: transparent; color: var(--ink); }
 .pola-flow .review-start, .pola-flow .decision-form button[type="submit"] { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
 .pola-flow .review-start:hover:not(:disabled), .pola-flow .decision-form button[type="submit"]:hover:not(:disabled) { background: var(--accent-hover); color: var(--on-accent); }
 .pola-flow .meeting-controls [aria-current="step"] { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }

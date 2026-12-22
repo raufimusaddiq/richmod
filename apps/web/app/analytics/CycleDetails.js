@@ -75,7 +75,7 @@ export function CycleDetails({ facts, step = "", updated = 0 }) {
     }
   };
 
-  const controls = <div className="cycle-chart-switch" role="group" aria-label="Tampilan grafik belanja">
+  const controls = <div className="segmented" role="group" aria-label="Tampilan grafik belanja">
     <button type="button" data-view="daily" aria-pressed={view === "daily"} onClick={event => choose("daily", event)}>Harian</button>
     <button type="button" data-view="cumulative" aria-pressed={view === "cumulative"} onClick={event => choose("cumulative", event)}>Kumulatif</button>
   </div>;

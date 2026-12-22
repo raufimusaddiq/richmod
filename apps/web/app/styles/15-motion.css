@@ -93,6 +93,7 @@ dialog[open]::backdrop { opacity: 1; transition-duration: var(--motion-emphasis)
 [data-slide][data-slide-ready]:not([data-slide-none])::before { opacity: 1; }
 [data-slide][data-slide-ready] > :is(button, a) { position: relative; z-index: 1; }
 [data-slide][data-slide-ready] > :is(button, a):is(.active, [aria-selected="true"], [aria-pressed="true"]) { border-color: transparent; background: transparent; box-shadow: none; }
+.segmented[data-slide]::before, .range-control-group[data-slide]::before { width: var(--slide-w, 0px); height: 2px; border: 0; border-radius: 0; background: var(--accent); box-shadow: none; transform: translate(var(--slide-x, 0px), calc(var(--slide-y, 0px) + var(--slide-h, 0px) - 2px)); }
 :is(.report-switch, .settings-tabs, .admin-tabs, .inbox-tabs, .ledger-tabs) {
   --slide-bg: var(--surface-muted);
   --slide-border: 0;
@@ -132,13 +133,15 @@ dialog[open]::backdrop { opacity: 1; transition-duration: var(--motion-emphasis)
 :is(.report-switch, .settings-tabs, .admin-tabs, .inbox-tabs, .ledger-tabs) :is(button, a):hover:not(:disabled):not(.active):not([aria-selected="true"]):not([aria-pressed="true"]) { background: var(--surface-strong); color: var(--ink); }
 :is(.report-switch, .settings-tabs, .admin-tabs, .inbox-tabs, .ledger-tabs) :is(button, a):is(.active, [aria-selected="true"], [aria-pressed="true"]) { color: var(--ink); }
 .report-toolbar .report-switch { margin: 0; }
-.range-control-group { --slide-border: 2px solid var(--line); }
 .filter-chips { --slide-bg: var(--ink); --slide-border: 2px solid var(--ink); --slide-shadow: none; }
-.segmented { --slide-bg: var(--surface); --slide-border: 1px solid var(--line-strong); --slide-shadow: none; --slide-radius: calc(var(--radius-sm) - 2px); }
-.quick-body .segmented { --slide-border: 1px solid var(--line-strong); --slide-shadow: none; --slide-radius: var(--radius-sm); }
 .mobile-nav[data-slide] { position: fixed; --slide-bg: var(--accent-soft); --slide-border: 0; --slide-shadow: none; }
 .mobile-nav[data-slide][data-slide-ready] > a { z-index: 1; }
 .mobile-nav[data-slide][data-slide-ready] > a.active { background: transparent; }
+@media (forced-colors: active) {
+  .segmented[data-slide]::before, .range-control-group[data-slide]::before { display: none; }
+  .segmented > :is(button, a), .range-control-group > button { border: 0; }
+  .segmented > :is(button, a):is(.active, [aria-selected="true"], [aria-pressed="true"]), .range-control-group > button:is(.active, [aria-selected="true"], [aria-pressed="true"]) { text-decoration: underline 2px; text-underline-offset: 3px; }
+}
 
 @keyframes stagger-in { from { opacity: 0; transform: translateY(8px); } }
 @keyframes panel-in { from { opacity: 0; transform: translateY(8px); } }
