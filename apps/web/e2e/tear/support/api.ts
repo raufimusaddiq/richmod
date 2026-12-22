@@ -27,13 +27,14 @@ export type Review = {
   transactionAt: string;
   sourceType: string;
   status: string;
+  categoryId?: string;
   missingFacts: string[];
   suggestedCategories: { id: string; name: string; reason: string }[];
 };
 
 export type SessionKind = "owner" | "member" | "no-household" | "admin" | "5xx-once";
 
-export type ConfirmPost = { postedId: string; categoryId: string; servedId: string | null; suggestions: string[]; merchant: string };
+export type ConfirmPost = { postedId: string; categoryId: string; servedId: string | null; expectedCategory: string | null; merchant: string };
 
 export type ApiState = {
   path: string;
@@ -52,7 +53,7 @@ export type ApiState = {
   recordCount: number;
   failedLogin: boolean;
   confirmPosts: ConfirmPost[];
-  pendingConfirmMerchant: string | null;
+  pendingConfirm: { merchant: string; categoryId: string } | null;
   lastRecord: { type: "EXPENSE" | "INCOME"; amount: string; description: string } | null;
   expectPath: string | null;
 };
@@ -181,7 +182,8 @@ const REVIEW_FIXTURES: Review[] = [
     transactionAt: "2026-09-05T15:00:00+07:00",
     sourceType: "BANK_EMAIL",
     status: "NEEDS_REVIEW",
-    missingFacts: ["category"],
+    categoryId: "cat-5",
+    missingFacts: [],
     suggestedCategories: [
       { id: "cat-3", name: "Makan", reason: "MERCHANT_HISTORY" },
       { id: "cat-1", name: "Belanja rumah", reason: "RECENT" },
@@ -243,7 +245,7 @@ export function createInitialState(): ApiState {
     recordCount: 0,
     failedLogin: false,
     confirmPosts: [],
-    pendingConfirmMerchant: null,
+    pendingConfirm: null,
     lastRecord: null,
     expectPath: null,
   };
