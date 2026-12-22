@@ -25,7 +25,7 @@ dialog::backdrop, .drawer-backdrop { background: rgb(0 0 0 / .56); }
 .app-main .eyebrow { text-transform: none; letter-spacing: normal; }
 .build-update, .empty-state > span, .chart-tooltip, .document-card,
 .file-picker-button, .transaction-icon, .answer, .category-bars-name i,
-.calendar-range-popover, .cat-stack, .kpi-strip dl, .cat-swatch, .history-bar {
+.calendar-range-popover, .cat-stack, .kpi-strip dl, .cat-swatch {
   border-color: var(--line);
   border-width: 1px;
   box-shadow: none;

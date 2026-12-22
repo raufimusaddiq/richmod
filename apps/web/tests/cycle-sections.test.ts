@@ -1,7 +1,8 @@
 import { expect } from "bun:test";
 import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
-import { buildHeatmap, decisionCount, deltaTone, householdRows, merchantBars, nonZeroAmount } from "../app/lib/cycleSections.js";
+import { buildHeatmap, decisionCount, deltaTone, householdRows, merchantBars, merchantOther, nonZeroAmount, shareWidth } from "../app/lib/cycleSections.js";
+import { comparisonScope } from "../app/lib/cycleWhere.js";
 import { cycleFacts, stableCycleFacts } from "./fixtures/cycle-review.mjs";
 
 const amountGen = gen.oneOf(gen.int({ min: -2000000, max: 9000000 }).map(value => String(value)), gen.constant("0"), gen.constant("0.00"), gen.constant(""), gen.constant(null));
@@ -10,6 +11,44 @@ propTest("nonZeroAmount is true only for a finite non-zero amount", property(amo
   const number = value == null || value === "" ? null : Number(value);
   const expected = number != null && Number.isFinite(number) && number !== 0;
   expect(nonZeroAmount(value as string)).toBe(expected);
+}));
+
+propTest("merchant remainder stays visible when negative or zero with transactions", property(amountGen, gen.int({ min: 0, max: 5 }), (value, count) => {
+  const other = { amount: value, count, merchantCount: count };
+  const expected = nonZeroAmount(value as string) || count > 0;
+  expect(Boolean(merchantOther(other))).toBe(expected);
+  expect(merchantOther({ amount: "0", count: 0, merchantCount: 0 })).toBeNull();
+  expect(merchantOther(null)).toBeNull();
+}));
+
+propTest("share width follows served share and falls back to amount over total", property(gen.oneOf(gen.constant(null), gen.int({ min: -200, max: 200 }).map(v => String(v / 100))), gen.int({ min: -100000, max: 1000000 }).map(String), (share, amount) => {
+  const total = "2000000";
+  const width = shareWidth({ shareOfExpense: share, amount }, total);
+  expect(width >= 0 && width <= 1).toBe(true);
+  if (share != null) expect(width).toBe(Math.max(0, Math.min(1, Number(share))));
+  else {
+    const fallback = Number(total) > 0 ? Math.max(0, Math.min(1, Number(amount) / Number(total))) : 0;
+    expect(width).toBe(fallback);
+  }
+}));
+
+propTest("comparison scope uses the previous measured span and never claims equal elapsed days when shorter", property(gen.constantFrom("ACTIVE", "CLOSED"), gen.constantFrom(2, 6, 29, 31), (state, previousDays) => {
+  const facts = cycleFacts();
+  const until = new Date(Date.UTC(2026, 6, 1 + previousDays)).toISOString().slice(0, 10);
+  facts.period = { ...facts.period, state };
+  facts.comparison = { ...facts.comparison, previous: { ...facts.comparison.previous, start: "2026-07-01", measuredUntil: until } };
+  const scope = comparisonScope(facts);
+  if (state === "CLOSED") {
+    expect(scope.active).toBe(false);
+    expect(scope.label).toBe("Siklus penuh");
+    expect(scope.basisLabel).toBe("vs siklus lalu (penuh)");
+    return;
+  }
+  expect(scope.active).toBe(true);
+  expect(scope.currentDays).toBe(6);
+  expect(scope.previousDays).toBe(previousDays);
+  expect(scope.shorter).toBe(previousDays < 6);
+  expect(scope.label).toBe("Hingga 6 hari pertama");
 }));
 
 propTest("delta tone follows the served sign", property(amountGen, (value) => {

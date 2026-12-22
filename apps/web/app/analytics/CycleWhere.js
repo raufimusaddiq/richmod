@@ -1,51 +1,61 @@
 import { useEffect, useRef, useState } from "react";
 import { CycleSpendingPatternChart } from "../components/Charts";
-import { averageDailyText, baselineFor, isComparisonTooEarly } from "../lib/cycleKpi";
-import { buildLedger, compactMillions, signedMillions } from "../lib/cycleLedger";
+import { averageDailyText, baselineFor, isComparisonTooEarly, signedValue } from "../lib/cycleKpi";
+import { buildLedger } from "../lib/cycleLedger";
 import { amountLabel, ratioLabel, transactionHref } from "../lib/cycleReview";
-import { categoryColorFor, categoryColorMap, categoryKey, partialDay } from "../lib/cycleWhere";
+import { categoryColorFor, categoryColorMap, categoryKey, comparisonScope, partialDay } from "../lib/cycleWhere";
 import { trapKeyDown } from "../lib/focusTrap";
 import { dayLabel } from "../lib/chartData";
 import { dateTime, money, typeLabel } from "../lib/format";
 import { SectionTitle } from "./shared";
 import { CategoryHeatmap } from "./CycleSections";
 
-export function DailyCard({ facts, step }) {
+export function DailyTable({ facts, step = "" }) {
+  const period = { ...facts.period, reviewStep: step };
+  const hasActivity = item => [item.expense, item.grossExpense, item.refund].some(value => Number(value || 0) !== 0);
+  return <div className="review-table-wrap" tabIndex={0} role="region" aria-label="Nilai pengeluaran harian, geser untuk semua kolom"><table>
+    <caption className="visually-hidden">Pengeluaran bersih harian</caption>
+    <thead><tr><th scope="col">Tanggal</th><th scope="col">Pengeluaran</th><th scope="col">Pengembalian dana</th><th scope="col">Total sampai hari ini</th></tr></thead>
+    <tbody>{facts.daily.map(item => <tr key={item.period}>
+      <th scope="row">{hasActivity(item) ? <a href={transactionHref(period, { from: item.period, to: item.period })} aria-label={`Lihat pengeluaran ${dayLabel(item.period)}`}>{dayLabel(item.period)}</a> : dayLabel(item.period)}</th>
+      <td data-label="Pengeluaran">{amountLabel(item.expense)}</td>
+      <td data-label="Pengembalian dana">{amountLabel(item.refund)}</td>
+      <td data-label="Total sampai hari ini">{item.cumulativeExpense == null ? "—" : amountLabel(item.cumulativeExpense)}</td>
+    </tr>)}</tbody>
+  </table></div>;
+}
+
+export function DailyCard({ facts, step, controls = null }) {
   const average = averageDailyText(facts.spendingShape);
   const shape = facts.spendingShape;
   const partial = partialDay(facts.period, facts.daily);
-  const parts = [];
-  if (average != null) parts.push(`Rata-rata ${money(average)} per hari`);
-  if (shape?.peakDay) parts.push(`hari terbesar ${dayLabel(shape.peakDay)}, ${money(shape.peakExpense)} (${ratioLabel(shape.peakShareOfExpense)})`);
-  if (shape?.zeroSpendDays != null) parts.push(`${shape.zeroSpendDays} hari tanpa pengeluaran bersih`);
+  const hasBars = facts.daily.some(item => Number(item.expense || 0) !== 0);
 
   return <section id="daily" className="surface dash-card daily-card" aria-labelledby="daily-title">
     <div className="dash-card-head">
-      <div>
+      <div className="dash-card-heading">
         <SectionTitle id="daily-title" title={step === "spending-shape" ? "Belanja harian" : "Ritme harian"}/>
-        <p className="takeaway">{parts.join(" · ")}</p>
       </div>
-      <ul className="dash-legend" aria-label="Keterangan grafik">
+      {controls}
+    </div>
+    <div className="daily-meta">
+      <dl className="daily-facts cycle-daily-facts" aria-label="Ringkasan harian">
+        <div><dt>Rata-rata</dt><dd>{average != null ? amountLabel(average) : "—"}</dd></div>
+        <div><dt>Hari terbesar</dt><dd>{shape?.peakDay ? <>{amountLabel(shape.peakExpense)}<small> · {dayLabel(shape.peakDay)}{shape.peakShareOfExpense != null && ` · ${ratioLabel(shape.peakShareOfExpense)}`}</small></> : "—"}</dd></div>
+        <div><dt>Tanpa pengeluaran</dt><dd>{shape?.zeroSpendDays != null ? `${shape.zeroSpendDays} hari` : "—"}</dd></div>
+      </dl>
+      {hasBars && <ul className="dash-legend" aria-label="Keterangan grafik">
         <li data-series="current"><i aria-hidden="true"/>Pengeluaran</li>
         {shape?.peakDay && <li data-series="peak"><i aria-hidden="true"/>Hari tertinggi</li>}
         {average != null && <li data-series="average"><i aria-hidden="true"/>Rata-rata</li>}
         {partial && <li data-series="partial"><i aria-hidden="true"/>Hari ini, belum penuh</li>}
-      </ul>
+      </ul>}
     </div>
     <CycleSpendingPatternChart items={facts.daily} period={{ ...facts.period, reviewStep: step }} average={average} partialDay={partial} peakDay={shape?.peakDay ?? ""} height={150}/>
     <details className="review-daily" open={step === "spending-shape" || undefined}>
       <summary>Nilai harian <small>pengeluaran, pengembalian dana, total sampai hari itu</small></summary>
       <p className="dash-caption">Pengeluaran bersih per hari setelah pengembalian dana; transfer tidak termasuk. Hari berjalan belum penuh.</p>
-      <div className="review-table-wrap" tabIndex={0} role="region" aria-label="Nilai pengeluaran harian, geser untuk semua kolom"><table>
-        <caption className="visually-hidden">Pengeluaran bersih harian</caption>
-        <thead><tr><th scope="col">Tanggal</th><th scope="col">Pengeluaran</th><th scope="col">Pengembalian dana</th><th scope="col">Total sampai hari ini</th></tr></thead>
-        <tbody>{facts.daily.map(item => <tr key={item.period}>
-          <th scope="row">{Number(item.expense) !== 0 ? <a href={transactionHref({ ...facts.period, reviewStep: step }, { from: item.period, to: item.period })} aria-label={`Lihat pengeluaran ${dayLabel(item.period)}`}>{dayLabel(item.period)}</a> : dayLabel(item.period)}</th>
-          <td data-label="Pengeluaran">{money(item.expense)}</td>
-          <td data-label="Pengembalian dana">{money(item.refund)}</td>
-          <td data-label="Total sampai hari ini">{item.cumulativeExpense == null ? "—" : money(item.cumulativeExpense)}</td>
-        </tr>)}</tbody>
-      </table></div>
+      <DailyTable facts={facts} step={step}/>
     </details>
   </section>;
 }
@@ -57,7 +67,7 @@ export function HistoryCard({ facts, step, selectedCategory, onSelect, onSelectC
   const [mode, setMode] = useState(defaultMode);
   const resetMode = useRef(defaultMode);
   resetMode.current = defaultMode;
-  useEffect(() => { setMode(resetMode.current); }, [facts.period.start]);
+  useEffect(() => { setMode(resetMode.current); }, [facts.period.start, defaultMode]);
 
   const effectiveMode = sameDay && !early ? mode : "FULL";
   const colorMap = categoryColorMap(facts, palette);
@@ -71,52 +81,73 @@ export function HistoryCard({ facts, step, selectedCategory, onSelect, onSelectC
     return () => window.removeEventListener("hashchange", reveal);
   }, []);
   if (!columns.length) return null;
+  const scope = comparisonScope(facts);
   const isSameDay = ledger.mode === "SAME_DAY";
+  const anyRunning = columns.some(column => column.running);
+  const alignedDays = columns.every(column => column.elapsedDays === columns[0].elapsedDays);
+  const historyScope = isSameDay
+    ? `${scope.label}${scope.shorter ? ` · siklus lalu tersedia ${scope.previousDays} hari` : ""}.`
+    : anyRunning
+      ? "Pengeluaran bersih sepanjang siklus. Siklus berjalan dihitung hingga hari ini."
+      : "Pengeluaran bersih sepanjang siklus.";
   return <section id="history" className="surface dash-card history-card" aria-labelledby="history-title">
-    <div className="dash-card-head">
+    <div className="history-head">
       <div>
         <SectionTitle id="history-title" title="Siklus ke siklus"/>
-        {facts.takeaways?.history && <p className="takeaway">{facts.takeaways.history}</p>}
+        <p className="history-scope">{historyScope}</p>
       </div>
-      {sameDay && <div className="segmented" data-slide role="group" aria-label="Rentang siklus ke siklus">
-        <button type="button" className={isSameDay ? "active" : "secondary"} aria-pressed={isSameDay} disabled={early} onClick={() => setMode("SAME_DAY")}>Hari 1–{sameDay.elapsedDays}</button>
+      {sameDay && !early && <div className="segmented" data-slide role="group" aria-label="Rentang siklus ke siklus">
+        <button type="button" className={isSameDay ? "active" : "secondary"} aria-pressed={isSameDay} onClick={() => setMode("SAME_DAY")}>Hingga {scope.currentDays ?? sameDay.elapsedDays ?? "?"} hari</button>
         <button type="button" className={!isSameDay ? "active" : "secondary"} aria-pressed={!isSameDay} onClick={() => setMode("FULL")}>Siklus penuh</button>
       </div>}
     </div>
-    <div className="history-scroll" tabIndex={0} role="region" aria-label="Pengeluaran bersih per siklus, geser untuk semua siklus">
-      <ul className="history-cols" aria-label="Pengeluaran bersih per siklus">
-        {columns.map(column => <li key={column.start} data-selected={column.selected || undefined} data-running={column.running || undefined}>
-          <button type="button" aria-pressed={column.selected} aria-label={`Buka siklus ${column.label} ${column.until}: pengeluaran ${money(column.expense)}`} onClick={() => onSelect(column.start)}>
-            <em>{compactMillions(column.expense)}</em>
-            <span className="history-plot" aria-hidden="true">
-              <span key={`${column.start}:${ledger.mode}:${column.expense}:${column.expenseLength}`} className="history-bar" style={{ height: `${column.expenseLength * 100}%` }}>
-                {column.segments.length
-                  ? column.segments.map(segment => <i key={segment.key} className="history-seg" style={{ flexGrow: segment.weight, background: segment.color }}/>)
-                  : <i className="history-seg" style={{ flexGrow: 1 }}/>}
+    <div className="history-table" data-mode={ledger.mode} role="group" aria-label="Pengeluaran bersih per siklus">
+      <div className="history-head-row" aria-hidden="true">
+        <span>Siklus</span>
+        <span>Pengeluaran bersih</span>
+        {!isSameDay && <><span>Rata-rata/hari</span><span>Arus kas bersih</span></>}
+      </div>
+      <ol className="history-rows" aria-label="Pengeluaran bersih per siklus">
+        {columns.map(column => {
+          const range = isSameDay ? (column.label || column.startLabel) : (column.shortRangeLabel || column.rangeLabel || column.label);
+          const label = column.running ? `${column.startLabel || column.label}, berjalan` : (column.rangeLabel || column.label);
+          const metrics = isSameDay ? "" : `, rata-rata per hari ${amountLabel(column.averageDailyExpenseRounded)}, arus kas bersih ${signedValue(column.net)}`;
+          const cutTag = isSameDay && column.elapsedDays != null && !alignedDays ? `${column.elapsedDays} hari` : null;
+          return <li key={column.start} className="history-row" data-selected={column.selected || undefined} data-running={column.running || undefined}>
+            <button type="button" aria-pressed={column.selected} aria-label={`Buka siklus ${label}: pengeluaran ${amountLabel(column.expense)}${metrics}`} onClick={() => onSelect(column.start)}>
+              <span className="history-cycle">
+                <b>{range}</b>
+                {(column.running || column.selected || cutTag) && <span className="history-tags">
+                  {column.running && <span className="history-tag">berjalan</span>}
+                  {column.selected && <span className="history-tag">ditinjau</span>}
+                  {cutTag && <span className="history-tag">{cutTag}</span>}
+                </span>}
               </span>
-            </span>
-            <b>{column.label}</b>
-            <span className="history-meta">
-              {column.running
-                ? <small>berjalan</small>
-                : isSameDay
-                  ? <small>hari 1–{column.elapsedDays}</small>
-                  : <>
-                    {column.averageDailyExpenseRounded != null && <small>{money(column.averageDailyExpenseRounded)}/hr</small>}
-                    <small>arus kas {signedMillions(column.net)}</small>
-                  </>}
-            </span>
-          </button>
-        </li>)}
-      </ul>
+              <span className="history-figure">
+                <strong>{amountLabel(column.expense)}</strong>
+                <span className="history-track" aria-hidden="true">
+                  <span key={`${column.start}:${ledger.mode}:${column.expense}:${column.expenseLength}`} className="history-fill" style={{ width: `${column.expenseLength * 100}%` }}>
+                    {column.segments.length
+                      ? column.segments.map(segment => <i key={segment.key} style={{ flexGrow: segment.weight, background: segment.color }}/>)
+                      : <i style={{ flexGrow: 1 }}/>}
+                  </span>
+                </span>
+              </span>
+              {!isSameDay && <span className="history-metrics">
+                <span className="history-metric"><small>Rata-rata/hari</small><span>{amountLabel(column.averageDailyExpenseRounded)}</span></span>
+                <span className="history-metric"><small>Arus kas bersih</small><span>{signedValue(column.net)}</span></span>
+              </span>}
+            </button>
+          </li>;
+        })}
+      </ol>
     </div>
-    <p className="dash-caption">Pengeluaran bersih, Rp juta · warna kategori sama dengan Ke mana uangnya</p>
     <details className="review-daily" ref={detail} open={step === "position" || undefined}>
       <summary>Angka per kategori <small>kategori × siklus, Rp juta</small></summary>
       <div id="matrix" className="matrix-detail">
         <h3 id="matrix-title">Angka per kategori</h3>
         <p className="review-description">{facts.history.length} siklus · {facts.categoryHistory?.rows?.length || 0} kategori + kategori lain</p>
-        <CategoryHeatmap key={facts.period.start} facts={facts} mode={effectiveMode} colors={colorMap.colors} selectedCategory={selectedCategory} onSelectCategory={onSelectCategory}/>
+        <CategoryHeatmap key={facts.period.start} facts={facts} mode={ledger.mode} colors={colorMap.colors} selectedCategory={selectedCategory} onSelectCategory={onSelectCategory}/>
       </div>
     </details>
   </section>;
@@ -141,6 +172,10 @@ export function CategoryDrawer({ item, facts, period, close, triggerRef, palette
     };
   }, [triggerRef]);
   const basis = baselineFor(period, facts.spendingShape?.days);
+  const scope = comparisonScope({ ...facts, period });
+  const previousLabel = scope.active
+    ? (scope.shorter ? `Sebelumnya, ${scope.previousDays} hari tersedia` : `Sebelumnya, ${scope.label.toLowerCase()}`)
+    : basis.label.replace(/^vs /, "Sebelumnya, ");
   const key = categoryKey(item);
   const swatchColor = categoryColorMap(facts, palette).colors.get(key) || categoryColorFor(item, palette);
   return <div id="drivers" className="drawer-backdrop category-backdrop" onClick={() => close()}>
@@ -151,9 +186,10 @@ export function CategoryDrawer({ item, facts, period, close, triggerRef, palette
       <dl className="drawer-facts">
         <div><dt>Porsi pengeluaran</dt><dd>{ratioLabel(item.shareOfExpense)}</dd></div>
         <div><dt>Transaksi</dt><dd>{item.count}</dd></div>
-        <div><dt>{basis.label.replace(/^vs /, "Sebelumnya, ")}</dt><dd>{amountLabel(item[basis.field])}</dd></div>
+        <div><dt>{previousLabel}</dt><dd>{amountLabel(item[basis.field])}</dd></div>
         <div><dt>Selisih</dt><dd>{amountLabel(item[basis.delta])} · {ratioLabel(item[basis.relative])}</dd></div>
       </dl>
+      {scope.shorter && <p className="dash-caption">{scope.label} · siklus lalu tersedia {scope.previousDays} hari.</p>}
       <h3>Tempat belanja</h3>
       {item.merchants.length ? <ul className="drawer-list">{item.merchants.map((merchant, index) => <li key={`${merchant.id}:${index}`}>{merchant.id ? <a href={transactionHref(period, { merchantId: merchant.id, categoryId: key })}>{merchant.name}</a> : <span>{merchant.name}</span>}<strong>{money(merchant.amount)}</strong></li>)}</ul> : <p className="empty compact">Belum ada tempat belanja pendukung.</p>}
       <h3>Transaksi terbesar</h3>

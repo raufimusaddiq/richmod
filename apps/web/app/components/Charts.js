@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Bar, BarChart, CartesianGrid, LabelList, Line, LineChart, Rectangle, ReferenceDot, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { dayLabel, mapDailySpending } from "../lib/chartData";
-import { hasPace, mapPace, millionTickFormatter, paceAxis, paceCeiling, paceCurves, paceDateLabel, paceEndLabels, paceMarkerNote, paceTicks, provisionalDays } from "../lib/cycleLedger";
+import { cycleDayLabel, cycleDayTicks, cycleValueAxis, dayLabel, mapDailySpending } from "../lib/chartData";
+import { hasPace, mapPace, millionTickFormatter, paceCurves, paceDateLabel, paceEndLabels, paceMarkerNote, paceTicks } from "../lib/cycleLedger";
 import { money } from "../lib/format";
 import { clippedBarLabels, dailyChartModel, dayLedgerHref, formatDailyTick } from "../lib/home";
 import { useRouter } from "../router";
@@ -11,11 +11,10 @@ import { useChartMotion } from "../lib/useMotion";
 const axisTick = { fontFamily: "var(--font-body)", fontSize: 12 };
 const CYCLE_BAR_GAP = 0.1;
 
-function DailyTooltip({ active, payload, label }) {
+function DailyTooltip({ active, payload, label, refundLabel = "Refund" }) {
   if (!active || !payload?.length) return null;
   const item = payload[0].payload;
-  if (item?.ghost) return null;
-  return <div className="chart-tooltip"><b className="chart-tooltip-title">{dayLabel(item?.period) || label}</b><div className="chart-tooltip-row"><span>Pengeluaran bersih</span><strong>{money(item.expense)}</strong></div>{item.refund != null && <div className="chart-tooltip-row"><span>Refund</span><strong>{money(item.refund)}</strong></div>}</div>;
+  return <div className="chart-tooltip"><b className="chart-tooltip-title">{dayLabel(item?.period) || label}</b><div className="chart-tooltip-row"><span>Pengeluaran bersih</span><strong>{money(item.expense)}</strong></div>{item.refund != null && <div className="chart-tooltip-row"><span>{refundLabel}</span><strong>{money(item.refund)}</strong></div>}</div>;
 }
 
 function DailyBarShape({ x, y, width, height, payload }) {
@@ -57,15 +56,9 @@ export function DashboardDailySpendingChart({ items, height = 240 }) {
 
 const dayOfMonth = period => period?.slice(8) || "";
 
-function DayTick({ x, y, payload, partialDay, firstDay, last, crowdedFirst, crowdedPartial }) {
-  const partial = payload.value === partialDay;
-  const first = payload.value === firstDay;
-  const anchor = partial && last && !first ? "end"
-    : partial && first && !last ? "start"
-    : crowdedFirst && first ? "end"
-    : crowdedPartial && partial ? "start"
-    : "middle";
-  return <text x={x} y={y + 12} textAnchor={anchor} fill="var(--chart-axis)" fontFamily="var(--font-body)" fontSize={12} data-day-tick={payload.value}>{dayOfMonth(payload.value)}{partial && <tspan x={x} dy={14}>belum penuh</tspan>}</text>;
+function DayTick({ x, y, payload, firstDay, lastDay }) {
+  const anchor = firstDay === lastDay ? "middle" : payload.value === firstDay ? "start" : payload.value === lastDay ? "end" : "middle";
+  return <text x={x} y={y + 12} textAnchor={anchor} fill="var(--chart-axis)" fontFamily="var(--font-body)" fontSize={12} data-day-tick={payload.value}>{cycleDayLabel(payload.value)}</text>;
 }
 
 export function CycleSpendingPatternChart({ items, period, average: suppliedAverage, partialDay = "", peakDay = "", height = 150 }) {
@@ -86,51 +79,32 @@ export function CycleSpendingPatternChart({ items, period, average: suppliedAver
   }, []);
   const measured = mapDailySpending(items);
   const average = suppliedAverage == null ? Number.NaN : Number(suppliedAverage);
-  if (!measured.length || measured.every(item => item.expense === "0")) return <p className="empty compact">Belum ada pengeluaran bersih pada periode ini. Nilai harian tetap dapat dilihat di bawah.</p>;
-  const planned = period?.state === "ACTIVE" ? provisionalDays(period) : 0;
-  const data = [...measured];
-  if (planned > data.length && measured[0]?.period) {
-    const startMs = Date.parse(`${measured[0].period}T00:00:00Z`);
-    if (!Number.isNaN(startMs)) {
-      for (let index = data.length; index < planned; index += 1) {
-        data.push({ period: new Date(startMs + index * 86400000).toISOString().slice(0, 10), expense: null, expenseValue: 0, refund: null, ghost: true });
-      }
-    }
-  }
-  const max = Math.max(...measured.map(item => item.expenseValue), Number.isFinite(average) ? average : 0, 0);
+  if (!measured.length) return <p className="empty compact daily-empty">Belum ada pengeluaran bersih pada periode ini. Nilai harian tetap dapat dilihat di bawah.</p>;
+  if (measured.every(item => item.expenseValue === 0)) return <p className="empty compact daily-empty">Belum ada pengeluaran bersih pada periode ini. Nilai harian tetap dapat dilihat di bawah.</p>;
+  const data = measured;
+  const axis = cycleValueAxis(measured.map(item => item.expenseValue), Number.isFinite(average) ? average : null);
   const lastIndex = data.length - 1;
-  const stride = data.length > 20 ? 5 : 3;
-  const partialIndex = partialDay ? data.findIndex(item => item.period === partialDay) : -1;
-  const plotWidth = Math.max(0, chartWidth - 50);
-  const slotWidth = data.length > 0 && plotWidth > 0 ? plotWidth / data.length : 0;
-  const crowdedFirst = partialIndex > 0 && slotWidth > 0 && partialIndex * slotWidth < 24;
-  const crowdedPartial = crowdedFirst && partialIndex === 1 && partialIndex !== lastIndex;
-  const ticks = data.filter((_, index) => {
-    if (index === 0) return true;
-    if (partialIndex >= 0 && index === partialIndex) return true;
-    if (index === lastIndex) return partialIndex < 0 || Math.abs(lastIndex - partialIndex) >= 3;
-    if (index % stride !== 0) return false;
-    if (partialIndex >= 0 && Math.abs(index - partialIndex) < Math.min(stride, 3)) return false;
-    if (lastIndex - index < Math.min(stride, 3)) return false;
-    return true;
-  }).map(item => item.period);
+  const ticks = cycleDayTicks(data.map(item => item.period), { width: chartWidth });
   const dayBar = ({ x, y, width, height: barHeight, payload, fill, radius }) => {
-    if (payload.ghost) {
-      return <rect x={x} y={y + barHeight - 4} width={width} height={4} rx={2} fill="var(--surface-muted)"/>;
-    }
     const partial = partialDay && payload.period === partialDay;
     const isPeak = !partial && peakDay && payload.period === peakDay;
+    const barTop = Math.min(y, y + barHeight);
+    const barBottom = Math.max(y, y + barHeight);
+    const barRadius = barHeight < 0 ? [0, 0, 2, 2] : radius;
     const rectangle = partial
-      ? <Rectangle {...{ x, y, width, height: barHeight, radius }} fill="url(#daily-partial-hatch)" stroke="var(--chart-daily)" strokeWidth={1}/>
-      : <Rectangle {...{ x, y, width, height: barHeight, radius }} fill={isPeak ? "var(--expense)" : fill}/>;
+      ? <Rectangle {...{ x, y: barTop, width, height: barBottom - barTop, radius: barRadius }} fill="url(#daily-partial-hatch)" stroke="var(--chart-daily)" strokeWidth={1}/>
+      : <Rectangle {...{ x, y: barTop, width, height: barBottom - barTop, radius: barRadius }} fill={isPeak ? "var(--expense)" : fill}/>;
     if (!period || payload.expenseValue === 0) return rectangle;
     const band = width / (1 - CYCLE_BAR_GAP);
     return <a href={transactionHref(period, { from: payload.period, to: payload.period })} tabIndex={0} aria-label={`Lihat pengeluaran ${dayLabel(payload.period)}`}>
-      <rect x={x - (band - width) / 2} y={0} width={band} height={y + barHeight} fill="transparent"/>
+      <rect x={x - (band - width) / 2} y={0} width={band} height={barBottom} fill="transparent"/>
       {rectangle}
     </a>;
   };
-  return <div ref={wrapRef} className="chart-wrap cycle-spending-chart" role="group" aria-label="Pola pengeluaran harian siklus gaji, dalam jutaan rupiah" style={{ height }}><ResponsiveContainer width="100%" height="100%" minWidth={0}><BarChart accessibilityLayer={false} data={data} margin={{ top: 8, right: 10, left: 0, bottom: partialDay ? 16 : 0 }} barCategoryGap={`${CYCLE_BAR_GAP * 100}%`}><defs><pattern id="daily-partial-hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="var(--surface)"/><line x1="0" y1="0" x2="0" y2="6" stroke="var(--chart-daily)" strokeWidth="3"/></pattern></defs><CartesianGrid stroke="var(--chart-grid)" vertical={false}/><XAxis dataKey="period" tickFormatter={dayOfMonth} axisLine={false} tickLine={false} ticks={ticks} interval={0} tick={partialDay ? <DayTick partialDay={partialDay} firstDay={data[0].period} last={partialDay === data[lastIndex].period} crowdedFirst={crowdedFirst} crowdedPartial={crowdedPartial}/> : { ...axisTick, fill: "var(--chart-axis)" }} height={partialDay ? 36 : 22}/><YAxis width={40} axisLine={false} tickLine={false} tick={{ ...axisTick, fill: "var(--chart-axis)" }} tickFormatter={millionTickFormatter(max)}/><Tooltip content={<DailyTooltip/>}/>{Number.isFinite(average) && <ReferenceLine y={average} stroke="var(--ink)" strokeDasharray="6 5" strokeWidth={1.5} ifOverflow="extendDomain"/>}<Bar {...motion} dataKey="expenseValue" fill="var(--chart-daily)" radius={[2, 2, 0, 0]} maxBarSize={44} shape={dayBar}/></BarChart></ResponsiveContainer></div>;
+  const axisMax = Math.max(Math.abs(axis.domain[0]), Math.abs(axis.domain[1]));
+  return <div ref={wrapRef} className="chart-wrap cycle-spending-chart" role="group" aria-label="Pola pengeluaran harian siklus gaji, dalam jutaan rupiah" style={{ height, position: "relative" }}>
+    <span aria-hidden="true" style={{ position: "absolute", top: 0, right: 10, color: "var(--chart-axis)", fontFamily: "var(--font-body)", fontSize: 12, fontWeight: 600, lineHeight: 1, pointerEvents: "none" }}>Rp juta</span>
+    <ResponsiveContainer width="100%" height="100%" minWidth={0}><BarChart accessibilityLayer={false} data={data} margin={{ top: 18, right: 10, left: 0, bottom: 0 }} barCategoryGap={`${CYCLE_BAR_GAP * 100}%`}><defs><pattern id="daily-partial-hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="var(--surface)"/><line x1="0" y1="0" x2="0" y2="6" stroke="var(--chart-daily)" strokeWidth="3"/></pattern></defs><CartesianGrid stroke="var(--chart-grid)" vertical={false}/><XAxis dataKey="period" axisLine={false} tickLine={false} ticks={ticks} interval={0} tick={<DayTick firstDay={data[0].period} lastDay={data[lastIndex].period}/>} height={22}/><YAxis width={40} domain={axis.domain} ticks={axis.ticks} axisLine={false} tickLine={false} tick={{ ...axisTick, fill: "var(--chart-axis)" }} tickFormatter={millionTickFormatter(axisMax)}/><Tooltip content={<DailyTooltip refundLabel="Pengembalian dana"/>}/>{Number.isFinite(average) && <ReferenceLine y={average} stroke="var(--ink)" strokeDasharray="6 5" strokeWidth={1.5} ifOverflow="extendDomain"/>}<Bar {...motion} dataKey="expenseValue" fill="var(--chart-daily)" radius={[2, 2, 0, 0]} maxBarSize={44} shape={dayBar}/></BarChart></ResponsiveContainer></div>;
 }
 
 function PaceTooltip({ active, payload }) {
@@ -168,20 +142,25 @@ export function CyclePaceChart({ items, references = [], pace, period, height = 
   const last = data[items.length - 1];
   const tone = reference => (reference.tone === "median" ? "var(--chart-reference)" : "var(--line-strong)");
   const levels = references.filter(reference => reference.shape === "line" && !(reference.tone === "previous" && curves.previous) && !(reference.tone === "median" && curves.median));
-  const axis = paceAxis(paceCeiling({ data, levels: levels.map(reference => reference.value), markers: references.filter(reference => reference.shape === "marker").map(reference => reference.value), last: last.exact }));
+  const axisValues = [];
+  for (const row of data) for (const key of ["runningTotal", "exact", "previousTotal", "previousExact", "medianTotal", "medianExact"]) if (row?.[key] != null) axisValues.push(Number(row[key]));
+  for (const reference of references) if (reference.value != null) axisValues.push(Number(reference.value));
+  if (last.exact != null) axisValues.push(Number(last.exact));
+  const axis = cycleValueAxis(axisValues);
+  const axisMax = Math.max(Math.abs(axis.domain[0]), Math.abs(axis.domain[1]));
   const endLabels = paceEndLabels({ data, last, curves, references, axis, plotHeight: Math.max(60, measuredHeight - 56) });
   const renderEndLabel = entry => ({ viewBox }) => {
     if (!viewBox || !Number.isFinite(viewBox.x) || !Number.isFinite(viewBox.y)) return null;
     return <text x={viewBox.x + 8} y={viewBox.y + 4 + entry.dy} fill={entry.fill} fontFamily="var(--font-body)" fontSize={12} fontWeight={600} textAnchor="start" data-pace-end={entry.key}>{entry.text}</text>;
   };
   return <div className="cycle-pace">
-    <p className="pace-marker-note">{paceMarkerNote(period, last)}</p>
+    <p className="pace-marker-note">{paceMarkerNote(period, last)} · Rp juta</p>
     <div ref={wrapRef} className="chart-wrap cycle-pace-chart" role="img" aria-label="Total pengeluaran bersih kumulatif siklus terpilih dibanding siklus sebelumnya, dalam jutaan rupiah" style={{ height }}>
       <ResponsiveContainer width="100%" height="100%" minWidth={0}>
         <LineChart accessibilityLayer={false} data={data} margin={{ top: 26, right: 48, left: 0, bottom: 0 }}>
           <CartesianGrid stroke="var(--chart-grid)" vertical={false}/>
           <XAxis dataKey="day" type="number" domain={[1, Math.max(data.length, 2)]} ticks={paceTicks(data.length)} tickFormatter={day => paceDateLabel(items, day)} allowDecimals={false} axisLine={false} tickLine={false} tick={{ ...axisTick, fill: "var(--chart-axis)" }}/>
-          <YAxis width={40} type="number" domain={axis.domain} ticks={axis.ticks} axisLine={false} tickLine={false} tick={{ ...axisTick, fill: "var(--chart-axis)" }} tickFormatter={millionTickFormatter(axis.domain[1])}/>
+          <YAxis width={40} type="number" domain={axis.domain} ticks={axis.ticks} axisLine={false} tickLine={false} tick={{ ...axisTick, fill: "var(--chart-axis)" }} tickFormatter={millionTickFormatter(axisMax)}/>
           <Tooltip content={<PaceTooltip/>}/>
           <ReferenceLine x={last.day} stroke="var(--ink)" strokeWidth={1}/>
           {curves.previous && <Line type="linear" dataKey="previousTotal" stroke="var(--line-strong)" strokeWidth={2} strokeDasharray="7 5" dot={false} activeDot={false} {...motion}/>}

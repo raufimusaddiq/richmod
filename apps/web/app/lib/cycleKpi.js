@@ -1,5 +1,6 @@
 import { money } from "./format.js";
 import { inclusiveEnd } from "./cycleDates.js";
+import { amountLabel } from "./cycleReview.js";
 
 const isNegative = value => String(value).trim().startsWith("-");
 export const isZero = value => /^[-+]?0+(\.0+)?$/.test(String(value).trim());
@@ -35,8 +36,31 @@ export function deltaView(value, { relative = null, lowerIsBetter = false } = {}
   return { tone: deltaTone(value, lowerIsBetter), mark: isNegative(value) ? "▼" : "▲", word: isNegative(value) ? "lebih rendah" : "lebih tinggi", text: money(magnitude(value)), percent: percent ? `(${percent})` : "" };
 }
 
-export function baselineFor(period, days) {
+export function measuredDays(start, measuredUntil) {
+  if (!start || !measuredUntil) return null;
+  const from = Date.parse(`${start}T00:00:00Z`);
+  const to = Date.parse(`${measuredUntil}T00:00:00Z`);
+  if (Number.isNaN(from) || Number.isNaN(to) || to <= from) return null;
+  return Math.round((to - from) / 86400000);
+}
+
+function previousScope(facts) {
+  const days = facts?.spendingShape?.days;
+  const prevDays = measuredDays(facts?.comparison?.previous?.start, facts?.comparison?.previous?.measuredUntil);
+  if (!days || !prevDays || prevDays >= days) return "";
+  return `${days} vs ${prevDays} hari`;
+}
+
+export function baselineFor(period, days, comparison = null) {
   if (period?.state === "ACTIVE") {
+    const prevDays = measuredDays(comparison?.previous?.start, comparison?.previous?.measuredUntil);
+    if (comparison?.previous && !prevDays) {
+      return { field: "previous", delta: "deltaVsPrevious", relative: "relativeDeltaVsPrevious", label: "vs siklus lalu", same: "sama dengan siklus lalu" };
+    }
+    if (days && prevDays && prevDays < days) {
+      const scope = `${days} vs ${prevDays} hari`;
+      return { field: "previous", delta: "deltaVsPrevious", relative: "relativeDeltaVsPrevious", label: `vs siklus lalu (${scope})`, same: `sama dengan siklus lalu (${scope})` };
+    }
     return { field: "previous", delta: "deltaVsPrevious", relative: "relativeDeltaVsPrevious", label: days ? `vs siklus lalu di hari ke-${days}` : "vs siklus lalu di hari yang sama", same: "sama dengan siklus lalu di hari yang sama" };
   }
   return { field: "previousFullCycle", delta: "deltaVsPreviousFullCycle", relative: "relativeDeltaVsPreviousFullCycle", label: "vs siklus lalu (penuh)", same: "sama dengan siklus lalu (penuh)" };
@@ -76,7 +100,8 @@ function leadChips(facts, active) {
   const expense = facts.comparison?.expense;
   const chips = [];
   if (active) {
-    const prev = deltaChip("previous", expense?.deltaVsPrevious, expense?.relativeDeltaVsPrevious, "vs siklus lalu");
+    const scope = previousScope(facts);
+    const prev = deltaChip("previous", expense?.deltaVsPrevious, expense?.relativeDeltaVsPrevious, scope ? `vs siklus lalu (${scope})` : "vs siklus lalu");
     if (prev) chips.push(prev);
     if (facts.comparison?.median3Available) {
       const med = deltaChip("median", expense?.deltaVsMedian3, expense?.relativeDeltaVsMedian3, "vs median 3 siklus");
@@ -110,15 +135,15 @@ export function kpiCells(facts) {
       key: "expense",
       lead: true,
       label: active ? `Pengeluaran bersih${days ? ` · hari ke-${days}` : ""}` : `Pengeluaran bersih${closedRange ? ` · ${closedRange}` : ""}`,
-      value: money(cashflow.expense),
+      value: amountLabel(cashflow.expense),
       verdict: facts.takeaways?.verdict || "",
       chips,
       emptyComparison: !chips.length && !hasComparison ? "Belum ada pembanding" : "",
       footnote: !active ? closedDaysFootnote(facts) : "",
     },
-    { key: "income", label: "Pemasukan", value: money(cashflow.income) },
+    { key: "income", label: "Pemasukan", value: amountLabel(cashflow.income) },
     { key: "net", label: active ? "Arus kas bersih sejauh ini" : "Arus kas bersih", value: signedValue(cashflow.netCashflow), footnote: active ? "belum final" : "" },
-    { key: "saved", label: "Ditabung", value: money(cashflow.savingsAllocated), sub: `Belum dialokasikan ${money(cashflow.unallocatedSurplus)}` },
+    { key: "saved", label: "Ditabung", value: amountLabel(cashflow.savingsAllocated), sub: `Belum dialokasikan ${amountLabel(cashflow.unallocatedSurplus)}` },
   ];
 }
 
@@ -126,4 +151,57 @@ export function signedValue(value) {
   if (value == null) return "—";
   if (isZero(value)) return money("0");
   return `${isNegative(value) ? "−" : "+"}${money(magnitude(value))}`;
+}
+
+export function chartViewForHash(hash, fallback = "daily") {
+  if (hash === "#spending-shape") return "cumulative";
+  if (hash === "#daily") return "daily";
+  return fallback;
+}
+
+export function sparseComparison(facts) {
+  const count = Array.isArray(facts?.daily) ? facts.daily.length : 0;
+  const active = facts?.period?.state === "ACTIVE";
+  const expense = facts?.comparison?.expense || {};
+  const current = facts?.cashflow?.expense ?? null;
+  const previous = active ? expense.previous ?? null : expense.previousFullCycle ?? null;
+  const median = facts?.comparison?.median3Available === true ? expense.median3 ?? null : null;
+  const labels = active
+    ? ["Siklus ini", "Siklus lalu", "Median 3 siklus"]
+    : ["Siklus ini", "Siklus lalu · penuh", "Median 3 siklus"];
+  const source = [{ key: "current", label: labels[0], value: current, text: amountLabel(current) }];
+  if (previous != null) source.push({ key: "previous", label: labels[1], value: previous, text: amountLabel(previous) });
+  if (median != null) source.push({ key: "median", label: labels[2], value: median, text: amountLabel(median) });
+  let peak = 0;
+  for (const row of source) {
+    const number = Number(row.value);
+    if (Number.isFinite(number) && number > peak) peak = number;
+  }
+  const rows = source.map(row => {
+    const number = Number(row.value);
+    const positive = Number.isFinite(number) && number > 0 ? number : 0;
+    return { ...row, width: peak > 0 && positive > 0 ? Math.round(positive / peak * 1000) / 10 : 0 };
+  });
+  const average = averageDailyText(facts?.spendingShape);
+  const prefix = active ? (count === 1 ? "Hari 1" : `Hari 1–${count}`) : "Siklus penuh";
+  const prevDays = active ? measuredDays(facts?.comparison?.previous?.start, facts?.comparison?.previous?.measuredUntil) : null;
+  const scope = active && prevDays && prevDays < count ? `${count} vs ${prevDays} hari` : "";
+  const baseline = active
+    ? [prefix, previous != null ? scope || (prevDays != null ? "siklus lalu pada hari yang sama" : "siklus lalu") : ""].filter(Boolean).join(" · ")
+    : prefix;
+  let note = "";
+  if (!count) note = "Belum ada data harian.";
+  else if (previous == null && median == null) note = `${active ? `Belum ada pembanding untuk ${prefix.toLowerCase()}.` : "Belum ada pembanding untuk periode ini."}${average != null ? ` Rata-rata ${money(average)} per hari.` : ""}`;
+  else if (median == null) note = "Median 3 siklus belum tersedia untuk periode ini.";
+  return {
+    count,
+    active,
+    prefix,
+    baseline,
+    rows,
+    hasComparison: previous != null || median != null,
+    medianAvailable: median != null,
+    average,
+    note,
+  };
 }

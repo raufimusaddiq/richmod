@@ -40,77 +40,35 @@ label { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; color: v
 }
 
 
-details > summary {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  width: 100%;
-  justify-content: space-between;
-  max-width: 100%;
-  min-height: var(--control-height);
-  padding: var(--space-2) 0;
-  color: var(--ink-soft);
-  font-size: var(--text-base);
-  font-weight: var(--weight-semibold);
-  list-style: none;
-  cursor: pointer;
-  touch-action: manipulation;
-  overflow-wrap: anywhere;
-}
+details > summary { display: flex; align-items: center; gap: var(--space-2); width: 100%; justify-content: space-between; max-width: 100%; min-height: var(--control-height); padding: var(--space-2) 0; color: var(--ink-soft); font-size: var(--text-base); font-weight: var(--weight-semibold); list-style: none; cursor: pointer; touch-action: manipulation; overflow-wrap: anywhere; }
 details[open] > summary { margin-bottom: var(--space-2); }
 :where(details:not(details details)) > summary:has(h2),
-:is(.home-wealth-disclosure, .report-more) > summary {
-  padding-block: var(--space-3);
-  color: var(--ink);
-  font-size: var(--text-lg);
-  letter-spacing: -.025em;
-}
-details > summary h2 { margin: 0; color: inherit; font: inherit; letter-spacing: inherit; }
-.report-disclosure > summary, .review-daily > summary:has(> small) {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: var(--space-1) var(--space-3);
-}
+:is(.home-wealth-disclosure, .report-more) > summary { padding-block: var(--space-3); color: var(--ink); font-size: var(--text-lg); letter-spacing: -.025em; }
+details > summary h2 { min-width: 0; margin: 0; color: inherit; font: inherit; letter-spacing: inherit; }
+:is(.report-disclosure, .review-daily) > summary { min-height: var(--control-height); padding-block: var(--space-2); color: var(--ink); font-size: var(--text-base); font-weight: 500; letter-spacing: normal; line-height: 1.4; }
+.report-disclosure > summary, .review-daily > summary:has(> small) { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--space-1) var(--space-3); }
+.report-disclosure > summary:has(> .visually-hidden) { row-gap: 0; }
 :is(.report-disclosure, .review-daily) > summary::after { grid-column: 2; grid-row: 1; }
-.report-disclosure > summary > h2 { grid-column: 1; }
-:is(.report-disclosure, .review-daily) > summary > :is(span, small) {
-  grid-column: 1;
-  grid-row: 2;
-  min-width: 0;
-  color: var(--muted);
-  font-size: var(--text-md);
-  font-weight: 400;
-  line-height: 1.45;
-  letter-spacing: normal;
-}
-:is(.calc-disclosure, .review-explainer, .sample-app details) > summary {
-  width: fit-content;
-  font-size: var(--text-md);
-  padding: 0;
-}
-details details:not(.cat-other-details) > summary {
-  padding-inline-start: var(--space-3);
-  border-inline-start: 1px solid var(--line);
-}
+.report-disclosure > summary > h2 { grid-column: 1; min-width: 0; }
+:is(.report-disclosure, .review-daily) > summary > :is(span, small) { grid-column: 1 / -1; grid-row: 2; min-width: 0; color: var(--muted); font-size: var(--text-md); font-weight: 400; line-height: 1.45; letter-spacing: normal; overflow-wrap: anywhere; }
+:is(.calc-disclosure, .review-explainer, .sample-app details) > summary { width: fit-content; font-size: var(--text-md); padding: 0; }
 summary::-webkit-details-marker { display: none; }
 summary::marker { content: ""; }
-:where(details > summary:not(.home-balance-summary, .cat-other-summary), .home-balance-calc-label, .cat-other-summary .cat-name, button[aria-expanded]:not(.landing-tour-primary))::after {
-  content: "";
-  display: inline-block;
-  flex: none;
-  align-self: center;
-  width: 7px;
-  height: 7px;
-  margin-inline: 3px;
-  border: solid currentColor;
-  border-width: 0 1.5px 1.5px 0;
-  transform: translateY(-2px) rotate(45deg);
-}
-:where(details[open] > summary, details[open] > summary > .home-balance-calc-label, details[open] > summary > .cat-name, button[aria-expanded="true"])::after {
-  transform: translateY(2px) rotate(-135deg);
-}
+:is(.app-frame, .quick-record) details:not(.report-more) > summary:not(.home-balance-summary, .cat-other-summary)::after,
+:is(.app-frame, .quick-record) .home-balance-calc-label::after,
+:is(.app-frame, .quick-record) .cat-other-summary .cat-name::after { content: ""; display: block; flex: none; align-self: center; width: 14px; height: 14px; background-color: currentColor; clip-path: polygon(6px 0, 8px 0, 8px 6px, 14px 6px, 14px 8px, 8px 8px, 8px 14px, 6px 14px, 6px 8px, 0 8px, 0 6px, 6px 6px); forced-color-adjust: none; }
+:is(.app-frame, .quick-record) details[open]:not(.report-more) > summary:not(.home-balance-summary, .cat-other-summary)::after,
+:is(.app-frame, .quick-record) details[open] > summary .home-balance-calc-label::after,
+:is(.app-frame, .quick-record) details[open] > summary.cat-other-summary .cat-name::after { clip-path: inset(6px 0); }
+:where(button[aria-expanded]:not(.landing-tour-primary), .sample-app details > summary)::after { content: ""; display: inline-block; flex: none; align-self: center; width: 7px; height: 7px; margin-inline: 3px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: translateY(-2px) rotate(45deg); }
+:where(button[aria-expanded="true"], .sample-app details[open] > summary)::after { transform: translateY(2px) rotate(-135deg); }
 @media (prefers-reduced-motion: no-preference) {
-  :where(summary, .home-balance-calc-label, .cat-other-summary .cat-name, button[aria-expanded])::after { transition: transform var(--motion-fast) var(--ease-standard); }
+  :where(button[aria-expanded], .sample-app details > summary)::after { transition: transform var(--motion-fast) var(--ease-standard); }
 }
 @media (hover: hover) { details > summary:hover { color: var(--accent); } }
 summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+@media (forced-colors: active) {
+  :is(.app-frame, .quick-record) details:not(.report-more) > summary:not(.home-balance-summary, .cat-other-summary)::after,
+  :is(.app-frame, .quick-record) .home-balance-calc-label::after,
+  :is(.app-frame, .quick-record) .cat-other-summary .cat-name::after { background-color: ButtonText; }
+}

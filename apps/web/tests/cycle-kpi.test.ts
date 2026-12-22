@@ -1,8 +1,15 @@
 import { expect } from "bun:test";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
-import { averageDailyText, baselineFor, deltaTone, deltaView, isComparisonTooEarly, isZero, kpiCells, shouldShowLastCycleCard } from "../app/lib/cycleKpi.js";
+import { component } from "./support/component.mjs";
+import { averageDailyText, baselineFor, chartViewForHash, deltaTone, deltaView, isComparisonTooEarly, isZero, kpiCells, shouldShowLastCycleCard, sparseComparison } from "../app/lib/cycleKpi.js";
 import { cycleFacts, earlyCycleFacts, firstCycleFacts, noSpendingFacts } from "./fixtures/cycle-review.mjs";
+
+const KpiStrip = component("app/analytics/CycleDashboard.js").KpiStrip;
+const LastCycleCard = component("app/analytics/CycleDashboard.js").LastCycleCard;
+const CycleDetails = component("app/analytics/CycleDetails.js").CycleDetails;
 
 const text = (value: string) => value.replace(/ /g, " ");
 const signedMoneyGen = gen.int({ min: -2000000, max: 2000000 }).map(value => String(value));
@@ -135,3 +142,200 @@ propTest("KPI cells follow the served cycle facts for active, closed, first and 
   .example(["closed"])
   .example(["first"])
   .example(["noSpending"]));
+
+const sparseAmountGen = gen.oneOf(gen.constant("0"), gen.constant("-500000"), gen.constant("1690000"), gen.constant("1980000"), gen.int({ min: 1, max: 90000000 }).map(String), gen.constant(null));
+
+propTest("sparse comparison uses served like-for-like baselines and exact labels without verdicts", property(gen.int({ min: 1, max: 3 }), gen.bool(), gen.bool(), sparseAmountGen, sparseAmountGen, sparseAmountGen, (count, active, medianEligible, current, previous, median) => {
+  const facts = {
+    period: { state: active ? "ACTIVE" : "CLOSED" },
+    daily: Array.from({ length: count }, (_, index) => ({ period: `2026-09-0${index + 1}`, expense: "0" })),
+    cashflow: { expense: current },
+    comparison: { median3Available: medianEligible, expense: { amount: "999999", previous: active ? previous : null, previousFullCycle: active ? null : previous, median3: median } },
+    spendingShape: { averageDailyExpenseRounded: "100000" },
+  };
+  const view = sparseComparison(facts);
+  expect(view.count).toBe(count);
+  expect(view.rows[0].value).toBe(current);
+  const keys = view.rows.map(row => row.key);
+  const medianShown = medianEligible && median != null;
+  expect(keys[0]).toBe("current");
+  expect(keys.includes("previous")).toBe(previous != null);
+  expect(keys.includes("median")).toBe(medianShown);
+  if (active) {
+    expect(view.rows.every(row => !row.label.includes("hari 1–"))).toBe(true);
+    expect(view.baseline.startsWith(count === 1 ? "Hari 1" : `Hari 1–${count}`)).toBe(true);
+  } else {
+    expect(view.baseline).toBe("Siklus penuh");
+    if (previous != null) expect(view.rows.find(row => row.key === "previous")?.label).toBe("Siklus lalu · penuh");
+  }
+  expect(view.baseline).not.toContain("Hari 1–1");
+  for (const row of view.rows) {
+    expect(row.width).toBeGreaterThanOrEqual(0);
+    expect(row.width).toBeLessThanOrEqual(100);
+    if (Number(row.value) < 0) expect(row.width).toBe(0);
+    if (row.value == null) expect(text(row.text)).toBe("—");
+    if (row.value === "0") expect(text(row.text)).toMatch(/^Rp\s?0$/);
+  }
+  expect(view.hasComparison).toBe(previous != null || medianShown);
+  if (!view.hasComparison) expect(view.note).toMatch(/^Belum ada pembanding/);
+  expect(JSON.stringify(view)).not.toMatch(/lebih tinggi|lebih rendah|boros|hemat/);
+})
+  .example([2, true, true, "1690000", "1980000", null])
+  .example([2, true, true, "-500000", "1980000", "300000"])
+  .example([2, true, false, "100000", "200000", "300000"])
+  .example([1, true, false, "0", null, null])
+  .example([3, false, true, "0", "0", "0"]));
+
+propTest("chart deep links pick daily or cumulative views and ignore unrelated hashes", property(gen.constantFrom("#daily", "#spending-shape", "#quality", "#position", "", null), gen.constantFrom("daily", "cumulative"), (hash, fallback) => {
+  expect(chartViewForHash(hash, fallback)).toBe(hash === "#spending-shape" ? "cumulative" : hash === "#daily" ? "daily" : fallback);
+})
+  .example(["#spending-shape", "daily"])
+  .example(["#daily", "cumulative"])
+  .example(["#quality", "daily"]));
+
+propTest("missing money renders as a dash while served zero stays zero", property(gen.bool(), (zero) => {
+  const facts = cycleFacts();
+  const value = zero ? "0" : null;
+  facts.cashflow = { ...facts.cashflow, expense: value, income: value, netCashflow: value, savingsAllocated: value, unallocatedSurplus: value };
+  const cells = Object.fromEntries(kpiCells(facts).map(cell => [cell.key, cell]));
+  if (zero) {
+    expect(text(cells.expense.value)).toMatch(/^Rp\s?0$/);
+    expect(text(cells.income.value)).toMatch(/^Rp\s?0$/);
+    expect(text(cells.saved.value)).toMatch(/^Rp\s?0$/);
+    expect(text(cells.saved.sub)).toMatch(/^Belum dialokasikan Rp\s?0$/);
+  } else {
+    expect(cells.expense.value).toBe("—");
+    expect(cells.income.value).toBe("—");
+    expect(cells.saved.value).toBe("—");
+    expect(cells.saved.sub).toBe("Belum dialokasikan —");
+    expect(cells.net.value).toBe("—");
+  }
+})
+  .example([true])
+  .example([false]));
+
+propTest("KpiStrip renders exact headline and phase-appropriate deltas for every cycle state", property(gen.constantFrom("early", "active", "closed", "first", "zero", "shorter"), (kind) => {
+  const shorter = () => {
+    const facts = cycleFacts();
+    facts.spendingShape = { ...facts.spendingShape, days: 31 };
+    facts.comparison = { ...facts.comparison, median3Available: false, previous: { ...facts.comparison.previous, measuredUntil: "2026-09-24" } };
+    return facts;
+  };
+  const facts = kind === "early" ? earlyCycleFacts() : kind === "active" ? cycleFacts() : kind === "closed" ? cycleFacts("2026-08-26") : kind === "first" ? firstCycleFacts() : kind === "zero" ? noSpendingFacts() : shorter();
+  const html = text(renderToStaticMarkup(React.createElement(KpiStrip, { facts, updated: 1 })));
+  expect(html).toContain('id="position"');
+  expect(html).toContain("Pengeluaran bersih");
+  expect(html).toContain("Pemasukan");
+  expect(html).toContain("Sisa belum dialokasikan");
+  expect(html).not.toContain("undefined");
+  expect(html).not.toContain("NaN");
+  if (facts.takeaways.verdict) expect(html).not.toContain(facts.takeaways.verdict);
+  if (kind === "early") {
+    expect(html).not.toContain("vs siklus lalu");
+    expect(html).not.toContain("Perbandingan mulai hari ke-4.");
+  }
+  if (kind === "active") {
+    expect(html).toContain("vs siklus lalu");
+    expect(html).toContain("vs median 3 siklus");
+  }
+  if (kind === "closed") expect(html).toContain("vs siklus lalu (penuh)");
+  if (kind === "first") expect(html).toContain("Belum ada pembanding");
+  if (kind === "zero") expect(html).toMatch(/Rp 0/);
+  if (kind === "shorter") {
+    expect(html).toContain("31 vs 29 hari");
+    expect(html).not.toContain("vs median 3 siklus");
+    const baseline = baselineFor(facts.period, 31, facts.comparison);
+    expect(baseline.label).toContain("31 vs 29 hari");
+    expect(baseline.label).not.toContain("hari ke-");
+    expect(baseline.same).toContain("31 vs 29 hari");
+  }
+})
+  .example(["early"])
+  .example(["active"])
+  .example(["closed"])
+  .example(["first"])
+  .example(["zero"])
+  .example(["shorter"]));
+
+propTest("CycleDetails renders sparse comparison bars and clean states for early, closed, first, zero and empty cycles", property(gen.constantFrom("early", "active", "closed", "first", "zero", "empty"), (kind) => {
+  let facts;
+  if (kind === "early") facts = earlyCycleFacts();
+  else if (kind === "active") facts = cycleFacts();
+  else if (kind === "closed") facts = cycleFacts("2026-08-26");
+  else if (kind === "first") facts = firstCycleFacts();
+  else if (kind === "zero") facts = noSpendingFacts();
+  else {
+    facts = cycleFacts();
+    facts.daily = [];
+    facts.spendingShape = { ...facts.spendingShape, days: 0, averageDailyExpenseRounded: null, peakDay: null, peakExpense: null, peakShareOfExpense: null };
+    facts.pace = { previousFullCycle: null, median3: null };
+  }
+  const html = text(renderToStaticMarkup(React.createElement(CycleDetails, { facts, updated: 1 })));
+  expect(html).toContain('id="daily"');
+  expect(html).toContain('id="spending-shape"');
+  expect(html).toContain('aria-pressed="true">Harian');
+  expect(html).toContain('aria-pressed="false">Kumulatif');
+  expect(html).toContain("Laju pengeluaran");
+  expect(html).not.toContain("undefined");
+  expect(html).not.toContain("NaN");
+  if (kind === "early") {
+    expect(html).toContain("Hari 1–2 · siklus lalu pada hari yang sama");
+    expect(html).toContain("Siklus ini");
+    expect(html).toContain("Siklus lalu");
+    expect(html).toContain("Rp 1.690.000");
+    expect(html).toContain("Rp 1.980.000");
+    expect(html).toContain("/transactions?from=2026-09-05&amp;to=2026-09-05");
+    expect(html).not.toContain("Hari 1–1");
+    expect(html).not.toContain("Siklus ini · hari");
+    expect(html).not.toContain("vs siklus lalu");
+  } else {
+    expect(html).not.toContain("Hari 1–");
+  }
+  if (kind === "closed") expect(html).toContain("vs siklus lalu (penuh)");
+  if (kind === "first") expect(html).toContain("Belum ada pembanding");
+  if (kind === "zero") {
+    expect(html).toContain("Belum ada pengeluaran bersih");
+    expect(html).toContain("1 Sep 2026");
+    expect(html).toContain("Total sampai hari ini");
+  }
+  if (kind === "empty") {
+    expect(html).toContain("Belum ada data harian pada periode ini.");
+    expect(html).toContain("Belum ada data harian untuk grafik kumulatif.");
+  }
+})
+  .example(["early"])
+  .example(["active"])
+  .example(["closed"])
+  .example(["first"])
+  .example(["zero"])
+  .example(["empty"]));
+
+propTest("zero net days keep a transaction link when gross or refund exists", property(gen.constantFrom("gross", "refund", "none"), (kind) => {
+  const facts = noSpendingFacts();
+  if (kind === "gross") facts.daily[0] = { ...facts.daily[0], grossExpense: "500000" };
+  if (kind === "refund") facts.daily[0] = { ...facts.daily[0], refund: "500000" };
+  const html = text(renderToStaticMarkup(React.createElement(CycleDetails, { facts, updated: 1 })));
+  expect(html.includes("/transactions?from=2026-09-01&amp;to=2026-09-01")).toBe(kind !== "none");
+})
+  .example(["gross"])
+  .example(["refund"])
+  .example(["none"]));
+
+propTest("the compact previous-cycle card keeps its review action gated to the first week", property(gen.bool(), (hasPrevious) => {
+  const facts = earlyCycleFacts();
+  if (!hasPrevious) facts.previousCycle = null;
+  const html = text(renderToStaticMarkup(React.createElement(LastCycleCard, { facts, meeting: false, onReviewPrevious() {} })));
+  if (!hasPrevious) {
+    expect(html).toBe("");
+    return;
+  }
+  expect(html).toContain('id="last-cycle"');
+  expect(html).toContain("Siklus lalu");
+  expect(html).toContain("26 Agu 2026");
+  expect(html).toContain("Rp 10.960.000");
+  expect(html).toContain("Tinjau siklus lalu");
+  expect(html).not.toContain("sudah ditutup");
+  expect(html).not.toContain("tutup dulu");
+})
+  .example([true])
+  .example([false]));

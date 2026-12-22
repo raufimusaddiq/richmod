@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
 import { baselineFor, isComparisonTooEarly } from "../lib/cycleKpi";
-import { ratioLabel, transactionHref } from "../lib/cycleReview";
+import { amountLabel, ratioLabel, transactionHref } from "../lib/cycleReview";
 import { calendarCategoryView } from "../lib/calendarReview";
-import { categoryColorMap, categoryKey, changesView, nonZeroCategoryChanges, OTHER_CATEGORY_COLOR, rankingView } from "../lib/cycleWhere";
+import { categoryColorMap, categoryKey, changesView, comparisonScope, nonZeroCategoryChanges, OTHER_CATEGORY_COLOR, rankingView } from "../lib/cycleWhere";
 import { money } from "../lib/format";
 import { inclusiveEnd } from "../lib/cycleDates";
+import { shareWidth } from "../lib/cycleSections";
 import { reportMoney } from "../lib/reportMoney";
 import { ComparisonContext, ChangesTable } from "./CycleSections";
 import { SectionTitle } from "./shared";
@@ -41,12 +42,14 @@ function measuredRange(start, measuredUntil, withYear = true) {
 function baselineSentence(facts) {
   const { period, comparison, spendingShape } = facts;
   const previous = comparison?.previous;
-  if (isComparisonTooEarly(facts)) return "Perbandingan kategori mulai hari ke-4.";
+  if (isComparisonTooEarly(facts)) return "Perbandingan mulai hari ke-4.";
   if (period.state === "ACTIVE") {
     if (!previous) return "Belum ada periode pembanding.";
+    const scope = comparisonScope(facts);
     const current = measuredRange(period.start, period.measuredUntil, period.start.slice(0, 4) !== previous.start.slice(0, 4));
     const before = measuredRange(previous.start, previous.measuredUntil);
     if (!current || !before) return "Belum ada periode pembanding.";
+    if (scope.shorter) return `${scope.label} · siklus lalu tersedia ${scope.previousDays} hari: ${current} dan ${before}.`;
     return spendingShape?.days
       ? `Perbandingan ${spendingShape.days} hari pertama: ${current} dan ${before}.`
       : `Perbandingan ${current} dan ${before}.`;
@@ -140,17 +143,18 @@ function DeltaCell({ delta, hasBaseline, early }) {
   </span>;
 }
 
-function RowCells({ row, hasBaseline = false, early = false, swatch = true, showDelta = true }) {
+function RowCells({ row, hasBaseline = false, early = false, swatch = true, showDelta = true, barWidth = null }) {
   const showSwatch = swatch && Boolean(row.color);
   const barColor = row.color || OTHER_CATEGORY_COLOR;
+  const width = barWidth == null ? row.length : barWidth;
   return <>
     <span className="cat-name">
       {showSwatch ? <i className="cat-swatch" style={{ "--cat": row.color }} aria-hidden="true"/> : <span className="cat-swatch-gap" aria-hidden="true"/>}
       <span className="cat-name-text">{row.name}</span>
     </span>
-    <span className="cat-share-bar" aria-hidden="true"><i style={{ width: `${row.length * 100}%`, background: barColor }}/></span>
-    {showDelta && <span className="cat-previous"><span>Sebelumnya </span>{hasBaseline && !early && row.baselineAmount != null ? money(row.baselineAmount) : "—"}</span>}
-    <span className="cat-amount">{money(row.amount)}</span>
+    <span className="cat-share-bar" aria-hidden="true"><i style={{ width: `${width * 100}%`, background: barColor }}/></span>
+    {showDelta && <span className="cat-previous"><span>Sebelumnya </span>{hasBaseline ? amountLabel(row.baselineAmount) : "—"}</span>}
+    <span className="cat-amount">{amountLabel(row.amount)}</span>
     <span className="cat-pct">{ratioLabel(row.shareOfExpense)}</span>
     {showDelta && <DeltaCell delta={row.delta} hasBaseline={hasBaseline} early={early}/>}
   </>;
@@ -175,77 +179,87 @@ export default function CategoryTable({ facts, step, selected = "", select, pale
   const ranking = rankingView(facts, palette);
   const changes = changesView(facts, { limit: 8, palette });
   const early = isComparisonTooEarly(facts);
-  const canChange = changes.hasBaseline && !early;
+  const hasBaseline = Boolean(changes.hasBaseline);
+  const compare = hasBaseline && !early;
+  const canChange = compare && changes.rows.length > 0;
   const activeMode = step === "changes" ? "change" : step === "drivers" ? "top" : (canChange ? mode : "top");
+  useEffect(() => { if (!canChange) setMode("top"); }, [canChange]);
   const isChangeMode = activeMode === "change";
+  const meeting = Boolean(step);
   const colorMap = categoryColorMap(facts, palette);
-
-  const segments = ranking && (ranking.rows.length || ranking.other) ? stackSegments(ranking.rows, ranking.other) : [];
-
-  const rows = isChangeMode ? changes.rows : (ranking?.rows || []);
+  const scope = comparisonScope(facts);
+  const rows = isChangeMode ? (compare ? changes.rows : []) : (ranking?.rows || []);
   const other = isChangeMode ? null : ranking?.other;
   const empty = isChangeMode ? !rows.length : (!ranking || (!rows.length && !other));
   const otherSelected = Boolean(selected && other?.rows?.some(sub => sub.key === selected));
+  const baselineHeading = compare ? changes.baseline : "";
+  const headBaseline = early ? "perbandingan mulai hari ke-4" : hasBaseline ? changes.baseline : "belum ada pembanding";
   const takeaway = isChangeMode ? facts.takeaways?.changes : facts.takeaways?.where;
-  const baselineHeading = early ? "perbandingan mulai hari ke-4" : changes.hasBaseline ? changes.baseline : "belum ada pembanding";
+  const segments = meeting && ranking && (ranking.rows.length || ranking.other) ? stackSegments(ranking.rows, ranking.other) : [];
   const emptyMessage = isChangeMode
-    ? (changes.hasBaseline ? "Belum ada perubahan kategori pada periode ini." : "Belum ada siklus pembanding.")
+    ? (hasBaseline ? "Belum ada perubahan kategori pada periode ini." : "Belum ada siklus pembanding.")
     : "Belum ada pengeluaran bersih pada periode ini.";
+  const totalNumber = Number(facts.cashflow?.expense);
+  const barWidth = row => shareWidth(row, totalNumber);
+  const scopeCopy = early
+    ? "Perbandingan kategori mulai hari ke-4."
+    : !hasBaseline
+      ? "Belum ada siklus pembanding."
+      : `Selisih ${baselineHeading}${scope.shorter ? ` · siklus lalu ${scope.previousDays} hari` : ""}.`;
+  const showDelta = compare || meeting;
+  const openRow = (row, className, swatch = true) => row.openable
+    ? <button type="button" className={className} aria-haspopup="dialog" aria-controls="category-drawer" onClick={event => select(row.key, event.currentTarget)}><RowCells row={row} hasBaseline={hasBaseline} early={meeting && early} showDelta={showDelta} swatch={swatch} barWidth={barWidth(row)}/></button>
+    : <div className={className}><RowCells row={row} hasBaseline={hasBaseline} early={meeting && early} showDelta={showDelta} swatch={swatch} barWidth={barWidth(row)}/></div>;
 
-  return <section id="where" className="surface dash-card category-card" aria-labelledby="where-title">
+  return <section id="where" className="surface dash-card category-card" data-compare={compare ? "true" : undefined} aria-labelledby="where-title">
     <div className="dash-card-head">
       <div>
         <SectionTitle id="where-title" title={step === "changes" ? "Perubahan per kategori" : "Pengeluaran per kategori"}/>
-        {takeaway && <p className="takeaway">{takeaway}</p>}
+        {meeting && takeaway && <p className="takeaway">{takeaway}</p>}
+        <p className="cat-scope" id={!compare && !meeting ? "changes" : undefined}>{scopeCopy}</p>
+        {step === "drivers" && <p className="dash-caption">Pilih kategori untuk membuka rincian tempat belanja dan transaksi.</p>}
       </div>
-      <div className="segmented" data-slide role="group" aria-label="Urutan kategori">
-        <button type="button" className={activeMode === "top" ? "active" : "secondary"} aria-pressed={activeMode === "top"} disabled={step === "changes"} onClick={() => setMode("top")}>Terbesar</button>
-        <button type="button" className={activeMode === "change" ? "active" : "secondary"} aria-pressed={activeMode === "change"} disabled={!canChange || step === "drivers"} onClick={() => setMode("change")}>Paling berubah</button>
-      </div>
+      {(meeting || canChange) && <div className="segmented" data-slide role="group" aria-label="Urutan kategori">
+        <button type="button" className={activeMode === "top" ? "active" : "secondary"} aria-pressed={activeMode === "top"} disabled={meeting ? step === "changes" : false} onClick={() => setMode("top")}>Terbesar</button>
+        <button type="button" className={activeMode === "change" ? "active" : "secondary"} aria-pressed={activeMode === "change"} disabled={meeting ? (!canChange || step === "drivers") : false} onClick={() => setMode("change")}>Paling berubah</button>
+      </div>}
     </div>
-    {step === "drivers" && <p className="dash-caption">Pilih kategori untuk membuka rincian tempat belanja dan transaksi.</p>}
-    {segments.length > 0 && <div key={segments.map(segment => `${segment.key}:${segment.amount}`).join("|")} className="cat-stack" role="img" aria-label="Porsi pengeluaran bersih menurut kategori">{segments.map(segment => <i key={segment.key} style={{ flexGrow: segment.amount, background: segment.color }}/>)}</div>}
+    {meeting && segments.length > 0 && <div key={segments.map(segment => `${segment.key}:${segment.amount}`).join("|")} className="cat-stack" role="img" aria-label="Porsi pengeluaran bersih menurut kategori">{segments.map(segment => <i key={segment.key} style={{ flexGrow: segment.amount, background: segment.color }}/>)}</div>}
     {empty ? <p className="empty compact">{emptyMessage}</p> : <>
-      <div className="cat-row cat-row-head" aria-hidden="true">
+      {meeting && <div className="cat-row cat-row-head" aria-hidden="true">
         <span>Kategori</span>
         <span aria-hidden="true"/>
         <span className="cat-head-num">Sebelumnya</span>
         <span className="cat-head-num">Sekarang</span>
         <span className="cat-head-num">%</span>
-        <span className="cat-head-num">Selisih · {baselineHeading}</span>
-      </div>
+        <span className="cat-head-num">Selisih · {headBaseline}</span>
+      </div>}
       <ol className="cat-list" aria-label={isChangeMode ? "Kategori paling berubah" : "Kategori menurut jumlah"}>
-        {rows.map(row => <li key={row.key}>
-          {row.openable
-            ? <button type="button" className="cat-row" aria-haspopup="dialog" aria-controls="category-drawer" onClick={event => select(row.key, event.currentTarget)}><RowCells row={row} hasBaseline={changes.hasBaseline} early={early}/></button>
-            : <div className="cat-row"><RowCells row={row} hasBaseline={changes.hasBaseline} early={early}/></div>}
-        </li>)}
+        {rows.map(row => <li key={row.key}>{openRow(row, "cat-row")}</li>)}
         {other && <li data-other="">
           {other.rows?.length > 0
             ? <details className="cat-other-details" open={otherSelected || undefined}>
-              <summary className="cat-row cat-other-summary"><RowCells row={{ ...other, name: `${other.name} · ${other.categoryCount || other.rows.length}` }} hasBaseline={changes.hasBaseline} early={early}/></summary>
+              <summary className="cat-row cat-other-summary"><RowCells row={{ ...other, name: `${other.name} · ${other.categoryCount || other.rows.length}` }} hasBaseline={hasBaseline} early={meeting && early} showDelta={showDelta} barWidth={barWidth(other)}/></summary>
               <ol className="cat-other-list" aria-label="Rincian kategori lain">
-                {other.rows.map(sub => <li key={sub.key}>
-                  {sub.openable
-                    ? <button type="button" className="cat-row cat-subrow" aria-haspopup="dialog" aria-controls="category-drawer" onClick={event => select(sub.key, event.currentTarget)}><RowCells row={sub} hasBaseline={changes.hasBaseline} early={early} swatch={false}/></button>
-                    : <div className="cat-row cat-subrow"><RowCells row={sub} hasBaseline={changes.hasBaseline} early={early} swatch={false}/></div>}
-                </li>)}
+                {other.rows.map(sub => <li key={sub.key}>{openRow(sub, "cat-row cat-subrow", false)}</li>)}
               </ol>
             </details>
-            : <div className="cat-row"><RowCells row={{ ...other, name: `${other.name} · ${other.categoryCount}` }} hasBaseline={changes.hasBaseline} early={early}/></div>}
+            : <div className="cat-row"><RowCells row={{ ...other, name: `${other.name} · ${other.categoryCount}` }} hasBaseline={hasBaseline} early={meeting && early} showDelta={showDelta} barWidth={barWidth(other)}/></div>}
         </li>}
       </ol>
     </>}
     <div className="card-foot">
       <a className="card-link" href={transactionHref(facts.period)}>Semua transaksi →</a>
-      <p className="cat-total"><span>Total</span><strong>{money(facts.cashflow.expense)}</strong></p>
+      <p className="cat-total"><span>Total</span><strong>{amountLabel(facts.cashflow?.expense)}</strong></p>
     </div>
-    <details id="changes" className="review-daily" open={step === "changes" || undefined}>
+    {(compare || meeting) && <details id="changes" className="review-daily" open={step === "changes" || undefined}>
       <summary>Perbandingan kategori yang berubah <small>median, persentase &amp; kontribusi</small></summary>
-      <p className="dash-caption">▲ lebih tinggi · ▼ lebih rendah. Pembanding: {changes.baseline}.</p>
-      <ComparisonContext comparison={facts.comparison} period={facts.period}/>
-      <ChangesTable items={nonZeroCategoryChanges(facts)} comparison={facts.comparison} selected={selected} select={select} colors={colorMap.colors}/>
-    </details>
+      {compare ? <>
+        <p className="dash-caption">▲ lebih tinggi · ▼ lebih rendah. Pembanding: {baselineHeading}{scope.shorter ? ` · siklus lalu ${scope.previousDays} hari` : ""}.</p>
+        <ComparisonContext comparison={facts.comparison} period={facts.period}/>
+        <ChangesTable items={nonZeroCategoryChanges(facts)} comparison={facts.comparison} selected={selected} select={select} colors={colorMap.colors} scope={scope}/>
+      </> : <p className="empty compact">{early ? "Perbandingan mulai hari ke-4." : "Belum ada siklus pembanding."}</p>}
+    </details>}
   </section>;
 }
 

@@ -12,9 +12,6 @@
 .pola-flow .kpi-cell[data-lead] dd { color: var(--ink); font-size: clamp(26px, 2.6vw, 38px); font-weight: 540; letter-spacing: -.04em; }
 .pola-flow .kpi-cell dd { letter-spacing: -.025em; }
 .pola-flow .cycle-review .range-controls { border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: transparent; padding: 8px 0 14px; }
-.pola-flow .segmented button:not(.active):hover:not(:disabled) { background: var(--surface-strong); color: var(--ink); }
-.pola-flow .segmented { --slide-bg: var(--surface-muted); }
-.pola-flow .segmented button.active { background: transparent; color: var(--ink); }
 .pola-flow .review-start, .pola-flow .decision-form button[type="submit"] { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
 .pola-flow .review-start:hover:not(:disabled), .pola-flow .decision-form button[type="submit"]:hover:not(:disabled) { background: var(--accent-hover); color: var(--on-accent); }
 .pola-flow .meeting-controls [aria-current="step"] { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
@@ -34,9 +31,9 @@
 .cycle-selector:hover .period-display { border-color: var(--line-strong); }
 .page-header:has(.cycle-picker) { align-items: center; margin-bottom: 32px; min-height: 46px; }
 .page-actions .wealth-update-cta, .page-actions button[aria-label="Tambah transaksi"] { background: var(--accent); color: var(--on-accent); }
-.pola-flow .cat-share-bar, .pola-flow .cat-stack, .pola-flow .cat-swatch, .pola-flow .heat-swatch, .pola-flow .heat-cell, .pola-flow .history-bar { border-radius: 2px; }
+.pola-flow .cat-share-bar, .pola-flow .cat-stack, .pola-flow .cat-swatch, .pola-flow .heat-swatch, .pola-flow .heat-cell { border-radius: 2px; }
 .pola-flow .cat-stack, .pola-flow .cat-swatch, .pola-flow .heat-swatch { border-color: var(--line); }
-.pola-flow .heat-table [data-selected], .pola-flow .history-cols > li[data-selected] { background: var(--surface-muted); }
+.pola-flow .heat-table [data-selected] { background: var(--surface-muted); }
 .pola-flow .category-drawer { background: var(--canvas); }
 .pola-flow .notice-strip { border-radius: 2px; }
 .pola-flow .takeaway { font-size: var(--text-lg); }
