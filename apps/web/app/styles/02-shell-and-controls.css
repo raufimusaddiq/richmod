@@ -9,6 +9,13 @@
 .build-update-dismiss { flex: 0 0 auto; width: 44px; padding: 0; border-color: transparent; background: transparent; }
 
 button, .button { display: inline-flex; min-height: var(--control-height); align-items: center; justify-content: center; gap: 8px; padding: 0 14px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface-muted); color: var(--ink); font-weight: var(--weight-semibold); text-decoration: none; cursor: pointer; transition: background var(--motion-fast) var(--ease-standard), border-color var(--motion-fast) var(--ease-standard), transform var(--motion-fast) var(--ease-standard); }
+.list-preview-toggle { display: flex; width: 100%; min-height: var(--control-height); margin: var(--space-3) 0 0; padding: 10px 14px; justify-content: center; border: 0; border-radius: var(--radius-sm); background: var(--accent-soft); color: var(--accent); font-size: var(--text-base); font-weight: 500; line-height: 1.4; text-align: center; scroll-margin-block-start: min(40svh, 260px); scroll-margin-block-end: 72px; }
+.list-preview-toggle:hover:not(:disabled) { border-color: transparent; background: color-mix(in srgb, var(--accent) 18%, var(--surface)); color: var(--accent); }
+.list-preview-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (forced-colors: active) {
+  .list-preview-toggle { border: 1px solid ButtonText; background: Canvas; color: ButtonText; }
+  .list-preview-toggle:hover:not(:disabled) { background: Highlight; color: HighlightText; }
+}
 button:where(:hover:not(:disabled)), .button:where(:hover) { background: var(--surface-strong); border-color: var(--line-strong); color: var(--ink); }
 button:active:not(:disabled), .button:active { transform: translateY(1px); }
 button:disabled { cursor: not-allowed; opacity: .52; }
@@ -54,21 +61,18 @@ details > summary h2 { min-width: 0; margin: 0; color: inherit; font: inherit; l
 :is(.calc-disclosure, .review-explainer, .sample-app details) > summary { width: fit-content; font-size: var(--text-md); padding: 0; }
 summary::-webkit-details-marker { display: none; }
 summary::marker { content: ""; }
-:is(.app-frame, .quick-record) details:not(.report-more) > summary:not(.home-balance-summary, .cat-other-summary)::after,
-:is(.app-frame, .quick-record) .home-balance-calc-label::after,
-:is(.app-frame, .quick-record) .cat-other-summary .cat-name::after { content: ""; display: block; flex: none; align-self: center; width: 14px; height: 14px; background-color: currentColor; clip-path: polygon(6px 0, 8px 0, 8px 6px, 14px 6px, 14px 8px, 8px 8px, 8px 14px, 6px 14px, 6px 8px, 0 8px, 0 6px, 6px 6px); forced-color-adjust: none; }
-:is(.app-frame, .quick-record) details[open]:not(.report-more) > summary:not(.home-balance-summary, .cat-other-summary)::after,
-:is(.app-frame, .quick-record) details[open] > summary .home-balance-calc-label::after,
-:is(.app-frame, .quick-record) details[open] > summary.cat-other-summary .cat-name::after { clip-path: inset(6px 0); }
-:where(button[aria-expanded]:not(.landing-tour-primary), .sample-app details > summary)::after { content: ""; display: inline-block; flex: none; align-self: center; width: 7px; height: 7px; margin-inline: 3px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: translateY(-2px) rotate(45deg); }
-:where(button[aria-expanded="true"], .sample-app details[open] > summary)::after { transform: translateY(2px) rotate(-135deg); }
+:is(.app-frame, .quick-record) details:not(.calc-disclosure) > summary:not(.home-balance-summary, .cat-other-summary)::after,
+:is(.app-frame, .quick-record) .cat-other-summary .cat-name::after { content: "Lihat"; flex: none; align-self: center; color: var(--accent); font-size: var(--text-md); font-weight: 500; letter-spacing: normal; line-height: 1.4; white-space: nowrap; }
+:is(.app-frame, .quick-record) details:not(.calc-disclosure)[open] > summary:not(.home-balance-summary, .cat-other-summary)::after,
+:is(.app-frame, .quick-record) details[open] > summary.cat-other-summary .cat-name::after { content: "Ringkas"; }
+:where(button[aria-expanded]:not(.landing-tour-primary, .list-preview-toggle), .sample-app details > summary)::after { content: ""; display: inline-block; flex: none; align-self: center; width: 7px; height: 7px; margin-inline: 3px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: translateY(-2px) rotate(45deg); }
+:where(button[aria-expanded="true"]:not(.landing-tour-primary, .list-preview-toggle), .sample-app details[open] > summary)::after { transform: translateY(2px) rotate(-135deg); }
 @media (prefers-reduced-motion: no-preference) {
-  :where(button[aria-expanded], .sample-app details > summary)::after { transition: transform var(--motion-fast) var(--ease-standard); }
+  :where(button[aria-expanded]:not(.landing-tour-primary, .list-preview-toggle), .sample-app details > summary)::after { transition: transform var(--motion-fast) var(--ease-standard); }
 }
 @media (hover: hover) { details > summary:hover { color: var(--accent); } }
 summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 @media (forced-colors: active) {
-  :is(.app-frame, .quick-record) details:not(.report-more) > summary:not(.home-balance-summary, .cat-other-summary)::after,
-  :is(.app-frame, .quick-record) .home-balance-calc-label::after,
-  :is(.app-frame, .quick-record) .cat-other-summary .cat-name::after { background-color: ButtonText; }
+  :is(.app-frame, .quick-record) details:not(.calc-disclosure) > summary:not(.home-balance-summary, .cat-other-summary)::after,
+  :is(.app-frame, .quick-record) .cat-other-summary .cat-name::after { color: ButtonText; }
 }

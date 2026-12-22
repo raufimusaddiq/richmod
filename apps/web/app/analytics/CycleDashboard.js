@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { CyclePaceChart } from "../components/Charts";
 import CountUp from "../components/CountUp";
 import HomeChart from "../components/HomeChart";
+import ListPreview from "../components/ListPreview";
 import { paceCurves, paceReferences } from "../lib/cycleLedger";
 import { baselineFor, deltaView, isComparisonTooEarly, kpiCells, shouldShowLastCycleCard, unsignedPercentText } from "../lib/cycleKpi";
 import { cycleRangeLabel } from "../lib/cycleDates";
@@ -247,6 +248,7 @@ export function PaceCard({ facts, step, controls = null }) {
   const prevStart = comparison?.previousFullCycle?.start;
   const prevDays = prevStart ? facts.history?.find(item => item.start === prevStart)?.days ?? null : null;
   const pacePeriod = step === "spending-shape" ? period : { ...period, provisionalDays: 0 };
+  const rows = facts.daily.map((day, dayIndex) => ({ ...day, dayIndex }));
   return <section id="spending-shape" className="surface dash-card pace-card" aria-labelledby="shape-title">
     <div className="dash-card-head">
       <div className="dash-card-heading">
@@ -261,19 +263,21 @@ export function PaceCard({ facts, step, controls = null }) {
       {median && <li data-series="median"><i aria-hidden="true"/>Median 3 siklus</li>}
     </ul>
     <CyclePaceChart items={facts.daily} references={paceReferences(facts)} pace={pace} period={pacePeriod} height={210}/>
-    <details className="review-daily" open={step === "spending-shape" || undefined}><summary>Tabel laju <small>kumulatif per hari</small></summary>
-      <p className="dash-caption">Total pengeluaran bersih kumulatif sejak awal siklus, setelah pengembalian dana, dalam Rp juta; transfer tidak termasuk. Garis berhenti di data terakhir dan tidak ada proyeksi.{!comparison.median3Available && ` Median 3 siklus tampil setelah 3 siklus penuh (${comparison.eligibleCycles}/3).`}</p>
-      <div className="review-table-wrap" tabIndex={0} role="region" aria-label="Nilai laju pengeluaran, geser untuk semua kolom"><table>
-        <caption className="visually-hidden">Total pengeluaran bersih sampai setiap hari siklus</caption>
-        <thead><tr><th scope="col">Hari</th><th scope="col">Tanggal</th><th scope="col">Siklus ini</th>{previousCurve.length > 0 && <th scope="col">Siklus lalu</th>}{medianCurve.length > 0 && <th scope="col">Median 3 siklus</th>}</tr></thead>
-        <tbody>{facts.daily.map((day, index) => <tr key={day.period}>
-          <th scope="row" data-row-prefix="Hari ">{index + 1}</th>
-          <td data-label="Tanggal">{dayLabel(day.period)}</td>
-          <td data-label="Siklus ini">{day.cumulativeExpense == null ? "—" : money(day.cumulativeExpense)}</td>
-          {previousCurve.length > 0 && <td data-label="Siklus lalu">{previousCurve[index] == null ? "—" : money(previousCurve[index])}</td>}
-          {medianCurve.length > 0 && <td data-label="Median 3 siklus">{medianCurve[index] == null ? "—" : money(medianCurve[index])}</td>}
-        </tr>)}</tbody>
-      </table></div>
-    </details>
+    {rows.length > 0 && <div className="review-daily">
+      <p className="dash-caption">Pengeluaran bersih kumulatif setelah pengembalian dana; transfer dan proyeksi tidak termasuk.{!comparison.median3Available && ` Median 3 siklus tampil setelah 3 siklus penuh (${comparison.eligibleCycles}/3).`}</p>
+      <ListPreview key={facts.period?.start || ""} items={rows} label="Tabel laju kumulatif" tail showAll={step === "spending-shape"}>
+        {(visible, id) => <div id={id} className="review-table-wrap" tabIndex={0} role="region" aria-label="Nilai laju pengeluaran"><table className="preview-table pace-preview">
+          <caption className="visually-hidden">Total pengeluaran bersih sampai setiap hari siklus</caption>
+          <thead><tr><th scope="col">Hari</th><th scope="col">Tanggal</th><th scope="col">Siklus ini</th>{previousCurve.length > 0 && <th scope="col">Siklus lalu</th>}{medianCurve.length > 0 && <th scope="col">Median 3 siklus</th>}</tr></thead>
+          <tbody>{visible.map(day => { const index = day.dayIndex; return <tr key={day.period}>
+            <th scope="row" data-row-prefix="Hari ">{index + 1}</th>
+            <td className="preview-date" data-label="Tanggal">{dayLabel(day.period)}</td>
+            <td className="preview-amount" data-label="Siklus ini">{day.cumulativeExpense == null ? "—" : money(day.cumulativeExpense)}</td>
+            {previousCurve.length > 0 && <td className="preview-reference" data-label="Siklus lalu">{previousCurve[index] == null ? "—" : money(previousCurve[index])}</td>}
+            {medianCurve.length > 0 && <td className="preview-reference" data-label="Median 3 siklus">{medianCurve[index] == null ? "—" : money(medianCurve[index])}</td>}
+          </tr>; })}</tbody>
+        </table></div>}
+      </ListPreview>
+    </div>}
   </section>;
 }

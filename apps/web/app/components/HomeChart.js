@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import ListPreview from "./ListPreview";
 import { DashboardDailySpendingChart } from "./Charts";
 import { dayLabel } from "../lib/chartData";
 import { money } from "../lib/format";
@@ -149,14 +150,18 @@ export default function HomeChart({ items = [], overview, failed = false, summar
 }
 
 function DailyTable({ items, points }) {
+  if (!items.length) return null;
   const runningByPeriod = new Map((points || []).map(point => [point.period, point.remaining]));
-  return <details className="review-daily home-daily-table">
-    <summary>Lihat nilai pengeluaran harian</summary>
-    <div className="review-table-wrap" tabIndex={0} role="region" aria-label="Nilai pengeluaran harian, geser untuk semua kolom">
-      <table><caption className="visually-hidden">Pengeluaran bersih harian</caption>
-        <thead><tr><th scope="col">Tanggal</th><th scope="col">Pengeluaran</th><th scope="col">Pengembalian</th>{points?.length ? <th scope="col">Sisa sebelum tabungan</th> : null}</tr></thead>
-        <tbody>{items.map(item => <tr key={item.period}><th scope="row">{Number(item.expense) > 0 ? <a href={dayLedgerHref(item.period)}>{dayLabel(item.period)}</a> : dayLabel(item.period)}</th><td data-label="Pengeluaran">{money(item.expense)}</td><td data-label="Pengembalian">{money(item.refund)}</td>{points?.length ? <td data-label="Sisa sebelum tabungan">{money(runningByPeriod.get(item.period))}</td> : null}</tr>)}</tbody>
-      </table>
-    </div>
-  </details>;
+  const hasActivity = item => [item.expense, item.grossExpense, item.refund].some(value => Number(value || 0) !== 0);
+  return <div className="home-daily-table">
+    <p className="dash-caption">Pengeluaran bersih harian setelah pengembalian dana; transfer tidak termasuk.</p>
+    <ListPreview key={`${items[0].period}:${items.at(-1).period}`} items={items} label="Pengeluaran harian" tail>
+      {(visible, id) => <div id={id} className="review-table-wrap" tabIndex={0} role="region" aria-label="Nilai pengeluaran harian">
+        <table className="preview-table"><caption className="visually-hidden">Pengeluaran bersih harian</caption>
+          <thead><tr><th scope="col">Tanggal</th><th scope="col">Pengeluaran</th><th scope="col">Pengembalian</th>{points?.length ? <th scope="col">Sisa sebelum tabungan</th> : null}</tr></thead>
+          <tbody>{visible.map(item => <tr key={item.period}><th scope="row">{hasActivity(item) ? <a href={dayLedgerHref(item.period)}>{dayLabel(item.period)}</a> : dayLabel(item.period)}</th><td className="preview-amount" data-label="Pengeluaran">{money(item.expense)}</td><td className="preview-refund" data-label="Pengembalian">{money(item.refund)}</td>{points?.length ? <td className="preview-total" data-label="Sisa sebelum tabungan">{money(runningByPeriod.get(item.period))}</td> : null}</tr>)}</tbody>
+        </table>
+      </div>}
+    </ListPreview>
+  </div>;
 }

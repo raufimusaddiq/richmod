@@ -7,6 +7,7 @@ import { money } from "../lib/format";
 import { inclusiveEnd } from "../lib/cycleDates";
 import { shareWidth } from "../lib/cycleSections";
 import { reportMoney } from "../lib/reportMoney";
+import ListPreview from "../components/ListPreview";
 import { ComparisonContext, ChangesTable } from "./CycleSections";
 import { SectionTitle } from "./shared";
 
@@ -103,31 +104,33 @@ export function CategoryComparison({ facts, selected = "", select, palette = nul
         <span>Sekarang</span>
         <span>Selisih</span>
       </div>
-      <ol className="report-comparison-list" aria-label="Perubahan pengeluaran per kategori">
-        {rows.map(row => {
-          const openable = typeof select === "function";
-          const content = <>
-            <span className="report-comparison-name">
-              <span>{row.name}</span>
-              {(row.current > 0n || row.baseline > 0n) && <span className="report-comparison-tracks" aria-hidden="true">
-                <i style={{ width: trackWidth(row.baseline, peak) }}/>
-                <i style={{ width: trackWidth(row.current, peak), background: row.color }}/>
-              </span>}
-            </span>
-            <span className="report-comparison-value" title={row.baseline == null ? undefined : money(row.baseline)}>{row.baseline == null ? "—" : reportMoney(row.baseline)}</span>
-            <span className="report-comparison-value" title={row.current == null ? undefined : money(row.current)}>{row.current == null ? "—" : reportMoney(row.current)}</span>
-            <span className="report-comparison-delta" title={row.delta == null ? undefined : money(row.delta)}>
-              {row.delta == null ? "—" : `${row.delta > 0n ? "+" : ""}${reportMoney(row.delta)}`}
-              {openable && <span aria-hidden="true">›</span>}
-            </span>
-          </>;
-          return <li key={row.key} data-selected={selected === row.key || undefined}>
-            {openable
-              ? <button type="button" className="report-comparison-row" aria-label={`${row.name}, sebelumnya ${row.baseline == null ? "—" : money(row.baseline)}, sekarang ${row.current == null ? "—" : money(row.current)}, selisih ${row.delta == null ? "—" : money(row.delta)}`} aria-haspopup="dialog" aria-controls="category-drawer" onClick={event => select(row.key, event.currentTarget)}>{content}</button>
-              : <div className="report-comparison-row">{content}</div>}
-          </li>;
-        })}
-      </ol>
+      <ListPreview key={`${facts.period?.kind || ""}:${facts.period?.start || ""}`} items={rows} label="Perubahan pengeluaran per kategori">
+        {(visible, id) => <ol id={id} className="report-comparison-list" aria-label="Perubahan pengeluaran per kategori">
+          {visible.map(row => {
+            const openable = typeof select === "function";
+            const content = <>
+              <span className="report-comparison-name">
+                <span>{row.name}</span>
+                {(row.current > 0n || row.baseline > 0n) && <span className="report-comparison-tracks" aria-hidden="true">
+                  <i style={{ width: trackWidth(row.baseline, peak) }}/>
+                  <i style={{ width: trackWidth(row.current, peak), background: row.color }}/>
+                </span>}
+              </span>
+              <span className="report-comparison-value" title={row.baseline == null ? undefined : money(row.baseline)}>{row.baseline == null ? "—" : reportMoney(row.baseline)}</span>
+              <span className="report-comparison-value" title={row.current == null ? undefined : money(row.current)}>{row.current == null ? "—" : reportMoney(row.current)}</span>
+              <span className="report-comparison-delta" title={row.delta == null ? undefined : money(row.delta)}>
+                {row.delta == null ? "—" : `${row.delta > 0n ? "+" : ""}${reportMoney(row.delta)}`}
+                {openable && <span aria-hidden="true">›</span>}
+              </span>
+            </>;
+            return <li key={row.key} data-selected={selected === row.key || undefined}>
+              {openable
+                ? <button type="button" className="report-comparison-row" aria-label={`${row.name}, sebelumnya ${row.baseline == null ? "—" : money(row.baseline)}, sekarang ${row.current == null ? "—" : money(row.current)}, selisih ${row.delta == null ? "—" : money(row.delta)}`} aria-haspopup="dialog" aria-controls="category-drawer" onClick={event => select(row.key, event.currentTarget)}>{content}</button>
+                : <div className="report-comparison-row">{content}</div>}
+            </li>;
+          })}
+        </ol>}
+      </ListPreview>
     </> : <p className="empty compact">Belum ada pengeluaran pada periode ini.</p>}
   </section>;
 }
@@ -143,7 +146,7 @@ function DeltaCell({ delta, hasBaseline, early }) {
   </span>;
 }
 
-function RowCells({ row, hasBaseline = false, early = false, swatch = true, showDelta = true, barWidth = null }) {
+function RowCells({ row, hasBaseline = false, early = false, swatch = true, showDelta = true, showBar = true, barWidth = null }) {
   const showSwatch = swatch && Boolean(row.color);
   const barColor = row.color || OTHER_CATEGORY_COLOR;
   const width = barWidth == null ? row.length : barWidth;
@@ -152,7 +155,7 @@ function RowCells({ row, hasBaseline = false, early = false, swatch = true, show
       {showSwatch ? <i className="cat-swatch" style={{ "--cat": row.color }} aria-hidden="true"/> : <span className="cat-swatch-gap" aria-hidden="true"/>}
       <span className="cat-name-text">{row.name}</span>
     </span>
-    <span className="cat-share-bar" aria-hidden="true"><i style={{ width: `${width * 100}%`, background: barColor }}/></span>
+    {showBar && <span className="cat-share-bar" aria-hidden="true"><i style={{ width: `${width * 100}%`, background: barColor }}/></span>}
     {showDelta && <span className="cat-previous"><span>Sebelumnya </span>{hasBaseline ? amountLabel(row.baselineAmount) : "—"}</span>}
     <span className="cat-amount">{amountLabel(row.amount)}</span>
     <span className="cat-pct">{ratioLabel(row.shareOfExpense)}</span>
@@ -172,12 +175,19 @@ function stackSegments(rows, other = null) {
   return segments;
 }
 
+function OtherDetails({ reveal, children }) {
+  const [open, setOpen] = useState(Boolean(reveal));
+  useEffect(() => { if (reveal) setOpen(true); }, [reveal]);
+  return <details className="cat-other-details" open={open || undefined} onToggle={event => setOpen(event.currentTarget.open)}>{children}</details>;
+}
+
 export default function CategoryTable({ facts, step, selected = "", select, palette = null }) {
   const [mode, setMode] = useState("top");
+  const meeting = Boolean(step);
   useEffect(() => { setMode("top"); }, [facts.period.start]);
 
   const ranking = rankingView(facts, palette);
-  const changes = changesView(facts, { limit: 8, palette });
+  const changes = changesView(facts, { limit: meeting ? 8 : (facts.categoryChanges?.length ?? 0), palette });
   const early = isComparisonTooEarly(facts);
   const hasBaseline = Boolean(changes.hasBaseline);
   const compare = hasBaseline && !early;
@@ -185,7 +195,6 @@ export default function CategoryTable({ facts, step, selected = "", select, pale
   const activeMode = step === "changes" ? "change" : step === "drivers" ? "top" : (canChange ? mode : "top");
   useEffect(() => { if (!canChange) setMode("top"); }, [canChange]);
   const isChangeMode = activeMode === "change";
-  const meeting = Boolean(step);
   const colorMap = categoryColorMap(facts, palette);
   const scope = comparisonScope(facts);
   const rows = isChangeMode ? (compare ? changes.rows : []) : (ranking?.rows || []);
@@ -195,7 +204,13 @@ export default function CategoryTable({ facts, step, selected = "", select, pale
   const baselineHeading = compare ? changes.baseline : "";
   const headBaseline = early ? "perbandingan mulai hari ke-4" : hasBaseline ? changes.baseline : "belum ada pembanding";
   const takeaway = isChangeMode ? facts.takeaways?.changes : facts.takeaways?.where;
-  const segments = meeting && ranking && (ranking.rows.length || ranking.other) ? stackSegments(ranking.rows, ranking.other) : [];
+  const hasRefunds = Number(facts.cashflow?.refund || 0) !== 0;
+  const rankingAmounts = ranking ? [...ranking.rows, ...(ranking.other ? [ranking.other] : [])].map(row => Number(row.amount)) : [];
+  const compositionValid = Boolean(ranking) && !hasRefunds && rankingAmounts.every(value => Number.isFinite(value) && value >= 0);
+  const segments = !isChangeMode && compositionValid ? stackSegments(ranking.rows, ranking.other) : [];
+  const listLabel = isChangeMode ? "Kategori paling berubah" : "Kategori menurut jumlah";
+  const listItems = other ? [...rows, other] : rows;
+  const showBar = meeting || !segments.length;
   const emptyMessage = isChangeMode
     ? (hasBaseline ? "Belum ada perubahan kategori pada periode ini." : "Belum ada siklus pembanding.")
     : "Belum ada pengeluaran bersih pada periode ini.";
@@ -208,10 +223,20 @@ export default function CategoryTable({ facts, step, selected = "", select, pale
       : `Selisih ${baselineHeading}${scope.shorter ? ` · siklus lalu ${scope.previousDays} hari` : ""}.`;
   const showDelta = compare || meeting;
   const openRow = (row, className, swatch = true) => row.openable
-    ? <button type="button" className={className} aria-haspopup="dialog" aria-controls="category-drawer" onClick={event => select(row.key, event.currentTarget)}><RowCells row={row} hasBaseline={hasBaseline} early={meeting && early} showDelta={showDelta} swatch={swatch} barWidth={barWidth(row)}/></button>
-    : <div className={className}><RowCells row={row} hasBaseline={hasBaseline} early={meeting && early} showDelta={showDelta} swatch={swatch} barWidth={barWidth(row)}/></div>;
+    ? <button type="button" className={className} aria-haspopup="dialog" aria-controls="category-drawer" onClick={event => select(row.key, event.currentTarget)}><RowCells row={row} hasBaseline={hasBaseline} early={meeting && early} showDelta={showDelta} swatch={swatch} showBar={showBar} barWidth={barWidth(row)}/></button>
+    : <div className={className}><RowCells row={row} hasBaseline={hasBaseline} early={meeting && early} showDelta={showDelta} swatch={swatch} showBar={showBar} barWidth={barWidth(row)}/></div>;
+  const otherRow = row => <li key="other" data-other="">
+    {row.rows?.length > 0
+      ? <OtherDetails reveal={otherSelected}>
+        <summary className="cat-row cat-other-summary"><RowCells row={{ ...row, name: `${row.name} · ${row.categoryCount || row.rows.length}` }} hasBaseline={hasBaseline} early={meeting && early} showDelta={showDelta} showBar={showBar} barWidth={barWidth(row)}/></summary>
+        <ol className="cat-other-list" aria-label="Rincian kategori lain">
+          {row.rows.map(sub => <li key={sub.key}>{openRow(sub, "cat-row cat-subrow", false)}</li>)}
+        </ol>
+      </OtherDetails>
+      : <div className="cat-row"><RowCells row={{ ...row, name: `${row.name} · ${row.categoryCount}` }} hasBaseline={hasBaseline} early={meeting && early} showDelta={showDelta} showBar={showBar} barWidth={barWidth(row)}/></div>}
+  </li>;
 
-  return <section id="where" className="surface dash-card category-card" data-compare={compare ? "true" : undefined} aria-labelledby="where-title">
+  return <section id="where" className="surface dash-card category-card" data-compare={compare ? "true" : undefined} data-composition={segments.length ? "true" : undefined} aria-labelledby="where-title">
     <div className="dash-card-head">
       <div>
         <SectionTitle id="where-title" title={step === "changes" ? "Perubahan per kategori" : "Pengeluaran per kategori"}/>
@@ -224,7 +249,7 @@ export default function CategoryTable({ facts, step, selected = "", select, pale
         <button type="button" className={activeMode === "change" ? "active" : "secondary"} aria-pressed={activeMode === "change"} disabled={meeting ? (!canChange || step === "drivers") : false} onClick={() => setMode("change")}>Paling berubah</button>
       </div>}
     </div>
-    {meeting && segments.length > 0 && <div key={segments.map(segment => `${segment.key}:${segment.amount}`).join("|")} className="cat-stack" role="img" aria-label="Porsi pengeluaran bersih menurut kategori">{segments.map(segment => <i key={segment.key} style={{ flexGrow: segment.amount, background: segment.color }}/>)}</div>}
+    {segments.length > 0 && <div key={segments.map(segment => `${segment.key}:${segment.amount}`).join("|")} className="cat-stack" role="img" aria-label="Porsi pengeluaran bersih menurut kategori">{segments.map(segment => <i key={segment.key} style={{ flexGrow: segment.amount, background: segment.color }}/>)}</div>}
     {empty ? <p className="empty compact">{emptyMessage}</p> : <>
       {meeting && <div className="cat-row cat-row-head" aria-hidden="true">
         <span>Kategori</span>
@@ -234,19 +259,11 @@ export default function CategoryTable({ facts, step, selected = "", select, pale
         <span className="cat-head-num">%</span>
         <span className="cat-head-num">Selisih · {headBaseline}</span>
       </div>}
-      <ol className="cat-list" aria-label={isChangeMode ? "Kategori paling berubah" : "Kategori menurut jumlah"}>
-        {rows.map(row => <li key={row.key}>{openRow(row, "cat-row")}</li>)}
-        {other && <li data-other="">
-          {other.rows?.length > 0
-            ? <details className="cat-other-details" open={otherSelected || undefined}>
-              <summary className="cat-row cat-other-summary"><RowCells row={{ ...other, name: `${other.name} · ${other.categoryCount || other.rows.length}` }} hasBaseline={hasBaseline} early={meeting && early} showDelta={showDelta} barWidth={barWidth(other)}/></summary>
-              <ol className="cat-other-list" aria-label="Rincian kategori lain">
-                {other.rows.map(sub => <li key={sub.key}>{openRow(sub, "cat-row cat-subrow", false)}</li>)}
-              </ol>
-            </details>
-            : <div className="cat-row"><RowCells row={{ ...other, name: `${other.name} · ${other.categoryCount}` }} hasBaseline={hasBaseline} early={meeting && early} showDelta={showDelta} barWidth={barWidth(other)}/></div>}
-        </li>}
-      </ol>
+      <ListPreview key={`${facts.period?.start || ""}:${activeMode}`} items={listItems} label={listLabel} showAll={meeting} reveal={otherSelected}>
+        {(visible, id) => <ol id={id} className="cat-list" aria-label={listLabel}>
+          {visible.map(row => row === other ? otherRow(row) : <li key={row.key}>{openRow(row, "cat-row")}</li>)}
+        </ol>}
+      </ListPreview>
     </>}
     <div className="card-foot">
       <a className="card-link" href={transactionHref(facts.period)}>Semua transaksi →</a>
@@ -263,10 +280,10 @@ export default function CategoryTable({ facts, step, selected = "", select, pale
   </section>;
 }
 
-export function CalendarCategoryTable({ items = [], total = null, rangeHref = "", categoryHrefFor = null, palette = null, stale = false }) {
+export function CalendarCategoryTable({ items = [], total = null, rangeHref = "", categoryHrefFor = null, palette = null, stale = false, scopeKey = "" }) {
   const { rows } = calendarCategoryView(items, palette);
-  const segments = rows.length ? stackSegments(rows) : [];
-  return <section id="where" className="surface dash-card category-card calendar-section" data-calendar="" data-stale={stale ? "true" : undefined} aria-busy={stale || undefined} aria-labelledby="where-title">
+  const segments = rows.length && rows.every(row => Number.isFinite(Number(row.amount)) && Number(row.amount) >= 0) ? stackSegments(rows) : [];
+  return <section id="where" className="surface dash-card category-card calendar-section" data-calendar="" data-composition={segments.length ? "true" : undefined} data-stale={stale ? "true" : undefined} aria-busy={stale || undefined} aria-labelledby="where-title">
     <div className="dash-card-head">
       <div>
         <SectionTitle id="where-title" title="Ke mana uangnya"/>
@@ -280,9 +297,11 @@ export function CalendarCategoryTable({ items = [], total = null, rangeHref = ""
         <span className="cat-head-num">Jumlah</span>
         <span className="cat-head-num">%</span>
       </div>
-      <ol className="cat-list" aria-label="Kategori menurut jumlah">
-        {rows.map(row => { const href = !stale && row.id ? (categoryHrefFor?.(row) || "") : ""; return <li key={row.key}>{href ? <a className="cat-row" href={href} aria-label={`Lihat pengeluaran ${row.name}`}><RowCells row={row} showDelta={false}/></a> : <div className="cat-row"><RowCells row={row} showDelta={false}/></div>}</li>; })}
-      </ol>
+      <ListPreview key={scopeKey || "calendar"} items={rows} label="Kategori menurut jumlah">
+        {(visible, id) => <ol id={id} className="cat-list" aria-label="Kategori menurut jumlah">
+          {visible.map(row => { const href = !stale && row.id ? (categoryHrefFor?.(row) || "") : ""; return <li key={row.key}>{href ? <a className="cat-row" href={href} aria-label={`Lihat pengeluaran ${row.name}`}><RowCells row={row} showDelta={false}/></a> : <div className="cat-row"><RowCells row={row} showDelta={false}/></div>}</li>; })}
+        </ol>}
+      </ListPreview>
     </>}
     <p className="dash-caption">Pengeluaran bersih menurut jumlah, dari terbesar.</p>
     <div className="card-foot">
