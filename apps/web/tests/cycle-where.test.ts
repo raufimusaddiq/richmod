@@ -247,6 +247,40 @@ propTest("CategoryTable previews two renderable rows, counts other as one and sh
   .example([false, false])
   .example([true, true]));
 
+propTest("CategoryTable reveals the preview and grouped disclosure only for a selected grouped child", property(gen.constantFrom("grouped", "unrelated", "none"), (choice) => {
+  const facts = cycleFacts();
+  const groupedId = "77777777-7777-4777-8777-777777777777";
+  facts.categoryChanges.push({ ...facts.categoryChanges[0], id: groupedId, name: "Perjalanan", amount: "631000" });
+  facts.categoryRanking.other = {
+    name: "Kategori lain", amount: "631000", count: 2, categoryCount: 2, shareOfExpense: "0.1502", rows: [
+      { id: groupedId, name: "Perjalanan", amount: "50000", count: 1, shareOfExpense: "0.0119" },
+      { id: null, name: "Belum dikategorikan", amount: "581000", count: 1, shareOfExpense: "0.1383" },
+    ],
+  };
+  expect(facts.categoryRanking.rows.length).toBeGreaterThanOrEqual(3);
+  const selected = choice === "grouped" ? groupedId : choice === "unrelated" ? facts.categoryRanking.rows[0].id : "";
+  const html = renderToStaticMarkup(React.createElement(CategoryTable, { facts, step: "", selected, select() {} }));
+  const grouped = choice === "grouped";
+  const toggleTag = /<button\b[^>]*class="list-preview-toggle"[^>]*>/.exec(html)?.[0] ?? "";
+  expect(attr(toggleTag, "aria-expanded")).toBe(grouped ? "true" : "false");
+  expect(html.includes("Kategori lain")).toBe(grouped);
+  const detailsTag = /<details\b[^>]*class="cat-other-details"[^>]*>/.exec(html)?.[0] ?? null;
+  if (grouped) {
+    expect(detailsTag).not.toBeNull();
+    expect(/\sopen(?:[=\s>])/.test(detailsTag!)).toBe(true);
+    expect(html).toContain("Perjalanan");
+    expect(html).toContain("Belum dikategorikan");
+  } else {
+    expect(detailsTag).toBeNull();
+    const text = listText(html);
+    expect(text).not.toBeNull();
+    expect(text).not.toContain("Kategori lain");
+  }
+})
+  .example(["grouped"])
+  .example(["unrelated"])
+  .example(["none"]));
+
 propTest("CategoryTable shows every row without a toggle in guided meetings", property(gen.bool(), (refunds) => {
   const facts = cycleFacts();
   facts.cashflow.refund = refunds ? "300000" : "0";

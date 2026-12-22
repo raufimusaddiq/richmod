@@ -175,6 +175,12 @@ function stackSegments(rows, other = null) {
   return segments;
 }
 
+function OtherDetails({ reveal, children }) {
+  const [open, setOpen] = useState(Boolean(reveal));
+  useEffect(() => { if (reveal) setOpen(true); }, [reveal]);
+  return <details className="cat-other-details" open={open || undefined} onToggle={event => setOpen(event.currentTarget.open)}>{children}</details>;
+}
+
 export default function CategoryTable({ facts, step, selected = "", select, palette = null }) {
   const [mode, setMode] = useState("top");
   const meeting = Boolean(step);
@@ -221,12 +227,12 @@ export default function CategoryTable({ facts, step, selected = "", select, pale
     : <div className={className}><RowCells row={row} hasBaseline={hasBaseline} early={meeting && early} showDelta={showDelta} swatch={swatch} showBar={showBar} barWidth={barWidth(row)}/></div>;
   const otherRow = row => <li key="other" data-other="">
     {row.rows?.length > 0
-      ? <details className="cat-other-details" open={otherSelected || undefined}>
+      ? <OtherDetails reveal={otherSelected}>
         <summary className="cat-row cat-other-summary"><RowCells row={{ ...row, name: `${row.name} · ${row.categoryCount || row.rows.length}` }} hasBaseline={hasBaseline} early={meeting && early} showDelta={showDelta} showBar={showBar} barWidth={barWidth(row)}/></summary>
         <ol className="cat-other-list" aria-label="Rincian kategori lain">
           {row.rows.map(sub => <li key={sub.key}>{openRow(sub, "cat-row cat-subrow", false)}</li>)}
         </ol>
-      </details>
+      </OtherDetails>
       : <div className="cat-row"><RowCells row={{ ...row, name: `${row.name} · ${row.categoryCount}` }} hasBaseline={hasBaseline} early={meeting && early} showDelta={showDelta} showBar={showBar} barWidth={barWidth(row)}/></div>}
   </li>;
 
@@ -253,7 +259,7 @@ export default function CategoryTable({ facts, step, selected = "", select, pale
         <span className="cat-head-num">%</span>
         <span className="cat-head-num">Selisih · {headBaseline}</span>
       </div>}
-      <ListPreview key={`${facts.period?.start || ""}:${activeMode}`} items={listItems} label={listLabel} showAll={meeting}>
+      <ListPreview key={`${facts.period?.start || ""}:${activeMode}`} items={listItems} label={listLabel} showAll={meeting} reveal={otherSelected}>
         {(visible, id) => <ol id={id} className="cat-list" aria-label={listLabel}>
           {visible.map(row => row === other ? otherRow(row) : <li key={row.key}>{openRow(row, "cat-row")}</li>)}
         </ol>}

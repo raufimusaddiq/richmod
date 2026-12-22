@@ -1,8 +1,8 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 
-export default function ListPreview({ items = [], label = "", tail = false, showAll = false, children }) {
+export default function ListPreview({ items = [], label = "", tail = false, showAll = false, reveal = false, children }) {
   const id = useId();
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(Boolean(reveal));
   const toggleRef = useRef(null);
   const collapsedByUser = useRef(false);
   const previewCount = 2;
@@ -14,6 +14,10 @@ export default function ListPreview({ items = [], label = "", tail = false, show
   useEffect(() => {
     if (!collapsible) setExpanded(false);
   }, [collapsible]);
+
+  useEffect(() => {
+    if (reveal) setExpanded(true);
+  }, [reveal]);
 
   useLayoutEffect(() => {
     if (open || !collapsedByUser.current) return;

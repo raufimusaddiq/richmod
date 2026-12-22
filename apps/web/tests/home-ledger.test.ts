@@ -1,11 +1,19 @@
 import { expect } from "bun:test";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
+import { component } from "./support/component.mjs";
 import { buildCategoryParents, categoryColorFor, categoryColorMap, categoryIconColorFor, OTHER_CATEGORY_COLOR } from "../app/lib/categoryColors.js";
 import { FALLBACK_ICON, categoryVisual, normalizeCategoryName } from "../app/lib/categoryIcons.js";
+import { dayLabel } from "../app/lib/chartData.js";
+import { money } from "../app/lib/format.js";
 import { categoryLedgerHref, clippedBarLabels, comparisonLine, dailyAxis, dailyChartModel, dayLedgerHref, formatDailyTick, homeState, rankedCategories } from "../app/lib/home.js";
 import { groupByDay, jakartaDay } from "../app/lib/ledgerDays.js";
 import { hidesVoided, originTimeline, periodRange, periodValue, transactionDisplayName, withVoidedPolicy } from "../app/lib/transactionView.js";
+
+const CategoryBars = component("app/components/CategoryBars.js").default;
+const HomeChart = component("app/components/HomeChart.js").default;
 
 const iconCases = [
   ["Kopi & Snack", "Coffee"],
@@ -351,3 +359,49 @@ propTest("Asal-usul & bukti reads evidence and creation events oldest first; the
   }
 )
   .example([["evidence", "create", "edit"], [10, 8, 12]]));
+
+const renderedLinks = (html: string) => [...html.matchAll(/<a\b[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g)]
+  .map(match => ({ href: match[1].replaceAll("&amp;", "&"), body: match[2] }));
+
+propTest("CategoryBars previews two categories with real links and counts grouped other", property(gen.int({ min: 3, max: 8 }), gen.int({ min: 1, max: 10 }), gen.int({ min: 11, max: 28 }), (count, fromDay, toDay) => {
+  const categories = Array.from({ length: count }, (_, index) => ({ id: `c-${index}`, name: `Kategori ${index}`, amount: String((count - index) * 100000) }));
+  const rows = rankedCategories(categories, 6);
+  const window = { start: `2026-09-${String(fromDay).padStart(2, "0")}`, end: `2026-09-${String(toDay).padStart(2, "0")}` };
+  const html = renderToStaticMarkup(React.createElement(CategoryBars, { rows, colors: new Map(), window, palette: null }));
+  expect(rows.length).toBe(count > 6 ? 7 : count);
+  expect(rows.some(row => row.other)).toBe(count > 6);
+  expect(html).toContain(`Lihat ${rows.length - 2} lainnya`);
+  expect(html).toContain('aria-expanded="false"');
+  expect(html).not.toContain("Kategori 2");
+  if (rows.some(row => row.other)) expect(html).not.toContain("Kategori lain");
+  const links = renderedLinks(html);
+  expect(links.length).toBe(2);
+  for (const [index, row] of rows.slice(0, 2).entries()) {
+    expect(links[index].href).toBe(categoryLedgerHref(categories[index].id, window));
+    expect(links[index].href).toContain(`categoryId=${categories[index].id}&from=${window.start}&to=${window.end}`);
+    expect(links[index].body).toContain(row.name);
+    expect(links[index].body).toContain(money(row.amount));
+    expect(links[index].body).toContain(`${Math.round(row.share * 100)}%`);
+  }
+}));
+
+propTest("HomeChart daily preview shows the two latest days and links only days with activity", property(gen.int({ min: 3, max: 6 }), gen.bool(), (count, activeLast) => {
+  const items = Array.from({ length: count }, (_, index) => {
+    const expense = index === 0 ? 100000 : index === count - 1 ? (activeLast ? 120000 : 0) : index === count - 2 ? (activeLast ? 0 : 50000) : 25000;
+    return { period: `2026-09-${String(index + 1).padStart(2, "0")}`, expense: String(expense), refund: "0", income: "0", netCashflow: String(expense) };
+  });
+  const html = renderToStaticMarkup(React.createElement(HomeChart, { items, overview: null }));
+  const last = items[items.length - 1];
+  const remaining = items.reduce((sum, item) => sum + BigInt(item.expense), 0n).toString();
+  expect(html).toContain(`Sisa sebelum tabungan per hari. ${dayLabel(last.period)}, ${money(remaining)}.`);
+  expect(html).toContain(`Lihat ${count - 2} lainnya`);
+  expect(html).toContain(`aria-label="Lihat ${count - 2} lainnya, Pengeluaran harian"`);
+  const visible = items.slice(-2);
+  for (const item of visible) expect(html).toContain(dayLabel(item.period));
+  expect(html).not.toContain(dayLabel(items[0].period));
+  const expectedLinks = visible.filter(item => Number(item.expense) !== 0).map(item => dayLedgerHref(item.period));
+  expect(expectedLinks.length).toBe(1);
+  const links = renderedLinks(html);
+  expect(links.map(link => link.href)).toEqual(expectedLinks);
+  expect(links[0].href).toContain(`from=${visible.find(item => Number(item.expense) !== 0).period}`);
+}));

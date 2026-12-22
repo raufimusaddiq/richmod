@@ -173,7 +173,7 @@ export function CategoryDrawer({ item, facts, period, close, triggerRef, palette
       document.removeEventListener("keydown", onKeyDown);
       const active = document.activeElement;
       if (active && active !== document.body && !drawer?.contains(active)) return;
-      const target = opener instanceof HTMLElement && opener.isConnected ? opener : document.getElementById("where-title");
+      const target = opener instanceof HTMLElement && opener !== document.body && opener.isConnected ? opener : document.getElementById("where-title");
       target?.focus?.();
     };
   }, [triggerRef]);
