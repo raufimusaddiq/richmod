@@ -13,7 +13,7 @@ export function buildHeatmap(categoryHistory, history = [], mode = "FULL", { sel
   const days = source.measuredDays ?? [];
   const columns = starts.map((start, index) => {
     const running = state.get(start) === "ACTIVE";
-    return { start, running, selected: source.selectedIndex === index, untinted: !sameDay && running, subhead: sameDay ? `${running ? "berjalan · " : ""}hari 1–${days[index] ?? "?"}` : running ? "belum penuh" : "" };
+    return { start, running, selected: source.selectedIndex === index, untinted: !sameDay && running, measuredDays: sameDay ? days[index] ?? null : null, subhead: sameDay ? `${running ? "berjalan · " : ""}hari 1–${days[index] ?? "?"}` : running ? "belum penuh" : "" };
   });
   const tints = values => {
     const peak = Math.max(0, ...values.map((value, index) => (columns[index].untinted ? null : amount(value))).filter(value => value != null && Number.isFinite(value)));
@@ -34,6 +34,22 @@ export function buildHeatmap(categoryHistory, history = [], mode = "FULL", { sel
 export function nonZeroAmount(value) {
   const number = amount(value);
   return number != null && Number.isFinite(number) && number !== 0;
+}
+
+export function merchantOther(other) {
+  if (!other) return null;
+  const count = Number(other.count ?? other.merchantCount ?? 0);
+  return nonZeroAmount(other.amount) || (Number.isFinite(count) && count > 0) ? other : null;
+}
+
+export function shareWidth(row, total) {
+  if (row?.shareOfExpense != null) {
+    const served = Number(row.shareOfExpense);
+    if (Number.isFinite(served)) return Math.max(0, Math.min(1, served));
+  }
+  const value = Number(row?.amount);
+  const totalNumber = Number(total);
+  return Number.isFinite(value) && Number.isFinite(totalNumber) && totalNumber > 0 ? Math.max(0, Math.min(1, value / totalNumber)) : 0;
 }
 
 export function merchantBars(ranking) {

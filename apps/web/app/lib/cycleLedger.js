@@ -1,13 +1,26 @@
 import { OTHER_CATEGORY_COLOR } from "./categoryColors.js";
 import { inclusiveEnd } from "./cycleReview.js";
+import { formatDay } from "./cycleDates.js";
 
 const millions = new Intl.NumberFormat("id-ID", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 const shortDay = new Intl.DateTimeFormat("id-ID", { day: "numeric", month: "short", timeZone: "UTC" });
+const dayNumber = new Intl.DateTimeFormat("id-ID", { day: "numeric", timeZone: "UTC" });
 
 function dayMonth(iso) {
   if (!iso) return "";
   const date = new Date(`${iso}T00:00:00Z`);
   return Number.isNaN(date.getTime()) ? "" : shortDay.format(date);
+}
+
+function shortRange(start, end) {
+  if (!start) return "";
+  if (!end || start === end) return dayMonth(start);
+  const from = new Date(`${start}T00:00:00Z`);
+  const to = new Date(`${end}T00:00:00Z`);
+  if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) return dayMonth(start);
+  if (start.slice(0, 7) === end.slice(0, 7)) return `${dayNumber.format(from)}–${dayMonth(end)}`;
+  if (start.slice(0, 4) === end.slice(0, 4)) return `${dayMonth(start)} – ${dayMonth(end)}`;
+  return `${formatDay(start)} – ${formatDay(end)}`;
 }
 
 export function compactMillions(value) {
@@ -84,10 +97,19 @@ export function buildLedger(history = [], selectedStart = "", categoryHistory = 
     mode: useSameDay ? "SAME_DAY" : "FULL",
     columns: history.map((item, index) => {
       const expense = expenses[index];
+      const rangeEnd = item.state === "ACTIVE" ? (item.measuredUntil || item.end) : (item.end || item.measuredUntil);
+      const through = inclusiveEnd(rangeEnd);
+      const startLabel = formatDay(item.start);
+      const endLabel = formatDay(through);
+      const rangeLabel = startLabel && endLabel ? (startLabel === endLabel ? startLabel : `${startLabel} – ${endLabel}`) : startLabel || endLabel;
+      const shortRangeLabel = shortRange(item.start, through);
       return {
         start: item.start,
         label: dayMonth(item.start),
-        until: item.state === "ACTIVE" ? "berjalan" : `– ${dayMonth(inclusiveEnd(item.end))}`,
+        startLabel,
+        rangeLabel,
+        shortRangeLabel,
+        until: item.state === "ACTIVE" ? "berjalan" : `– ${dayMonth(through || item.end)}`,
         running: item.state === "ACTIVE",
         selected: item.start === selectedStart,
         expense,

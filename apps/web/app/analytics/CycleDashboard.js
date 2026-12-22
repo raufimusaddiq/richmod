@@ -5,7 +5,7 @@ import HomeChart from "../components/HomeChart";
 import { paceCurves, paceReferences } from "../lib/cycleLedger";
 import { baselineFor, deltaView, isComparisonTooEarly, kpiCells, shouldShowLastCycleCard, unsignedPercentText } from "../lib/cycleKpi";
 import { cycleRangeLabel } from "../lib/cycleDates";
-import { isBlockingQuality, measuredLabel, qualityCopy, splitDataQuality, transactionHref } from "../lib/cycleReview";
+import { amountLabel, isBlockingQuality, measuredLabel, qualityCopy, splitDataQuality, transactionHref } from "../lib/cycleReview";
 import { categoryKey } from "../lib/cycleWhere";
 import { dayLabel } from "../lib/chartData";
 import { money } from "../lib/format";
@@ -18,7 +18,7 @@ function ReportAmount({ value }) {
   return compact === exact ? compact : <span title={exact}><span aria-hidden="true">{compact}</span><span className="visually-hidden">{exact}</span></span>;
 }
 
-const exactMoney = value => value == null || value === "" ? "—" : money(value);
+const exactMoney = value => value == null || value === "" ? "—" : amountLabel(value);
 
 const qualityHref = (blocker, period) => blocker.kind === "UNCATEGORIZED_EXPENSE" ? transactionHref(period, { type: "EXPENSE", categoryId: "uncategorized" }) : blocker.action === "/wealth" ? "/analytics?view=wealth" : ["/inbox", "/inbox?view=actions", "/settings"].includes(blocker.action) ? blocker.action : "/inbox";
 const counted = ["OPEN_REVIEWS", "UNCATEGORIZED_EXPENSE", "PROCESSING_INCOMPLETE"];
@@ -108,17 +108,15 @@ export function LastCycleCard({ facts, meeting = false, onReviewPrevious }) {
   const delta = deltaView(prev.deltaVsPreviousFullCycle ?? null, { relative: prev.relativeDeltaVsPreviousFullCycle ?? null, lowerIsBetter: true });
   const percent = unsignedPercentText(prev.relativeDeltaVsPreviousFullCycle);
   const range = cycleRangeLabel({ start: prev.start, end: prev.end });
-  return <section id="last-cycle" className="surface dash-card last-cycle-card" aria-labelledby="last-cycle-title">
-    <div className="dash-card-head">
-      <div>
-        <SectionTitle id="last-cycle-title" title="Siklus lalu sudah ditutup"/>
-        <p className="takeaway">Minggu pertama siklus baru: tutup dulu siklus {range}.</p>
-      </div>
+  return <section id="last-cycle" className="cycle-last-cycle" aria-labelledby="last-cycle-title">
+    <div className="cycle-last-head">
+      <h2 id="last-cycle-title" tabIndex={-1}>Siklus lalu · {range}</h2>
+      <button type="button" className="cycle-last-action" onClick={() => onReviewPrevious(prev.start)}>Tinjau siklus lalu</button>
     </div>
-    <dl className="last-cycle-facts">
+    <dl className="cycle-last-facts">
       <div>
         <dt>Pengeluaran bersih</dt>
-        <dd>{money(prev.expense)}</dd>
+        <dd>{exactMoney(prev.expense)}</dd>
         {prev.days != null && <small>{prev.days} hari</small>}
       </div>
       <div>
@@ -130,42 +128,40 @@ export function LastCycleCard({ facts, meeting = false, onReviewPrevious }) {
       </div>
       <div>
         <dt>Ditabung</dt>
-        <dd>{money(prev.savingsAllocated)}</dd>
+        <dd>{exactMoney(prev.savingsAllocated)}</dd>
       </div>
       <div>
         <dt>Sisa belum dialokasikan</dt>
-        <dd>{money(prev.unallocatedSurplus)}</dd>
-        <small>Sisa setelah ditabung dan pengeluaran. Belum tentu perlu tindakan.</small>
+        <dd>{exactMoney(prev.unallocatedSurplus)}</dd>
       </div>
     </dl>
-    <div className="last-cycle-actions">
-      <button type="button" onClick={() => onReviewPrevious(prev.start)}>Tinjau siklus lalu · 7 langkah</button>
-      <span className="kpi-sub">Kartu ini tampil di hari ke-1 sampai ke-7.</span>
-    </div>
   </section>;
 }
 
 export function KpiStrip({ facts, updated = 0 }) {
   const cells = kpiCells(facts);
-  return <section id="position" className="kpi-strip" aria-labelledby="position-title" data-updated={updated || undefined}>
+  const [expense, income, net, saved] = cells;
+  const [title, ...metaParts] = String(expense.label || "").split(" · ");
+  const meta = metaParts.join(" · ");
+  return <section id="position" className="cycle-kpi" aria-labelledby="position-title" data-updated={updated || undefined}>
     <h2 id="position-title" className="visually-hidden" tabIndex={-1}>Posisi siklus</h2>
-    <dl key={updated} className="surface">
-      {cells.map(cell => <div key={cell.key} className="kpi-cell" data-lead={cell.lead || undefined}>
-        <dt>{cell.label}</dt>
-        <dd><CountUp text={cell.value}/></dd>
-        {cell.verdict && <p className="kpi-verdict">{cell.verdict}</p>}
-        {cell.chips?.length > 0 && <div className="kpi-chips">
-          {cell.chips.map(chip => <span key={chip.key} className="kpi-chip" data-tone={chip.tone}>
-            {chip.mark && <span aria-hidden="true">{chip.mark} </span>}
-            {chip.word && <span className="visually-hidden">{chip.word} </span>}
-            {chip.text}
-          </span>)}
-        </div>}
-        {cell.emptyComparison && <p className="kpi-sub">{cell.emptyComparison}</p>}
-        {cell.sub && <p className="kpi-sub">{cell.sub}</p>}
-        {cell.footnote && <p className="kpi-sub">{cell.footnote}</p>}
-      </div>)}
+    <p className="cycle-kpi-title"><span>{title}</span>{meta && <small> · {meta}</small>}</p>
+    <p className="cycle-kpi-amount">{expense.value}</p>
+    {expense.chips?.length > 0 && <ul className="cycle-kpi-deltas" aria-label="Perbandingan pengeluaran bersih">
+      {expense.chips.map(chip => <li key={chip.key} data-tone={chip.tone}>
+        {chip.mark && <span aria-hidden="true">{chip.mark} </span>}
+        {chip.word && <span className="visually-hidden">{chip.word} </span>}
+        {chip.text}
+      </li>)}
+    </ul>}
+    {!expense.chips?.length && expense.emptyComparison && <p className="cycle-kpi-note">{expense.emptyComparison}</p>}
+    <dl className="cycle-kpi-ledger">
+      <div><dt>{income.label}</dt><dd>{income.value}</dd></div>
+      <div><dt>{net.label}{net.footnote && <small> · {net.footnote}</small>}</dt><dd>{net.value}</dd></div>
+      <div><dt>{saved.label}</dt><dd>{saved.value}</dd></div>
+      <div><dt>Sisa belum dialokasikan</dt><dd>{amountLabel(facts.cashflow?.unallocatedSurplus)}</dd></div>
     </dl>
+    {expense.footnote && <p className="cycle-kpi-note">{expense.footnote}</p>}
   </section>;
 }
 
@@ -197,7 +193,7 @@ export function MoneyCell({ facts, meeting = false }) {
 
 export function MoneyBreakdown({ facts, onOpenCategory, meeting = false }) {
   const { cashflow } = facts;
-  const basis = baselineFor(facts.period, facts.spendingShape?.days);
+  const basis = baselineFor(facts.period, facts.spendingShape?.days, facts.comparison);
   const early = isComparisonTooEarly(facts);
   const hasBaseline = Boolean(facts.comparison?.[basis.field]);
   const total = deltaView(hasBaseline ? facts.comparison.expense?.[basis.delta] : null, { lowerIsBetter: true });
@@ -241,7 +237,7 @@ function changesTop(facts, basis) {
   return { ...item, selectable: Boolean(item.merchants?.length || item.transactions?.length), view: deltaView(item[basis.delta], { lowerIsBetter: true }) };
 }
 
-export function PaceCard({ facts, step }) {
+export function PaceCard({ facts, step, controls = null }) {
   const { comparison, period, pace, spendingShape } = facts;
   const median = pace?.median3 != null;
   const curves = paceCurves(pace);
@@ -250,21 +246,23 @@ export function PaceCard({ facts, step }) {
   const closed = period.state === "CLOSED";
   const prevStart = comparison?.previousFullCycle?.start;
   const prevDays = prevStart ? facts.history?.find(item => item.start === prevStart)?.days ?? null : null;
+  const pacePeriod = step === "spending-shape" ? period : { ...period, provisionalDays: 0 };
   return <section id="spending-shape" className="surface dash-card pace-card" aria-labelledby="shape-title">
     <div className="dash-card-head">
-      <div>
+      <div className="dash-card-heading">
         <SectionTitle id="shape-title" title="Laju pengeluaran"/>
-        {facts.takeaways?.pace && <p className="takeaway">{facts.takeaways.pace}</p>}
       </div>
-      <ul className="dash-legend" aria-label="Keterangan grafik">
-        <li data-series="current"><i aria-hidden="true"/>Siklus ini{closed && spendingShape?.days ? ` (${spendingShape.days} hari)` : ""}</li>
-        {comparison.previousFullCycle && <li data-series="previous"><i aria-hidden="true"/>Siklus lalu ({prevDays ? `${prevDays} hari` : measuredLabel(comparison.previousFullCycle)})</li>}
-        {median && <li data-series="median"><i aria-hidden="true"/>Median 3 siklus</li>}
-      </ul>
+      {controls}
     </div>
-    <CyclePaceChart items={facts.daily} references={paceReferences(facts)} pace={pace} period={period} height={210}/>
+    {facts.takeaways?.pace && <p className="takeaway">{facts.takeaways.pace}</p>}
+    <ul className="dash-legend" aria-label="Keterangan grafik">
+      <li data-series="current"><i aria-hidden="true"/>Siklus ini{closed && spendingShape?.days ? ` (${spendingShape.days} hari)` : ""}</li>
+      {comparison.previousFullCycle && <li data-series="previous"><i aria-hidden="true"/>Siklus lalu ({prevDays ? `${prevDays} hari` : measuredLabel(comparison.previousFullCycle)})</li>}
+      {median && <li data-series="median"><i aria-hidden="true"/>Median 3 siklus</li>}
+    </ul>
+    <CyclePaceChart items={facts.daily} references={paceReferences(facts)} pace={pace} period={pacePeriod} height={210}/>
     <details className="review-daily" open={step === "spending-shape" || undefined}><summary>Tabel laju <small>kumulatif per hari</small></summary>
-      <p className="dash-caption">Total pengeluaran bersih kumulatif sejak awal siklus, setelah refund, dalam Rp juta; transfer tidak termasuk. Garis berhenti di data terakhir dan tidak ada proyeksi.{!comparison.median3Available && ` Median 3 siklus tampil setelah 3 siklus penuh (${comparison.eligibleCycles}/3).`}</p>
+      <p className="dash-caption">Total pengeluaran bersih kumulatif sejak awal siklus, setelah pengembalian dana, dalam Rp juta; transfer tidak termasuk. Garis berhenti di data terakhir dan tidak ada proyeksi.{!comparison.median3Available && ` Median 3 siklus tampil setelah 3 siklus penuh (${comparison.eligibleCycles}/3).`}</p>
       <div className="review-table-wrap" tabIndex={0} role="region" aria-label="Nilai laju pengeluaran, geser untuk semua kolom"><table>
         <caption className="visually-hidden">Total pengeluaran bersih sampai setiap hari siklus</caption>
         <thead><tr><th scope="col">Hari</th><th scope="col">Tanggal</th><th scope="col">Siklus ini</th>{previousCurve.length > 0 && <th scope="col">Siklus lalu</th>}{medianCurve.length > 0 && <th scope="col">Median 3 siklus</th>}</tr></thead>

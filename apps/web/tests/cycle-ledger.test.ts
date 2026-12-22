@@ -31,6 +31,33 @@ propTest("compactMillions never invents a value and keeps one decimal; signedMil
 }));
 
 
+propTest("history rows label their measured range and keep elapsed-day values separate from full cycles", property(gen.constantFrom("ACTIVE", "CLOSED"), gen.constantFrom("FULL", "SAME_DAY"), (state, mode) => {
+  const facts = state === "ACTIVE" ? cycleFacts() : cycleFacts("2026-08-26");
+  const ledger = buildLedger(facts.history, facts.period.start, facts.categoryHistory, null, mode);
+  const active = ledger.columns.find(column => column.running);
+  if (state === "ACTIVE") {
+    expect(active.startLabel).toBe("1 Sep 2026");
+    expect(active.rangeLabel).toBe("1 Sep 2026 – 6 Sep 2026");
+    expect(active.shortRangeLabel).toBe("1–6 Sep");
+    expect(active.until).toBe("berjalan");
+  } else {
+    expect(ledger.columns.every(column => !column.running)).toBe(true);
+    expect(ledger.columns.at(-1).rangeLabel).toBe("26 Agu 2026 – 31 Agu 2026");
+  }
+  if (mode === "SAME_DAY" && state === "ACTIVE") {
+    expect(ledger.mode).toBe("SAME_DAY");
+    expect(ledger.columns.every(column => column.elapsedDays != null)).toBe(true);
+    expect(ledger.columns.map(column => column.expense)).toEqual(facts.categoryHistory.sameDay.totals);
+  } else if (mode === "SAME_DAY") {
+    expect(ledger.mode).toBe("FULL");
+    expect(ledger.columns.every(column => column.elapsedDays == null)).toBe(true);
+  } else {
+    expect(ledger.columns.every(column => column.elapsedDays == null)).toBe(true);
+  }
+})
+  .example(["ACTIVE", "SAME_DAY"])
+  .example(["CLOSED", "FULL"]));
+
 const directionGen = gen.oneOf(
   gen.constant(null),
   gen.int({ min: -100000, max: 100000 }).map(value => String(value)),
