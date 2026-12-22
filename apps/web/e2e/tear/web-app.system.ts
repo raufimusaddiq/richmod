@@ -7,7 +7,7 @@ type WebAction =
   | { kind: "login"; email: string; password: string; session: SessionKind }
   | { kind: "logout" }
   | { kind: "record"; type: "expense" | "income"; amount: string; description: string }
-  | { kind: "confirmReview"; index: number; answer: number }
+  | { kind: "confirmReview"; index: number; answer: number; currentCategory?: string; replacement: string }
   | { kind: "serveSpending"; delta: string }
   | { kind: "resize"; label: string; width: number; height: number }
   | { kind: "settle" };
@@ -201,7 +201,13 @@ const webHost = makeHostForViewport("desktop", {
       if (action.kind === "confirmReview") {
         const card = page.locator(".review-card").nth(action.index);
         const merchant = ((await card.locator("h2").first().textContent()) ?? "").trim();
-        await card.locator(".review-ask .answer-row .answer:not(.more)").nth(action.answer).click({ timeout: 5000 });
+        if (action.currentCategory) {
+          await card.getByRole("button", { name: "Ubah detail" }).click();
+          const category = card.getByRole("combobox", { name: "Kategori" });
+          if (await category.inputValue({ timeout: 1500 }) !== action.currentCategory) return { clicked: false, error: "Wrong initial category" };
+          await category.selectOption(action.replacement);
+          await card.getByRole("button", { name: "Simpan", exact: true }).click();
+        } else await card.locator(".review-ask .answer-row .answer:not(.more)").nth(action.answer).click({ timeout: 5000 });
         return { clicked: true, merchant };
       }
       if (action.kind === "serveSpending") {
@@ -247,16 +253,16 @@ function drain(w: any) {
     }
     if (pathname === "/api/v1/transactions" && call.method === "POST") state.recordPosts += 1;
     if (/^\/api\/v1\/reviews\/[^/]+\/confirm$/.test(pathname) && call.method === "POST") {
-      const merchant = state.pendingConfirmMerchant;
+      const merchant = state.pendingConfirm?.merchant;
       const review = servedReviews(state).find((item) => item.merchantName === merchant);
       state.confirmPosts.push({
         postedId: pathname.split("/").at(-2) ?? "",
         categoryId: String((call.body as any)?.categoryId ?? ""),
         servedId: review?.id ?? null,
-        suggestions: (review?.suggestedCategories ?? []).map((item) => item.id),
+        expectedCategory: state.pendingConfirm?.categoryId ?? null,
         merchant: merchant ?? "",
       });
-      state.pendingConfirmMerchant = null;
+      state.pendingConfirm = null;
     }
     const spec = resolveApi(state, { path: call.path, method: call.method, body: call.body });
     w.services.api.reply(call.id, toPart(spec) as never);
@@ -302,10 +308,11 @@ export default test<Act, State>({
         out.push(generated<Act>("record", g.element(recordActs), 13));
       }
       if (state.path === "/inbox" && !state.sessionErrorSeen) {
-        const available = servedReviews(state).length;
-        for (let index = 0; index < available; index += 1) {
-          for (let answer = 0; answer < 3; answer += 1) {
-            out.push(choice<Act>({ web: { kind: "confirmReview", index, answer } }, 8));
+        const available = servedReviews(state);
+        for (let index = 0; index < available.length; index += 1) {
+          const review = available[index];
+          for (let answer = 0; answer < review.suggestedCategories.length; answer += 1) {
+            out.push(choice<Act>({ web: { kind: "confirmReview", index, answer, currentCategory: review.categoryId, replacement: review.suggestedCategories[answer].id } }, 8));
           }
         }
       }
@@ -371,7 +378,7 @@ export default test<Act, State>({
     }
     if (action.kind === "confirmReview") {
       assert(value.clicked === true, "review-confirmed", String(value.error ?? "the answer was not clicked"));
-      state.pendingConfirmMerchant = typeof value.merchant === "string" ? value.merchant : null;
+      state.pendingConfirm = { merchant: value.merchant, categoryId: action.replacement };
     }
     if (action.kind === "resize") expect(value, "resized").toEqual({ resized: action.label });
     if (action.kind === "settle") expect(value, "settled").toEqual({ settled: true });
@@ -446,7 +453,7 @@ export default test<Act, State>({
         const servedMerchants = servedReviews(state).map((review) => review.merchantName);
         for (const post of state.confirmPosts) {
           assert(post.servedId !== null && post.postedId === post.servedId, "review-target-bound", `confirmed ${post.postedId || "nothing"}; the ${post.merchant} card is ${post.servedId}`);
-          assert(post.suggestions.includes(post.categoryId), "review-category-bound", `the ${post.merchant} card suggests ${post.suggestions.join(", ")}; posted ${post.categoryId}`);
+          expect(post.categoryId, "review-category-bound").toEqual(post.expectedCategory);
           assert(!snap.reviewMerchants.includes(post.merchant), "review-cleared", `${post.merchant} is still rendered after its confirm`);
         }
         expect(snap.reviewMerchants, "review-other-stays").toEqual(servedMerchants);
