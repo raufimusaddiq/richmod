@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { CycleSpendingPatternChart } from "../components/Charts";
+import ListPreview from "../components/ListPreview";
 import { averageDailyText, baselineFor, isComparisonTooEarly, signedValue } from "../lib/cycleKpi";
 import { buildLedger } from "../lib/cycleLedger";
 import { amountLabel, ratioLabel, transactionHref } from "../lib/cycleReview";
@@ -11,18 +12,25 @@ import { SectionTitle } from "./shared";
 import { CategoryHeatmap } from "./CycleSections";
 
 export function DailyTable({ facts, step = "" }) {
+  const rows = Array.isArray(facts.daily) ? facts.daily : [];
+  if (!rows.length) return null;
   const period = { ...facts.period, reviewStep: step };
   const hasActivity = item => [item.expense, item.grossExpense, item.refund].some(value => Number(value || 0) !== 0);
-  return <div className="review-table-wrap" tabIndex={0} role="region" aria-label="Nilai pengeluaran harian, geser untuk semua kolom"><table>
-    <caption className="visually-hidden">Pengeluaran bersih harian</caption>
-    <thead><tr><th scope="col">Tanggal</th><th scope="col">Pengeluaran</th><th scope="col">Pengembalian dana</th><th scope="col">Total sampai hari ini</th></tr></thead>
-    <tbody>{facts.daily.map(item => <tr key={item.period}>
-      <th scope="row">{hasActivity(item) ? <a href={transactionHref(period, { from: item.period, to: item.period })} aria-label={`Lihat pengeluaran ${dayLabel(item.period)}`}>{dayLabel(item.period)}</a> : dayLabel(item.period)}</th>
-      <td data-label="Pengeluaran">{amountLabel(item.expense)}</td>
-      <td data-label="Pengembalian dana">{amountLabel(item.refund)}</td>
-      <td data-label="Total sampai hari ini">{item.cumulativeExpense == null ? "—" : amountLabel(item.cumulativeExpense)}</td>
-    </tr>)}</tbody>
-  </table></div>;
+  return <>
+    <p className="dash-caption">Pengeluaran bersih setelah pengembalian dana.{facts.period?.state === "ACTIVE" ? " Hari berjalan belum penuh." : ""}</p>
+    <ListPreview key={facts.period?.start || ""} items={rows} label="Pengeluaran harian" tail showAll={step === "spending-shape"}>
+      {(visible, id) => <div id={id} className="review-table-wrap" tabIndex={0} role="region" aria-label="Nilai pengeluaran harian"><table className="preview-table">
+        <caption className="visually-hidden">Pengeluaran bersih harian</caption>
+        <thead><tr><th scope="col">Tanggal</th><th scope="col">Pengeluaran</th><th scope="col">Pengembalian dana</th><th scope="col">Total sampai hari ini</th></tr></thead>
+        <tbody>{visible.map(item => <tr key={item.period}>
+          <th scope="row">{hasActivity(item) ? <a href={transactionHref(period, { from: item.period, to: item.period })} aria-label={`Lihat pengeluaran ${dayLabel(item.period)}`}>{dayLabel(item.period)}</a> : dayLabel(item.period)}</th>
+          <td className="preview-amount" data-label="Pengeluaran">{amountLabel(item.expense)}</td>
+          <td className="preview-refund" data-label="Pengembalian dana">{amountLabel(item.refund)}</td>
+          <td className="preview-total" data-label="Total sampai hari ini">{item.cumulativeExpense == null ? "—" : amountLabel(item.cumulativeExpense)}</td>
+        </tr>)}</tbody>
+      </table></div>}
+    </ListPreview>
+  </>;
 }
 
 export function DailyCard({ facts, step, controls = null }) {
@@ -52,11 +60,9 @@ export function DailyCard({ facts, step, controls = null }) {
       </ul>}
     </div>
     <CycleSpendingPatternChart items={facts.daily} period={{ ...facts.period, reviewStep: step }} average={average} partialDay={partial} peakDay={shape?.peakDay ?? ""} height={150}/>
-    <details className="review-daily" open={step === "spending-shape" || undefined}>
-      <summary>Nilai harian <small>pengeluaran, pengembalian dana, total sampai hari itu</small></summary>
-      <p className="dash-caption">Pengeluaran bersih per hari setelah pengembalian dana; transfer tidak termasuk. Hari berjalan belum penuh.</p>
+    {facts.daily.length > 0 && <div className="review-daily">
       <DailyTable facts={facts} step={step}/>
-    </details>
+    </div>}
   </section>;
 }
 

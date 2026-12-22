@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import useDrawerA11y from "../components/useDrawerA11y";
 import { ErrorNotice, Skeleton } from "../components/Feedback";
+import ListPreview from "../components/ListPreview";
 import { LoadError, useDrawerRecord, useGuardedLoad } from "../lib/useLoadState";
 import { money, dateTime, displayDate as shortDate, amountTone } from "../lib/format";
 import { cycleRangeLabel } from "../lib/cycleDates";
@@ -70,9 +71,14 @@ function accountMeta(item, accountMap) {
 function WealthAccountList({ title, total, items, accountMap, liability = false }) {
   return <section className={`wealth-account-group ${liability ? "is-liability" : ""}`}>
     <header><div><span>{title}</span><small>{items.length} akun</small></div><strong className={amountTone(total, liability)}>{money(total)}</strong></header>
-    <div className="wealth-account-list">{items.map(item => <div className="wealth-account-row" key={item.wealthAccountId}>
-      <div><b>{item.name}</b><small>{accountMeta(item, accountMap) || "Akun kekayaan"}</small></div><strong>{money(item.valueIdr)}</strong>
-    </div>)}{!items.length && <p className="empty compact">Belum ada {liability ? "kewajiban" : "aset"} pada catatan ini.</p>}</div>
+    <div className="wealth-account-list">
+      <ListPreview key={liability ? "liabilities" : "assets"} items={items} label={`${liability ? "kewajiban" : "aset"} pada catatan ini`}>
+        {(visible, id) => <ul id={id} className="wealth-plain-list">{visible.map(item => <li className="wealth-account-row" key={item.wealthAccountId}>
+          <div><b>{item.name}</b><small>{accountMeta(item, accountMap) || "Akun kekayaan"}</small></div><strong>{money(item.valueIdr)}</strong>
+        </li>)}</ul>}
+      </ListPreview>
+      {!items.length && <p className="empty compact">Belum ada {liability ? "kewajiban" : "aset"} pada catatan ini.</p>}
+    </div>
   </section>;
 }
 
@@ -211,16 +217,21 @@ export default function WealthWorkspace({ user, updateSignal = 0 }) {
           </section>}
         </>}
 
-        {data.currentCycle && <details className="surface wealth-disclosure wealth-surplus">
-          <summary>
+        {data.currentCycle && <section className="surface wealth-disclosure wealth-surplus">
+          <header className="wealth-disclosure-head">
             <div><span className="eyebrow">{data.currentCycle.periodKind === "CURRENT_CYCLE" ? "Siklus gaji" : "Bulan ini"}</span><h2>{data.currentCycle.periodKind === "CURRENT_CYCLE" ? "Tabungan siklus berjalan" : "Tabungan bulan ini"}</h2></div>
             <strong className="wealth-disclosure-value">{money(data.currentCycle.savingsAllocated)}</strong>
-          </summary>
+          </header>
           <div className="wealth-disclosure-body">
             <p className="wealth-disclosure-meta">{cycleRangeLabel({ start: data.currentCycle.periodStart, end: data.currentCycle.periodEnd, active: data.currentCycle.periodKind === "CURRENT_CYCLE" })}</p>
-            <div className="wealth-cycle-destinations"><div className="section-title"><h3>Dialokasikan ke</h3><small>Transfer tabungan terkonfirmasi</small></div>{(data.currentCycle.savingsByDestination || []).map(item => <div className="wealth-allocation-row" key={item.wealthAccountId || item.name}><span>{item.name}</span><strong>{money(item.amountIdr)}</strong></div>)}{!data.currentCycle.savingsByDestination?.length && <p className="empty compact">Belum ada tujuan tabungan pada periode ini.</p>}</div>
+            <div className="wealth-cycle-destinations"><div className="section-title"><h3>Dialokasikan ke</h3><small>Transfer tabungan terkonfirmasi</small></div>
+              <ListPreview key={`surplus-${data.currentCycle.periodStart}-${data.currentCycle.periodEnd}`} items={data.currentCycle.savingsByDestination || []} label="tujuan tabungan periode ini">
+                {(visible, id) => <ul id={id} className="wealth-plain-list">{visible.map(item => <li className="wealth-allocation-row" key={item.wealthAccountId || item.name}><span>{item.name}</span><strong>{money(item.amountIdr)}</strong></li>)}</ul>}
+              </ListPreview>
+              {!data.currentCycle.savingsByDestination?.length && <p className="empty compact">Belum ada tujuan tabungan pada periode ini.</p>}
+            </div>
           </div>
-        </details>}
+        </section>}
 
         <details className="surface wealth-disclosure wealth-snapshot" id="wealth-snapshot" tabIndex={-1} open={Boolean(showSnapshotForm)} onToggle={event => setSnapshotOpen(event.currentTarget.open)}>
           <summary>
@@ -244,9 +255,9 @@ export default function WealthWorkspace({ user, updateSignal = 0 }) {
             <span className="header-meta">{data.snapshots.length} catatan</span>
           </summary>
           <div className="wealth-disclosure-body">
-            {data.observations.length > 0 && <section className="wealth-record-section"><div className="section-title"><div><span className="eyebrow">Observasi per akun</span><h3>Bukti saldo yang diterima</h3><p className="section-copy">Observasi ini terikat ke akun, tetapi bukan snapshot lengkap dan tidak dihitung ke total kekayaan bersih.</p></div></div><div className="wealth-history">{data.observations.map(item => <article className="wealth-history-row" key={item.id}><span>{item.name}{item.observedDate ? ` · ${shortDate(item.observedDate)}` : ""}</span><strong>{money(item.observedValueIdr)}</strong><small>Diterima {dateTime(item.createdAt)}</small></article>)}</div></section>}
-            {data.cycleRecaps.length > 0 && <section className="wealth-record-section"><div className="section-title"><div><span className="eyebrow">Siklus tabungan</span><h3>Rekap siklus tertutup</h3></div></div><div className="wealth-cycle-history">{data.cycleRecaps.map(cycle => <article className="wealth-cycle-row" key={`${cycle.cycleStart}-${cycle.cycleEnd}`}><header><div><span>{cycleRangeLabel({ start: cycle.cycleStart, end: cycle.cycleEnd })}</span><small className={`wealth-review-status status-${String(cycle.residualReviewStatus || "").toLowerCase()}`}>{reviewStatusLabel[cycle.residualReviewStatus] || cycle.residualReviewStatus}</small></div><strong>Surplus {money(cycle.cashflowSurplus)}</strong></header><dl><div><dt>Dialokasikan</dt><dd>{money(cycle.savingsAllocated)}</dd></div><div><dt>Belum dialokasikan</dt><dd>{money(cycle.rawResidual)}</dd></div><div><dt>Tujuan tabungan</dt><dd>{(cycle.savingsByDestination || []).map(item => `${item.name} ${money(item.amountIdr)}`).join(" · ") || "Belum ada"}</dd></div></dl></article>)}</div></section>}
-            <section className="wealth-record-section"><div className="section-title"><div><span className="eyebrow">Riwayat</span><h3>Catatan posisi tersimpan</h3></div><span className="header-meta">{data.snapshots.length} catatan</span></div><div className="wealth-history">{data.snapshots.map(item => <button key={item.id} className="wealth-history-row" aria-label={`Buka rincian posisi ${dateTime(item.observedAt)} · ${money(item.netWorthIdr || "0")}`} onClick={() => openSnapshot(item.id)}><span>{dateTime(item.observedAt)}</span><strong>{money(item.netWorthIdr || "0")}</strong><small>Buka rincian akun</small></button>)}{!data.snapshots.length && <p className="empty compact">Belum ada catatan kekayaan.</p>}</div></section>
+            {data.observations.length > 0 && <section className="wealth-record-section"><div className="section-title"><div><span className="eyebrow">Observasi per akun</span><h3>Bukti saldo yang diterima</h3><p className="section-copy">Observasi ini terikat ke akun, tetapi bukan snapshot lengkap dan tidak dihitung ke total kekayaan bersih.</p></div></div><ListPreview key="observations" items={data.observations} label="observasi saldo per akun">{(visible, id) => <ul id={id} className="wealth-history wealth-plain-list">{visible.map(item => <li className="wealth-history-row" key={item.id}><span>{item.name}{item.observedDate ? ` · ${shortDate(item.observedDate)}` : ""}</span><strong>{money(item.observedValueIdr)}</strong><small>Diterima {dateTime(item.createdAt)}</small></li>)}</ul>}</ListPreview></section>}
+            {data.cycleRecaps.length > 0 && <section className="wealth-record-section"><div className="section-title"><div><span className="eyebrow">Siklus tabungan</span><h3>Rekap siklus tertutup</h3></div></div><ListPreview key="cycle-recaps" items={data.cycleRecaps} label="rekap siklus tertutup">{(visible, id) => <ul id={id} className="wealth-cycle-history wealth-plain-list">{visible.map(cycle => <li className="wealth-cycle-row" key={`${cycle.cycleStart}-${cycle.cycleEnd}`}><header><div><span>{cycleRangeLabel({ start: cycle.cycleStart, end: cycle.cycleEnd })}</span><small className={`wealth-review-status status-${String(cycle.residualReviewStatus || "").toLowerCase()}`}>{reviewStatusLabel[cycle.residualReviewStatus] || cycle.residualReviewStatus}</small></div><strong>Surplus {money(cycle.cashflowSurplus)}</strong></header><dl><div><dt>Dialokasikan</dt><dd>{money(cycle.savingsAllocated)}</dd></div><div><dt>Belum dialokasikan</dt><dd>{money(cycle.rawResidual)}</dd></div><div><dt>Tujuan tabungan</dt><dd>{(cycle.savingsByDestination || []).map(item => `${item.name} ${money(item.amountIdr)}`).join(" · ") || "Belum ada"}</dd></div></dl></li>)}</ul>}</ListPreview></section>}
+            <section className="wealth-record-section"><div className="section-title"><div><span className="eyebrow">Riwayat</span><h3>Catatan posisi tersimpan</h3></div><span className="header-meta">{data.snapshots.length} catatan</span></div><ListPreview key="saved-snapshots" items={data.snapshots} label="catatan posisi tersimpan">{(visible, id) => <ul id={id} className="wealth-history wealth-plain-list">{visible.map(item => <li key={item.id}><button className="wealth-history-row" aria-label={`Buka rincian posisi ${dateTime(item.observedAt)} · ${money(item.netWorthIdr || "0")}`} onClick={() => openSnapshot(item.id)}><span>{dateTime(item.observedAt)}</span><strong>{money(item.netWorthIdr || "0")}</strong><small>Buka rincian akun</small></button></li>)}</ul>}</ListPreview>{!data.snapshots.length && <p className="empty compact">Belum ada catatan kekayaan.</p>}</section>
           </div>
         </details>}
       </>}

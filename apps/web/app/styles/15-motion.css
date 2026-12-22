@@ -172,5 +172,4 @@ dialog[open]::backdrop { opacity: 1; transition-duration: var(--motion-emphasis)
 .count-up { font-variant-numeric: tabular-nums; }
 @media (prefers-reduced-motion: no-preference) {
   .cat-stack { animation: bar-grow-x var(--motion-chart) var(--ease-chart) backwards; }
-  .category-bars-track > span { animation: bar-grow-x var(--motion-chart) var(--ease-chart) backwards; animation-delay: calc(var(--bar-index, 0) * var(--motion-chart-stagger)); }
 }

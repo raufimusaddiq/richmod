@@ -1,11 +1,17 @@
 import { expect } from "bun:test";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
+import { component } from "./support/component.mjs";
 import { buildCategoryPalette, categoryColorFor, categoryColorMap, changesView, nonZeroCategoryChanges, OTHER_CATEGORY_COLOR, partialDay, rankingView } from "../app/lib/cycleWhere.js";
 import { categoryVisual } from "../app/lib/categoryIcons.js";
 import { cycleFacts, stableCycleFacts } from "./fixtures/cycle-review.mjs";
 
 const COLORS = ["var(--chart-category-1)", "var(--chart-category-2)", "var(--chart-category-3)", "var(--chart-category-4)", "var(--chart-category-5)", "var(--chart-category-6)"];
+const ListPreview = component("app/components/ListPreview.js").default;
+const CategoryTable = component("app/analytics/CategoryTable.js").default;
+const { CategoryComparison, CalendarCategoryTable } = component("app/analytics/CategoryTable.js");
 
 const exactAmountMicros = value => {
   const raw = String(value ?? "").trim();
@@ -174,3 +180,117 @@ propTest("partialDay marks only the running day of an active cycle", property(ge
   expect(partialDay({ state }, daily)).toBe(expected);
 }));
 
+const attr = (tag: string, name: string) => {
+  const match = new RegExp(`\\s${name}="([^"]*)">?`).exec(tag);
+  return match ? match[1] : null;
+};
+const listText = (html: string) => {
+  const match = /<ol\b[^>]*>([\s\S]*?)<\/ol>/.exec(html);
+  return match ? match[1].replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim() : null;
+};
+
+propTest("ListPreview defaults to two rows, tail keeps order and hides the toggle for 0-2 or showAll", property(gen.int({ min: 0, max: 7 }), gen.bool(), gen.bool(), (count, tail, showAll) => {
+  const items = Array.from({ length: count }, (_, index) => `Baris${index}`);
+  const label = "Kategori uji";
+  const html = renderToStaticMarkup(React.createElement(ListPreview, { items, label, tail, showAll },
+    (visible, id) => React.createElement("ol", { id }, visible.map(item => React.createElement("li", { key: item }, item)))));
+  const collapsible = !showAll && count > 2;
+  const expected = collapsible ? (tail ? items.slice(-2) : items.slice(0, 2)) : items;
+  expect(expected.length).toBe(collapsible ? 2 : count);
+  const ol = /<ol id="([^"]+)">([\s\S]*?)<\/ol>/.exec(html);
+  expect(ol).not.toBeNull();
+  const shown = [...ol[2].matchAll(/<li>([^<]+)<\/li>/g)].map(match => match[1]);
+  expect(shown).toEqual(expected);
+  const button = /<button\b[^>]*>[\s\S]*?<\/button>/.exec(html);
+  if (!collapsible) {
+    expect(button).toBeNull();
+    return;
+  }
+  const caption = `Lihat ${count - 2} lainnya`;
+  expect(button).not.toBeNull();
+  const tag = /<button\b[^>]*>/.exec(button[0])[0];
+  expect(attr(tag, "type")).toBe("button");
+  expect(attr(tag, "aria-expanded")).toBe("false");
+  expect(attr(tag, "aria-controls")).toBe(ol[1]);
+  expect(attr(tag, "aria-label")).toBe(`${caption}, ${label}`);
+  expect(button[0].replace(/<[^>]*>/g, "")).toBe(caption);
+})
+  .example([0, false, false])
+  .example([1, true, false])
+  .example([2, true, false])
+  .example([5, false, false])
+  .example([5, true, false])
+  .example([4, true, true]));
+
+propTest("CategoryTable previews two renderable rows, counts other as one and shows the full total", property(gen.bool(), gen.bool(), (withOther, refunds) => {
+  const facts = cycleFacts();
+  facts.cashflow.refund = refunds ? "300000" : "0";
+  if (withOther) facts.categoryRanking.other = {
+    name: "Kategori lain", amount: "50000", count: 1, categoryCount: 1, shareOfExpense: "0.0119", rows: [
+      { id: null, name: "Belum dikategorikan", amount: "50000", count: 1, shareOfExpense: "0.0119" },
+    ],
+  };
+  const html = renderToStaticMarkup(React.createElement(CategoryTable, { facts, step: "", select() {} }));
+  const count = 3 + (withOther ? 1 : 0);
+  expect(html).toContain(`Lihat ${count - 2} lainnya`);
+  expect(html).toContain("4.200.000");
+  const text = listText(html);
+  expect(text).not.toBeNull();
+  const first = text!.indexOf("Belanja rumah");
+  const second = text!.indexOf("Makan di luar");
+  expect(first).toBeGreaterThanOrEqual(0);
+  expect(second).toBeGreaterThan(first);
+  expect(text).not.toContain("Transportasi");
+  if (withOther) expect(text).not.toContain("Kategori lain");
+  expect(html.includes('aria-label="Porsi pengeluaran bersih menurut kategori"')).toBe(!refunds);
+})
+  .example([false, false])
+  .example([true, true]));
+
+propTest("CategoryTable shows every row without a toggle in guided meetings", property(gen.bool(), (refunds) => {
+  const facts = cycleFacts();
+  facts.cashflow.refund = refunds ? "300000" : "0";
+  const html = renderToStaticMarkup(React.createElement(CategoryTable, { facts, step: "drivers", select() {} }));
+  expect(html).not.toMatch(/>Lihat \d+ lainnya</);
+  const text = listText(html);
+  expect(text).not.toBeNull();
+  expect(text).toContain("Transportasi");
+  expect(html.includes('aria-label="Porsi pengeluaran bersih menurut kategori"')).toBe(!refunds);
+}));
+
+propTest("CategoryComparison previews two changed rows, keeps the header and selection", property(gen.bool(), (selected) => {
+  const facts = cycleFacts();
+  const key = facts.categoryChanges[0].id;
+  const html = renderToStaticMarkup(React.createElement(CategoryComparison, { facts, selected: selected ? key : "", select() {} }));
+  expect(html).toContain("Lihat 1 lainnya");
+  expect(html).toContain("Perubahan per kategori");
+  const text = listText(html);
+  expect(text).not.toBeNull();
+  const first = text!.indexOf("Belanja rumah");
+  const second = text!.indexOf("Makan di luar");
+  expect(first).toBeGreaterThanOrEqual(0);
+  expect(second).toBeGreaterThan(first);
+  expect(text).not.toContain("Transportasi");
+  expect((html.match(/data-selected="true"/g) || []).length).toBe(selected ? 1 : 0);
+}));
+
+propTest("CalendarCategoryTable previews two rows, keeps totals and transaction links", property(gen.int({ min: 3, max: 6 }), (count) => {
+  const items = Array.from({ length: count }, (_, index) => ({ id: `c-${index}`, name: `Kategori ${index}`, amount: String((count - index) * 100000), share: "0.2" }));
+  const html = renderToStaticMarkup(React.createElement(CalendarCategoryTable, {
+    items, total: "600000", rangeHref: "/transactions?from=2026-09-01&to=2026-09-30",
+    categoryHrefFor: row => `/transactions?categoryId=${row.id}`, select() {},
+  }));
+  expect(html).toContain(`Lihat ${count - 2} lainnya`);
+  expect(html).toContain('aria-label="Porsi pengeluaran bersih menurut kategori"');
+  expect(html).toContain("600.000");
+  expect(html).toContain('href="/transactions?from=2026-09-01&amp;to=2026-09-30"');
+  const text = listText(html);
+  expect(text).not.toBeNull();
+  const first = text!.indexOf("Kategori 0");
+  const second = text!.indexOf("Kategori 1");
+  expect(first).toBeGreaterThanOrEqual(0);
+  expect(second).toBeGreaterThan(first);
+  expect(text).not.toContain("Kategori 2");
+  expect(html).toContain('href="/transactions?categoryId=c-0"');
+  expect(html).not.toContain('href="/transactions?categoryId=c-2"');
+}));

@@ -1,9 +1,16 @@
 import { expect } from "bun:test";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
 import { buildHeatmap, decisionCount, deltaTone, householdRows, merchantBars, merchantOther, nonZeroAmount, shareWidth } from "../app/lib/cycleSections.js";
 import { comparisonScope } from "../app/lib/cycleWhere.js";
+import { amountLabel } from "../app/lib/cycleReview.js";
+import { component } from "./support/component.mjs";
 import { cycleFacts, stableCycleFacts } from "./fixtures/cycle-review.mjs";
+
+const MerchantCard = component("app/analytics/CycleSections.js").MerchantCard;
+const text = (value: string) => value.replace(/\u00a0/g, " ");
 
 const amountGen = gen.oneOf(gen.int({ min: -2000000, max: 9000000 }).map(value => String(value)), gen.constant("0"), gen.constant("0.00"), gen.constant(""), gen.constant(null));
 
@@ -142,6 +149,39 @@ propTest("merchant bars scale every row by the peak amount across rows and other
   expect(merchantBars(undefined)).toBeNull();
   expect(merchantBars({ ...ranking, rows: [] }).rows).toEqual([]);
 }));
+
+propTest("MerchantCard renders the remainder row, handles only or negative remainder and counts hidden rows", property(gen.constantFrom("cycle", "only", "negative", "overflow"), (kind) => {
+  const facts = cycleFacts();
+  if (kind === "only") facts.merchantRanking = { mode: "FULL_CYCLE", rows: [], other: { amount: "750000", count: 0, merchantCount: 2, previous: null, deltaVsPrevious: null }, total: { amount: "750000" } };
+  else if (kind === "negative") facts.merchantRanking = { ...facts.merchantRanking, rows: [], other: { amount: "-250000", count: 1, merchantCount: 0, previous: null, deltaVsPrevious: null } };
+  else if (kind === "overflow") {
+    facts.merchantRanking.rows = [
+      { ...facts.merchantRanking.rows[0], id: "m-1", amount: "3000000", shareOfExpense: "0.6" },
+      { ...facts.merchantRanking.rows[0], id: "m-2", name: "Warung", amount: "1000000", shareOfExpense: "0.2" },
+      { ...facts.merchantRanking.rows[0], id: "m-3", name: "Apotek", amount: "100000", shareOfExpense: "0.02" },
+    ];
+    facts.merchantRanking.other = { amount: "100000", count: 0, merchantCount: 0, previous: null, deltaVsPrevious: null };
+  }
+  const html = text(renderToStaticMarkup(React.createElement(MerchantCard, { facts })));
+  expect(html).toContain('id="merchants"');
+  expect(html).not.toContain("Belum ada tempat belanja pendukung");
+  if (kind === "overflow") {
+    expect(html).toContain("Pasar Keluarga");
+    expect(html).toContain("Warung");
+    expect(html).not.toContain("Apotek");
+    expect(html).toContain("Lihat 2 lainnya");
+  } else {
+    expect(html).toContain("Tempat belanja lain");
+    expect(html).not.toContain("Lihat ");
+    if (kind === "cycle") expect(html).toContain("Pasar Keluarga");
+    if (kind === "only") expect(html).toContain("· 2");
+  }
+  if (kind === "negative") expect(html).toContain(text(amountLabel("-250000")));
+})
+  .example(["cycle"])
+  .example(["only"])
+  .example(["negative"])
+  .example(["overflow"]));
 
 propTest("household rows keep the server order and use the served share", property(gen.int({ min: 0, max: 8 }), (pick) => {
   const facts = cycleFacts();

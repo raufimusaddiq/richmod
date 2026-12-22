@@ -4,6 +4,43 @@
 
 .pola-flow .wealth-snapshot { scroll-margin-top: 88px; }
 
+.pola-flow .wealth-plain-list {
+  display: grid;
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pola-flow .wealth-plain-list > li {
+  min-width: 0;
+}
+
+.pola-flow .wealth-disclosure-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-3) 0;
+  color: var(--ink);
+}
+
+.pola-flow .wealth-disclosure-head > div {
+  flex: 1;
+  min-width: 0;
+}
+
+.pola-flow .wealth-disclosure-head h2 {
+  min-width: 0;
+  margin: 0;
+  color: inherit;
+  font-size: var(--text-lg);
+  font-weight: var(--weight-semibold);
+  letter-spacing: -.025em;
+  overflow-wrap: anywhere;
+}
+
 .pola-flow .wealth-hero-head {
   display: flex;
   align-items: baseline;
@@ -384,7 +421,8 @@
     border-left: 0;
   }
 
-  .pola-flow .wealth-disclosure > summary {
+  .pola-flow .wealth-disclosure > summary,
+  .pola-flow .wealth-disclosure-head {
     flex-wrap: wrap;
     gap: 6px 14px;
   }

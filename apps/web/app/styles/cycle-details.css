@@ -16,13 +16,6 @@
 .pola-flow .cycle-review .report-more[open] > summary { margin-bottom: 0; padding-bottom: var(--space-4); }
 .report-more-title { min-width: 0; }
 .report-more-status { min-width: 0; color: var(--muted); font-size: 13px; font-weight: 400; letter-spacing: normal; line-height: 1.5; text-align: right; overflow-wrap: anywhere; }
-.report-more-toggle { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; color: var(--ink-soft); font-size: 13px; font-weight: 500; letter-spacing: normal; white-space: nowrap; }
-.report-more-when-closed, .report-more-when-open { display: inline-flex; align-items: center; gap: 6px; }
-.report-more-when-open { display: none; }
-.report-more[open] .report-more-when-closed { display: none; }
-.report-more[open] .report-more-when-open { display: inline-flex; }
-.report-more-toggle svg { width: 16px; height: 16px; }
-
 .pola-flow .report-more .cycle-period-nav { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); padding: var(--space-3) 0 var(--space-4); border-top: 1px solid var(--line); }
 .cycle-period-label { min-width: 0; margin: 0; color: var(--muted); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
 .cycle-nav-buttons { display: flex; flex: none; gap: var(--space-2); }
@@ -64,8 +57,9 @@
 .pola-flow .report-more .cycle-chart .cycle-daily-facts dd { margin-top: 1px; font-size: 13px; font-weight: 560; }
 .pola-flow .report-more .cycle-chart .cycle-daily-facts small { font-size: 12px; }
 .daily-empty { margin: var(--space-2) 0 0; padding: var(--space-4) 0; color: var(--muted); font-size: 13px; line-height: 1.6; text-align: left; }
-.daily-card .review-table-wrap table, .pace-card .review-table-wrap table, .pola-flow .report-more .cycle-chart .review-table-wrap table { min-width: 0; }
-.daily-card .review-table-wrap :is(th, td), .pace-card .review-table-wrap :is(th, td) { padding-inline: 6px; white-space: normal; overflow-wrap: anywhere; }
+.daily-card .review-table-wrap, .pace-card .review-table-wrap, .home-daily-table .review-table-wrap { margin-top: var(--space-2); }
+.review-table-wrap .preview-table { min-width: 0; }
+.preview-table :is(th, td) { padding: 8px 6px; white-space: normal; overflow-wrap: anywhere; }
 
 .pola-flow .report-more .sparse-baseline { margin: 2px 0 0; color: var(--muted); font-size: 12px; line-height: 1.55; }
 .sparse-bars { display: grid; margin: var(--space-4) 0 0; }
@@ -128,11 +122,31 @@
   .pola-flow .report-more .cycle-chart .dash-card-head { flex-wrap: wrap; }
 }
 @media (max-width: 680px) {
+  .preview-table, .preview-table tbody, .preview-table tr, .preview-table th, .preview-table td { display: block; }
+  .preview-table thead { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  :is(.daily-card, .pace-card, .home-daily-table) .review-table-wrap:has(.preview-table) { overflow: visible; border: 0; border-radius: 0; background: none; }
+  .preview-table tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 10px; row-gap: 2px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+  .preview-table tbody tr:last-child { border-bottom: 0; }
+  .preview-table th[scope="row"] { grid-column: 1; grid-row: 1; min-width: 44px; padding: 0; border: 0; font-size: 13px; font-weight: 600; text-align: left; white-space: normal; }
+  .preview-table td { display: flex; align-items: baseline; justify-content: flex-end; gap: 6px; min-width: 0; padding: 0; border: 0; font-size: 12px; line-height: 1.4; text-align: right; white-space: normal; overflow-wrap: anywhere; }
+  .preview-table td::before { content: attr(data-label); flex: none; color: var(--muted); font-size: 12px; font-weight: 500; text-align: left; }
+  .preview-table .preview-amount { grid-column: 2; grid-row: 1; flex-direction: column; align-items: flex-end; justify-content: flex-start; gap: 0; font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .preview-table :is(.preview-refund, .preview-total) { grid-row: 2; flex-direction: column; align-items: flex-start; justify-content: flex-start; gap: 0; }
+  .preview-table .preview-refund { grid-column: 1; }
+  .preview-table .preview-total { grid-column: 2; align-items: flex-end; }
+  .preview-table .preview-total::before { text-align: right; }
+  .pace-preview tr { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .pace-preview th[scope="row"] { white-space: nowrap; }
+  .preview-table .preview-date { grid-column: 2; grid-row: 1; justify-content: flex-start; text-align: left; white-space: nowrap; }
+  .preview-table .preview-date::before { content: none; }
+  .pace-preview .preview-amount { grid-column: 3; }
+  .preview-table .preview-reference { grid-column: 1 / -1; grid-row: 2; justify-content: space-between; }
+  .preview-table .preview-reference + .preview-reference { grid-row: 3; }
   .pola-flow .cycle-review .report-more > summary { grid-template-columns: minmax(0, 1fr) auto; gap: 2px var(--space-3); padding: var(--space-4) 0; }
   .pola-flow .cycle-review .report-more[open] > summary { padding-bottom: var(--space-3); }
   .report-more-title { grid-column: 1; grid-row: 1; }
   .report-more-status { grid-column: 1 / -1; grid-row: 2; text-align: left; }
-  .report-more-toggle { grid-column: 2; grid-row: 1; justify-self: end; }
+  .pola-flow .cycle-review .report-more > summary::after { grid-column: 2; grid-row: 1; justify-self: end; }
   .sparse-bars > div { grid-template-columns: minmax(0, 1fr); gap: 6px; }
   .cycle-last-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-4) 0; }
   .cycle-last-facts > div:nth-child(odd) { padding-left: 0; border-left: 0; }

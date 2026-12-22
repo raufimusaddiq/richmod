@@ -5,11 +5,15 @@ import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
 import { component } from "./support/component.mjs";
 import { averageDailyText, baselineFor, chartViewForHash, deltaTone, deltaView, isComparisonTooEarly, isZero, kpiCells, shouldShowLastCycleCard, sparseComparison } from "../app/lib/cycleKpi.js";
+import { dayLabel } from "../app/lib/chartData.js";
+import { money } from "../app/lib/format.js";
 import { cycleFacts, earlyCycleFacts, firstCycleFacts, noSpendingFacts } from "./fixtures/cycle-review.mjs";
 
 const KpiStrip = component("app/analytics/CycleDashboard.js").KpiStrip;
 const LastCycleCard = component("app/analytics/CycleDashboard.js").LastCycleCard;
 const CycleDetails = component("app/analytics/CycleDetails.js").CycleDetails;
+const DailyTable = component("app/analytics/CycleWhere.js").DailyTable;
+const PaceCard = component("app/analytics/CycleDashboard.js").PaceCard;
 
 const text = (value: string) => value.replace(/ /g, " ");
 const signedMoneyGen = gen.int({ min: -2000000, max: 2000000 }).map(value => String(value));
@@ -295,8 +299,9 @@ propTest("CycleDetails renders sparse comparison bars and clean states for early
   if (kind === "first") expect(html).toContain("Belum ada pembanding");
   if (kind === "zero") {
     expect(html).toContain("Belum ada pengeluaran bersih");
-    expect(html).toContain("1 Sep 2026");
+    expect(html).toContain("6 Sep 2026");
     expect(html).toContain("Total sampai hari ini");
+    expect(html).toContain("Lihat 4 lainnya");
   }
   if (kind === "empty") {
     expect(html).toContain("Belum ada data harian pada periode ini.");
@@ -312,14 +317,51 @@ propTest("CycleDetails renders sparse comparison bars and clean states for early
 
 propTest("zero net days keep a transaction link when gross or refund exists", property(gen.constantFrom("gross", "refund", "none"), (kind) => {
   const facts = noSpendingFacts();
-  if (kind === "gross") facts.daily[0] = { ...facts.daily[0], grossExpense: "500000" };
-  if (kind === "refund") facts.daily[0] = { ...facts.daily[0], refund: "500000" };
+  const index = facts.daily.length - 1;
+  const day = facts.daily[index].period;
+  if (kind === "gross") facts.daily[index] = { ...facts.daily[index], grossExpense: "500000" };
+  if (kind === "refund") facts.daily[index] = { ...facts.daily[index], refund: "500000" };
   const html = text(renderToStaticMarkup(React.createElement(CycleDetails, { facts, updated: 1 })));
-  expect(html.includes("/transactions?from=2026-09-01&amp;to=2026-09-01")).toBe(kind !== "none");
+  expect(html.includes(`/transactions?from=${day}&amp;to=${day}`)).toBe(kind !== "none");
 })
   .example(["gross"])
   .example(["refund"])
   .example(["none"]));
+
+propTest("daily and pace previews show the latest two rows, count the rest and keep original indexes and full meeting tables", property(gen.constantFrom("six", "seven"), gen.bool(), (kind, meeting) => {
+  const facts = kind === "six" ? cycleFacts() : cycleFacts("2026-09-25");
+  const step = meeting ? "spending-shape" : "";
+  const last = facts.daily.length - 1;
+  const dailyHtml = text(renderToStaticMarkup(React.createElement(DailyTable, { facts, step })));
+  for (const day of facts.daily.slice(-2)) expect(dailyHtml).toContain(dayLabel(day.period));
+  expect(dailyHtml).toContain(text(money(facts.daily[last].cumulativeExpense)));
+  if (meeting) {
+    for (const day of facts.daily) expect(dailyHtml).toContain(dayLabel(day.period));
+    expect(dailyHtml).not.toContain("list-preview-toggle");
+    expect(dailyHtml).not.toContain("lainnya");
+  } else {
+    expect(dailyHtml).not.toContain(dayLabel(facts.daily[0].period));
+    expect(dailyHtml).toContain(`Lihat ${facts.daily.length - 2} lainnya`);
+  }
+  const paceHtml = text(renderToStaticMarkup(React.createElement(PaceCard, { facts, step, controls: null })));
+  expect(paceHtml).toContain(`data-row-prefix="Hari ">${last + 1}<`);
+  expect(paceHtml).toContain(`data-row-prefix="Hari ">${last}<`);
+  expect(paceHtml).toContain(text(money(facts.daily[last].cumulativeExpense)));
+  expect(paceHtml).toContain(text(money(facts.pace.previousFullCycle[last])));
+  if (facts.pace.median3) expect(paceHtml).toContain(text(money(facts.pace.median3[last])));
+  if (meeting) {
+    expect(paceHtml).toContain(`data-row-prefix="Hari ">1<`);
+    expect(paceHtml).not.toContain("list-preview-toggle");
+    expect(paceHtml).not.toContain("lainnya");
+  } else {
+    expect(paceHtml).not.toContain(`data-row-prefix="Hari ">1<`);
+    expect(paceHtml).toContain(`Lihat ${facts.daily.length - 2} lainnya`);
+  }
+})
+  .example(["six", false])
+  .example(["six", true])
+  .example(["seven", false])
+  .example(["seven", true]));
 
 propTest("the compact previous-cycle card keeps its review action gated to the first week", property(gen.bool(), (hasPrevious) => {
   const facts = earlyCycleFacts();

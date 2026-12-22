@@ -16,8 +16,10 @@
 .report-more .cycle-rankings .cat-list { display: grid; margin: 0; padding: 0; list-style: none; }
 .report-more .cycle-rankings .cat-list > li { border-top: 1px solid var(--line); }
 .report-more .cycle-rankings .cat-list > li:first-child { border-top: 0; }
-.report-more .cycle-rankings .cat-row { display: grid; grid-template-columns: minmax(0, 1fr) auto 44px; grid-template-areas: "name amount pct" "bar bar bar"; column-gap: var(--space-3); row-gap: 5px; align-items: center; width: 100%; min-height: 0; margin: 0; padding: 8px 0; border: 0; border-radius: 0; background: transparent; color: var(--ink); font: inherit; text-align: left; box-shadow: none; list-style: none; }
+.report-more .cycle-rankings .cat-row { display: grid; grid-template-columns: minmax(0, 1fr) auto 44px; grid-template-areas: "name amount pct" "bar bar bar"; column-gap: var(--space-3); row-gap: 5px; align-items: center; width: 100%; min-height: 44px; margin: 0; padding: 8px 0; border: 0; border-radius: 0; background: transparent; color: var(--ink); font: inherit; text-align: left; box-shadow: none; list-style: none; }
 .report-more .cycle-rankings .category-card[data-compare="true"] .cat-row { grid-template-areas: "name amount pct" "bar bar bar" "previous delta delta"; }
+.report-more .cycle-rankings .category-card[data-composition="true"] .cat-row { grid-template-areas: "name amount pct"; }
+.report-more .cycle-rankings .category-card[data-composition="true"][data-compare="true"] .cat-row { grid-template-areas: "name amount pct" "previous delta delta"; }
 .report-more .cycle-rankings .cat-name { grid-area: name; display: flex; align-items: center; gap: 7px; min-width: 0; color: var(--ink); font-size: 13px; font-weight: 500; line-height: 1.35; }
 .report-more .cycle-rankings .cat-name-text { min-width: 0; overflow-wrap: anywhere; }
 .report-more .cycle-rankings .cat-swatch, .report-more .cycle-rankings .cat-swatch-gap { display: block; flex: none; width: 9px; height: 9px; border-radius: 2px; }

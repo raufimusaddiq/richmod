@@ -6,6 +6,7 @@ import { buildHeatmap, deltaTone, householdRows, merchantBars, merchantOther, sh
 import { comparisonScope } from "../lib/cycleWhere";
 import { OTHER_CATEGORY_COLOR, categoryKey } from "../lib/categoryColors";
 import { money } from "../lib/format";
+import ListPreview from "../components/ListPreview";
 import { Metric, SectionTitle } from "./shared";
 
 const monthShort = new Intl.DateTimeFormat("id-ID", { month: "short", timeZone: "UTC" });
@@ -173,7 +174,7 @@ function MerchantDelta({ value }) {
   </span>;
 }
 
-export function MerchantCard({ facts = null, items = null, hrefFor = null, caption = "", emptyMessage = "Belum ada tempat belanja pendukung pada siklus ini.", stale = false }) {
+export function MerchantCard({ facts = null, items = null, hrefFor = null, caption = "", emptyMessage = "Belum ada tempat belanja pendukung pada siklus ini.", stale = false, scopeKey = "", showAll = false }) {
   const hasFacts = Boolean(facts);
   const comparison = comparisonScope(facts || {});
   const early = hasFacts && isComparisonTooEarly(facts);
@@ -183,7 +184,8 @@ export function MerchantCard({ facts = null, items = null, hrefFor = null, capti
   const list = hasFacts ? merchantBars(facts.merchantRanking) : merchantBars({ rows: Array.isArray(items) ? items : [] });
   const rows = list?.rows || [];
   const other = hasFacts ? merchantOther(list?.other) : null;
-  const empty = !list || (!rows.length && !other);
+  const entries = other ? [...rows, { ...other, key: "other", other: true }] : rows;
+  const empty = !list || !entries.length;
   const totalNumber = Number(hasFacts ? (facts.merchantRanking?.total?.amount ?? facts.cashflow?.expense) : undefined);
   const scopeLabel = hasFacts
     ? (showDelta ? `Pengeluaran bersih menurut tempat belanja, dibandingkan ${comparison.shorter ? `siklus lalu (${comparison.previousDays} hari tersedia)` : (list?.compareLabel || "siklus lalu").toLowerCase()}.` : "Pengeluaran bersih menurut tempat belanja, dari terbesar.")
@@ -194,6 +196,7 @@ export function MerchantCard({ facts = null, items = null, hrefFor = null, capti
     return hrefFor ? hrefFor(item) : "";
   };
   const width = item => hasFacts ? shareWidth(item, totalNumber) : item.length;
+  const listKey = hasFacts ? facts.period?.start || "" : scopeKey;
   return <section id="merchants" className={`surface dash-card merchant-card${!hasFacts ? " calendar-section" : ""}`} data-stale={stale ? "true" : undefined} aria-busy={stale || undefined} aria-labelledby="merchants-title">
     <div className="dash-card-head">
       <div>
@@ -201,26 +204,23 @@ export function MerchantCard({ facts = null, items = null, hrefFor = null, capti
         {scopeLabel && <p className="merchant-scope">{scopeLabel}</p>}
       </div>
     </div>
-    {empty ? <p className="empty compact">{emptyMessage}</p> : <ul className="merchant-list" aria-label="Tempat belanja teratas">
-      {rows.map(item => {
-        const href = linkFor(item);
-        return <li key={item.key} className="merchant-item" data-no-delta={!showDelta || undefined}>
-          <span className="merchant-item-name">
-            {href ? <a href={href}>{item.name}</a> : <span>{item.name}</span>}
-            {item.notNamed && <small>tanpa nama penerima</small>}
-          </span>
-          <span className="merchant-item-amount">{amountLabel(item.amount)}{hasFacts && item.shareOfExpense != null && <small className="merchant-item-share">{ratioLabel(item.shareOfExpense)}</small>}</span>
-          <span className="merchant-item-bar" aria-hidden="true"><i style={{ width: `${width(item) * 100}%` }}/></span>
-          {showDelta && <MerchantDelta value={item.deltaVsPrevious}/>}
-        </li>;
-      })}
-      {other && <li className="merchant-item" data-other="" data-no-delta={!showDelta || undefined}>
-        <span className="merchant-item-name"><span>Tempat belanja lain{other.merchantCount > 0 ? ` · ${other.merchantCount}` : ""}</span></span>
-        <span className="merchant-item-amount">{amountLabel(other.amount)}</span>
-        <span className="merchant-item-bar" aria-hidden="true"><i style={{ width: `${width(other) * 100}%` }}/></span>
-        {showDelta && <MerchantDelta value={other.deltaVsPrevious}/>}
-      </li>}
-    </ul>}
+    {empty ? <p className="empty compact">{emptyMessage}</p> : <ListPreview key={listKey} items={entries} label="Tempat belanja teratas" showAll={showAll}>
+      {(visible, id) => <ul id={id} className="merchant-list" aria-label="Tempat belanja teratas">
+        {visible.map(item => {
+          const href = item.other ? "" : linkFor(item);
+          const name = item.other ? `Tempat belanja lain${other.merchantCount > 0 ? ` · ${other.merchantCount}` : ""}` : item.name;
+          return <li key={item.key} className="merchant-item" data-other={item.other ? "" : undefined} data-no-delta={!showDelta || undefined}>
+            <span className="merchant-item-name">
+              {href ? <a href={href}>{name}</a> : <span>{name}</span>}
+              {item.notNamed && <small>tanpa nama penerima</small>}
+            </span>
+            <span className="merchant-item-amount">{amountLabel(item.amount)}{!item.other && hasFacts && item.shareOfExpense != null && <small className="merchant-item-share">{ratioLabel(item.shareOfExpense)}</small>}</span>
+            <span className="merchant-item-bar" aria-hidden="true"><i style={{ width: `${width(item) * 100}%` }}/></span>
+            {showDelta && <MerchantDelta value={item.deltaVsPrevious}/>}
+          </li>;
+        })}
+      </ul>}
+    </ListPreview>}
     {caption && <p className="dash-caption">{caption}</p>}
   </section>;
 }

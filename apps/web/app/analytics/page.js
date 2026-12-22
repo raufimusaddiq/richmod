@@ -1,5 +1,5 @@
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
-import { CalendarBlank, CaretDown, CaretLeft, CaretRight, Minus, Plus, WarningCircle } from "@phosphor-icons/react";
+import { CalendarBlank, CaretDown, CaretLeft, CaretRight, WarningCircle } from "@phosphor-icons/react";
 import { usePathname, useSearchParams } from "../router";
 import AppShell from "../components/AppShell";
 import { useCategoryPalette } from "../components/CategoryPaletteProvider";
@@ -340,7 +340,7 @@ function AnalyticsReview() {
           </div>}
           {!meeting && <CategoryComparison facts={facts} selected={selection.category} select={chooseCategory} palette={palette}/>}
           {(step === "drivers" || step === "changes") && <CategoryTable facts={facts} step={step} selected={selection.category} select={chooseCategory} palette={palette}/>}
-          {step === "drivers" && <MerchantCard facts={facts}/>}
+          {step === "drivers" && <MerchantCard facts={facts} showAll/>}
           {step === "spending-shape" && <><DailyCard facts={facts} step={step}/><PaceCard facts={facts} step={step}/></>}
           {(!meeting || ["quality", "discussion", "decisions"].includes(step)) && <div className="review-stack surface card">
           {(!meeting || step === "discussion" || step === "decisions") && <section id="family-talk" className="review-section" aria-labelledby="family-talk-title">
@@ -376,10 +376,6 @@ function AnalyticsReview() {
               <summary aria-label="Rincian siklus" aria-describedby="cycle-detail-status">
                 <span className="report-more-title">Rincian siklus</span>
                 <span id="cycle-detail-status" className="report-more-status">{statusLine}</span>
-                <span className="report-more-toggle" aria-hidden="true">
-                  <span className="report-more-when-closed"><span>Buka</span><Plus size={16}/></span>
-                  <span className="report-more-when-open"><span>Tutup</span><Minus size={16}/></span>
-                </span>
               </summary>
               <div className="cycle-period-nav">
                 <p className="cycle-period-label">{periodLabel(facts.period)}</p>

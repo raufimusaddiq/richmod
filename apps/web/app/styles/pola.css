@@ -31,8 +31,8 @@
 .cycle-selector:hover .period-display { border-color: var(--line-strong); }
 .page-header:has(.cycle-picker) { align-items: center; margin-bottom: 32px; min-height: 46px; }
 .page-actions .wealth-update-cta, .page-actions button[aria-label="Tambah transaksi"] { background: var(--accent); color: var(--on-accent); }
-.pola-flow .cat-share-bar, .pola-flow .cat-stack, .pola-flow .cat-swatch, .pola-flow .heat-swatch, .pola-flow .heat-cell { border-radius: 2px; }
-.pola-flow .cat-stack, .pola-flow .cat-swatch, .pola-flow .heat-swatch { border-color: var(--line); }
+.pola-flow .cat-share-bar, .pola-flow .cat-swatch, .pola-flow .heat-swatch, .pola-flow .heat-cell { border-radius: 2px; }
+.pola-flow .cat-swatch, .pola-flow .heat-swatch { border-color: var(--line); }
 .pola-flow .heat-table [data-selected] { background: var(--surface-muted); }
 .pola-flow .category-drawer { background: var(--canvas); }
 .pola-flow .notice-strip { border-radius: 2px; }
