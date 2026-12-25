@@ -154,7 +154,6 @@ function DailyTable({ items, points }) {
   const runningByPeriod = new Map((points || []).map(point => [point.period, point.remaining]));
   const hasActivity = item => [item.expense, item.grossExpense, item.refund].some(value => Number(value || 0) !== 0);
   return <div className="home-daily-table">
-    <p className="dash-caption">Pengeluaran bersih harian setelah pengembalian dana; transfer tidak termasuk.</p>
     <ListPreview key={`${items[0].period}:${items.at(-1).period}`} items={items} label="Pengeluaran harian" tail>
       {(visible, id) => <div id={id} className="review-table-wrap" tabIndex={0} role="region" aria-label="Nilai pengeluaran harian">
         <table className="preview-table"><caption className="visually-hidden">Pengeluaran bersih harian</caption>

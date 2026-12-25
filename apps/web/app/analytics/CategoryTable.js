@@ -242,7 +242,6 @@ export default function CategoryTable({ facts, step, selected = "", select, pale
         <SectionTitle id="where-title" title={step === "changes" ? "Perubahan per kategori" : "Pengeluaran per kategori"}/>
         {meeting && takeaway && <p className="takeaway">{takeaway}</p>}
         <p className="cat-scope" id={!compare && !meeting ? "changes" : undefined}>{scopeCopy}</p>
-        {step === "drivers" && <p className="dash-caption">Pilih kategori untuk membuka rincian tempat belanja dan transaksi.</p>}
       </div>
       {(meeting || canChange) && <div className="segmented" data-slide role="group" aria-label="Urutan kategori">
         <button type="button" className={activeMode === "top" ? "active" : "secondary"} aria-pressed={activeMode === "top"} disabled={meeting ? step === "changes" : false} onClick={() => setMode("top")}>Terbesar</button>
@@ -272,7 +271,7 @@ export default function CategoryTable({ facts, step, selected = "", select, pale
     {(compare || meeting) && <details id="changes" className="review-daily" open={step === "changes" || undefined}>
       <summary>Perbandingan kategori yang berubah <small>median, persentase &amp; kontribusi</small></summary>
       {compare ? <>
-        <p className="dash-caption">▲ lebih tinggi · ▼ lebih rendah. Pembanding: {baselineHeading}{scope.shorter ? ` · siklus lalu ${scope.previousDays} hari` : ""}.</p>
+        <p className="dash-caption">▲ lebih tinggi · ▼ lebih rendah</p>
         <ComparisonContext comparison={facts.comparison} period={facts.period}/>
         <ChangesTable items={nonZeroCategoryChanges(facts)} comparison={facts.comparison} selected={selected} select={select} colors={colorMap.colors} scope={scope}/>
       </> : <p className="empty compact">{early ? "Perbandingan mulai hari ke-4." : "Belum ada siklus pembanding."}</p>}
@@ -303,7 +302,6 @@ export function CalendarCategoryTable({ items = [], total = null, rangeHref = ""
         </ol>}
       </ListPreview>
     </>}
-    <p className="dash-caption">Pengeluaran bersih menurut jumlah, dari terbesar.</p>
     <div className="card-foot">
       {rangeHref && !stale && <a className="card-link" href={rangeHref}>Semua transaksi →</a>}
       {total != null && <p className="cat-total"><span>Total</span><strong>{money(total)}</strong></p>}

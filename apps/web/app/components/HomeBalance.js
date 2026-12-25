@@ -10,7 +10,7 @@ export default function HomeBalance({ overview, periodLabel, remaining, dailyEst
         <span id="home-balance-title" className="home-balance-title">Sisa uang setelah menabung</span>
         <span className="home-balance-calc-label">Cara menghitung</span>
       </summary>
-      <p className="home-open-calc">Perkiraan per hari memakai sisa setelah tabungan dialokasikan dibagi hari tersisa. Grafik di bawah menunjukkan sisa pemasukan dan pengeluaran sebelum tabungan dialokasikan, karena tabungan tidak tercatat per hari. Sisa uang setelah menabung adalah pemasukan dikurangi tabungan dan pengeluaran {periodLabel}. Transfer biasa antar-akun tidak mengurangi sisa; pindah ke tabungan, kontribusi investasi, dan pembelian aset mengurangi sisa.</p>
+      <p className="home-open-calc">Pemasukan dikurangi pengeluaran dan tabungan. Transfer antar-akun tidak dihitung. Perkiraan per hari adalah sisa dibagi hari tersisa.</p>
       <dl className="home-open-breakdown">
         <div><dt>Masuk</dt><dd><CountUp text={money(overview.income)}/></dd></div>
         <div><dt>Keluar</dt><dd><CountUp text={money(overview.expense)}/></dd></div>

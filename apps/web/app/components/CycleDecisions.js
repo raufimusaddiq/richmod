@@ -71,25 +71,22 @@ export default function CycleDecisions({ cycleStart, closed, body, onBodyChange,
   return <section id="decisions" className="family-talk-part" aria-labelledby="decisions-title">
     {dialogs}
     <h3 id="decisions-title" tabIndex={-1}>Keputusan keluarga</h3>
-    <p className="review-description">Catatan ini ditulis oleh anggota keluarga. Menyimpannya tidak mengubah saldo atau membuat transaksi.</p>
     <ErrorNotice message={error} retry={() => setReload(value => value + 1)}/>
     {!data && !error && <p role="status">Memuat keputusan…</p>}
-    {data && <div className="decision-columns">
+    {data && <div className="decision-columns" data-single={!data.previous.length || undefined}>
       <div className="decision-column">
         <h4>Siklus ini{range ? ` · ${range}` : ""}</h4>
         <DecisionList items={data.items} revoke={revoke} busy={busy}/>
       </div>
-      <div className="decision-column decision-previous">
+      {data.previous.length > 0 && <div className="decision-column decision-previous">
         <h4>Siklus sebelumnya{data.previousCycleStart ? ` · ${dayLabel(data.previousCycleStart)}` : ""}</h4>
         <DecisionList items={data.previous}/>
-        <p className="review-description">Konteks yang dicatat keluarga, bukan bukti bahwa keputusan menyebabkan perubahan keuangan.</p>
-      </div>
+      </div>}
     </div>}
-    {closed ? <p className="decision-closed-note">Siklus ini sudah ditutup. Tulis keputusan untuk siklus ini di bawah.</p> : null}
     {closed ? <form className="decision-form" onSubmit={save} aria-busy={busy}>
       <label htmlFor="decision-body">Keputusan baru untuk siklus ini</label>
       <textarea ref={field} id="decision-body" name="body" rows={4} autoCapitalize="sentences" value={body} disabled={busy} aria-describedby={`decision-hint${saveError ? " decision-error" : ""}`} aria-invalid={Boolean(saveError)} onChange={event => { onBodyChange(event.target.value); setSaveError(""); setStatus(""); }} onKeyDown={event => { if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) event.currentTarget.form.requestSubmit(); }}/>
-      <p id="decision-hint" className="review-description">Perubahan dibuat sebagai catatan baru; catatan lama dapat dibatalkan dan tetap ada di riwayat audit.</p>
+      <p id="decision-hint" className="review-description">Keputusan lama tetap ada di riwayat.</p>
       <div className="decision-form-foot"><button type="submit" disabled={busy}>{busy ? "Menyimpan…" : "Simpan keputusan"}</button><span className="decision-count" aria-live="polite">{count} / 2.000</span></div>
     </form> : <p className="decision-closed">Keputusan disimpan untuk siklus yang sudah ditutup.{data?.previousCycleStart && <> <Link className="decision-write-link" href={selectionHref({ view: "cycle", cycle: data.previousCycleStart, step: "decisions" })}>Tulis keputusan siklus {dayLabel(data.previousCycleStart)} →</Link></>}</p>}
     {saveError && <p id="decision-error" className="notice error" role="alert">{saveError}</p>}

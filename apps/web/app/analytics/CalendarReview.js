@@ -141,7 +141,7 @@ export function CalendarReview({ selection, palette = null }) {
       {merchants.error
         ? <section id="merchants" className="surface dash-card calendar-section" aria-labelledby="merchants-title"><SectionTitle id="merchants-title" title="Tempat belanja teratas"/><ErrorNotice message={merchants.error} retry={merchants.retry}/></section>
         : merchants.data
-          ? <MerchantCard items={merchants.data} scopeKey={`${fallback.from}:${fallback.to}:${selection.cycle || ""}`} hrefFor={item => merchants.loading ? "" : calendarTransactionHref({ from: fallback.from, to: fallback.to, cycle: selection.cycle }, { merchantId: item.id })} caption="Pengeluaran bersih pada rentang kalender, dari terbesar." emptyMessage="Belum ada data tempat belanja pada rentang ini." stale={merchants.loading && Boolean(merchants.data)}/>
+          ? <MerchantCard items={merchants.data} scopeKey={`${fallback.from}:${fallback.to}:${selection.cycle || ""}`} hrefFor={item => merchants.loading ? "" : calendarTransactionHref({ from: fallback.from, to: fallback.to, cycle: selection.cycle }, { merchantId: item.id })} emptyMessage="Belum ada data tempat belanja pada rentang ini." stale={merchants.loading && Boolean(merchants.data)}/>
           : <section id="merchants" className="surface dash-card calendar-section" aria-labelledby="merchants-title"><SectionTitle id="merchants-title" title="Tempat belanja teratas"/><Skeleton cards={1} rows={2} label="Memuat tempat belanja"/></section>}
       <div className="review-stack surface card">
         <section id="household" className="review-section" aria-labelledby="household-title">
@@ -160,7 +160,6 @@ export function CalendarReview({ selection, palette = null }) {
           </details>
         </section>
       </div>
-      <p className="dash-caption">Pembahasan dan tinjauan keluarga tersedia pada mode Siklus Gaji.</p>
     </div>}
   </>;
 }
@@ -243,7 +242,6 @@ function MonthlyCalendarSection({ state, running, cycle }) {
   const items = Array.isArray(state.data) ? state.data : [];
   const [metricKey, setMetricKey] = useState("expense");
   const [selectedPeriod, setSelectedPeriod] = useState("");
-  const barsRef = useRef(null);
   const stale = state.loading && Boolean(state.data);
   const selectedIndex = items.findIndex(item => item.period === selectedPeriod);
   const effectiveIndex = selectedIndex >= 0 ? selectedIndex : items.length - 1;
@@ -261,23 +259,12 @@ function MonthlyCalendarSection({ state, running, cycle }) {
   const zeroPct = signedMetric ? (plotTop / plotSpan) * 100 : 100;
   const hasRunning = items.some(item => item.period === running);
   const periodSet = items.map(item => item.period).join(",");
+  const hint = [metric.key === "netCashflow" ? "Batang di bawah garis berarti arus kas bersih negatif." : "", hasRunning ? `Bulan berjalan (${monthLabel(running)}) belum penuh.` : ""].filter(Boolean).join(" ");
 
   useEffect(() => {
     if (!items.length) return;
     if (!items.some(item => item.period === selectedPeriod)) setSelectedPeriod(items.at(-1).period);
   }, [periodSet, selectedPeriod]);
-
-  useEffect(() => {
-    const wrap = barsRef.current;
-    const target = selected ? wrap?.querySelector(`[data-month-bar="${selected.period}"]`) : null;
-    if (!wrap || !target) return;
-    const wrapRect = wrap.getBoundingClientRect();
-    const targetRect = target.getBoundingClientRect();
-    let delta = 0;
-    if (targetRect.left < wrapRect.left) delta = targetRect.left - wrapRect.left - 8;
-    else if (targetRect.right > wrapRect.right) delta = targetRect.right - wrapRect.right + 8;
-    if (delta) wrap.scrollBy({ left: delta, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
-  }, [selected?.period, metricKey, periodSet]);
 
   const valueOf = item => item?.[metric.key] ?? "0";
   const isNegative = value => Number(value) < 0;
@@ -332,8 +319,7 @@ function MonthlyCalendarSection({ state, running, cycle }) {
               <div className="calendar-chart-cell">
                 {items.length
                   ? <>
-                    <div className="calendar-bars-scroll" ref={barsRef}>
-                    <div key={`${periodSet}:${metricKey}`} className="calendar-bars" role="group" aria-label={`${metric.label} per bulan`}>
+                    <div key={`${periodSet}:${metricKey}`} className="calendar-bars" data-many={items.length > 6 ? "true" : undefined} role="group" aria-label={`${metric.label} per bulan`}>
                       {items.map((item, index) => {
                         const raw = valueOf(item);
                         const numeric = Number(raw) || 0;
@@ -347,12 +333,11 @@ function MonthlyCalendarSection({ state, running, cycle }) {
                         return <button key={item.period} type="button" data-month-bar={item.period} data-negative={belowZero ? "true" : undefined} data-zero={isZero ? "true" : undefined} data-empty={!activeMonth ? "true" : undefined} className={`calendar-bar${active ? " is-selected" : ""}`} aria-pressed={active} aria-label={label} style={barStyle} onClick={() => setSelectedPeriod(item.period)} onKeyDown={event => chooseMonth(index, event)}>
                           <span className="calendar-bar-value" aria-hidden="true">{compactMoney(raw)}</span>
                           <span className="calendar-bar-track"><span className="calendar-bar-fill" aria-hidden="true"/></span>
-                          <span className="calendar-bar-month" aria-hidden="true">{shortMonthName(item.period)}</span>
+                          <span className="calendar-bar-month" aria-hidden="true"><span className="calendar-bar-month-full">{shortMonthName(item.period)}</span><span className="calendar-bar-month-short">{shortMonthName(item.period).slice(0, 1)}</span></span>
                         </button>;
                       })}
                     </div>
-                    </div>
-                    <p className="dash-caption calendar-chart-hint">{metric.key === "netCashflow" ? "Oranye menandai arus kas bersih negatif. Pilih batang untuk melihat rincian bulan itu." : "Pilih batang untuk melihat rincian bulan itu."}{hasRunning ? ` Bulan berjalan (${monthLabel(running)}) belum penuh.` : ""}</p>
+                    {hint && <p className="dash-caption calendar-chart-hint">{hint}</p>}
                   </>
                   : <p className="empty compact">Belum ada data bulanan pada rentang ini.</p>}
               </div>
@@ -375,8 +360,7 @@ function MonthlyCalendarSection({ state, running, cycle }) {
               </div>
             </div>
             <div className="calendar-explanation">
-              <p>Arus kas bersih adalah pemasukan dikurangi pengeluaran bersih. Angka ini bukan sisa setelah menabung. Simpanan per bulan kalender tidak dihitung di sini.</p>
-              <p>Gaji dapat masuk mengikuti siklus gaji, jadi saldo per bulan kalender dapat berbeda dari sisa per siklus gaji.</p>
+              <p>Arus kas bersih belum dikurangi tabungan.</p>
             </div>
             <MonthlyTable items={items} running={running} cycle={cycle} stale={stale}/>
           </div>
@@ -393,7 +377,7 @@ function MonthlyTable({ items, running = "", cycle = "", stale = false }) {
   const columns = labels.length + 1;
   return <div className="calendar-table-block">
     <h3 className="calendar-table-title">Rincian bulanan</h3>
-    <div className="review-table-wrap calendar-table-wrap" tabIndex={0} role="region" aria-label="Rincian bulanan, geser untuk semua kolom" aria-busy={stale || undefined}>
+    <div className="review-table-wrap calendar-table-wrap" tabIndex={0} role="region" aria-label="Rincian bulanan" aria-busy={stale || undefined}>
       <table className="monthly-table calendar-monthly-table">
         <caption className="visually-hidden">Rincian bulanan pada rentang kalender</caption>
         <thead><tr><th scope="col">Bulan</th>{labels.map(label => <th key={label} scope="col">{label}</th>)}</tr></thead>

@@ -1,5 +1,5 @@
 import { Link } from "../router";
-import { ArrowUpRight, LockKey } from "@phosphor-icons/react";
+import { ArrowUpRight } from "@phosphor-icons/react";
 import { PublicTheme } from "./ThemeToggle";
 
 export function PublicNav({ hideLogin = false, waiting = false }) {
@@ -21,6 +21,3 @@ export function PublicFooter() {
   </footer>;
 }
 
-export function PublicTrustNote() {
-  return <p className="public-trust-note"><LockKey aria-hidden="true"/> Catatan yang belum jelas menunggu keputusanmu di Kotak Tinjauan.</p>;
-}

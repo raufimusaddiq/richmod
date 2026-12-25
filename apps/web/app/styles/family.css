@@ -8,7 +8,6 @@
 .family-plane .settings-section, .family-plane .family-section, .family-plane .admin-panel { padding: 24px 0; border: 0; border-top: 1px solid var(--line); border-radius: 0; background: transparent; box-shadow: none; }
 .family-plane .settings-heading { margin-bottom: 4px; }
 .family-plane .settings-heading p { color: var(--muted); font-size: var(--text-md); }
-.family-plane:has(.settings-disclosure):not(:has(.settings-disclosure[open])) > .form-legend { display: none; }
 .family-plane .settings-section:has(> .settings-disclosure), .family-plane .family-section:has(> .settings-disclosure) { padding: 8px 0; }
 .family-plane .section-title, .family-plane .panel-title { margin-bottom: 10px; }
 .family-plane .admin-panel .section-title { margin-bottom: 12px; }

@@ -5,7 +5,7 @@ import { createErrorMessage, trapTarget } from "../lib/transactionForm";
 import { withinCycleWindow } from "../lib/missingTransaction";
 import { money } from "../lib/format";
 import { documentTypeLabels, label } from "../lib/labels";
-import { MAX_PHOTOS, buildQuickPayload, categoryChips, caretAfterFormat, formatRupiahInput, photoSelectionError, photoStatus, quickFormErrors, repeatLabel, sanitizeSuggestions, suggestCategory } from "../lib/quickRecord";
+import { MAX_PHOTOS, buildQuickPayload, categoryChips, caretAfterFormat, formatRupiahInput, photoSelectionError, photoStatus, quickFormErrors, sanitizeSuggestions, suggestCategory } from "../lib/quickRecord";
 
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 const TYPES = [["EXPENSE", "Pengeluaran"], ["INCOME", "Pemasukan"], ["TRANSFER", "Transfer"]];
@@ -117,7 +117,7 @@ export default function QuickRecordDialog({ request, onClose, onSaved }) {
           <label className="quick-amount"><span>Jumlah (Rp) <span className="required-mark" aria-hidden="true">*</span></span>
             <input ref={amountRef} name="amount" inputMode="numeric" enterKeyHint="next" autoComplete="off" placeholder="Contoh: 25.000" value={form.amount} onChange={onAmount} onKeyDown={onAmountKeyDown} required aria-required="true" aria-invalid={errors.amount ? "true" : undefined} aria-describedby={errors.amount ? "quick-amount-error" : undefined}/>
             {errors.amount && <small id="quick-amount-error" className="field-error">{errors.amount}</small>}</label>
-          {data.suggestions.frequent.length > 0 && <div className="quick-chips quick-repeat" role="group" aria-label="Ulangi cepat"><span className="quick-label">Ulangi cepat</span><div>{data.suggestions.frequent.map(item => <button key={`${item.type}-${item.amount}-${item.description}`} type="button" className="chip" title={item.description} onClick={() => repeat(item)}>{repeatLabel(item, money)}</button>)}</div></div>}
+          {data.suggestions.frequent.length > 0 && <div className="quick-chips quick-repeat" role="group" aria-label="Ulangi cepat"><span className="quick-label">Ulangi cepat</span><div>{data.suggestions.frequent.slice(0, 3).map(item => <button key={`${item.type}-${item.amount}-${item.description}`} type="button" className="chip" title={`${item.description} · ${money(item.amount)}`} onClick={() => repeat(item)}><span className="quick-repeat-desc">{item.description}</span><span className="quick-repeat-amount">{money(item.amount)}</span></button>)}</div></div>}
           <label><span>Deskripsi <span className="required-mark" aria-hidden="true">*</span></span>
             <input ref={descriptionRef} name="description" maxLength="500" enterKeyHint="done" autoCapitalize="sentences" autoComplete="off" value={form.description} onChange={event => { set({ description: event.target.value }); }} required aria-required="true" aria-invalid={errors.description ? "true" : undefined} aria-describedby={errors.description ? "quick-description-error" : undefined}/>
             {errors.description && <small id="quick-description-error" className="field-error">{errors.description}</small>}</label>
@@ -136,7 +136,7 @@ export default function QuickRecordDialog({ request, onClose, onSaved }) {
               {suggested && !categoryTouched && <div className="quick-suggest" role="status"><span>Saran kategori:</span><button type="button" className="chip chip-suggest" onClick={() => { setCategoryTouched(true); set({ categoryId: suggested.id }); }}>{suggested.name}</button></div>}
               {moreCategories && <label className="quick-other"><span>Semua kategori</span><select name="categoryId" value={form.categoryId} onChange={event => { setCategoryTouched(true); set({ categoryId: event.target.value }); }}><option value="">Tanpa kategori</option>{activeCategories.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>}
             </div>}
-          {missingWindow && <p className="notice">Catat transaksi yang terlewat di siklus {missingWindow.from} sampai {missingWindow.to}. Waktunya dibatasi ke siklus itu agar sisa siklusnya dihitung ulang.</p>}
+          {missingWindow && <p className="notice">Catat transaksi yang terlewat di siklus {missingWindow.from} sampai {missingWindow.to}.</p>}
           {missingWindow
             ? <label>Waktu<DateInput name="transactionAt" type="datetime-local" required min={missingWindow.min} max={missingWindow.max} defaultValue={missingWindow.value} aria-invalid={errors.transactionAt ? "true" : undefined}/></label>
             : <details className="quick-more"><summary>Waktu, akun, dan catatan</summary>

@@ -87,7 +87,7 @@ export function editDateBounds(now = new Date()) {
 }
 
 const FACTS_LOCK_NOTES = {
-  SOURCE_EVIDENCE: "Jumlah dan tanggal transaksi ini mengikuti sumbernya (email atau dokumen), jadi tidak bisa diubah di sini. Untuk tanggal, minta bot di Telegram, misalnya: ubah tanggal Warung Contoh jadi 3 Okt. Kalau jumlahnya salah, batalkan transaksi ini lalu catat ulang dengan jumlah yang benar.",
+  SOURCE_EVIDENCE: "Jumlah dan tanggal mengikuti sumbernya. Kalau jumlahnya salah, batalkan lalu catat ulang. Tanggal bisa diubah lewat bot Telegram.",
   NOT_CONFIRMED: "Jumlah dan tanggal baru bisa diubah setelah transaksinya tersimpan. Selesaikan tinjauannya dulu.",
   TRANSFER: "Jumlah dan tanggal transfer tidak bisa diubah. Batalkan lalu catat ulang jika salah.",
   NOT_EDITABLE_TYPE: "Jumlah dan tanggal jenis transaksi ini tidak bisa diubah di sini. Kalau salah, batalkan transaksi ini lalu catat ulang.",
@@ -96,7 +96,7 @@ const FACTS_LOCK_NOTES = {
 };
 
 export function factsEditNote(transaction) {
-  if (transaction?.factsEditable === true) return "Jumlah dan tanggal bisa diubah karena transaksi ini dicatat manual. Jam tetap sama dan jenis transaksi tidak bisa diubah.";
+  if (transaction?.factsEditable === true) return "Jam dan jenis transaksi tidak bisa diubah.";
   return FACTS_LOCK_NOTES[transaction?.factsLockReason] || "Jumlah dan tanggal transaksi ini tidak bisa diubah di sini. Kalau salah, batalkan transaksi ini lalu catat ulang.";
 }
 

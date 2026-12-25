@@ -81,7 +81,6 @@ function ReviewPicker({ cycles, isClosed, onPick }) {
   const closed = (cycles || []).filter(item => item.state === "CLOSED");
   return <section className="review-picker" aria-labelledby="review-picker-title">
     <h2 id="review-picker-title" tabIndex={-1}>Pilih periode yang sudah berakhir</h2>
-    <p className="review-description">Lihat sisa uang dan perubahan belanja, periksa catatan, lalu sepakati keputusan keluarga.</p>
     {isClosed ? <p className="review-description">Siklus ini sudah berakhir. Mulai tinjauan dari sini.</p> : null}
     {closed.length ? <ul className="review-picker-list">{closed.map(period => <li key={period.start}><button type="button" className="review-picker-row" onClick={() => onPick(period.start)} aria-label={`Mulai tinjauan ${cycleLabel(period)}`}><span>{cycleLabel(period)}</span><span aria-hidden="true">→</span></button></li>)}</ul> : <p className="empty compact">Belum ada siklus yang sudah berakhir untuk ditinjau bersama.</p>}
   </section>;
@@ -333,7 +332,7 @@ function AnalyticsReview() {
         {loading && !facts && <Skeleton cards={3} rows={4}/>}
         {refreshing && <p className="ledger-loading" role="status">Memuat siklus…</p>}
         {facts && !error && <div inert={staleCycle}>
-          {meeting ? <MeetingNav step={step} navigate={navigate}/> : <NoticeStrip facts={facts}/>}
+          {meeting ? <MeetingNav step={step}/> : <NoticeStrip facts={facts}/>}
           {(!meeting || step === "position") && <div className="money-grid">
             <MoneyCell facts={facts} meeting={meeting}/>
             <MoneyBreakdown facts={facts} meeting={meeting} onOpenCategory={chooseCategory}/>

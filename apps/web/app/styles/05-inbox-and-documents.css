@@ -1,5 +1,4 @@
-.range-controls { display: flex; width: max-content; max-width: 100%; gap: 4px; margin: 0 0 18px; padding: 4px; overflow-x: auto; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface-muted); }
-.range-controls { background-color: var(--surface-muted); background-image: linear-gradient(to right, var(--surface-muted) 30%, rgb(242 237 222 / 0)), linear-gradient(to left, var(--surface-muted) 30%, rgb(242 237 222 / 0)), radial-gradient(farthest-side at 0 50%, rgb(0 0 0 / .22), rgb(0 0 0 / 0)), radial-gradient(farthest-side at 100% 50%, rgb(0 0 0 / .22), rgb(0 0 0 / 0)); background-position: left center, right center, left center, right center; background-size: 24px 100%, 24px 100%, 10px 100%, 10px 100%; background-repeat: no-repeat; background-attachment: local, local, scroll, scroll; }
+.range-controls { display: flex; flex-wrap: wrap; width: auto; max-width: 100%; gap: 4px; margin: 0 0 18px; padding: 4px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface-muted); }
 .range-controls button { min-height: var(--control-height-compact); flex: 0 0 auto; padding: 0 11px; border-color: transparent; background: transparent; color: var(--muted); font-size: var(--control-font-compact); }
 @media (pointer: coarse) {
   .range-controls button { min-height: var(--control-height); }
@@ -9,12 +8,6 @@
 .review-queue-title { margin: 0 0 10px; font-size: 19px; line-height: 44px; letter-spacing: -.035em; font-weight: 550; }
 .inbox-sources { display: grid; gap: 8px; }
 .inbox-sources > p { margin: 0; }
-.inbox-sources .inbox-source-list article { grid-template-columns: minmax(0, 1fr) auto; }
-.inbox-sources .inbox-source-list a { justify-self: end; }
-@media (max-width: 560px) {
-  .inbox-sources .inbox-source-list article { grid-template-columns: minmax(0, 1fr); }
-  .inbox-sources .inbox-source-list a { justify-self: start; }
-}
 .review-grid, .action-list { display: grid; gap: 14px; }
 .review-card, .action-card { position: relative; padding: var(--card-padding); border: 1.5px solid var(--line-strong); border-radius: var(--radius-md); background: var(--surface); box-shadow: none; }
 .review-card { background: var(--surface-strong); }
@@ -56,8 +49,8 @@
 button.document-card:active:not(:disabled) { transform: none; }
 .document-summary { margin: 8px 0 !important; color: var(--ink-soft) !important; }
 .document-detail > img { width: 100%; max-height: 460px; border-radius: var(--radius-sm); background: var(--surface-muted); object-fit: contain; }
-.page-thumbnails { display: flex; gap: 8px; margin: 10px 0 24px; overflow-x: auto; }
-.page-thumbnails button { position: relative; min-width: 58px; height: 66px; padding: 3px; border-color: var(--line); background: var(--surface); }
+.page-thumbnails { display: grid; grid-template-columns: repeat(auto-fill, minmax(58px, 1fr)); gap: 8px; margin: 10px 0 24px; }
+.page-thumbnails button { position: relative; display: flex; flex-direction: column; gap: 2px; min-width: 0; height: auto; padding: 3px; border-color: var(--line); background: var(--surface); }
 .page-thumbnails button[aria-current="true"] { border-color: var(--accent); }
 .page-thumbnails img { width: 48px; height: 56px; object-fit: cover; }
 
