@@ -1,4 +1,3 @@
-import { useEffect, useRef } from "react";
 import { amountLabel, measuredLabel, ratioLabel, reviewSteps, signedMoney, transactionHref } from "../lib/cycleReview";
 import { deltaView, isComparisonTooEarly } from "../lib/cycleKpi";
 import { compactMillions, directionMark } from "../lib/cycleLedger";
@@ -22,20 +21,11 @@ function Delta({ value, label }) {
   </span>;
 }
 
-export function MeetingNav({ step, navigate }) {
+export function MeetingNav({ step }) {
   const index = reviewSteps.findIndex(([id]) => id === step);
-  const listRef = useRef(null);
-  useEffect(() => {
-    const list = listRef.current;
-    const active = list?.querySelector('[aria-current="step"]');
-    if (!list || !active) return;
-    const target = active.offsetLeft - list.clientWidth / 2 + active.clientWidth / 2;
-    list.scrollTo({ left: Math.max(0, target), behavior: "auto" });
-  }, [step]);
   return <div className="meeting-controls">
     <p role="status">Langkah {index + 1} dari {reviewSteps.length} · {reviewSteps[index][1]}</p>
     <div className="meeting-progress" aria-hidden="true"><i style={{ width: `${(index + 1) / reviewSteps.length * 100}%` }}/></div>
-    <nav aria-label="Langkah tinjauan siklus"><ol ref={listRef}>{reviewSteps.map(([id, label], i) => <li key={id}><button type="button" className={id === step ? "active" : "secondary"} aria-current={id === step ? "step" : undefined} onClick={() => navigate({ step: id })}>{i + 1}. {label}</button></li>)}</ol></nav>
   </div>;
 }
 
@@ -86,8 +76,8 @@ export function ChangesTable({ items, comparison, selected, select, colors = nul
   const medianDeltaLabel = elapsed ? "Selisih vs median · hari yang sama" : "Selisih vs median";
   const contribLabel = elapsed ? "Kontribusi selisih" : "Kontribusi selisih total";
   return <>
-    <div className="review-table-wrap" tabIndex={0} role="region" aria-label="Perbandingan kategori lengkap, geser untuk semua kolom"><table className="changes-table">
-    <caption>Perubahan kategori. Persentase tanpa pembanding positif ditampilkan sebagai —.{comparison.previousFullCycle ? ` Sebelumnya · penuh: ${measuredLabel(comparison.previousFullCycle)}.` : ""}{scope?.shorter ? ` Siklus lalu tersedia ${scope.previousDays} hari.` : ""}</caption>
+    <div className="review-table-wrap" tabIndex={0} role="region" aria-label="Perbandingan kategori lengkap"><table className="changes-table">
+    <caption>Persentase tanpa pembanding positif ditampilkan sebagai —.</caption>
     <thead><tr><th scope="col">Kategori / bukti</th><th scope="col">Siklus ini</th><th scope="col">{prevLabel}</th><th scope="col">{medianLabel}</th><th scope="col">{deltaLabel}</th><th scope="col">{medianDeltaLabel}</th><th scope="col">{contribLabel}</th>{elapsed && <><th scope="col">Sebelumnya · penuh</th><th scope="col">Selisih vs penuh</th></>}</tr></thead>
     <tbody>{items.map(item => { const key = categoryKey(item); const color = colors?.get(key) || OTHER_CATEGORY_COLOR; const swatch = colors ? <i className="heat-swatch" aria-hidden="true" style={{ "--cat": color }}/> : null; return <tr key={key} data-selected={selected === key}>
       <th scope="row"><button className="change-button" type="button" aria-haspopup="dialog" aria-controls="category-drawer" onClick={event => select(key, event.currentTarget)}>{swatch}<span>{item.name}</span></button></th>
@@ -123,7 +113,7 @@ export function CategoryHeatmap({ facts, mode = "FULL", colors = null, selectedC
   return <div className="heat-section">
     <p className="review-description">{heat.mode === "SAME_DAY" ? `${scope.label}${scope.shorter ? ` · siklus lalu tersedia ${scope.previousDays} hari` : ""}. Tiap siklus dipotong menurut hari tersedia.` : "Total akhir tiap siklus. Kolom berjalan ditandai garis putus-putus dan tidak ikut pewarnaan karena belum selesai."}</p>
     {narrowNote && <p className="heat-narrow-note">{narrowNote}</p>}
-    <div className="heat-wrap" tabIndex={0} role="region" aria-label="Pengeluaran per kategori dan siklus, geser untuk semua kolom">
+    <div className="heat-wrap" tabIndex={0} role="region" aria-label="Pengeluaran per kategori dan siklus">
       <table className="heat-table">
         <caption className="visually-hidden">Pengeluaran bersih per kategori untuk setiap siklus gaji, dalam jutaan rupiah. {deltaLabel}.</caption>
         <thead><tr>
@@ -159,7 +149,7 @@ export function CategoryHeatmap({ facts, mode = "FULL", colors = null, selectedC
         </tr></tfoot>
       </table>
     </div>
-    <p className="heat-legend">Warna sel: besar relatif dalam satu baris (lebih gelap = lebih besar), bukan baik atau buruk. Klik baris untuk membuka kategori (tempat belanja &amp; transaksi).</p>
+    <p className="heat-legend">Lebih gelap = lebih besar dalam satu baris, bukan baik atau buruk.</p>
   </div>;
 }
 
@@ -174,7 +164,7 @@ function MerchantDelta({ value }) {
   </span>;
 }
 
-export function MerchantCard({ facts = null, items = null, hrefFor = null, caption = "", emptyMessage = "Belum ada tempat belanja pendukung pada siklus ini.", stale = false, scopeKey = "", showAll = false }) {
+export function MerchantCard({ facts = null, items = null, hrefFor = null, emptyMessage = "Belum ada tempat belanja pendukung pada siklus ini.", stale = false, scopeKey = "", showAll = false }) {
   const hasFacts = Boolean(facts);
   const comparison = comparisonScope(facts || {});
   const early = hasFacts && isComparisonTooEarly(facts);
@@ -221,7 +211,6 @@ export function MerchantCard({ facts = null, items = null, hrefFor = null, capti
         })}
       </ul>}
     </ListPreview>}
-    {caption && <p className="dash-caption">{caption}</p>}
   </section>;
 }
 
@@ -229,7 +218,6 @@ export function HouseholdSection({ members = [], showHeading = true }) {
   const rows = householdRows(members);
   const hasCounts = rows.some(item => item.count != null);
   const content = <>
-    <p className="review-description">Siapa yang memulai pencatatan, ketika diketahui. Bukan peringkat tanggung jawab atau perbandingan kebiasaan.</p>
     {rows.length ? <>
       {rows.some(item => item.share != null) && <div className="household-bar" role="img" aria-label="Porsi pengeluaran bersih menurut pencatat">
         {rows.map(item => <i key={item.key} data-tint={item.tint} style={{ flexGrow: item.share ?? 0 }}/>)}
@@ -243,7 +231,6 @@ export function HouseholdSection({ members = [], showHeading = true }) {
           <span className="household-share">{ratioLabel(item.shareOfExpense)}</span>
         </li>)}
       </ul>
-      <p className="heat-legend">Urutan tetap: otomatis dulu, lalu anggota menurut nama. Tanpa perbandingan antar siklus.</p>
     </> : <p className="empty compact">Belum ada pengeluaran yang dapat diatribusikan.</p>}
   </>;
   if (!showHeading) return content;

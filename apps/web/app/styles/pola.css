@@ -14,7 +14,6 @@
 .pola-flow .cycle-review .range-controls { border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: transparent; padding: 8px 0 14px; }
 .pola-flow .review-start, .pola-flow .decision-form button[type="submit"] { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
 .pola-flow .review-start:hover:not(:disabled), .pola-flow .decision-form button[type="submit"]:hover:not(:disabled) { background: var(--accent-hover); color: var(--on-accent); }
-.pola-flow .meeting-controls [aria-current="step"] { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
 .pola-flow .meeting-progress { height: 6px; margin: 0 0 var(--space-4); border-radius: 2px; background: var(--line); overflow: hidden; }
 .pola-flow .meeting-progress i { display: block; height: 100%; border-radius: 2px; background: var(--accent); }
 @media (prefers-reduced-motion: no-preference) { .pola-flow .meeting-progress i { animation: bar-grow-x var(--motion-chart) var(--ease-chart) backwards; } }
@@ -89,10 +88,6 @@
   .pola-flow .meeting-controls { margin-bottom: var(--space-3); }
   .pola-flow .meeting-controls p { margin: 0 0 var(--space-2); font-size: var(--text-md); }
   .pola-flow .meeting-progress { margin-bottom: var(--space-2); }
-  .pola-flow .meeting-controls ol { display: flex; flex-wrap: nowrap; gap: var(--space-2); overflow-x: auto; overscroll-behavior-x: contain; padding-bottom: var(--space-1); scrollbar-width: none; }
-  .pola-flow .meeting-controls ol::-webkit-scrollbar { display: none; }
-  .pola-flow .meeting-controls li { flex: 0 0 auto; }
-  .pola-flow .meeting-controls button { min-height: 44px; white-space: nowrap; }
   .pola-flow .meeting-actions { margin-top: var(--space-2); }
 }
 @media (max-width: 400px) {

@@ -9,8 +9,6 @@
 :root {
   --login-nav-height: 66px;
   --login-card-min-height: 523.5px;
-  --login-context-line-height: 18px;
-  --login-context-title-height: 42.5px;
 }
 .loading-nav { height: var(--login-nav-height); }
 .loading-card { display: grid; min-height: var(--login-card-min-height); align-content: start; justify-items: start; gap: 12px; width: 100%; }
@@ -18,31 +16,18 @@
 .loading .loading-spinner { min-height: 120px; }
 .loading-mark { display: block; width: 38px; height: 38px; margin-bottom: 17px; border-radius: 10px; background: var(--line); }
 .loading-line { display: block; height: 12px; border-radius: 4px; background: linear-gradient(90deg, var(--line), var(--surface-muted), var(--line)); background-size: 200% 100%; animation: skeleton 1.4s ease infinite; }
-.loading-kicker { width: 32%; height: 9px; }
 .loading-heading { width: 82%; height: 22px; }
 .loading-heading.short { width: 58%; }
 .loading-title { width: 88%; height: 30px; }
 .loading-title.short { width: 62%; }
 .loading-copy { width: 92%; height: 11px; }
 .loading-copy.short { width: 70%; }
-.loading-back { width: 116px; height: 12px; margin-bottom: 60px; }
-.loading-context { display: grid; justify-items: start; gap: 14px; }
-.loading-context .loading-kicker { margin-bottom: 4px; }
-.loading-context .loading-title.short { margin-bottom: 8px; }
 .loading-spinner { display: grid; width: 100%; min-height: 190px; place-items: center; }
 @media (max-width: 680px) {
   :root {
     --login-nav-height: 62px;
     --login-card-min-height: 553px;
-    --login-context-line-height: 18px;
-    --login-context-title-height: 42.5px;
   }
-  .loading-context { display: contents; }
-  .loading-context .loading-title.short,
-  .loading-context .loading-copy { display: none; }
-  .loading-context .loading-back { width: 96px; height: var(--login-context-line-height); margin-bottom: 0; }
-  .loading-context .loading-kicker { height: var(--login-context-line-height); margin-bottom: 0; }
-  .loading-context .loading-title { width: 88%; height: var(--login-context-title-height); margin-bottom: 0; }
 }
 
 .skeleton-page { display: grid; gap: 18px; }

@@ -16,15 +16,16 @@ export default function InsightCard({ insight, cycle, days, loading = false, err
   const period = insightPeriod(insight);
   const older = cycle?.state === "ACTIVE" && period.measuredUntil !== cycle.measuredUntil;
   const compact = !succeeded;
+  const hasText = Boolean(String(insight?.text || "").trim());
 
   return <section className={`surface insight-card${compact ? " insight-card-compact" : ""}`} aria-labelledby={succeeded ? "insight-title" : undefined} aria-label={compact ? "Pembahasan siklus" : undefined}>
-    <p className="discussion-banner">AI merangkum catatan yang sudah dikonfirmasi untuk bahan obrolan keluarga. Gunakan angka di dasbor sebagai acuan.</p>
+    {succeeded && hasText && <p className="discussion-banner">Dibuat AI dari catatan terkonfirmasi.</p>}
     <div className="section-title insight-header"><div>{succeeded && <h3 id="insight-title">Pembahasan siklus terpilih</h3>}</div>{succeeded && !error && canGenerate && <button className="secondary" type="button" onClick={onGenerate}>Perbarui pembahasan</button>}</div>
     {unsupported && <p className="insight-muted">Pembahasan Richmod untuk rentang beberapa bulan belum tersedia.</p>}
     {!unsupported && error && <div className="insight-state" role="alert"><div className="insight-state-copy"><p>{error}</p><small>Grafik dan data keuangan tetap tersedia.</small></div>{canGenerate && <button className="secondary" type="button" onClick={onGenerate}>Coba lagi</button>}</div>}
-    {!unsupported && isPending && <div className="insight-state" aria-live="polite"><div className="insight-state-copy"><p>Sedang membaca pola keuangan siklus ini…</p><small>Halaman memeriksa hasilnya tiap 5 detik hingga sekitar 7 menit. Bagian lain tetap dapat dibaca.</small></div><button className="secondary" type="button" disabled>Menyusun pembahasan…</button></div>}
+    {!unsupported && isPending && <div className="insight-state" aria-live="polite"><div className="insight-state-copy"><p>Sedang membaca pola keuangan siklus ini…</p></div><button className="secondary" type="button" disabled>Menyusun pembahasan…</button></div>}
     {!unsupported && !error && !isPending && status === "FAILED" && <div className="insight-state"><div className="insight-state-copy"><p>Pembahasan belum berhasil dibuat.</p><small>Periksa kelengkapan data sebelum mencoba lagi. Grafik dan bukti tetap tersedia.</small></div>{canGenerate && <button className="secondary" type="button" onClick={onGenerate}>Coba lagi</button>}</div>}
-    {!unsupported && !error && !isPending && !status && <div className="insight-state"><div className="insight-state-copy"><p>{canGenerate ? "Belum ada pembahasan untuk siklus ini." : "Belum ada siklus gaji terkonfirmasi."}</p><small>{canGenerate ? "Richmod dapat membaca pola dari data keuangan yang sudah terkonfirmasi. Dibatasi satu pembahasan per jam." : "Gaji utama terkonfirmasi diperlukan untuk menentukan periode pembahasan."}</small></div>{canGenerate && <button className="secondary" type="button" onClick={onGenerate}>Buat pembahasan</button>}</div>}
+    {!unsupported && !error && !isPending && !status && <div className="insight-state"><div className="insight-state-copy"><p>{canGenerate ? "Belum ada pembahasan untuk siklus ini." : "Belum ada siklus gaji terkonfirmasi."}</p><small>{canGenerate ? "Maksimal satu pembahasan per jam." : "Gaji utama terkonfirmasi diperlukan untuk menentukan periode pembahasan."}</small></div>{canGenerate && <button className="secondary" type="button" onClick={onGenerate}>Buat pembahasan</button>}</div>}
     {succeeded && <div className="discussion-body">
       <div>
         {period.measuredUntil && <p className="insight-muted">Data pembahasan: {measuredLabel(period)}{!older && days ? ` (hari ke-${days})` : ""} · dibuat {insight.completedAt ? dateTime(insight.completedAt) : "—"}{older && " · bukan data terkini"}.</p>}
@@ -34,7 +35,6 @@ export default function InsightCard({ insight, cycle, days, loading = false, err
       <aside className="discussion-links" aria-labelledby="discussion-links-title">
         <h4 id="discussion-links-title">Cek dengan data</h4>
         <ul>{dataLinks.map(([label, href]) => <li key={href}><a href={href}>{label} →</a></li>)}</ul>
-        <p className="insight-muted">Tautan tetap, bukan dari model. Maks. 1 pembahasan per jam.</p>
       </aside>
     </div>}
   </section>;

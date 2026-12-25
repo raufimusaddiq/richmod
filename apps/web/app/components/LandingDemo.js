@@ -21,7 +21,7 @@ function ReceiptBeat() {
   return <article id="cara-kerja" className="landing-beat" data-reveal>
     <div>
       <h2>Dari struk ke catatan</h2>
-      <p>Keluarga Putra baru pulang dari pasar. Cocokkan jumlah di struk dengan catatan belanja mereka.</p>
+      <p>Cocokkan jumlah struk Pasar Santa dengan catatan keluarga Putra.</p>
       <div className="landing-sample" data-ui>
         <div className="landing-spread"><b>Pasar Santa</b><b>{money(185000)}</b></div>
         <small>12 Desember 2026, 10.24</small>
@@ -38,7 +38,7 @@ function DailyBeat({ days, setDays }) {
   return <article className="landing-beat" data-reveal>
     <div>
       <h2>Belanja per hari</h2>
-      <p>Setelah belanja di pasar, keluarga Putra punya sisa Rp4,88 juta. Geser penanda untuk melihat perkiraan belanja per hari.</p>
+      <p>Sisa keluarga Putra Rp4,88 juta; geser penanda untuk melihat perkiraan belanja per hari.</p>
       <div className="landing-sample" data-ui>
         <div className="landing-spread"><b>Sisa uang</b><b>{money(4880000)}</b></div>
         <div className="landing-num" aria-live="polite">{money(daily)}</div>
@@ -55,7 +55,7 @@ function SavingsBeat({ days }) {
   return <article className="landing-beat" data-reveal>
     <div>
       <h2>Rencana tabungan</h2>
-      <p>Jika keluarga Putra menambah tabungan hari ini, berapa sisa uang belanja mereka?</p>
+      <p>Berapa sisa belanja keluarga Putra jika tabungan ditambah?</p>
       <div className="landing-sample" data-ui>
         <label>
           Tambahan tabungan
@@ -82,7 +82,7 @@ function TrendBeat() {
   return <article className="landing-beat" data-reveal>
     <div>
       <h2>Perubahan belanja</h2>
-      <p>Dalam 18 hari pertama setelah gajian, pengeluaran naik Rp870.000 dari periode sebelumnya. Pilih kategori untuk melihat selisihnya.</p>
+      <p>Dalam 18 hari pertama setelah gajian, pengeluaran naik Rp870.000.</p>
       <div className="landing-sample" data-ui>
         <label>
           Kategori belanja
@@ -317,7 +317,7 @@ export function LandingTour({ openSample, entries, setEntries }) {
     <div className="landing-tour-head">
       <div>
         <h2 id="landing-tour-title">Jelajahi Richmod</h2>
-        <p>Coba catatan keluarga Putra. Perubahan di sini tidak memengaruhi akunmu.</p>
+        <p>Coba catatan keluarga Putra.</p>
       </div>
       <button type="button" className="landing-light" onClick={() => openSample(active)}>Buka dasbor <ArrowUpRight aria-hidden="true" /></button>
     </div>

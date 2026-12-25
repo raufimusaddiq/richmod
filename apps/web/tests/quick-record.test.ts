@@ -1,7 +1,7 @@
 import { expect } from "bun:test";
 import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
-import { MAX_PHOTOS, QUICK_EVENTS, buildQuickPayload, categoryChips, caretAfterFormat, formatRupiahInput, normalizeDescription, photoSelectionError, photoStatus, quickFormErrors, repeatLabel, rupiahDigits, sanitizeSuggestions, shortRepeatDescription, suggestCategory } from "../app/lib/quickRecord.js";
+import { MAX_PHOTOS, QUICK_EVENTS, buildQuickPayload, categoryChips, caretAfterFormat, formatRupiahInput, normalizeDescription, photoSelectionError, photoStatus, quickFormErrors, rupiahDigits, sanitizeSuggestions, suggestCategory } from "../app/lib/quickRecord.js";
 
 const digitString = gen.stringOf(gen.char({ charset: "alphanumeric" }), { maxLength: 12 });
 const intGen = gen.int({ min: 0, max: 999999999999 });
@@ -178,31 +178,7 @@ propTest("photoStatus only retries FAILED", property(gen.record({ status: gen.on
   else expect(status.tone).toBe("done");
 }));
 
-propTest("QUICK_EVENTS and repeat labels stay stable", property(
-  gen.oneOf(gen.constant("  Beli   kopi  "), gen.string({ maxLength: 40, charset: "ascii_printable" })),
-  gen.int({ min: 0, max: 999999 }),
-  (description, amount) => {
-    expect(QUICK_EVENTS.created).toBe("richmod:transaction-created");
-    expect(QUICK_EVENTS.open).toBe("richmod:open-quick-record");
-    const short = shortRepeatDescription(description);
-    const normalized = String(description ?? "").trim().replace(/\s+/g, " ");
-    if (normalized.length <= 28) expect(short).toBe(normalized);
-    else {
-      expect(short.length).toBeLessThanOrEqual(29);
-      expect(short.endsWith("…")).toBe(true);
-      expect(normalized.startsWith(short.slice(0, -1))).toBe(true);
-    }
-    expect(repeatLabel({ description, amount: String(amount) }, value => `Rp ${value}`)).toContain(" · ");
-    expect(repeatLabel({ description, amount: String(amount) }, value => `Rp ${value}`)).toContain(`Rp ${amount}`);
-  }
-)
-  .example(["  Beli   kopi  ", 12000])
-  .example(["Beli bahan makanan bulanan di pasar minggu bersama ibu", 1]));
-
-propTest("shortRepeatDescription never exceeds the cap plus ellipsis", property(gen.string({ minLength: 0, maxLength: 120, charset: "ascii_printable" }), (text) => {
-  const label = shortRepeatDescription(text);
-  expect(label.length <= 29).toBe(true);
-  expect(label.endsWith("…") || label.length <= 28).toBe(true);
-  expect(label).toBe(shortRepeatDescription(label.replace(/…$/, "")) === label ? label : label);
-  expect(repeatLabel({ description: text, amount: "12000" })).toContain(" · ");
-}));
+propTest("quick-record events keep their public names", property(
+  gen.constantFrom(["created", "richmod:transaction-created"], ["open", "richmod:open-quick-record"]),
+  ([key, name]) => { expect(QUICK_EVENTS[key]).toBe(name); }
+));

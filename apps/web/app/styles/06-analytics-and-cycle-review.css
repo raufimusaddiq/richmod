@@ -22,7 +22,6 @@
 .review-explainer > p { max-width: 82ch; margin: 0 0 12px; line-height: 1.6; }
 .baseline-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; margin-bottom: 12px; color: var(--muted); font-size: var(--text-xs); }
 .baseline-meta strong { color: var(--ink-soft); font-weight: var(--weight-semibold); }
-.meeting-controls p small { margin-left: 6px; color: var(--muted); font-weight: 400; }
 .review-description { color: var(--muted); font-size: 12px; line-height: 1.65; max-width: 74ch; margin: 6px 0 0; }
 .review-baseline { padding: 16px 18px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface-muted); }
 .review-baseline > p { margin: 0 0 4px; color: var(--ink-soft); font-size: 12px; line-height: 1.6; }

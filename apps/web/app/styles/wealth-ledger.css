@@ -130,12 +130,10 @@
   position: relative;
   display: flex;
   align-items: stretch;
-  gap: 1.5%;
+  gap: 4px;
   height: 229px;
   margin: 0;
-  overflow-x: auto;
-  overflow-y: hidden;
-  scrollbar-width: thin;
+  overflow: visible;
 }
 
 .pola-flow .wealth-zero-line {
@@ -151,8 +149,8 @@
 .pola-flow .wealth-bars button {
   position: relative;
   display: block;
-  flex: 1 0 44px;
-  min-width: 44px;
+  flex: 1 1 0;
+  min-width: 0;
   height: 100%;
   min-height: 44px;
   padding: 0;
@@ -227,19 +225,31 @@
 
 .pola-flow .wealth-bars button small {
   position: absolute;
-  right: 0;
   bottom: 22px;
-  left: 0;
+  left: 50%;
   display: block;
+  width: max-content;
   height: 18px;
-  overflow: hidden;
   color: inherit;
   font-size: var(--text-xs);
   line-height: 1.2;
   text-align: center;
-  text-overflow: ellipsis;
   white-space: nowrap;
+  transform: translateX(-50%);
   pointer-events: none;
+}
+
+.pola-flow .wealth-bars button:first-of-type small {
+  left: 0;
+  text-align: left;
+  transform: none;
+}
+
+.pola-flow .wealth-bars button:last-of-type:not(:first-of-type) small {
+  right: 0;
+  left: auto;
+  text-align: right;
+  transform: none;
 }
 
 .pola-flow .wealth-trend-detail {
@@ -253,12 +263,6 @@
 .pola-flow .wealth-trend-detail strong {
   color: var(--ink);
   font-weight: var(--weight-semibold);
-}
-
-.pola-flow .wealth-trend-note {
-  margin: 6px 0 0;
-  color: var(--muted);
-  font-size: var(--text-xs);
 }
 
 .pola-flow .wealth-hero-side {
@@ -404,7 +408,21 @@
   }
 }
 
+@media (max-width: 900px) {
+  .pola-flow .wealth-bars.is-crowded button small {
+    display: none;
+  }
+
+  .pola-flow .wealth-bars.is-crowded button small.is-shown {
+    display: block;
+  }
+}
+
 @media (max-width: 760px) {
+  .pola-flow .wealth-bars {
+    gap: 2px;
+  }
+
   .pola-flow .wealth-hero {
     display: flex;
     flex-direction: column;

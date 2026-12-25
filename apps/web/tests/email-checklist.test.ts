@@ -31,6 +31,11 @@ propTest("renders nothing until the server reports step states", property(gen.on
 
 propTest("checklist states mirror the server steps for owners and members", property(stepsGen, gen.bool(), (steps, owner) => {
   const html = render({ ingress: ingress(steps), owner });
+  if (Object.values(steps).every(state => state === "done")) {
+    expect(html).toContain("Email aktif");
+    expect(html).not.toMatch(/data-step=|<button|h_abc@richmod\.link/);
+    return;
+  }
   expect(states(html)).toEqual(steps);
   for (const title of ["Buat alamat", "Tambah pengirim", "Verifikasi penerusan", "Aktifkan"]) {
     expect(html).toMatch(new RegExp(`<b>${title}</b>`));
@@ -45,7 +50,8 @@ propTest("checklist states mirror the server steps for owners and members", prop
   if (owner && steps.activated !== "current") expect(html).not.toMatch(/>Aktifkan<\/button>/);
   if (owner && steps.sender === "current") expect(html).toMatch(/href="#notifikasi-bank"/);
   if (steps.activated === "current") expect(html).toMatch(/aria-current="step"/);
-}).example([{ address: "current", sender: "blocked", forwarding: "blocked", activated: "blocked" }, true]));
+}).example([{ address: "current", sender: "blocked", forwarding: "blocked", activated: "blocked" }, true])
+  .example([{ address: "done", sender: "done", forwarding: "done", activated: "done" }, true]));
 
 
 propTest("forwarding confirmation stays owner-only across generated actions", property(gen.record({

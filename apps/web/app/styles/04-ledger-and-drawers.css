@@ -107,9 +107,9 @@
 .quick-body .segmented > button { flex: 1 1 0; min-width: 0; padding: 0 4px; white-space: normal; }
 .quick-chips { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; min-width: 0; }
 .quick-chips > div { display: flex; flex-wrap: wrap; gap: 8px; }
-.quick-chips.quick-repeat > div { flex-wrap: nowrap; min-width: 0; max-width: 100%; overflow-x: auto; overscroll-behavior-x: contain; -webkit-overflow-scrolling: touch; scrollbar-width: none; padding-bottom: 2px; }
-.quick-chips.quick-repeat > div::-webkit-scrollbar { display: none; }
-.quick-chips.quick-repeat .chip { flex: 0 0 auto; white-space: nowrap; }
+.quick-chips.quick-repeat .chip { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.quick-repeat-desc { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.quick-repeat-amount { flex: none; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .quick-label { color: var(--muted); font-size: var(--text-xs); font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
 .quick-chips .chip { min-height: 44px; max-width: 100%; padding: 0 14px; border: 1.5px solid var(--line-strong); border-radius: 999px; background: var(--surface); color: var(--ink); font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
 .quick-chips .chip[aria-pressed="true"] { border-color: var(--ink); background: var(--accent-soft); }

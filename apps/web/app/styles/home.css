@@ -32,7 +32,6 @@
 .home-open-breakdown dt { color: var(--muted); }
 .home-open-breakdown dd { margin: 0; font-weight: 650; font-variant-numeric: tabular-nums; }
 .home-open-calc { max-width: 62ch; margin-top: 14px; font-size: 13px; line-height: 1.6; color: var(--muted); }
-.home-open-calc b { color: var(--ink); font-weight: 650; }
 .home-open-prompt { max-width: 58ch; margin: 10px 0 0; color: var(--muted); font-size: 13px; line-height: 1.6; }
 .home-open-actions { margin-top: 16px; }
 .home-open-actions button { display: inline-flex; min-height: 44px; align-items: center; gap: 8px; }

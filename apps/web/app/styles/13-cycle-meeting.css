@@ -10,7 +10,6 @@
   .public-nav-links { display: none; }
   .public-nav-login { min-height: 36px; }
   .public-content { padding: 0 16px; }
-  .public-trust-note { margin-top: 32px; }
   .trust-copy p { font-size: var(--text-base); }
   .public-shell .workflow-section, .public-shell .trust-section { padding: 72px 0; }
   .section-heading { display: block; }
@@ -25,11 +24,7 @@
   .stack-item-final { margin: 0 -17px -17px; padding-inline: 17px; }
   .login-layout { display: flex; flex-direction: column; gap: 16px; min-height: auto; padding: 28px 16px 42px; align-items: stretch; }
   .login-back { align-self: flex-start; margin-bottom: 0; }
-  .login-context { display: contents; }
-  .login-context h1 { margin: 0; font-size: 38px; }
   .login-card { order: 3; padding: 23px 18px; }
-  .login-context > p:not(.public-trust-note) { order: 4; align-self: flex-start; margin: 0; font-size: 15px; }
-  .login-context .public-trust-note { order: 5; align-self: flex-start; margin-top: 0; }
   .login-footer { align-items: flex-start; flex-wrap: wrap; padding: 0 16px 22px; }
   .login-footer span { flex-basis: 100%; }
 }
@@ -66,12 +61,11 @@
 .cycle-review[data-meeting-step] :is(h2,h3)[tabindex] { scroll-margin-top: 100px; }
 .cycle-review .review-start { margin: 0 16px 18px; }
 .meeting-controls { margin-bottom: var(--space-6); }
-.meeting-controls ol { display: flex; flex-wrap: wrap; gap: var(--space-2); padding: 0; list-style: none; }
-.meeting-controls button, .decision-form button, .decision-list button { min-height: 44px; }
-.meeting-controls [aria-current="step"] { background: var(--accent-soft); color: var(--accent); }
+.decision-form button, .decision-list button { min-height: 44px; }
 .meeting-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); padding-block: 20px; }
 .meeting-actions button:last-child { margin-left: auto; }
 .decision-columns { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); gap: var(--space-6); margin-top: var(--space-4); align-items: start; }
+.decision-columns[data-single] { grid-template-columns: minmax(0, 1fr); }
 .decision-column h4 { margin: 0 0 var(--space-3); font-size: var(--text-base); }
 .decision-previous { padding: var(--space-4); border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface-muted); }
 .decision-previous h4 { color: var(--muted); }

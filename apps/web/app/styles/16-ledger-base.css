@@ -101,7 +101,6 @@ dialog::backdrop, .drawer-backdrop { background: rgb(0 0 0 / .56); }
 .auth-page { align-content: start; }
 .auth-page .public-nav-wrap { width: 100%; padding: 0; }
 .login-shell .login-back { margin-bottom: 0; }
-.login-shell .login-context h1 { font-size: clamp(40px, 5vw, 76px); line-height: 1; letter-spacing: -.05em; }
 .login-shell .login-card form label { color: var(--ink-soft); font-size: var(--text-xs); font-weight: 600; }
 .auth-card form label { margin-top: 0; color: var(--ink-soft); font-size: var(--text-xs); font-weight: 600; }
 .auth-card button[type="submit"] { width: 100%; margin-top: 4px; background: var(--accent); color: var(--on-accent); border-color: transparent; }
@@ -114,18 +113,10 @@ dialog::backdrop, .drawer-backdrop { background: rgb(0 0 0 / .56); }
 .login-divider { margin: 14px 0 0; }
 @media (max-width: 719px) {
   .login-shell .login-layout { grid-template-columns: minmax(0, 1fr); min-height: 0; align-items: start; gap: 14px; padding: 12px 16px 20px; }
-  .login-shell .login-context { max-width: none; }
-  .login-shell .login-context h1 { font-size: 30px; margin: 6px 0 4px; }
-  .login-shell .login-context > p:not(.public-trust-note) { font-size: 14px; line-height: 1.45; }
-  .login-shell .login-context .public-trust-note { margin-top: 6px; font-size: var(--text-xs); }
   .login-shell .login-card { padding: 16px 16px 14px; }
   .login-shell .login-card-mark { display: none; }
-  .login-shell .login-card-kicker { display: none; }
-  .login-shell .login-card-copy { margin: 0; font-size: 13px; line-height: 1.45; }
   .login-shell .login-card form { margin-top: 10px; gap: 5px; }
-  .login-shell .login-card form input { min-height: 40px; }
   .login-shell .login-card form button { margin-top: 6px; min-height: 44px; }
-  .login-shell .login-card-foot { margin-top: 10px; }
   .login-shell .login-footer { padding: 0 16px 16px; flex-wrap: wrap; }
   .not-found { padding: 24px 16px; }
   .not-found .not-found-card h1 { font-size: 34px; }
